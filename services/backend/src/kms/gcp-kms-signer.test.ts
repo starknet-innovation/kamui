@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { EthSigner, RpcError, constants, hash, stark, transaction, type Call, type InvocationsSignerDetails } from 'starknet';
-import { crc32c, gcpSecp256k1Kms, metadataTokenSource, pemToSec1, type Fetch, type Secp256k1Kms } from './gcp-kms';
+import { crc32c, gcpSecp256k1Kms, metadataTokenSource, pemToSec1, readLimitedJson, type Fetch, type Secp256k1Kms } from './gcp-kms';
 import { GcpKmsEthSigner, digestBytes, ozEthPublicKeyCalldata, ozEthSignature, sec1FromOzEthPublicKey } from './gcp-kms-signer';
 import { assertRelayerAccountKey, gcpKmsRelayerSigner, parseRelayerKeyVersion, parseRelayerSigner, relayerStartupEvent } from './relayer-signer';
 import { DEFAULT_RELAYER_SALT, OZ_ETH_ACCOUNT_CLASS_HASH, describeRelayer, parseArgs } from '../scripts/relayer-kms';
@@ -188,6 +188,17 @@ describe('Cloud KMS REST client', () => {
     }, () => 0);
     expect(await Promise.all([source(), source()])).toEqual(['t1', 't1']);
     expect(n).toBe(1);
+  });
+});
+
+describe('readLimitedJson', () => {
+  test('cancels an oversized stream at the cap instead of buffering it', async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(16 * 1024).fill(32)); } });
+    await expect(readLimitedJson(new Response(endless))).rejects.toThrow();
+    expect(pulled).toBeLessThan(10);
+    await expect(readLimitedJson(new Response('{}', { headers: { 'content-length': String(1 << 20) } }))).rejects.toThrow();
+    expect(await readLimitedJson(new Response('{"a":1}'))).toEqual({ a: 1 });
   });
 });
 

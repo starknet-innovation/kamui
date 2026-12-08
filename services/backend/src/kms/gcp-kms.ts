@@ -23,6 +23,23 @@ export const GCP_KEY_VERSION = /^projects\/(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]
 export const KMS_ALGORITHM = 'EC_SIGN_SECP256K1_SHA256';
 export const KMS_PROTECTION = 'HSM';
 const RESPONSE_LIMIT = 64 * 1024;
+
+/** JSON body read with a byte cap enforced while streaming (never buffers past `limit`). */
+export async function readLimitedJson(res: Response, limit = RESPONSE_LIMIT): Promise<unknown> {
+  if (Number(res.headers.get('content-length') || 0) > limit || !res.body) throw new Error();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel(); throw new Error(); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+}
 const TIMEOUT_MS = 10_000;
 /** A cached metadata token is renewed this long before it expires. */
 const TOKEN_MARGIN_MS = 5 * 60_000;
@@ -68,7 +85,7 @@ export function metadataTokenSource(send: Fetch = fetch, now: () => number = Dat
     try {
       const res = await send(METADATA_TOKEN_URL, { headers: { 'Metadata-Flavor': 'Google' }, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!res.ok) throw new Error();
-      body = (await res.json()) as typeof body;
+      body = (await readLimitedJson(res)) as typeof body;
     } catch { throw new Error('KMS_TOKEN_UNAVAILABLE'); }
     if (!body || typeof body.access_token !== 'string' || !body.access_token || typeof body.expires_in !== 'number')
       throw new Error('KMS_TOKEN_UNAVAILABLE');
@@ -156,9 +173,7 @@ export function gcpSecp256k1Kms(keyVersion: string, deps: { fetch?: Fetch; token
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (!res.ok) throw new Error();
-      const text = await res.text();
-      if (text.length > RESPONSE_LIMIT) throw new Error();
-      const data = JSON.parse(text);
+      const data = await readLimitedJson(res) as Record<string, unknown> | null;
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
       return data as Record<string, unknown>;
     } catch { throw new Error(failure); }
