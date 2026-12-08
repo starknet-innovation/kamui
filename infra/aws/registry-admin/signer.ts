@@ -134,7 +134,10 @@ export class KmsK1Signer implements SignerInterface {
     this.config = { ...config, publicKey: config.publicKey.toLowerCase() };
   }
   async getPubKey(): Promise<string> {
-    if (await this.provider.publicKey() !== this.config.publicKey) throw new Error('KMS_PUBLIC_KEY_MISMATCH');
+    // Providers may return the same SEC1 point in either hex case; compare canonically.
+    const point = await this.provider.publicKey();
+    if (typeof point !== 'string' || point.toLowerCase() !== this.config.publicKey)
+      throw new Error('KMS_PUBLIC_KEY_MISMATCH');
     return `0x${this.config.publicKey.slice(4)}`;
   }
   constructorCalldata(): string[] {

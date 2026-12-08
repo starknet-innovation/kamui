@@ -69,6 +69,15 @@ export interface GcpKmsOptions {
   /** Token mode when no tokenSource is given; defaults to KAMUI_GCP_TOKEN_SOURCE in process.env. */
   tokenMode?: GcpTokenMode;
   now?: () => number;
+  /** Timer used to drop the cached token on expiry even while idle (tests inject one). */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+}
+
+function defaultTimer(fn: () => void, ms: number): unknown {
+  const handle = setTimeout(fn, ms);
+  // An idle provider must not keep the process alive just to forget its token.
+  (handle as { unref?: () => void }).unref?.();
+  return handle;
 }
 
 export function gcpKmsProvider(keyVersion: string, options: GcpKmsOptions = {}): K1Provider {
@@ -78,13 +87,18 @@ export function gcpKmsProvider(keyVersion: string, options: GcpKmsOptions = {}):
   const tokenSource = options.tokenSource ?? gcloudTokenSource(options.tokenMode ?? tokenModeFromEnv());
   const send = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
+  const setTimer = options.setTimer ?? defaultTimer;
   let cached: { token: string; at: number } | undefined;
   async function token(): Promise<string> {
     if (cached && now() - cached.at < TOKEN_TTL_MS) return cached.token;
+    cached = undefined;
     let value: string;
     try { value = await tokenSource(); } catch { throw new Error('KMS_TOKEN_UNAVAILABLE'); }
     if (typeof value !== 'string' || !value) throw new Error('KMS_TOKEN_UNAVAILABLE');
-    cached = { token: value, at: now() };
+    const entry = { token: value, at: now() };
+    cached = entry;
+    // Drop the reference on expiry even if no further request comes; a newer entry is kept.
+    setTimer(() => { if (cached === entry) cached = undefined; }, TOKEN_TTL_MS);
     return value;
   }
   /** Sanitized request: provider error bodies, token and key name never reach the caller. */

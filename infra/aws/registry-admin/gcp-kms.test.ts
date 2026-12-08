@@ -141,6 +141,14 @@ describe('GCP Cloud KMS k1 provider', () => {
     });
   }
 
+  test('a provider returning the pinned point in uppercase hex still matches', async () => {
+    const f = fakeKms();
+    const upper = { ...f.provider, keyId: f.provider.keyId, publicKey: async () => `0x${(await f.provider.publicKey()).slice(2).toUpperCase()}` };
+    const signer = new KmsK1Signer(upper, { keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
+      classHash: '0x456', maxFeeFri: 1000n, approve: async () => true });
+    expect(await signer.getPubKey()).toBe(`0x${f.publicKey.toLowerCase().slice(4)}`);
+  });
+
   test('public key that differs from the pinned key is refused before signing', async () => {
     const f = fakeKms(), other = fakeKms('02'.repeat(32));
     const signer = new KmsK1Signer(f.provider, { keyId: VERSION, publicKey: other.publicKey, accountAddress: '0x123',
@@ -179,6 +187,20 @@ describe('GCP Cloud KMS k1 provider', () => {
     expect(tokens).toBe(1);
     clock = 5 * 60_000 + 1;
     await expect(counted.publicKey()).rejects.toThrow('KMS_KEY_METADATA_INVALID');
+    expect(tokens).toBe(2);
+  });
+
+  test('the cached token is dropped on expiry even while idle', async () => {
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    let tokens = 0;
+    const provider = gcpKmsProvider(VERSION, { fetch: (async (u: string, i: RequestInit) => {
+      expect((i.headers as Record<string, string>).authorization).toBe(`Bearer t${tokens}`);
+      return new Response('{"name":"x"}'); }) as any, now: () => 0,
+      setTimer: (fn, ms) => { timers.push({ fn, ms }); }, tokenSource: async () => `t${++tokens}` });
+    await expect(provider.publicKey()).rejects.toThrow('KMS_KEY_METADATA_INVALID');
+    expect(timers.map(t => t.ms)).toEqual([5 * 60_000]);
+    timers[0]!.fn(); // expiry fires with no request in between: the token reference is gone
+    await expect(provider.publicKey()).rejects.toThrow('KMS_KEY_METADATA_INVALID');
     expect(tokens).toBe(2);
   });
 
