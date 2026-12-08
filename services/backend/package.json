@@ -16,9 +16,11 @@
     "declare:account": "bun run src/scripts/declare-account.ts",
     "deploy:executor": "bun run src/scripts/deploy-executor.ts",
     "test": "bun test",
-    "migrate:postgres": "bun run src/scripts/migrate-postgres.ts"
+    "migrate:postgres": "bun run src/scripts/migrate-postgres.ts",
+    "relayer:kms": "bun run src/scripts/relayer-kms.ts"
   },
   "dependencies": {
+    "@noble/curves": "1.7.0",
     "garaga": "1.1.0",
     "starknet": "10.8.0"
   },

@@ -122,7 +122,38 @@ Logs are one JSON object per line: `{ ts, level, event, ... }` (`src/log.ts`).
 
 ## Keys
 
-The relayer and registry-owner keys are read through `SecretSource` (`src/secrets.ts`). The only implementation reads the environment. A managed secret store plugs in by implementing the interface and returning it from `secretSource`; a signer that never releases the key plugs in as a starknet.js `SignerInterface`. Both are described in that file. Neither is built.
+The relayer and registry-owner keys are read through `SecretSource` (`src/secrets.ts`): the environment (`SECRET_SOURCE=env`) or scoped private files (`SECRET_SOURCE=files`). A managed secret store plugs in by implementing the interface and returning it from `secretSource`. The relayer can instead sign in a Cloud KMS HSM, below; then no relayer key is read at all.
+
+### Relayer signer: Cloud KMS (`RELAYER_SIGNER=gcp-kms`)
+
+| Variable | Value |
+| --- | --- |
+| `RELAYER_SIGNER` | unset or `key`: today's behaviour, `RELAYER_PRIVATE_KEY` from the secret source. `gcp-kms`: sign with Cloud KMS. Any other value refuses startup. |
+| `RELAYER_KMS_KEY_VERSION` | Full key version name, `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>`. Key names without a version and `-/latest` are refused. |
+| `RELAYER_ADDRESS` | The relayer account. With `gcp-kms` it must be a **deployed** OpenZeppelin `EthAccountUpgradeable` whose public key is the KMS key. |
+
+The relayer account is an OZ Eth-signer account: its constructor takes a secp256k1 public key and it accepts `[r.low, r.high, s.low, s.high]`, a secp256k1 ECDSA signature over the transaction hash. The key is an `EC_SIGN_SECP256K1_SHA256` key with `HSM` protection; it never leaves KMS. Code: `src/kms/`.
+
+At startup (all fail closed, with the log event in brackets) the API:
+1. validates `RELAYER_SIGNER` and `RELAYER_KMS_KEY_VERSION` (`relayer_signer_config_invalid`);
+2. reads the key version and its public key with the Cloud Run service account's token from the metadata server, and refuses unless the algorithm is `EC_SIGN_SECP256K1_SHA256`, protection `HSM`, state `ENABLED`, the material was generated in KMS (not imported), and the PEM matches `pemCrc32c` (`relayer_kms_key_invalid`; `relayer_kms_unavailable` when KMS cannot be reached);
+3. calls `get_public_key` on `RELAYER_ADDRESS` and refuses unless it equals the KMS key (`relayer_kms_public_key_mismatch`). An address with no contract is `relayer_kms_account_not_deployed`; a contract without an Eth-signer `get_public_key` is `relayer_kms_account_not_eth_signer`; an RPC failure after three attempts is `relayer_kms_account_unavailable`. The on-chain key is checked rather than a counterfactual address: an undeployed account cannot pay for anything, and an upgradeable account's key can be rotated with `set_public_key` after deployment. This check needs `RPC_URL` at startup, also when `CHAIN_ID` is set.
+
+Each signature: the transaction hash (computed as starknet.js computes it, including fee-estimation query versions and SNIP-36 proof facts) is sent as `digest.sha256` to `asymmetricSign` with its CRC32C; the response's key name, `verifiedDigestCrc32c` and `signatureCrc32c` are checked, the DER signature is decoded, normalized to low-s, verified locally against the pinned public key and returned as four felts. The signer refuses other senders, other chains, non-V3 versions, typed messages and DECLARE. Fee estimates run with signature validation, so each estimate is also one KMS signing operation.
+
+IAM for the API's service account, on the key: `roles/cloudkms.signerVerifier` (`useToSign`, `viewPublicKey`) and `roles/cloudkms.viewer` (`cryptoKeyVersions.get`, which neither `signerVerifier` nor `publicKeyViewer` grants). Egress to `cloudkms.googleapis.com` and the metadata server.
+
+**Set-up (operator).** The relayer account must be deployed and funded before the API starts with `gcp-kms`; funding is done by the operator, never by this tooling. Operators need `roles/cloudkms.viewer` and `roles/cloudkms.publicKeyViewer` on the key for `describe`, and `roles/cloudkms.signerVerifier` for `deploy` (remove it once the account is deployed). Credentials are your `gcloud auth` login (`--token-source gcloud`, default), application default credentials (`adc`) or a Google Cloud host's metadata server (`metadata`).
+
+```sh
+# Public key, OZ EthAccount constructor calldata and counterfactual address. No RPC, no signing.
+bun run relayer:kms describe --key-version projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>
+# Fund the printed address with STRK, then, with RPC_URL set (Sepolia only unless --allow-mainnet):
+bun run relayer:kms deploy --key-version ...          # estimates and prints the maximum fee; sends nothing
+bun run relayer:kms deploy --key-version ... --yes    # signs DEPLOY_ACCOUNT with KMS and sends it
+```
+
+Defaults: `--class-hash 0x000b5bcc16b8b0d86c24996e22206f6071bb8d7307837a02720f0ce2fa1b3d7c`, OpenZeppelin Contracts for Cairo v3.0.0 `EthAccountUpgradeable` (cairo 2.13.1), declared on Sepolia and mainnet; `--salt 0x6b616d75692d72656c61796572`, the short string `kamui-relayer`. `deploy` refuses an undeclared class, an unfunded address, and any chain other than Sepolia (mainnet only with `--allow-mainnet`); an already deployed address is reported and left alone. Then set `RELAYER_ADDRESS` to the printed address with `RELAYER_SIGNER=gcp-kms`.
 
 ## Run
 
