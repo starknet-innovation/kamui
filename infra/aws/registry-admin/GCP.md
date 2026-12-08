@@ -12,7 +12,7 @@ The key is created by Terraform in the off-chain infrastructure repository, not 
 | Purpose | `ASYMMETRIC_SIGN` |
 | Algorithm | `EC_SIGN_SECP256K1_SHA256` |
 | Protection level | `HSM` |
-| IAM | `roles/cloudkms.signerVerifier` and `roles/cloudkms.publicKeyViewer` for the operators group only; **no service account** |
+| IAM | `roles/cloudkms.signerVerifier`, `roles/cloudkms.publicKeyViewer` and `roles/cloudkms.viewer` (the tooling reads the key version's metadata with `cloudkms.cryptoKeyVersions.get` before using it) for the operators group only; **no service account** |
 
 It is used only from an operator workstation with the operator's own Google credentials, never by a hosted service. The provider refuses any key version whose `algorithm`, `protectionLevel` or `state` (`ENABLED`) differs.
 
