@@ -1,11 +1,19 @@
 # Builds the container images from the committed Dockerfiles, and on a manual run pushes them to
-# the release registry through OIDC. No AWS access key is stored in GitHub.
+# a registry through OIDC: AWS ECR (the lean hosts) or Google Artifact Registry (the GCP hosting
+# defined in starknet-innovation/kamui-offchain). No cloud access key is stored in GitHub.
 #
 # This is NOT a release. infra/aws/lean/setup/07-build-release.sh remains the only thing that
 # produces an installable one: it pins every base image by digest, verifies the pinned prover
 # assets, records the keychain's main.js hash, and writes the private release record that scripts
 # 08 to 10 read. A push from here lands images tagged ci-<sha>, which no host will ever install.
 # Use it to catch build breakage on a pull request, and to have an image to inspect or run.
+#
+# On GCP the ci-<sha> images ARE what gets deployed: Terraform in kamui-offchain takes each image
+# by the digest this workflow prints in the job summary. Only keychain, backend (API and watcher)
+# and pepper are pushed there; Cloud SQL and the Google load balancer replace the postgres and
+# caddy images. GCP push uses repository variables GCP_WIF_PROVIDER (the workload identity
+# provider resource name), GCP_IMAGE_PUSH_SA (the service account allowed to write the
+# repository) and GCP_ARTIFACT_REGISTRY (<region>-docker.pkg.dev/<project>/<repository>).
 
 name: images
 
@@ -21,10 +29,18 @@ on:
   workflow_dispatch:
     inputs:
       push:
-        description: Push the built images to ECR as ci-<sha>
+        description: Push the built images as ci-<sha>
         required: true
         type: boolean
         default: false
+      registry:
+        description: Where to push (ecr = AWS lean hosts, gcp = Google Artifact Registry)
+        required: true
+        type: choice
+        options:
+          - ecr
+          - gcp
+        default: ecr
 
 permissions:
   contents: read
@@ -39,8 +55,10 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Pushing needs the credential, so it waits for this environment's reviewers.
-    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.push) && 'aws-backend-apply' || '' }}
+    # Pushing needs the credential, so it waits for this environment's reviewers. Each registry
+    # trusts only its own environment: ECR's role is bound to aws-backend-apply, the GCP
+    # workload identity provider to gcp-image-push.
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.push) && (inputs.registry == 'gcp' && 'gcp-image-push' || 'aws-backend-apply') || '' }}
     permissions:
       contents: read
       id-token: write
@@ -90,14 +108,14 @@ jobs:
             --load '${{ matrix.context }}'
 
       - uses: aws-actions/configure-aws-credentials@v4.0.2
-        if: github.event_name == 'workflow_dispatch' && inputs.push
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'
         with:
           role-to-assume: ${{ vars.AWS_BACKEND_PUBLISH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: gha-publish-${{ github.run_id }}
 
       - name: Push
-        if: github.event_name == 'workflow_dispatch' && inputs.push
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'
         env:
           REGISTRY: ${{ vars.AWS_BACKEND_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
         run: |
@@ -112,3 +130,37 @@ jobs:
           digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
           echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
           docker logout "$REGISTRY"
+
+      # GCP: short-lived token for the push service account, through workload identity
+      # federation. The postgres image is not pushed: Cloud SQL replaces it.
+      - id: gcp-auth
+        uses: google-github-actions/auth@v3.0.0
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp' && matrix.image != 'postgres'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUSH_SA }}
+          token_format: access_token
+          access_token_lifetime: 900s
+          create_credentials_file: false
+
+      - name: Push to Artifact Registry
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp' && matrix.image != 'postgres'
+        env:
+          REPOSITORY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
+          ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$REPOSITORY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "GCP_ARTIFACT_REGISTRY must be <region>-docker.pkg.dev/<project>/<repository>" >&2
+            exit 1
+          fi
+          host="${REPOSITORY%%/*}"
+          echo "$ACCESS_TOKEN" | docker login --username oauth2accesstoken --password-stdin "$host"
+          # With immutable tags on the repository a rerun on the same commit fails rather than
+          # replacing an image someone may have deployed by digest.
+          target="$REPOSITORY/${{ matrix.image }}:ci-${GITHUB_SHA:0:12}"
+          docker tag 'kamui-${{ matrix.image }}:ci' "$target"
+          docker push "$target"
+          digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
+          echo "Pushed \`${{ matrix.image }}\`: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          docker logout "$host"

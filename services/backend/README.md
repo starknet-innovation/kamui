@@ -47,6 +47,8 @@ The limiter is one interface (`src/limiter.ts`) with an in-process implementatio
 
 **The client** is the socket's peer unless `TRUSTED_PROXY_HOPS` says how many of our own proxies are in front; then it is that many entries from the right of `X-Forwarded-For`. The keychain's `/api` proxy and any load balancer must append the address they saw, or every user shares one bucket.
 
+On GCP (Cloud Run behind a Google external Application Load Balancer, see `infra/gcp/README.md`) the keychain runs with `KEYCHAIN_TRUST_PROXY=2`: it takes the client from the `<client>,<load balancer ip>` pair the load balancer appends and forwards that address alone, since its own socket peer is Cloud Run's internal proxy. The API's Cloud Run front end then appends the keychain's egress address, so `TRUSTED_PROXY_HOPS=2` selects the client. This depends on Cloud Run appending exactly one entry on the internal hop; confirm it once per deployment with a spoofed `X-Forwarded-For` (the API must not rate-limit on the spoofed value). If the header turns out shorter, the API falls back to its socket peer: every user then shares one bucket, which is a capacity problem, not a spoofing one.
+
 ### Deployment authentication (audit finding #3)
 
 The token's issuer, audience, expiry and device-bound nonce are checked before outbound calls. The issuer's keys come from `JwksCache`: at most one fetch per five minutes per issuer, shared concurrent misses, and bounded refreshes for unknown key IDs. Unavailable keys fail closed. A valid token does not bypass pepper confirmation, account-address derivation or deployment caps.

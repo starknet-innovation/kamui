@@ -1,8 +1,9 @@
 # Kamui pepper service. Built from services/pepper/ as context:
 #   docker build --platform linux/amd64 -t kamui-pepper:<tag> services/pepper
 #
-# The image holds no key and no configuration: the key stays in AWS KMS and every setting
-# arrives as an environment variable (see .env.example). No .env file is copied in, so Bun's
+# The image holds no key and no configuration: the key stays in AWS KMS or Google Cloud KMS and
+# every setting arrives as an environment variable (see .env.example). The service listens on
+# PORT (8787 here; Cloud Run sets its own). No .env file is copied in, so Bun's
 # automatic .env loading finds nothing.
 
 # Stage 1: production dependencies only, exactly as locked.

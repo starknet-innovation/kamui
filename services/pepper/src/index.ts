@@ -1,8 +1,9 @@
 // Entry point. `bun run src/index.ts` serves; `--print-key-check` prints the key check value.
-// PEPPER_KEY_SOURCE picks the key holder: env (development) or kms (AWS KMS).
+// PEPPER_KEY_SOURCE picks the key holder: env (development), kms (AWS KMS) or gcp-kms (Cloud KMS).
 import { createApp } from './app';
-import { keySource, kmsSettings, loadConfig, loadDeriver, loadKey, loadKmsDeriver } from './config';
+import { clientAddress, gcpKmsSettings, keySource, kmsSettings, loadConfig, loadDeriver, loadGcpKmsDeriver, loadKey, loadKmsDeriver } from './config';
 import { keyCheckValue } from './derive';
+import { assertGcpPepperKey, gcpKms } from './gcp-kms';
 import { cachedJwks, fetchJwks } from './jwt';
 import { awsKms, macKeyCheckValue } from './kms';
 import { stdoutLogger } from './log';
@@ -10,10 +11,17 @@ import { stdoutLogger } from './log';
 async function main(): Promise<void> {
   const source = keySource(process.env);
   const kms = source === 'kms' ? await awsKms(kmsSettings(process.env).keyId, kmsSettings(process.env).region) : undefined;
+  const gcp = source === 'gcp-kms' ? gcpKms(gcpKmsSettings(process.env).keyVersion) : undefined;
 
   // Run once when the key is created, and record the output as PEPPER_KEY_CHECK.
   if (process.argv.includes('--print-key-check')) {
-    console.log(kms ? await macKeyCheckValue(kms.client) : keyCheckValue(loadKey(process.env)));
+    if (gcp) {
+      // Never record the check value of a key the service would then refuse.
+      assertGcpPepperKey(await gcp.describe(), gcpKmsSettings(process.env).allowSoftwareKey);
+      console.log(await macKeyCheckValue(gcp.client));
+    } else {
+      console.log(kms ? await macKeyCheckValue(kms.client) : keyCheckValue(loadKey(process.env)));
+    }
     process.exit(0);
   }
 
@@ -22,7 +30,11 @@ async function main(): Promise<void> {
   if (kms) {
     const loaded = await loadKmsDeriver(process.env, kms);
     deriver = loaded.deriver;
-    stdoutLogger({ event: 'kms_key', multi_region: loaded.key.multiRegion === true });
+    stdoutLogger({ event: 'kms_key', kms_provider: 'aws', multi_region: loaded.key.multiRegion === true });
+  } else if (gcp) {
+    const loaded = await loadGcpKmsDeriver(process.env, gcp);
+    deriver = loaded.deriver;
+    stdoutLogger({ event: 'kms_key', kms_provider: 'gcp', protection_level: loaded.key.protectionLevel === 'HSM' ? 'HSM' : 'SOFTWARE' });
   } else {
     deriver = loadDeriver(process.env);
   }
@@ -41,9 +53,9 @@ async function main(): Promise<void> {
   const server = Bun.serve({
     port: cfg.port,
     fetch(req, srv) {
-      // Behind a proxy the socket address is the proxy's; take the last hop it appended.
-      const forwarded = cfg.trustProxy ? req.headers.get('x-forwarded-for')?.split(',').pop()?.trim() : undefined;
-      return handle(req, forwarded || srv.requestIP(req)?.address || 'unknown');
+      // Behind proxies the socket address is the nearest proxy's; take the entry the outermost
+      // trusted proxy appended (TRUST_PROXY, counted from the right).
+      return handle(req, clientAddress(req.headers.get('x-forwarded-for'), cfg.trustedProxyHops, srv.requestIP(req)?.address));
     },
   });
   stdoutLogger({ event: 'start', port: server.port });
