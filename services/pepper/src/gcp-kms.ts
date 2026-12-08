@@ -117,7 +117,7 @@ export function gcpKms(
   if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('GCP_KMS_KEY_VERSION must be a full Cloud KMS key version name');
   const send = deps.fetch ?? fetch;
   const token = deps.token ?? metadataTokenSource(send);
-  const keyName = keyVersion.slice(0, keyVersion.indexOf('/cryptoKeyVersions/'));
+  const keyName = keyVersion.slice(0, keyVersion.lastIndexOf('/cryptoKeyVersions/'));
 
   async function call(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
     const res = await send(`${KMS_ENDPOINT}/${path}`, {

@@ -4,7 +4,10 @@ import { CallData, byteArray, hash } from 'starknet';
 import { byteArraysFromFelts, modulusHash, modulusLimbs, parseRegistryEvent } from '../../jwk/modulus';
 import { setLogSink } from '../../log';
 import { TEST_JWK, cairoFixture } from '../../test-fixtures';
-import { alertIdentity, checkEvents, watchOnce, type WatcherDeps } from './key-watcher';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { alertIdentity, checkEvents, readWatcherState, watchOnce, watchOnceWithState, type WatcherDeps } from './key-watcher';
 
 const GOOGLE = 'https://accounts.google.com';
 const APPLE = 'https://appleid.apple.com';
@@ -191,5 +194,87 @@ describe('current issuer publication freshness', () => {
     const issuer={source:'issuer' as const,reason:'MODULUS_MISMATCH' as const,iss:GOOGLE,kid:'kid',inEffect:true,onChainHash:'0x1',issuerHash:'0x2'};
     const event={...issuer,source:'event' as const,transactionHash:'0x3',blockNumber:1};
     expect(alertIdentity(issuer)).not.toBe(alertIdentity(event));expect(alertIdentity(issuer)).not.toBe(alertIdentity({...issuer,issuerHash:'0x4'}));expect(alertIdentity(issuer)).toBe(alertIdentity({...issuer}));
+  });
+});
+
+describe('--once with WATCHER_STATE_FILE', () => {
+  const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
+  const stateFile = () => join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
+  async function stateful(deps: WatcherDeps, path: string) {
+    const lines: any[] = [];
+    const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+    try { return { ...(await watchOnceWithState(deps, path, binding)), lines }; }
+    finally { setLogSink(previous); }
+  }
+
+  test('first run: history rules, then the boundary is written; a bad key added and removed after it is an alert', async () => {
+    const path = stateFile();
+    const events: any[] = [keySet('old', OTHER_N), keySet('kid-1', TEST_JWK.n), keyRemoved('old')];
+    const { deps } = watcher(events, { [GOOGLE]: [jwk('kid-1')] });
+    const first = await stateful(deps, path);
+    expect(first.code).toBe(0);
+    expect(first.result!.unverifiable.map((e) => e.kid)).toEqual(['old']);
+    const boundary = block;
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary });
+    // Between two scheduled runs an attacker sets a key and removes it again.
+    events.push(keySet('attacker-kid', OTHER_N), keyRemoved('attacker-kid'));
+    const second = await stateful(deps, path);
+    expect(second.code).toBe(1);
+    expect(second.result!.alerts.map((a) => [a.reason, a.kid, a.inEffect])).toEqual([['KID_NOT_PUBLISHED', 'attacker-kid', false]]);
+    // The boundary did not move: the next run raises the same alert again.
+    expect(JSON.parse(readFileSync(path, 'utf8')).last_checked_block).toBe(boundary);
+    expect((await stateful(deps, path)).code).toBe(1);
+    // Without the state file the same history is only a warning (the behaviour this fixes).
+    expect((await once(deps)).code).toBe(0);
+  });
+
+  test('an issuer outage does not advance the boundary', async () => {
+    const path = stateFile();
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: new Error('down') });
+    expect((await stateful(deps, path)).code).toBe(2);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test('events are read up to the head captured before the pass, which becomes the boundary', async () => {
+    const path = stateFile();
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
+    const head = block + 5;
+    const toBlocks: unknown[] = [];
+    const getEvents = deps.provider.getEvents.bind(deps.provider);
+    deps.provider.getBlockNumber = async () => head;
+    deps.provider.getEvents = async (filter: any) => { toBlocks.push(filter.to_block); return getEvents(filter); };
+    const run = await stateful(deps, path);
+    expect(run).toMatchObject({ code: 0, boundary: head });
+    expect(toBlocks).toEqual([{ block_number: head }]);
+  });
+
+  test('a node behind the stored boundary cannot be checked: exit 2, state untouched', async () => {
+    const path = stateFile();
+    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x01', last_checked_block: block + 100 }));
+    const before = readFileSync(path, 'utf8');
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
+    const run = await stateful(deps, path);
+    expect(run.code).toBe(2);
+    expect(run.lines.some((l) => l.event === 'watcher_node_behind_state')).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  });
+
+  test('a corrupt state file, or one for another chain or registry, is refused', async () => {
+    const path = stateFile();
+    for (const text of ['', '{', '[]', 'null', JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 1 }),
+      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: -1 }),
+      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: '5' }),
+      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: 'nope', last_checked_block: 5 }),
+      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, extra: 1 })]) {
+      writeFileSync(path, text);
+      await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
+      const { deps } = watcher([], {});
+      await expect(watchOnceWithState(deps, path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
+    }
+    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_MAIN', registry_address: '0x1', last_checked_block: 5 }));
+    await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_MISMATCH');
+    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x2', last_checked_block: 5 }));
+    await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_MISMATCH');
+    expect(await readWatcherState(join(path, '..', 'absent.json'), binding)).toBeNull();
   });
 });

@@ -35,7 +35,7 @@ try {
     } finally { await lease.close(); }
   } else throw new Error('RESTORE_CONTROL_USAGE');
 } catch (error) {
-  const code = error instanceof Error && /^RESTORE_[A-Z_]+$/.test(error.message) ? error.message : 'RESTORE_CONTROL_FAILED';
+  const code = error instanceof Error && /^(RESTORE_[A-Z_]+|DATABASE_CA_FILE_[A-Z_]+)$/.test(error.message) ? error.message : 'RESTORE_CONTROL_FAILED';
   console.error(JSON.stringify({ status: 'refused', error: code }));
   process.exitCode = 1;
 }

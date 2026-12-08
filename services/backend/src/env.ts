@@ -86,6 +86,15 @@ export async function resolveChain(provider: Pick<RpcProvider, 'getChainId'>, co
   return { chain: configured, chainId, confirmed };
 }
 
+/** Waits at most `ms` for `confirmed`. Rejects with CHAIN_UNCONFIRMED on timeout, or with the
+ * wrong-chain error. For one-shot jobs, which must not finish before the chain is known. */
+export async function confirmChainWithin(confirmed: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('CHAIN_UNCONFIRMED')), ms); });
+  try { await Promise.race([confirmed, timeout]); }
+  finally { clearTimeout(timer); }
+}
+
 /** Stops the process if the node turns out to be on another chain than CHAIN_ID says. */
 export function exitOnWrongChain(confirmed: Promise<void>): void {
   confirmed.catch((e) => {

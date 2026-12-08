@@ -33,8 +33,19 @@
 //
 // Run: bun run service:watcher (keeps watching), bun run watch:once (one pass, for cron and CI).
 // Env: RPC_URL, <CHAIN>_REGISTRY_ADDRESS, <CHAIN>_REGISTRY_BLOCK, WATCHER_WEBHOOK_URL (optional),
-//   WATCHER_POLL_SECONDS (60).
-import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
+//   WATCHER_POLL_SECONDS (60), WATCHER_STATE_FILE (optional, --once only).
+//
+// A scheduled `--once` run without WATCHER_STATE_FILE knows nothing about earlier runs, so every
+// removed or replaced write is history to it: a bad key added and removed between two runs is
+// only "unverifiable". With WATCHER_STATE_FILE, `--once` reads the last block the previous
+// successful run fully checked, holds every write after it to the live rule (exactly like the
+// continuous watcher), and only after a run that exits 0 records the new boundary. A run that
+// raised an alert or could not check something leaves the boundary where it was, so the next
+// run checks the same writes again. A missing file is a first run; a malformed file, or one
+// written for another chain or registry, stops the job with exit code 1.
+import { closeSync, fsyncSync, openSync, renameSync, writeSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { confirmChainWithin, env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
 import { filterEligibleKeys, modulusHash, registryEvents, storedKey, type RegistryEvent } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
 import { log } from '../../log';
@@ -178,8 +189,8 @@ export async function checkPublishedKeys(deps: WatcherDeps, jwks: Map<string, Jw
 }
 
 /** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
-async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity): Promise<CheckResult> {
-  const events = await history(deps);
+async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number): Promise<CheckResult> {
+  const events = await history(deps, toBlock);
   const wanted = new Set([...events.map(event => event.iss), ...(deps.publishedIssuers ?? [])]);
   const jwks = await issuerKeys(deps, wanted);
   const result = checkEvents(events, jwks, liveAfterBlock);
@@ -195,8 +206,8 @@ export function alertIdentity(alert: Alert): string {
   return JSON.stringify([alert.source, alert.reason, alert.transactionHash ?? null, alert.iss, alert.kid, alert.onChainHash ?? null, alert.issuerHash ?? null]);
 }
 
-async function history(deps: WatcherDeps): Promise<RegistryEvent[]> {
-  const events = await registryEvents(deps.provider, deps.registryAddress, deps.fromBlock);
+async function history(deps: WatcherDeps, toBlock?: number): Promise<RegistryEvent[]> {
+  const events = await registryEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest');
   await fillMissingHashes(events, deps);
   return events;
 }
@@ -218,13 +229,79 @@ export async function raise(alerts: Alert[], deps: Pick<WatcherDeps, 'webhookUrl
 
 /**
  * One pass over the registry's history. Returns the process exit code: 0 everything in effect
- * is verified, 1 at least one alert, 2 something could not be checked.
+ * is verified, 1 at least one alert, 2 something could not be checked. Writes in blocks after
+ * `liveAfterBlock` are held to the live rule; events are read up to `toBlock` (default latest).
  */
-export async function watchOnce(deps: WatcherDeps): Promise<{ code: 0 | 1 | 2; result: CheckResult }> {
-  const result = await checkPass(deps);
+export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number): Promise<{ code: 0 | 1 | 2; result: CheckResult }> {
+  const result = await checkPass(deps, liveAfterBlock, toBlock);
   report(result);
   await raise(result.alerts, deps);
   return { code: result.alerts.length ? 1 : result.issuersUnavailable.length ? 2 : 0, result };
+}
+
+/** What `--once` remembers between runs: the last block a successful run fully checked. */
+export type WatcherState = { version: 1; chain: string; registry_address: string; last_checked_block: number };
+export type WatcherBinding = { chain: string; registryAddress: string };
+
+const normalizeAddress = (address: string) => {
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(address)) throw new Error('WATCHER_REGISTRY_ADDRESS_INVALID');
+  return '0x' + BigInt(address).toString(16);
+};
+
+/** Null when the file does not exist (first run). Throws WATCHER_STATE_INVALID on anything malformed
+ * and WATCHER_STATE_MISMATCH on a file written for another chain or registry. */
+export async function readWatcherState(path: string, binding: WatcherBinding): Promise<WatcherState | null> {
+  let text: string;
+  try { text = await readFile(path, 'utf8'); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error('WATCHER_STATE_UNREADABLE');
+  }
+  let state: unknown;
+  try { state = JSON.parse(text); } catch { throw new Error('WATCHER_STATE_INVALID'); }
+  const s = state as Partial<WatcherState> | null;
+  if (!s || typeof s !== 'object' || Array.isArray(s) || s.version !== 1 || typeof s.chain !== 'string' || typeof s.registry_address !== 'string'
+    || !Number.isSafeInteger(s.last_checked_block) || s.last_checked_block! < 0 || Object.keys(s).length !== 4) throw new Error('WATCHER_STATE_INVALID');
+  let address: string;
+  try { address = normalizeAddress(s.registry_address); } catch { throw new Error('WATCHER_STATE_INVALID'); }
+  if (s.chain !== binding.chain || address !== normalizeAddress(binding.registryAddress)) throw new Error('WATCHER_STATE_MISMATCH');
+  return s as WatcherState;
+}
+
+/** Write to `<path>.tmp`, fsync, then rename over `path`: a reader sees the old file or the new
+ * one, never a partial one. On Cloud Storage FUSE the temporary object is uploaded on close and
+ * the rename replaces the target object, which is likewise all-or-nothing. */
+export function writeWatcherState(path: string, binding: WatcherBinding, lastCheckedBlock: number): void {
+  const state: WatcherState = { version: 1, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress), last_checked_block: lastCheckedBlock };
+  const tmp = `${path}.tmp`;
+  const fd = openSync(tmp, 'w', 0o600);
+  try {
+    writeSync(fd, JSON.stringify(state) + '\n');
+    fsyncSync(fd);
+  } finally { closeSync(fd); }
+  renameSync(tmp, path);
+}
+
+/**
+ * `--once` with a durable boundary. Reads events up to the head captured before the pass, so
+ * the boundary written afterwards is exactly what was checked. Writes the new boundary only
+ * when the pass exits 0. A node behind the stored boundary cannot be checked: exit code 2.
+ */
+export async function watchOnceWithState(deps: WatcherDeps, statePath: string, binding: WatcherBinding): Promise<{ code: 0 | 1 | 2; result?: CheckResult; boundary?: number }> {
+  const previous = await readWatcherState(statePath, binding);
+  const head = await deps.provider.getBlockNumber();
+  if (!Number.isSafeInteger(head) || head < 0) throw new Error('WATCHER_HEAD_INVALID');
+  if (previous && head < previous.last_checked_block) {
+    log('error', 'watcher_node_behind_state', { head, last_checked_block: previous.last_checked_block });
+    return { code: 2 };
+  }
+  const liveAfterBlock = previous ? previous.last_checked_block : Infinity;
+  log('info', 'watcher_once_started', { from_block: deps.fromBlock, live_after_block: previous ? previous.last_checked_block : null, to_block: head });
+  const { code, result } = await watchOnce(deps, liveAfterBlock, head);
+  if (code !== 0) return { code, result };
+  writeWatcherState(statePath, binding, head);
+  log('info', 'watcher_state_written', { last_checked_block: head });
+  return { code, result, boundary: head };
 }
 
 function report(result: CheckResult): void {
@@ -267,10 +344,22 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
   }
 }
 
+/** How long `--once` waits for the node to confirm CHAIN_ID before giving up. */
+export const ONCE_CHAIN_CONFIRM_MS = 30_000;
+
 async function main(): Promise<void> {
+  const once = process.argv.includes('--once');
   const provider = makeProvider();
-  const { chain, confirmed } = await resolveChain(provider);
-  exitOnWrongChain(confirmed);
+  const { chain, confirmed } = await resolveChain(provider, process.env.CHAIN_ID, once ? 5_000 : undefined);
+  if (once) {
+    // A one-shot job must not report success without knowing which chain it read.
+    try { await confirmChainWithin(confirmed, ONCE_CHAIN_CONFIRM_MS); }
+    catch (e) {
+      const unconfirmed = e instanceof Error && e.message === 'CHAIN_UNCONFIRMED';
+      log('error', unconfirmed ? 'watcher_chain_unconfirmed' : 'wrong_chain', unconfirmed ? { timeout_ms: ONCE_CHAIN_CONFIRM_MS } : { detail: e instanceof Error ? e.message : 'UNKNOWN' });
+      process.exit(unconfirmed ? 2 : 1);
+    }
+  } else exitOnWrongChain(confirmed);
   const deps: WatcherDeps = {
     provider,
     registryAddress: env(`${chain}_REGISTRY_ADDRESS`),
@@ -278,12 +367,17 @@ async function main(): Promise<void> {
     publishedIssuers: ['https://accounts.google.com'],
     webhookUrl: process.env.WATCHER_WEBHOOK_URL || undefined,
   };
-  if (process.argv.includes('--once')) {
+  if (once) {
+    const statePath = process.env.WATCHER_STATE_FILE || undefined;
     let code = 2;
     try {
-      ({ code } = await watchOnce(deps));
+      ({ code } = statePath ? await watchOnceWithState(deps, statePath, { chain, registryAddress: deps.registryAddress }) : await watchOnce(deps));
     } catch (e) {
-      log('error', 'watcher_poll_failed', { error: e instanceof Error ? e.constructor.name : 'UNKNOWN' });
+      const message = e instanceof Error ? e.message : '';
+      if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
+        log('error', 'watcher_state_refused', { error: message });
+        code = 1;
+      } else log('error', 'watcher_poll_failed', { error: e instanceof Error ? e.constructor.name : 'UNKNOWN' });
     }
     process.exit(code);
   }

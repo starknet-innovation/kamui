@@ -166,6 +166,26 @@ describe('Cloud KMS key checks', () => {
     const info = await gcpKms(VERSION, { fetch: fakeGoogle(newKey(), { version: { importJob: `${KEY}/importJobs/j` } }).send }).describe();
     expect(info).toEqual({ ...good, imported: true });
   });
+
+  test('describe strips only the final version suffix, even from a ring or key named cryptoKeyVersions', async () => {
+    for (const key of [
+      'projects/kamui-pepper/locations/europe-west1/keyRings/cryptoKeyVersions/cryptoKeys/pepper',
+      'projects/kamui-pepper/locations/europe-west1/keyRings/kamui-pepper-sepolia/cryptoKeys/cryptoKeyVersions',
+    ]) {
+      const version = `${key}/cryptoKeyVersions/3`;
+      const urls: string[] = [];
+      const send: Fetch = async (url, init = {}) => {
+        if (url === METADATA_TOKEN_URL) return new Response(JSON.stringify({ access_token: TOKEN, expires_in: 3599 }));
+        urls.push(url);
+        if (url === `${KMS_ENDPOINT}/${key}`) return new Response(JSON.stringify({ name: key, purpose: 'MAC' }));
+        if (url === `${KMS_ENDPOINT}/${version}`) return new Response(JSON.stringify({ name: version, algorithm: 'HMAC_SHA256', state: 'ENABLED', protectionLevel: 'HSM' }));
+        return new Response('{}', { status: 404 });
+      };
+      const info = await gcpKms(version, { fetch: send }).describe();
+      expect(info).toMatchObject({ purpose: 'MAC', algorithm: 'HMAC_SHA256', state: 'ENABLED' });
+      expect(urls.sort()).toEqual([`${KMS_ENDPOINT}/${key}`, `${KMS_ENDPOINT}/${version}`].sort());
+    }
+  });
 });
 
 describe('Cloud KMS startup', () => {
