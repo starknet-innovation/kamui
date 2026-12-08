@@ -66,6 +66,8 @@ export interface GcpKmsOptions {
   fetch?: typeof fetch;
   /** Optional `x-goog-user-project` for ADC user credentials that need an explicit quota project. */
   quotaProject?: string;
+  /** Token mode when no tokenSource is given; defaults to KAMUI_GCP_TOKEN_SOURCE in process.env. */
+  tokenMode?: GcpTokenMode;
   now?: () => number;
 }
 
@@ -73,7 +75,7 @@ export function gcpKmsProvider(keyVersion: string, options: GcpKmsOptions = {}):
   if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('KMS_CONFIG_INVALID');
   if (options.quotaProject !== undefined && !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(options.quotaProject))
     throw new Error('KMS_CONFIG_INVALID');
-  const tokenSource = options.tokenSource ?? gcloudTokenSource(tokenModeFromEnv());
+  const tokenSource = options.tokenSource ?? gcloudTokenSource(options.tokenMode ?? tokenModeFromEnv());
   const send = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   let cached: { token: string; at: number } | undefined;
@@ -96,10 +98,21 @@ export function gcpKmsProvider(keyVersion: string, options: GcpKmsOptions = {}):
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
-      if (!response.ok) throw new Error();
-      const text = await response.text();
-      if (text.length > RESPONSE_LIMIT) throw new Error();
-      const data = JSON.parse(text);
+      if (!response.ok || Number(response.headers.get('content-length') || 0) > RESPONSE_LIMIT) throw new Error();
+      if (!response.body) throw new Error();
+      // Count bytes while streaming; never buffer more than the limit.
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = []; let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > RESPONSE_LIMIT) { await reader.cancel(); throw new Error(); }
+          chunks.push(value);
+        }
+      } finally { reader.releaseLock(); }
+      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
       return data as Record<string, unknown>;
     } catch { throw new Error(failure); }

@@ -4,7 +4,7 @@ import { constants, hash, stark, transaction, type InvocationsSignerDetails } fr
 import { KmsK1Signer, digestBytes, recoveryParity, type Config } from './signer';
 import { GCP_KEY_VERSION, crc32c, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
 import { describeGcpAdminKey } from './gcp-admin-key';
-import { parseOperatorInput, reviewAndSign, safeStatus, type ReadRpc } from './operator';
+import { operatorKms, parseOperatorInput, reviewAndSign, safeStatus, type ReadRpc } from './operator';
 
 // Public, well-known test scalar; this is NOT a real key and never leaves the test process.
 const KNOWN_SECRET = '0101010101010101010101010101010101010101010101010101010101010101';
@@ -182,6 +182,18 @@ describe('GCP Cloud KMS k1 provider', () => {
     expect(tokens).toBe(2);
   });
 
+  test('oversized responses are refused while streaming, without buffering them whole', async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull(controller) { pulled++; controller.enqueue(new Uint8Array(16 * 1024).fill(32)); } });
+    const big = gcpKmsProvider(VERSION, { tokenSource: async () => TOKEN,
+      fetch: (async () => new Response(endless, { status: 200 })) as any });
+    await expect(big.publicKey()).rejects.toThrow(/^KMS_PUBLIC_KEY_UNAVAILABLE$/);
+    expect(pulled).toBeLessThan(10);
+    const declared = gcpKmsProvider(VERSION, { tokenSource: async () => TOKEN,
+      fetch: (async () => new Response('{}', { status: 200, headers: { 'content-length': String(10 * 1024 * 1024) } })) as any });
+    await expect(declared.publicKey()).rejects.toThrow(/^KMS_PUBLIC_KEY_UNAVAILABLE$/);
+  });
+
   test('key version names are validated strictly', () => {
     expect(GCP_KEY_VERSION.test(VERSION)).toBe(true);
     for (const bad of [
@@ -213,6 +225,15 @@ describe('GCP Cloud KMS k1 provider', () => {
     const x = BigInt(`0x${f.publicKey.slice(4, 68)}`);
     expect(BigInt(out.constructorCalldata[0]) + (BigInt(out.constructorCalldata[1]) << 128n)).toBe(x);
     expect(f.requests.every(r => r.method === 'GET')).toBe(true);
+  });
+});
+
+describe('operatorKms', () => {
+  test('takes the token mode from the supplied env, not process.env', () => {
+    const gcp = { provider: 'gcp', keyId: VERSION } as any;
+    expect(() => operatorKms(gcp, { KAMUI_GCP_TOKEN_SOURCE: 'bogus' })).toThrow('KMS_CONFIG_INVALID');
+    expect(() => operatorKms(gcp, { KAMUI_GCP_TOKEN_SOURCE: 'adc' })).not.toThrow();
+    expect(tokenModeFromEnv({ KAMUI_GCP_TOKEN_SOURCE: 'adc' })).toBe('adc');
   });
 });
 

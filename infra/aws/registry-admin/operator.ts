@@ -5,7 +5,7 @@ import { open, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { KmsK1Signer, awsKmsPort, type K1Provider, type KmsPort, type Review } from './signer';
-import { GCP_KEY_VERSION, gcpKmsProvider } from './gcp-kms';
+import { GCP_KEY_VERSION, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const SCHEMA = 'kamui.kms-operator.v1';
@@ -291,7 +291,7 @@ const SAFE_CODES = new Set([
 /** AWS keeps its SDK default credential chain; GCP uses the operator's gcloud login (see GCP.md). */
 export function operatorKms(input: OperatorInput, env: Record<string, string | undefined> = process.env): KmsPort | K1Provider {
   if (input.provider !== 'gcp') return awsKmsPort(input.region ?? '');
-  return gcpKmsProvider(input.keyId, { quotaProject: env.KAMUI_GCP_QUOTA_PROJECT || undefined });
+  return gcpKmsProvider(input.keyId, { quotaProject: env.KAMUI_GCP_QUOTA_PROJECT || undefined, tokenMode: tokenModeFromEnv(env) });
 }
 export function safeStatus(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
