@@ -1,10 +1,11 @@
-/** Manual operator signing. Read-only RPC + KMS signatures; deliberately no broadcast method. */
+/** Manual operator signing. Read-only RPC + KMS (AWS or GCP) signatures; deliberately no broadcast method. */
 import { constants, hash, CallData, type Call, type InvocationsSignerDetails, type DeployAccountSignerDetails } from 'starknet';
 import { constants as fsConstants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { KmsK1Signer, awsKmsPort, type KmsPort, type Review } from './signer';
+import { KmsK1Signer, awsKmsPort, type K1Provider, type KmsPort, type Review } from './signer';
+import { GCP_KEY_VERSION, gcpKmsProvider } from './gcp-kms';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const SCHEMA = 'kamui.kms-operator.v1';
@@ -19,7 +20,9 @@ type WireBounds = Record<'l1_gas' | 'l2_gas' | 'l1_data_gas', { max_amount: stri
 export type OperatorInvokeDetails = Omit<InvocationsSignerDetails, 'resourceBounds'> & { resourceBounds: WireBounds };
 export type OperatorDeployDetails = Omit<DeployAccountSignerDetails, 'resourceBounds'> & { resourceBounds: WireBounds };
 export interface OperatorInput {
-  schema: typeof SCHEMA; region: string; keyId: string; publicKey: string;
+  schema: typeof SCHEMA;
+  /** Omitted or `aws`: AWS KMS (requires `region`, `keyId` is the key ARN). `gcp`: Cloud KMS key version name, no `region`. */
+  provider?: 'aws' | 'gcp'; region?: string; keyId: string; publicKey: string;
   accountAddress: string; classHash: string; maxFeeFri: string; rpcUrl: string;
   transaction: { kind: 'invoke'; calls: Call[]; details: OperatorInvokeDetails }
     | { kind: 'deploy'; details: OperatorDeployDetails };
@@ -91,9 +94,17 @@ function details(raw: unknown, kind: 'invoke' | 'deploy'): Record<string, unknow
 /** Exact schema rejects secret-key fields and arbitrary RPC/transaction extensions at every level. */
 export function parseOperatorInput(raw: unknown): OperatorInput {
   const data = object(raw);
-  keys(data, ['schema', 'region', 'keyId', 'publicKey', 'accountAddress', 'classHash', 'maxFeeFri', 'rpcUrl', 'transaction']);
-  if (data.schema !== SCHEMA || !/^[a-z0-9-]{3,40}$/.test(text(data.region))) throw new Error('OPERATOR_INPUT_INVALID');
-  text(data.keyId); text(data.publicKey);
+  const common = ['schema', 'keyId', 'publicKey', 'accountAddress', 'classHash', 'maxFeeFri', 'rpcUrl', 'transaction'];
+  if (data.provider === 'gcp') {
+    keys(data, [...common, 'provider']);
+    if (!GCP_KEY_VERSION.test(text(data.keyId))) throw new Error('OPERATOR_INPUT_INVALID');
+  } else if (data.provider === undefined || data.provider === 'aws') {
+    keys(data, [...common, 'region'], ['provider']);
+    if (!/^[a-z0-9-]{3,40}$/.test(text(data.region))) throw new Error('OPERATOR_INPUT_INVALID');
+    text(data.keyId);
+  } else throw new Error('OPERATOR_INPUT_INVALID');
+  if (data.schema !== SCHEMA) throw new Error('OPERATOR_INPUT_INVALID');
+  text(data.publicKey);
   numberString(data.accountAddress, FIELD, true); numberString(data.classHash, FIELD, true);
   numberString(data.maxFeeFri, 1n << 256n, true);
   const url = new URL(text(data.rpcUrl));
@@ -167,7 +178,11 @@ export function canonicalClassHash(raw: any): string {
   return hash.computeContractClassHash({ ...raw, abi });
 }
 export async function preflight(input: OperatorInput, rpc: ReadRpc): Promise<Observation> {
-  const pinned = new KmsK1Signer({} as KmsPort, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false });
+  // Offline pin check only: the GCP provider is lazy and this one can never obtain a token.
+  const offline = input.provider === 'gcp'
+    ? gcpKmsProvider(input.keyId, { tokenSource: async () => { throw new Error('KMS_TOKEN_UNAVAILABLE'); } })
+    : {} as KmsPort;
+  const pinned = new KmsK1Signer(offline, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false });
   const expected = pinned.constructorCalldata();
   if (input.transaction.kind === 'invoke' && !equalNumber(input.transaction.details.walletAddress, input.accountAddress))
     throw new Error('OPERATOR_ACCOUNT_MISMATCH');
@@ -211,7 +226,7 @@ export async function preflight(input: OperatorInput, rpc: ReadRpc): Promise<Obs
   throw new Error('OPERATOR_ACCOUNT_ALREADY_DEPLOYED');
 }
 export async function reviewAndSign(raw: OperatorInput, dependencies: {
-  rpc: ReadRpc; kms: KmsPort; confirm: (review: Review) => Promise<boolean>;
+  rpc: ReadRpc; kms: KmsPort | K1Provider; confirm: (review: Review) => Promise<boolean>;
 }): Promise<SignedArtifact> {
   const input = parseOperatorInput(raw);
   let observation = await preflight(input, dependencies.rpc);
@@ -271,7 +286,13 @@ const SAFE_CODES = new Set([
   'KMS_ACCOUNT_MISMATCH', 'KMS_DEPLOYMENT_MISMATCH', 'KMS_NOT_APPROVED',
   'KMS_PUBLIC_KEY_UNAVAILABLE', 'KMS_KEY_METADATA_INVALID', 'KMS_PUBLIC_KEY_INVALID',
   'KMS_PUBLIC_KEY_MISMATCH', 'KMS_SIGN_UNAVAILABLE', 'KMS_SIGNATURE_INVALID',
+  'KMS_TOKEN_UNAVAILABLE', 'KMS_INTEGRITY_INVALID', 'KMS_HASH_INVALID',
 ]);
+/** AWS keeps its SDK default credential chain; GCP uses the operator's gcloud login (see GCP.md). */
+export function operatorKms(input: OperatorInput, env: Record<string, string | undefined> = process.env): KmsPort | K1Provider {
+  if (input.provider !== 'gcp') return awsKmsPort(input.region ?? '');
+  return gcpKmsProvider(input.keyId, { quotaProject: env.KAMUI_GCP_QUOTA_PROJECT || undefined });
+}
 export function safeStatus(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
   return SAFE_CODES.has(message) ? message : 'OPERATOR_FAILED';
@@ -287,7 +308,7 @@ async function main() {
   // Reserve the destination before signing. On error keep an empty file: never silently retry/overwrite.
   const output = await reservePrivateOutput(args[3]);
   try {
-    const artifact = await reviewAndSign(input, { rpc, kms: awsKmsPort(input.region), confirm: async review => {
+    const artifact = await reviewAndSign(input, { rpc, kms: operatorKms(input), confirm: async review => {
       process.stderr.write(JSON.stringify(review, (_key, value) => typeof value === 'bigint' ? value.toString() : value, 2) + '\n');
       const terminal = createInterface({ input: process.stdin, output: process.stderr });
       try { return (await terminal.question(`Type SIGN ${review.hash} to approve this exact signature: `)) === `SIGN ${review.hash}`; }
