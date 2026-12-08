@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHmac, randomBytes } from 'node:crypto';
 import { clientAddress, gcpKmsSettings, keySource, loadGcpKmsDeriver, trustedProxyHops } from '../src/config';
 import { encodeInput, inMemoryDeriver, keyCheckValue } from '../src/derive';
-import { assertGcpPepperKey, crc32c, gcpKms, KMS_ENDPOINT, METADATA_TOKEN_URL, metadataTokenSource, type Fetch, type GcpKeyInfo } from '../src/gcp-kms';
+import { assertGcpPepperKey, crc32c, gcpKms, KMS_ENDPOINT, METADATA_TOKEN_URL, metadataTokenSource, type Fetch, type GcpKeyInfo, readLimitedJson } from '../src/gcp-kms';
 
 const GOOGLE = 'https://accounts.google.com';
 const KEY = 'projects/kamui-pepper/locations/europe-west1/keyRings/kamui-pepper-sepolia/cryptoKeys/pepper';
@@ -242,4 +242,13 @@ describe('client address behind proxies', () => {
     expect(clientAddress('6.6.6.6', 0, '10.0.0.1')).toBe('10.0.0.1');
     expect(clientAddress(null, 0, undefined)).toBe('unknown');
   });
+});
+
+test('readLimitedJson cancels an oversized stream at the cap', async () => {
+  let pulled = 0;
+  const endless = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(16 * 1024).fill(32)); } });
+  expect(await readLimitedJson(new Response(endless))).toBeNull();
+  expect(pulled).toBeLessThan(10);
+  expect(await readLimitedJson(new Response('{}', { headers: { 'content-length': String(1 << 20) } }))).toBeNull();
+  expect(await readLimitedJson(new Response('{"a":1}'))).toEqual({ a: 1 });
 });

@@ -19,6 +19,24 @@ export const METADATA_TOKEN_URL = 'http://metadata.google.internal/computeMetada
 const TIMEOUT_MS = 10_000;
 /** A cached token is renewed this long before it expires. */
 const TOKEN_MARGIN_MS = 5 * 60_000;
+const RESPONSE_LIMIT = 64 * 1024;
+
+/** JSON body read with a byte cap enforced while streaming; null if missing, too big or not JSON. */
+export async function readLimitedJson(res: Response, limit = RESPONSE_LIMIT): Promise<unknown> {
+  if (Number(res.headers.get('content-length') || 0) > limit || !res.body) return null;
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+  } catch { return null; } finally { reader.releaseLock(); }
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { return null; }
+}
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -75,7 +93,7 @@ export function metadataTokenSource(send: Fetch = fetch, now: () => number = Dat
   async function refresh(): Promise<string> {
     const res = await send(METADATA_TOKEN_URL, { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) throw new Error('metadata server: no access token');
-    const body = (await res.json().catch(() => null)) as { access_token?: unknown; expires_in?: unknown } | null;
+    const body = (await readLimitedJson(res)) as { access_token?: unknown; expires_in?: unknown } | null;
     if (!body || typeof body.access_token !== 'string' || !body.access_token || typeof body.expires_in !== 'number')
       throw new Error('metadata server: malformed token response');
     cached = { token: body.access_token, renewAt: now() + body.expires_in * 1000 - TOKEN_MARGIN_MS };
@@ -109,7 +127,7 @@ export function gcpKms(
     });
     // The status only: the body of an error may echo the request.
     if (!res.ok) throw new Error(`Cloud KMS: request failed with HTTP ${res.status}`);
-    const body = await res.json().catch(() => null);
+    const body = await readLimitedJson(res);
     if (!body || typeof body !== 'object') throw new Error('Cloud KMS: malformed response');
     return body as Record<string, unknown>;
   }
