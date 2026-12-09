@@ -66,6 +66,9 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
   expect(apiProxyAllowed('/wallet/sponsor', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'GET')).toBe(false);
   expect(apiProxyAllowed('/recover/status', 'POST')).toBe(true);
+  // Guardian recovery (initiate, finalize, clear) from recover-guardian.ts goes through this proxy.
+  expect(apiProxyAllowed('/recovery/guardian', 'POST')).toBe(true);
+  expect(apiProxyAllowed('/recovery/guardian', 'GET')).toBe(false);
   expect(apiProxyAllowed('/health/api', 'GET')).toBe(true);
   for (const path of ['/metrics', '/metrics/', '/recover', '/deploy', '/registry/sessions/../metrics', '/relay?next=x', '//relay']) {
     expect(apiProxyAllowed(path, 'POST')).toBe(false);

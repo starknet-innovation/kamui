@@ -4,7 +4,7 @@
 // funded as `recovery`; the account verifies every approval, so this service only checks shapes,
 // the account's class and a fee bound, and pays once per account, action and recovery nonce.
 import { RpcError, hash, type Account } from 'starknet';
-import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from '../../../../../sdk/src/guardians';
+import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';

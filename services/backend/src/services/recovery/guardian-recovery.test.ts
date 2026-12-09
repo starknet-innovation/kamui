@@ -74,3 +74,31 @@ test('durable funding, the right chain and class, and a passing estimate are req
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toBe(0);
   expect(shortStringFelt('kamui.guardian.v1')).toMatch(/^0x/);
 });
+
+test('the backend builds the same guardian recovery calls as the SDK', async () => {
+  const sdk = await import('../../../../../sdk/src/guardians');
+  const local = await import('./guardian-calls');
+  const account = '0x123';
+  const approvals = [{ guardianId: 0, signature: ['0x1', '0x2'] }, { guardianId: 3, signature: ['0xa', '0xb', '0xc'] }];
+  expect(local.initiateGuardianRecoveryCall(account, OWNER_KINDS.STARK, ['0x777'], 1_700_000_000, approvals))
+    .toEqual(sdk.initiateGuardianRecoveryCall(account, OWNER_KINDS.STARK, ['0x777'], 1_700_000_000, approvals));
+  expect(local.finalizeGuardianRecoveryCall(account, OWNER_KINDS.WEBAUTHN_P256, ['0x1', '0x2', '0x3']))
+    .toEqual(sdk.finalizeGuardianRecoveryCall(account, OWNER_KINDS.WEBAUTHN_P256, ['0x1', '0x2', '0x3']));
+  expect(local.clearExpiredGuardianRecoveryCall(account)).toEqual(sdk.clearExpiredGuardianRecoveryCall(account));
+});
+
+test('the API image needs nothing outside services/backend: no source file imports past it', async () => {
+  // services/api/Dockerfile copies only this package; tests may reach the SDK, the server may not.
+  const glob = new Bun.Glob('**/*.ts');
+  const offenders: string[] = [];
+  for await (const file of glob.scan({ cwd: `${import.meta.dir}/../..` })) {
+    if (file.endsWith('.test.ts') || file.startsWith('scripts/')) continue;
+    const text = await Bun.file(`${import.meta.dir}/../../${file}`).text();
+    for (const [, spec] of text.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+      const depth = file.split('/').length - 1; // directories below src/
+      const ups = spec!.split('/').filter((part) => part === '..').length;
+      if (ups > depth + 1) offenders.push(`${file}: ${spec}`);
+    }
+  }
+  expect(offenders).toEqual([]);
+});
