@@ -20,6 +20,8 @@ The only success messages are `OPERATOR_PREFLIGHT_OK` or `OPERATOR_SIGNED_NOT_BR
 
 ## Input schema
 
+For a Google Cloud KMS key, add `"provider": "gcp"`, set `keyId` to the full key version name and omit `region`; see [GCP.md](GCP.md) and [operator-input.gcp.example.json](operator-input.gcp.example.json). Without `provider` (or with `"provider": "aws"`) the AWS schema below applies unchanged.
+
 Root fields are exact: `schema: "kamui.kms-operator.v1"`, `region`, immutable `keyId`, full uncompressed `publicKey` (`0x04` + 64 hex x + 64 hex y), `accountAddress`, reviewed `classHash`, positive `maxFeeFri`, `rpcUrl`, `transaction`. Numeric fields in the JSON input are **strings** (decimal or `0x` hexadecimal), including all resource bounds. No unknown field is accepted at the root, transaction, call, details, or resource-bound level. HTTPS is required except for loopback test RPCs. URL userinfo and fragments are rejected. Input must be an ordinary file, owned by the operator, with no group/other permissions; symlink files and oversized input are rejected.
 
 For an invoke, `transaction` has `kind: "invoke"`, a nonempty `calls` array, and `details`. Each call has only `contractAddress`, an identifier `entrypoint`, and felt-string `calldata`. Details contain exactly:

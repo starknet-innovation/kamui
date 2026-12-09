@@ -40,6 +40,8 @@ Keep the keychain URL, your RPC and the session you ask for in one module, outsi
 2. loads the stored connection;
 3. checks on chain that the session is still alive (it ends when the user adds a device, revokes it, or it expires).
 
+While connected, it also runs [`watchSession`](/guide/sessions#being-told-when-it-ends), which tells it once when the session ends later on.
+
 <<< @/snippets/react/KamuiProvider.tsx
 
 ::: tip StrictMode and SSR
@@ -83,6 +85,6 @@ With Vite only, run any small server for it, or use Vite's `server.proxy` during
 - Don't set a `no-referrer` policy on your app. The keychain refuses requests it cannot attribute to your origin. See [Requirements for your page](/guide/quickstart#requirements-for-your-page).
 - The first sign-in on a new device makes a zero-knowledge proof in the browser. It needs a recent **desktop Chromium** browser and takes tens of seconds. See [limitations](/guide/limitations).
 
-## starknet-react
+## Starknet Start
 
-There is no `starknet-react` connector for Kamui yet, so `useAccount` and friends do not see a Kamui session. Use the `useKamui()` hook above, or pass `createSessionAccount(...)` to your own code where a starknet.js `Account` is expected (self-paid sessions only, see [Sessions](/guide/sessions#self-paid-session-transactions)).
+If your app uses [Starknet Start](https://github.com/starknet-innovation/starknet-start) (`@starknetfoundation/starknet-start-react`), skip the provider above and pass Kamui as a wallet: `useAccount`, `useConnect`, `useSendTransaction` and `useSignTypedData` then see the Kamui session. See [Starknet Start](/examples/starknet-start).

@@ -1,5 +1,6 @@
 // PostgreSQL bootstrap and the single API/operator writer lease. Never log the URL.
 import { SQL } from 'bun';
+import { readFileSync } from 'node:fs';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL } from '../services/sponsor/funding';
 import { REGISTRY_SCHEMA_SQL } from '../services/registry/postgres-store';
 import { RECOVERY_POSTGRES_SCHEMA } from '../services/recovery/postgres-store';
@@ -12,6 +13,25 @@ export function postgresUrl(value: string | undefined): string {
   try { parsed = new URL(value); } catch { throw new Error('DATABASE_URL_INVALID'); }
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) throw new Error('DATABASE_URL_INVALID');
   return value;
+}
+
+/**
+ * TLS for every PostgreSQL connection the backend opens, from DATABASE_CA_FILE (a PEM file with
+ * one or more CA certificates). When set, the server's certificate chain must verify against
+ * those CAs (libpq `verify-ca`): an impostor without a certificate issued by that CA is refused,
+ * as is a server that does not offer TLS. The host name is deliberately not checked: Cloud SQL
+ * is reached through a Private Service Connect endpoint IP that no certificate names. This
+ * option overrides any `sslmode` in DATABASE_URL (Bun applies the explicit `tls` object).
+ * Unset: the URL's `sslmode` applies, and `require` encrypts without authenticating the server.
+ */
+export function postgresTls(env: Record<string, string | undefined> = process.env): { tls: { ca: string[]; rejectUnauthorized: true; checkServerIdentity: () => undefined } } | {} {
+  const path = env.DATABASE_CA_FILE;
+  if (!path) return {};
+  let text: string;
+  try { text = readFileSync(path, 'utf8'); } catch { throw new Error('DATABASE_CA_FILE_UNREADABLE'); }
+  const ca = text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+  if (!ca?.length) throw new Error('DATABASE_CA_FILE_INVALID');
+  return { tls: { ca, rejectUnauthorized: true, checkServerIdentity: () => undefined } };
 }
 
 export function storageBackend(env: Record<string, string | undefined>): 'sqlite' | 'postgres' {
@@ -28,7 +48,7 @@ export function storageBackend(env: Record<string, string | undefined>): 'sqlite
  * lease connection would leave an overlap window when only that connection died.
  * The pool is terminally closed on loss; it must never reconnect without a new lease.
  */
-export async function acquirePostgresWriterLock(url: string, onLost: () => void = () => {}): Promise<{ sql: SQL; close(): Promise<void> }> {
+export async function acquirePostgresWriterLock(url: string, onLost: () => void = () => {}, env: Record<string, string | undefined> = process.env): Promise<{ sql: SQL; close(): Promise<void> }> {
   let closing = false;
   let acquired = false;
   let lost = false;
@@ -39,6 +59,7 @@ export async function acquirePostgresWriterLock(url: string, onLost: () => void 
     onLost();
   };
   const sql = new SQL(postgresUrl(url), {
+    ...postgresTls(env),
     max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: 5,
     connection: { application_name: 'kamui-writer-lease', synchronous_commit: 'on', statement_timeout: '15000', lock_timeout: '5000' },
     onclose: fail,

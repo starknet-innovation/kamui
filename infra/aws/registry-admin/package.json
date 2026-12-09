@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-kms": "3.1167.0",
-    "@noble/curves": "1.7.0",
+    "@noble/curves": "2.4.0",
     "starknet": "10.8.0"
   },
   "devDependencies": {

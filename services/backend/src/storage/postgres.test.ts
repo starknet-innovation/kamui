@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { SQL } from 'bun';
-import { acquirePostgresWriterLock, initializePostgres, postgresUrl, storageBackend } from './postgres';
+import { acquirePostgresWriterLock, initializePostgres, postgresTls, postgresUrl, storageBackend } from './postgres';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('storage configuration cannot silently fall back after PostgreSQL selection', () => {
   expect(storageBackend({})).toBe('sqlite');
@@ -11,6 +14,43 @@ test('storage configuration cannot silently fall back after PostgreSQL selection
   expect(() => storageBackend({ STORAGE_BACKEND: 'sqlite', DATABASE_URL: 'postgres://localhost/kamui' })).toThrow('DATABASE_URL_WITH_SQLITE');
   expect(() => storageBackend({ DATABASE_URL: 'postgres://localhost/kamui', RECOVERY_DB: 'old.sqlite' })).toThrow('SQLITE_PATHS_WITH_POSTGRES');
   expect(() => postgresUrl('https://secret.invalid')).toThrow('DATABASE_URL_INVALID');
+});
+
+test('DATABASE_CA_FILE: unset keeps the URL sslmode; set, it must hold PEM certificates and verifies without a host name', () => {
+  expect(postgresTls({})).toEqual({});
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-ca-'));
+  expect(() => postgresTls({ DATABASE_CA_FILE: join(dir, 'missing.pem') })).toThrow('DATABASE_CA_FILE_UNREADABLE');
+  writeFileSync(join(dir, 'empty.pem'), 'not a certificate\n');
+  expect(() => postgresTls({ DATABASE_CA_FILE: join(dir, 'empty.pem') })).toThrow('DATABASE_CA_FILE_INVALID');
+  const cert = (body: string) => `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n`;
+  writeFileSync(join(dir, 'two.pem'), cert('QUFB') + cert('QkJC'));
+  const tls = (postgresTls({ DATABASE_CA_FILE: join(dir, 'two.pem') }) as { tls: { ca: string[]; rejectUnauthorized: boolean; checkServerIdentity: () => unknown } }).tls;
+  expect(tls.ca).toEqual([cert('QUFB').trim(), cert('QkJC').trim()]);
+  expect(tls.rejectUnauthorized).toBe(true);
+  expect(tls.checkServerIdentity()).toBeUndefined();
+});
+
+// Against a PostgreSQL whose certificate is issued by KAMUI_TEST_POSTGRES_CA_FILE for a name that
+// is NOT the host in KAMUI_TEST_POSTGRES_TLS_URL (as with Cloud SQL behind a PSC endpoint IP).
+// KAMUI_TEST_POSTGRES_OTHER_CA_FILE is an unrelated CA. See infra/gcp/README.md.
+const tlsIntegration = process.env.KAMUI_TEST_POSTGRES_TLS_URL && process.env.KAMUI_TEST_POSTGRES_CA_FILE && process.env.KAMUI_TEST_POSTGRES_OTHER_CA_FILE ? test : test.skip;
+tlsIntegration('DATABASE_CA_FILE verifies the server chain (verify-ca) and refuses a server from another CA', async () => {
+  const tlsUrl = process.env.KAMUI_TEST_POSTGRES_TLS_URL!;
+  const right = process.env.KAMUI_TEST_POSTGRES_CA_FILE!;
+  const other = process.env.KAMUI_TEST_POSTGRES_OTHER_CA_FILE!;
+  const lease = await acquirePostgresWriterLock(tlsUrl, () => {}, { DATABASE_CA_FILE: right });
+  try {
+    const [row] = await lease.sql`SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()`;
+    expect(row.ssl).toBe(true);
+  } finally { await lease.close(); }
+  // Even with sslmode=require in the URL, a server whose chain does not verify is refused.
+  const requireUrl = new URL(tlsUrl); requireUrl.searchParams.set('sslmode', 'require');
+  await expect(acquirePostgresWriterLock(requireUrl.toString(), () => {}, { DATABASE_CA_FILE: other })).rejects.toMatchObject({ code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' });
+  // A bundle holding the old and the new CA (a Cloud SQL CA rotation) verifies.
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-ca-'));
+  writeFileSync(join(dir, 'bundle.pem'), readFileSync(other, 'utf8') + readFileSync(right, 'utf8'));
+  const rotated = await acquirePostgresWriterLock(tlsUrl, () => {}, { DATABASE_CA_FILE: join(dir, 'bundle.pem') });
+  await rotated.close();
 });
 
 const integration = process.env.KAMUI_TEST_POSTGRES_URL ? test : test.skip;

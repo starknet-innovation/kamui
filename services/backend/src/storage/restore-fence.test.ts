@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, symlinkSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { acknowledgeRestoreGate, assertRestoreReady, blockRestoreGate, initializeRestoreGate, readRestoreGate, RESTORE_REPLAY_WAIT_MS } from './restore-fence';
 function directory() { const dir = mkdtempSync(join(tmpdir(), 'kamui-restore-')); return { path: join(dir, 'state.json'), close: () => rmSync(dir, { recursive: true, force: true }) }; }
 const acknowledgement = (generation: string) => ({ version: 1 as const, generation, mode: 'restored' as const, reviewRef: 'local-drill-2026-11-12', apiAndRotatorStopped: true as const, originalWriterCannotRestart: true as const, signerHistoryReconciled: true as const, uncertainIntentsRetained: true as const, replayAndBudgetsConservative: true as const });
@@ -16,6 +17,14 @@ test('missing, malformed, oversized and symlinked restore gates fail closed', ()
     writeFileSync(temp.path, ' '.repeat(4097)); expect(() => assertRestoreReady(env)).toThrow();
     rmSync(temp.path); symlinkSync('/etc/hosts', temp.path); expect(() => assertRestoreReady(env)).toThrow();
     expect(() => blockRestoreGate(temp.path)).toThrow('RESTORE_GATE_PATH_INVALID');
+  } finally { temp.close(); }
+});
+
+test('a FIFO restore gate fails closed without blocking', () => {
+  const temp = directory();
+  try {
+    if (spawnSync('mkfifo', [temp.path]).status !== 0) return;
+    expect(() => assertRestoreReady({ RESTORE_GATE_FILE: temp.path })).toThrow('RESTORE_RECONCILIATION_REQUIRED');
   } finally { temp.close(); }
 });
 
