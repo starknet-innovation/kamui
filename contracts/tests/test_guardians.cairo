@@ -360,6 +360,56 @@ fn a_storage_writing_verifier_shows_why_the_registry_is_timelocked() {
     assert!(!owners(env.account).is_owner(owner_key().public_key));
 }
 
+#[test]
+fn a_class_that_clears_the_flag_reenters_the_account() {
+    let env = setup_guardians();
+    install_verifier(env, 'EVIL', declare_class("EvilFlagVerifier"));
+    // `validate_pubkey` writes `Owners_inside_verifier = false` through a raw storage write,
+    // then calls `revoke_all_sessions` on the account. The flag is gone, so the call succeeds,
+    // the class answers true and the add goes through. Compare with the EvilReenterVerifier
+    // test above: the flag stops an honest class that reenters by mistake, not a malicious one.
+    as_owner(env);
+    kinds(env).add_owner_of_kind('EVIL', array![1], array![]);
+    assert!(owners(env.account).is_owner(owner_commitment('EVIL', array![1].span())));
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn a_proposed_class_runs_only_when_the_account_executes_the_proposal() {
+    let env = setup_guardians();
+    let evil = declare_class("EvilWriteVerifier");
+    as_owner(env);
+    let op = registry(env).propose_verifier_class('EVIL', evil);
+    warp(TIMELOCK_ADD);
+    // A stranger cannot execute the matured proposal, so the class's `kind()` never runs on
+    // their call and the account is untouched.
+    start_cheat_caller_address(env.account, 'anyone'.try_into().unwrap());
+    let safe = IVerifierRegistrySafeDispatcher { contract_address: env.account };
+    match safe.execute_verifier_class(op, 'EVIL', evil) {
+        Ok(_) => panic!("a stranger executed the proposal"),
+        Err(e) => assert!(*e.at(0) == 'Account: unauthorized'),
+    }
+    assert!(kinds(env).get_verifier_class('EVIL').is_zero());
+    assert!(!ops(env).get_pending_op(op).executed);
+    assert_eq!(owners(env.account).get_owners(), array![owner_key().public_key]);
+    // The account executes it.
+    as_owner(env);
+    registry(env).execute_verifier_class(op, 'EVIL', evil);
+    assert_eq!(kinds(env).get_verifier_class('EVIL'), evil);
+}
+
+#[test]
+#[should_panic(expected: 'Account: unauthorized')]
+fn a_matured_registry_removal_is_executed_only_by_the_account() {
+    let env = setup_guardians();
+    install_verifier(env, 'MOCK', declare_class("MockVerifier"));
+    as_owner(env);
+    let op = registry(env).propose_remove_verifier_class('MOCK');
+    warp(TIMELOCK_REMOVE);
+    start_cheat_caller_address(env.account, 'anyone'.try_into().unwrap());
+    registry(env).execute_remove_verifier_class(op, 'MOCK');
+}
+
 //
 // Guardians
 //

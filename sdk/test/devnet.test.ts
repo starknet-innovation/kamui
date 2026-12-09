@@ -447,11 +447,14 @@ describe.skipIf(!devnetUp)('devnet', () => {
     expect(BigInt(found!.opId)).toBe(BigInt(op!.opId));
     expect(BigInt(verifierOpId(kind, classHash, 0))).toBe(BigInt(op!.opId));
     expect(found!.op.validAfter).toBe(op!.validAfter);
-    // Too early: anyone may execute, but not before the timelock.
-    expect(await refusal(executeVerifierClassCall(account, op!.opId, kind, classHash))).toContain('timelock not met');
+    // Only the account executes it (a proposed class must never run on a stranger's call), and
+    // not before the timelock.
+    const execute = executeVerifierClassCall(account, op!.opId, kind, classHash);
+    expect(await refusal(execute)).toContain('Account: unauthorized');
+    expect(await refusal(ownerOutsideExecution({ chainId, account, calls: [execute], ownerPrivateKey: owner.privateKey, window: await later() }))).toContain('timelock not met');
 
     await rpc('devnet_increaseTime', { time: VERIFIER_TIMELOCK_SECONDS + 1 });
-    await relay(executeVerifierClassCall(account, op!.opId, kind, classHash));
+    await relay(ownerOutsideExecution({ chainId, account, calls: [execute], ownerPrivateKey: owner.privateKey, window: await later() }));
     expect(BigInt(await reader.verifierClass(kind))).toBe(BigInt(classHash));
     expect(await reader.verifierProposal(kind, classHash)).toBeNull();
 

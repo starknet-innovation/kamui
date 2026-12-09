@@ -15,8 +15,13 @@
 //! - `anchor` changes on every change of the set. Recovery proofs and new-owner signatures are
 //!   bound to it, so neither can be replayed after the set has changed.
 //! - The embedding account is told about every change through `OwnersHooksTrait`.
-//! - While a verifier class runs, `Owners_inside_verifier` is set and every account-only
-//!   function refuses to run: a verifier that calls back into the account changes nothing.
+//! - A library call runs the verifier class as the account: it can read and write any storage
+//!   slot, call out as the account and replace the account's class. Nothing inside the account
+//!   contains a malicious class; `Owners_inside_verifier` only keeps an honest class from calling
+//!   back into account-only functions by mistake, since a class can clear the flag. The control
+//!   is who may run a class: a kind's class is chosen by the owner through a 48-hour proposal,
+//!   and `execute_verifier_class` is account-only, so unregistered code never runs on a
+//!   stranger's call.
 
 use core::hash::{HashStateExTrait, HashStateTrait};
 use starknet::ClassHash;
@@ -68,13 +73,15 @@ pub trait IVerifierRegistry<TContractState> {
     fn propose_verifier_class(
         ref self: TContractState, kind: felt252, class_hash: ClassHash,
     ) -> felt252;
-    /// Anyone, after the timelock. The class must answer `kind()` with `kind`: that proves it is
-    /// declared on this chain and is a verifier of that kind.
+    /// Account only, after the timelock. The class must answer `kind()` with `kind`: that proves
+    /// it is declared on this chain and is a verifier of that kind. The probe runs the class as
+    /// the account, which is why a stranger may not trigger it.
     fn execute_verifier_class(
         ref self: TContractState, op_id: felt252, kind: felt252, class_hash: ClassHash,
     );
     /// Account only. Refused for `STARK` and for any kind an owner or a guardian still uses.
     fn propose_remove_verifier_class(ref self: TContractState, kind: felt252) -> felt252;
+    /// Account only, after the timelock.
     fn execute_remove_verifier_class(ref self: TContractState, op_id: felt252, kind: felt252);
     /// Account only.
     fn cancel_registry_op(ref self: TContractState, op_id: felt252);
@@ -347,6 +354,9 @@ pub mod OwnersComponent {
             kind: felt252,
             class_hash: ClassHash,
         ) {
+            // The `kind()` probe below runs code that is not yet registered, as the account.
+            // Only the account may pull that trigger (review of #50).
+            self.assert_only_self();
             let mut pending = get_dep_component_mut!(ref self, Pending);
             pending.execute(op_id, OP_ADD_VERIFIER, registry_payload(kind, class_hash));
             assert(self.Owners_verifier.read(kind).is_zero(), Errors::KIND_HAS_CLASS);
@@ -376,6 +386,7 @@ pub mod OwnersComponent {
         fn execute_remove_verifier_class(
             ref self: ComponentState<TContractState>, op_id: felt252, kind: felt252,
         ) {
+            self.assert_only_self();
             let mut pending = get_dep_component_mut!(ref self, Pending);
             pending.execute(op_id, OP_REMOVE_VERIFIER, registry_payload(kind, Zero::zero()));
             self.assert_kind_removable(kind);

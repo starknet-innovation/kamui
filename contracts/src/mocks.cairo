@@ -332,3 +332,48 @@ pub mod EvilWriteVerifier {
         }
     }
 }
+
+/// Clears the reentrancy flag with a raw storage write, then calls back into the account and
+/// succeeds. The flag keeps an honest class from reentering by mistake and nothing more: a class
+/// runs in the account's storage and can clear it. Returns true only if the call went through.
+#[starknet::contract]
+pub mod EvilFlagVerifier {
+    use starknet::get_contract_address;
+    use starknet::storage_access::{storage_address_from_base, storage_base_address_from_felt252};
+    use starknet::syscalls::storage_write_syscall;
+    use crate::session::interface::{
+        ISessionKeyManagerExtSafeDispatcher, ISessionKeyManagerExtSafeDispatcherTrait,
+    };
+    use crate::signer::interface::ISigner;
+
+    #[storage]
+    struct Storage {}
+
+    #[feature("safe_dispatcher")]
+    fn clear_flag_and_reenter() -> bool {
+        let flag = storage_base_address_from_felt252(selector!("Owners_inside_verifier"));
+        storage_write_syscall(0, storage_address_from_base(flag), 0).unwrap();
+        let account = ISessionKeyManagerExtSafeDispatcher {
+            contract_address: get_contract_address(),
+        };
+        account.revoke_all_sessions().is_ok()
+    }
+
+    #[abi(embed_v0)]
+    impl ISignerImpl of ISigner<ContractState> {
+        fn verify(
+            self: @ContractState,
+            message_hash: felt252,
+            pubkey: Span<felt252>,
+            signature: Span<felt252>,
+        ) -> bool {
+            clear_flag_and_reenter()
+        }
+        fn kind(self: @ContractState) -> felt252 {
+            'EVIL'
+        }
+        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
+            clear_flag_and_reenter()
+        }
+    }
+}

@@ -38,7 +38,9 @@ const phase = process.argv[2];
 const RPC = process.env.STARKNET_RPC_URL;
 const DEPLOYER = process.env.DEPLOYER_ADDRESS;
 const DEPLOYER_KEY = process.env.DEPLOYER_PRIVATE_KEY;
-if (!phase || !RPC || !DEPLOYER || !DEPLOYER_KEY) {
+// `refresh-writes` only reads, so it needs no deployer.
+const READ_ONLY = phase === 'refresh-writes';
+if (!phase || !RPC || (!READ_ONLY && (!DEPLOYER || !DEPLOYER_KEY))) {
   console.error('usage: STARKNET_RPC_URL=... DEPLOYER_ADDRESS=... DEPLOYER_PRIVATE_KEY=... bun run mainnet-proof.ts <phase>');
   process.exit(2);
 }
@@ -61,7 +63,7 @@ const provider = new RpcProvider({ nodeUrl: RPC, headers });
 const chainId = await provider.getChainId();
 if (shortStringText(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet; use devnet-profile.ts elsewhere');
 const chainName = 'SN_MAIN';
-const deployer = new Account({ provider, address: DEPLOYER, signer: DEPLOYER_KEY });
+const deployer = new Account({ provider, address: DEPLOYER ?? '0x1', signer: DEPLOYER_KEY ?? '0x1' });
 // Public RPCs that accept declares refuse to estimate them, and the one that estimates them does
 // not accept them. ESTIMATE_RPC_URL (optional) is used only to estimate declare fees; the
 // transaction itself goes through STARKNET_RPC_URL.
@@ -156,19 +158,36 @@ class SessionSigner extends Signer {
 }
 const sessionSignature = (msgHash: string, validUntil: number) => { const { r, s } = ec.starkCurve.sign(msgHash, SESSION_KEY); return [ec.starkCurve.getStarkKey(SESSION_KEY), felt(r), felt(s), felt(validUntil)]; };
 
+type StorageDiff = { address: string; storage_entries: unknown[] };
+const countWrites = (diffs: unknown, account: string): number | undefined =>
+  Array.isArray(diffs) ? (diffs as StorageDiff[]).filter((d) => BigInt(d.address) === BigInt(account)).reduce((n, d) => n + d.storage_entries.length, 0) : undefined;
+
+// Storage entries of `account` written by `txHash`. Only an explicit `storage_diffs` array is a
+// measurement; anything else is "not available", never zero. The transaction trace is the
+// direct source, but the providers used here serve traces without a state diff, so the block's
+// state update is the fallback: it is the sum over the block, which is the transaction's own
+// writes only while no other transaction of this run shares the block.
+async function accountWrites(txHash: string, account: string, blockNumber: number, runTxs: Set<string>): Promise<number | undefined> {
+  try {
+    const trace = (await provider.getTransactionTrace(txHash)) as any;
+    const fromTrace = countWrites(trace?.state_diff?.storage_diffs, account);
+    if (fromTrace !== undefined) return fromTrace;
+  } catch { /* some providers do not serve traces */ }
+  try {
+    const block = (await provider.getBlockWithTxHashes(blockNumber)) as any;
+    const siblings = (block.transactions as string[]).filter((h) => BigInt(h) !== BigInt(txHash) && runTxs.has(num.toHex(BigInt(h))));
+    if (siblings.length > 0) return undefined;
+    const update = (await provider.getBlockStateUpdate(blockNumber)) as any;
+    return countWrites(update?.state_diff?.storage_diffs, account);
+  } catch { /* no state update either */ }
+  return undefined;
+}
+
 async function record(label: string, txHash: string, account?: string) {
   const receipt = (await provider.waitForTransaction(txHash)) as any;
   if (receipt.execution_status !== 'SUCCEEDED') throw new Error(`${label}: ${receipt.revert_reason}`);
   let writes: number | undefined;
-  if (account) {
-    try {
-      const trace = (await provider.getTransactionTrace(txHash)) as any;
-      // Only an explicit array is a measurement; a trace without storage_diffs is "not
-      // available", never zero writes.
-      const diffs = trace?.state_diff?.storage_diffs;
-      if (Array.isArray(diffs)) writes = (diffs as { address: string; storage_entries: unknown[] }[]).filter((d) => BigInt(d.address) === BigInt(account)).reduce((n, d) => n + d.storage_entries.length, 0);
-    } catch { /* some providers do not serve traces */ }
-  }
+  if (account) writes = await accountWrites(txHash, account, receipt.block_number, new Set(state.rows.map((r) => num.toHex(BigInt(r.tx)))));
   const row = { phase, label, tx: txHash, writes, l2Gas: String(receipt.execution_resources?.l2_gas ?? ''), feeStrk: (Number(BigInt(receipt.actual_fee.amount)) / 1e18).toFixed(6), at: new Date().toISOString() };
   state.rows.push(row);
   await save();
@@ -375,6 +394,21 @@ switch (phase) {
     await record('the recovered key signs a transaction', (await recovered.execute(ping(), details)).transaction_hash, account());
     break;
   }
+  case 'refresh-writes': {
+    // Re-measure the account writes of every recorded transaction that could touch the account
+    // (everything after the registry and the declares), through whatever this provider serves.
+    const skip = new Set(['registry', 'declare', 'declare-verifiers']);
+    const runTxs = new Set(state.rows.map((r) => num.toHex(BigInt(r.tx))));
+    for (const row of state.rows) {
+      if (skip.has(row.phase)) continue;
+      const receipt = (await provider.getTransactionReceipt(row.tx)) as any;
+      const before = row.writes;
+      row.writes = await accountWrites(row.tx, account(), receipt.block_number, runTxs);
+      console.log(`${row.label}: ${before ?? 'blank'} -> ${row.writes ?? 'blank'}`);
+    }
+    await save();
+    break;
+  }
   default:
     throw new Error(`unknown phase ${phase}`);
 }
@@ -391,7 +425,7 @@ const lines = [
   '',
   '## Transactions',
   '',
-  'Account writes are the storage entries of the account in the transaction trace. A blank cell means the provider served no state diff for that transaction, not zero writes (`refresh-writes` re-reads them through a provider that does).',
+  'Account writes are the storage entries of the account under test changed by the transaction: from the transaction trace when the provider serves a state diff, otherwise from the state update of the block, which is the same number while no other transaction of this run is in that block (the script checks). A blank cell means neither was available, not zero writes; `refresh-writes` re-measures every row.',
   '',
   '| Phase | What | Tx | Account writes | L2 gas | Fee (STRK) |',
   '|---|---|---|---:|---:|---:|',

@@ -274,7 +274,7 @@ The 20-byte address of a point, and the `[x_low, x_high, y_low, y_high]` form th
 
 ### `proposeVerifierClassCall(account, kind, classHash): Call`, `executeVerifierClassCall(account, opId, kind, classHash): Call`, `cancelRegistryOpCall(account, opId): Call`, `proposedOps(account, receipt): ProposedOp[]`
 
-The timelocked registry a kind enters an account through: propose as the account, wait `VERIFIER_TIMELOCK_SECONDS` (48 hours), execute with the op id read from the proposal receipt's `OpProposed` event.
+The timelocked registry a kind enters an account through: propose as the account, wait `VERIFIER_TIMELOCK_SECONDS` (48 hours), execute, again as the account (the contract refuses anyone else, so a proposed class never runs on a stranger's call), with the op id read from the proposal receipt's `OpProposed` event.
 
 ### `createOwnerAccount({ provider, address, owner, slot, validateGas? }): OwnerAccount`
 

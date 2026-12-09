@@ -83,7 +83,7 @@ export function proposeVerifierClassCall(account: string, kind: string, classHas
   return { contractAddress: account, entrypoint: 'propose_verifier_class', calldata: [toHex(kind), toHex(classHash)] };
 }
 
-/** `execute_verifier_class(op_id, kind, class_hash)`, by anyone once the timelock has passed. */
+/** `execute_verifier_class(op_id, kind, class_hash)`, by the account itself once the timelock has passed: a proposed class never runs on a stranger's call. */
 export function executeVerifierClassCall(account: string, opId: string, kind: string, classHash: string): Call {
   return { contractAddress: account, entrypoint: 'execute_verifier_class', calldata: [toHex(opId), toHex(kind), toHex(classHash)] };
 }

@@ -31,8 +31,8 @@ copied unchanged; `THIRD_PARTY.md` lists each file and its changes.
 |---|---|---|
 | Any owner, any kind | Everything an owner could do before: sign transactions, add and remove owners, manage sessions, cancel recoveries, propose registry and guardian changes | Skip a timelock; remove the last owner; remove the STARK kind or a kind in use |
 | Guardians reaching the threshold | Start a recovery that adds one owner after 7 days | Sign a transaction; finalize early; recover onto an existing owner or guardian; survive an owner's cancel or any change of owners, guardians or threshold |
-| A registered verifier class | Decide whether a signature of its kind is valid; and, because a library call runs in the account's storage, anything at all (section 4) | Enter the registry without a 48-hour proposal by an owner and a successful `kind()` probe |
-| Anyone | Execute a matured proposal; initiate a recovery with valid approvals; finalize a ready recovery; clear an expired one | Change state without a proposal or valid approvals |
+| A registered verifier class | Decide whether a signature of its kind is valid; and, because a library call runs in the account's storage, anything at all (section 4) | Enter the registry without a 48-hour proposal by an owner, the account's own call to `execute_verifier_class` and a successful `kind()` probe |
+| Anyone | Execute a matured guardian or threshold proposal; initiate a recovery with valid approvals; finalize a ready recovery; clear an expired one | Execute a registry proposal; change state without a proposal or valid approvals |
 | A session | Only what its whitelist allows, never a self-call, never a blocked selector | Reach any owner, guardian or registry function |
 
 ## 3. Signature paths
@@ -48,23 +48,57 @@ directly (`[r, s]`, range-checked by OpenZeppelin's helper). Other kinds go to
 `verify_with_class`: a missing class, a panic, an error or any answer but `true` is `false`.
 
 `is_valid_signature` is a view and cannot set the reentrancy flag; it calls the verifier
-without it. The transaction paths set the flag.
+without it. The transaction paths set the flag, which matters only for an honest class
+(section 5).
 
 ## 4. The verifier class is the trust root
 
 A library-called class executes with the account's storage and address. It can read and write
 any slot, emit events as the account, call out, reenter, and replace the account's class.
 `tests/test_guardians.cairo` demonstrates this with `EvilWriteVerifier` (overwrites the first
-owner) and shows the two defences that do work inside the account: `EvilReenterVerifier`
-(its call back into the account fails on the flag) and `EvilPanicVerifier` (a panic is an
-invalid answer, not a revert).
+owner) and `EvilFlagVerifier` (clears the reentrancy flag with one raw storage write, then
+calls back into the account and succeeds). Nothing inside the account contains a malicious
+class. The two defences that do work are against honest mistakes: `EvilReenterVerifier` (its
+call back into the account fails on the flag) and `EvilPanicVerifier` (a panic is an invalid
+answer, not a revert).
 
-So the registry is the control. Before an owner proposes a class, and before the Foundation
-ships one in `src/signer/classes.cairo`, review it for: no `storage_write_syscall`, no
+Library calls are not a choice. Starknet's validation rules forbid `__validate__` from calling
+functions in external contracts (so that one account's storage cannot invalidate another's
+transactions), so a verifier deployed as a contract and reached with `call_contract` could not
+check an owner signature on a transaction. A class the account `library_call`s is the only way
+to verify a non-STARK signature in `__validate__`, and it comes with the account's authority.
+
+So who may run a class is the control, and it is the owner, twice:
+
+- A kind's class enters the registry through `propose_verifier_class` (account only) and, 48
+  hours later, `execute_verifier_class` (account only since the review of #50). The `kind()`
+  probe in `execute_verifier_class` runs the proposed class as the account, so only the account
+  may trigger it; a stranger who finds a matured proposal cannot
+  (`a_proposed_class_runs_only_when_the_account_executes_the_proposal`). The 48 hours are the
+  time the other owners have to remove a key that proposed something they did not want, and a
+  proposal dies with any change of the owner set (below). Removal is account only on both steps
+  too.
+- Once registered, a class runs on every signature check of its kind: `__validate__` and
+  `execute_from_outside_v2` for owner envelopes, `is_valid_signature` from any caller, and
+  `validate_pubkey` when a guardian recovery or a guardian proposal names a key of that kind,
+  from any caller as well. Registering a class is therefore the same decision as trusting its
+  code with the account. In that one sense the account is upgradeable: by its owner, through a
+  48-hour timelock, to a class that may `replace_class_syscall`. There is no other upgrade path
+  and no `replace_class` entry point.
+
+Before an owner proposes a class, and before the Foundation ships one in
+`src/signer/classes.cairo`, review it for: no `storage_write_syscall`, no
 `replace_class_syscall`, no `call_contract_syscall`, no `emit_event_syscall`, no
 `send_message_to_l1_syscall`, no dependence on the caller, and full consumption of its
 signature span. The three shipped classes meet this; `scripts/class-hashes.mjs` reproduces
-their hashes and a test compares them with the constants.
+their hashes and a test compares them with the constants. The keychain does not expose the
+registry to users; a wallet UI that let a user paste a class hash would be handing them the
+account.
+
+An option not taken yet: a Foundation-maintained allowlist contract that
+`execute_verifier_class` consults (it runs in `__execute__`, where external calls are allowed),
+so that a phished owner could not admit an unreviewed class. It adds a party who can veto and
+never act, and it is the registry admin's call.
 
 `execute_verifier_class` probes `kind()` through the safe library dispatcher under the flag.
 That proves the class is declared on this chain and claims the kind; it proves nothing about
@@ -89,9 +123,16 @@ guardians, the sessions (through `HasAccountOwner`), the spending policies and t
 component goes through it. The flag is a storage write in `__validate__` for non-STARK owners;
 it is written back to `false` in the same call, so it leaves no state diff.
 
-Open point for review: the view entry point `is_valid_signature` runs a verifier without the
-flag. A contract that calls it on chain, with a malicious class registered, exposes the account
-to the class as in section 4. The registry timelock is the mitigation.
+What the flag is for: an honest class that calls back into the account, through a dispatcher or
+by mistake, finds every account-only function closed and gets a refusal. What it is not: a
+boundary against a malicious class. The class runs in the account's storage and can clear the
+flag with one `storage_write_syscall` before calling back (`EvilFlagVerifier`,
+`a_class_that_clears_the_flag_reenters_the_account`), or skip the call and write what it wants
+directly (`EvilWriteVerifier`). Section 4 is the control.
+
+`is_valid_signature` is a view and cannot set the flag; it calls the registered verifier
+without it, from any caller. For an honest class this changes nothing, since it does not call
+back; against a malicious one the flag would not have helped.
 
 ## 6. Guardian recovery: bindings and invariants
 
@@ -160,6 +201,10 @@ scoring only), backup flags.
   recovery.
 - SHHH's reentrancy flag is set around `verify` and `validate_pubkey`; Kamui also sets it
   around the `kind()` probe and asserts it in every account-only function through one helper.
+  Neither flag stops a malicious class (section 5).
+- SHHH lets anyone execute a matured registry proposal; Kamui's `execute_verifier_class` and
+  `execute_remove_verifier_class` are account only, so a proposed class never runs on a
+  stranger's call (section 4).
 - WebAuthn: UV flag, r/s range, low-s, fixed challenge position, closing quote and comma, size
   bounds added; `challenge_offset` and `y_parity` removed from the envelope.
 - Owner threshold (SHHH V8.5's N-of-M for owners) is not ported: owners stay 1-of-N as in Kamui.
