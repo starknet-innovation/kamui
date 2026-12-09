@@ -77,25 +77,32 @@ export function clearExpiredGuardianRecoveryCall(account: string): Call {
 }
 
 /**
- * The id the account gives the `count`-th guardian proposal, from `pending_ops.cairo` and the
- * payload recipes in `guardians.cairo`: add is `poseidon('add', commitment, weight)`, remove
+ * Whether a recovery in flight can no longer be finalized: `finalize_guardian_recovery` refuses
+ * after `ready_at + FINALIZE_WINDOW`, and from then on only `clear_expired_guardian_recovery`
+ * moves it (contracts/src/guardians.cairo).
+ */
+export function guardianRecoveryExpired(recovery: PendingGuardianRecovery, now = Math.floor(Date.now() / 1000)): boolean {
+  return recovery.active && now > recovery.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS;
+}
+
+/**
+ * The op kind tag and payload hash of a guardian change, from the payload recipes in
+ * `guardians.cairo`: add is `poseidon('add', commitment, weight)`, remove
  * `poseidon('remove', id, commitment)`, threshold `poseidon('threshold', threshold)`.
  */
-export function guardianOpId(op: { add: { kind: string; pubkey: readonly string[]; weight: number } } | { remove: { guardianId: number; kind: string; pubkey: readonly string[] } } | { threshold: number }, count: number): string {
+export function guardianOpPayload(op: GuardianOpArgs): { kind: string; payload: string } {
   const tag = (t: string) => shortStringFelt(t);
-  let kindTag: string;
-  let payload: string;
-  if ('add' in op) {
-    kindTag = tag('ADD_GUARDIAN');
-    payload = hash.computePoseidonHashOnElements([tag('add'), ownerCommitment(op.add.kind, op.add.pubkey), toHex(op.add.weight)]);
-  } else if ('remove' in op) {
-    kindTag = tag('REMOVE_GUARDIAN');
-    payload = hash.computePoseidonHashOnElements([tag('remove'), toHex(op.remove.guardianId), ownerCommitment(op.remove.kind, op.remove.pubkey)]);
-  } else {
-    kindTag = tag('GUARDIAN_THRESHOLD');
-    payload = hash.computePoseidonHashOnElements([tag('threshold'), toHex(op.threshold)]);
-  }
-  return hash.computePoseidonHashOnElements([kindTag, payload, toHex(count)]);
+  if ('add' in op) return { kind: tag('ADD_GUARDIAN'), payload: hash.computePoseidonHashOnElements([tag('add'), ownerCommitment(op.add.kind, op.add.pubkey), toHex(op.add.weight)]) };
+  if ('remove' in op) return { kind: tag('REMOVE_GUARDIAN'), payload: hash.computePoseidonHashOnElements([tag('remove'), toHex(op.remove.guardianId), ownerCommitment(op.remove.kind, op.remove.pubkey)]) };
+  return { kind: tag('GUARDIAN_THRESHOLD'), payload: hash.computePoseidonHashOnElements([tag('threshold'), toHex(op.threshold)]) };
+}
+
+export type GuardianOpArgs = { add: { kind: string; pubkey: readonly string[]; weight: number } } | { remove: { guardianId: number; kind: string; pubkey: readonly string[] } } | { threshold: number };
+
+/** The id the account gives the `count`-th guardian proposal (`pending_ops.cairo`): `poseidon(kind, payload, count)`. */
+export function guardianOpId(op: GuardianOpArgs, count: number): string {
+  const { kind, payload } = guardianOpPayload(op);
+  return hash.computePoseidonHashOnElements([kind, payload, toHex(count)]);
 }
 
 /**

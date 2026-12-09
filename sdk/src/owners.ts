@@ -108,6 +108,11 @@ export function proposedOps(account: string, receipt: { events?: { from_address:
  * `poseidon('ADD_VERIFIER', poseidon(kind, class_hash), count)` (contracts/src/pending_ops.cairo).
  */
 export function verifierOpId(kind: string, classHash: string, count: number): string {
-  const payload = hash.computePoseidonHashOnElements([toHex(kind), toHex(classHash)]);
-  return hash.computePoseidonHashOnElements([shortStringFelt('ADD_VERIFIER'), payload, toHex(count)]);
+  const { kind: opKind, payload } = verifierOpPayload(kind, classHash);
+  return hash.computePoseidonHashOnElements([opKind, payload, toHex(count)]);
+}
+
+/** The op kind tag and payload of a proposal to add `classHash` for `kind` (`registry_payload` in owners.cairo), for `KamuiReader.liveOpFor`. */
+export function verifierOpPayload(kind: string, classHash: string): { kind: string; payload: string } {
+  return { kind: shortStringFelt('ADD_VERIFIER'), payload: hash.computePoseidonHashOnElements([toHex(kind), toHex(classHash)]) };
 }

@@ -627,3 +627,33 @@ describe('verifier registry calls', async () => {
     expect(proposedOps(ACCOUNT, {})).toEqual([]);
   });
 });
+
+describe('owner account estimates', () => {
+  test('overlapping estimates use the placeholder and never leave it installed as the signer', async () => {
+    const { Account, RpcProvider } = await import('starknet');
+    const { EnvelopeSigner, createOwnerAccount, starkOwnerSigner: stark, newKeyPair: keyPair } = await import('../src');
+    const original = Account.prototype.estimateInvokeFee;
+    const seen: unknown[] = [];
+    const bounds = { l1_gas: { max_amount: 0n, max_price_per_unit: 0n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 0n }, l2_gas: { max_amount: 100n, max_price_per_unit: 2n } };
+    // Stands in for the node round trip: records which signer signs, then yields so the two estimates overlap.
+    Account.prototype.estimateInvokeFee = async function (this: InstanceType<typeof Account>) {
+      seen.push(this.signer);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { overall_fee: 200n, unit: 'FRI', resourceBounds: bounds } as never;
+    };
+    try {
+      const owned = createOwnerAccount({ provider: new RpcProvider({ nodeUrl: 'http://127.0.0.1:1' }), address: '0x123', owner: stark(keyPair().privateKey), slot: 0, validateGas: 10n });
+      const call = { contractAddress: '0x123', entrypoint: 'ping', calldata: [] };
+      const [a, b] = await Promise.all([owned.estimateInvokeFee(call), owned.estimateInvokeFee(call)]);
+      expect(owned.signer).toBeInstanceOf(EnvelopeSigner);
+      expect(seen).toHaveLength(2);
+      for (const signer of seen) expect(signer).not.toBeInstanceOf(EnvelopeSigner);
+      for (const estimate of [a, b]) {
+        expect(estimate.resourceBounds.l2_gas.max_amount).toBe(110n);
+        expect(estimate.overall_fee).toBe(220n);
+      }
+    } finally {
+      Account.prototype.estimateInvokeFee = original;
+    }
+  });
+});

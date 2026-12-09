@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { ec, typedData as snip12 } from 'starknet';
-import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, hexToBytes, verifierOpId } from '../../sdk/src';
+import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, guardianOpId, hexToBytes, verifierOpId } from '../../sdk/src';
 import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, newWorld, selectorOf, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
@@ -139,5 +139,26 @@ test.describe('wallets as owners', () => {
     expect(BigInt(owner.kind)).toBe(BigInt(OWNER_KINDS.EIP191_SECP256K1));
     expect(owner.pubkey.map(BigInt)).toEqual(evmPubkeyFelts(ETH_POINT).map(BigInt));
     await expect(page.getByRole('cell', { name: 'Ethereum wallet' })).toBeVisible();
+  });
+
+  test('an Ethereum wallet proposed as a guardian can still be finished after a reload', async ({ page }) => {
+    const world = await setup(page, { starknet: false });
+    world.verifierClasses.set('0x' + BigInt(OWNER_KINDS.EIP191_SECP256K1).toString(16), EIP191_CLASS);
+    await page.reload();
+    await page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian' }).click();
+    await confirm(page);
+    await expect(page.getByText('Adding Ethereum wallet as a guardian is proposed', { exact: false })).toBeVisible();
+    const pubkey = evmPubkeyFelts(ETH_POINT);
+    const opId = '0x' + BigInt(guardianOpId({ add: { kind: OWNER_KINDS.EIP191_SECP256K1, pubkey, weight: 1 } }, 0)).toString(16);
+    expect(world.pendingOps.has(opId)).toBe(true);
+
+    // 48 hours later, in a fresh page: the wallet is not asked again, the proposal is still there.
+    world.pendingOps.get(opId)!.validAfter = Math.floor(Date.now() / 1000) - 1;
+    await page.reload();
+    await page.getByRole('button', { name: 'Finish: adding ethereum wallet as a guardian' }).click();
+    await expect(page.getByRole('cell', { name: 'Ethereum wallet' })).toBeVisible();
+    expect(world.sponsorRequests.at(-1)!.calls[0]!.selector).toBe(selectorOf('execute_add_guardian'));
+    expect(world.guardians.map((g) => g?.kind)).toEqual(['0x' + BigInt(OWNER_KINDS.EIP191_SECP256K1).toString(16)]);
+    await expect(page.getByRole('button', { name: /^Finish: adding ethereum wallet/ })).toHaveCount(0);
   });
 });

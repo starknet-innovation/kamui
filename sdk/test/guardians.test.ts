@@ -1,7 +1,15 @@
 // Guardian calls and op ids: pure functions checked against the contract's recipes.
 import { describe, expect, test } from 'bun:test';
-import { hash } from 'starknet';
+import { ec, hash, type ProviderInterface } from 'starknet';
 import {
+  KamuiReader,
+  MAX_GUARDIANS,
+  GUARDIAN_FINALIZE_WINDOW_SECONDS,
+  guardianOpPayload,
+  guardianRecoveryExpired,
+  pendingLiveStorageKey,
+  verifierOpId,
+  verifierOpPayload,
   GUARDIAN_ADD_TIMELOCK_SECONDS,
   GUARDIAN_RECOVERY_DELAY_SECONDS,
   OWNER_KINDS,
@@ -52,10 +60,100 @@ describe('guardians', () => {
     expect(guardianOpId({ threshold: 2 }, 1)).not.toBe(guardianOpId({ threshold: 2 }, 2));
   });
 
+  test('a recovery expires once the finalization window after ready_at has passed', () => {
+    const recovery = { readyAt: 1_000_000, newKind: OWNER_KINDS.STARK, newCommitment: '0x1', anchorAtInitiation: '0x2', guardiansVersionAtInitiation: 1, active: true };
+    expect(GUARDIAN_FINALIZE_WINDOW_SECONDS).toBe(604_800);
+    expect(guardianRecoveryExpired(recovery, 1_000_000 + GUARDIAN_FINALIZE_WINDOW_SECONDS)).toBe(false);
+    expect(guardianRecoveryExpired(recovery, 1_000_000 + GUARDIAN_FINALIZE_WINDOW_SECONDS + 1)).toBe(true);
+    expect(guardianRecoveryExpired({ ...recovery, active: false }, 9_999_999_999)).toBe(false);
+  });
+
   test('an approval is the guardian kind\'s bare payload over the recovery hash', async () => {
     const key = newKeyPair();
     const signer = starkOwnerSigner(key.privateKey);
     const signature = await signGuardianApprovalWith(signer, '0x1234');
     expect(signature).toHaveLength(2);
+  });
+});
+
+/** A provider that answers `get_guardian`, `get_pending_op` and storage reads from maps. */
+function fakeProvider(state: { guardians?: Record<number, string[]>; ops?: Record<string, string[]>; storage?: Record<string, string> }) {
+  const calls: { entrypoint: string; calldata: string[] }[] = [];
+  const storageReads: string[] = [];
+  const provider = {
+    async callContract({ entrypoint, calldata }: { entrypoint: string; calldata: string[] }) {
+      calls.push({ entrypoint, calldata });
+      if (entrypoint === 'get_guardian') return state.guardians?.[Number(BigInt(calldata[0]!))] ?? ['0x0', '0x0', '0x0'];
+      if (entrypoint === 'get_pending_op') return state.ops?.[BigInt(calldata[0]!).toString(16)] ?? Array(8).fill('0x0');
+      if (entrypoint === 'get_guardian_count') return ['0x1'];
+      throw new Error(`unexpected ${entrypoint}`);
+    },
+    async getStorageAt(_address: string, key: string) {
+      storageReads.push(BigInt(key).toString(16));
+      return { value: state.storage?.[BigInt(key).toString(16)] ?? '0x0', last_update_block: 0 };
+    },
+  } as unknown as ProviderInterface;
+  return { provider, calls, storageReads };
+}
+
+describe('reader', () => {
+  const pending = (kind: string, generation: number, overrides: Partial<{ executed: boolean; cancelled: boolean; expiresAt: number }> = {}) => [
+    tag(kind), '0x99', '0x1', '0x2', '0x' + (overrides.expiresAt ?? 4_000_000_000).toString(16), overrides.executed ? '0x1' : '0x0', overrides.cancelled ? '0x1' : '0x0', '0x' + generation.toString(16),
+  ];
+  const generationKey = hash.starknetKeccak('Pending_generation').toString(16);
+
+  test('guardians are read from every slot: a removal leaves a hole, not a shorter list', async () => {
+    // Slot 0 was removed (execute_remove_guardian zeroes it and decrements the count to 1); slot 1 remains.
+    const { provider, calls } = fakeProvider({ guardians: { 1: [OWNER_KINDS.STARK, '0x1', '0xabc', '0x2'] } });
+    const guardians = await new KamuiReader(provider, ACCOUNT).guardians();
+    expect(guardians).toEqual([{ id: 1, kind: OWNER_KINDS.STARK, pubkey: ['0xabc'], weight: 2 }]);
+    expect(calls.filter((c) => c.entrypoint === 'get_guardian')).toHaveLength(MAX_GUARDIANS);
+  });
+
+  test('a pending op carries its generation, and one from an older owner set is not live', async () => {
+    const ids = ['0xa1', '0xa2'];
+    const { provider } = fakeProvider({ ops: { a1: pending('GUARDIAN_THRESHOLD', 0), a2: pending('GUARDIAN_THRESHOLD', 0) }, storage: { [generationKey]: '0x1' } });
+    const reader = new KamuiReader(provider, ACCOUNT);
+    expect((await reader.pendingOp('0xa1')).generation).toBe(0);
+    expect(await reader.pendingGeneration()).toBe(1);
+    expect(await reader.liveOp(ids, 'GUARDIAN_THRESHOLD')).toBeNull();
+    const current = fakeProvider({ ops: { a1: pending('GUARDIAN_THRESHOLD', 1) }, storage: { [generationKey]: '0x1' } });
+    expect((await new KamuiReader(current.provider, ACCOUNT).liveOp(ids, 'GUARDIAN_THRESHOLD'))?.opId).toBe('0xa1');
+  });
+
+  test('the live-pointer address is the one the contract writes', () => {
+    // Checked with snforge `load` after `propose_add_guardian(STARK, [pub(0x6001)], 1)` on the account.
+    const p = guardianOpPayload({ add: { kind: OWNER_KINDS.STARK, pubkey: [ec.starkCurve.getStarkKey('0x6001')], weight: 1 } });
+    expect(pendingLiveStorageKey(p.kind, p.payload)).toBe('0x69ad5327ac1f68d47d87aab3aad4102f08d46c0deff59e677b34d0bf8dcfe9d');
+  });
+
+  test('liveOpFor follows the account\'s live pointer, whatever the proposal count', async () => {
+    const p = guardianOpPayload({ threshold: 2 });
+    const opId = guardianOpId({ threshold: 2 }, 40); // far past any fixed range of counts
+    const slot = BigInt(pendingLiveStorageKey(p.kind, p.payload)).toString(16);
+    const opKey = BigInt(opId).toString(16);
+    const live = fakeProvider({ ops: { [opKey]: pending('GUARDIAN_THRESHOLD', 3) }, storage: { [slot]: opId, [generationKey]: '0x3' } });
+    expect(await new KamuiReader(live.provider, ACCOUNT).liveOpFor(p.kind, p.payload)).toEqual({ opId: '0x' + opKey, op: expect.objectContaining({ kind: 'GUARDIAN_THRESHOLD', generation: 3 }) });
+    // The owners changed since: the pointer still names it, but it can no longer execute.
+    const stale = fakeProvider({ ops: { [opKey]: pending('GUARDIAN_THRESHOLD', 3) }, storage: { [slot]: opId, [generationKey]: '0x4' } });
+    expect(await new KamuiReader(stale.provider, ACCOUNT).liveOpFor(p.kind, p.payload)).toBeNull();
+    const executed = fakeProvider({ ops: { [opKey]: pending('GUARDIAN_THRESHOLD', 3, { executed: true }) }, storage: { [slot]: opId, [generationKey]: '0x3' } });
+    expect(await new KamuiReader(executed.provider, ACCOUNT).liveOpFor(p.kind, p.payload)).toBeNull();
+    const none = fakeProvider({});
+    expect(await new KamuiReader(none.provider, ACCOUNT).liveOpFor(p.kind, p.payload)).toBeNull();
+    expect(none.calls).toHaveLength(0);
+  });
+
+  test('verifierProposal finds an ADD_VERIFIER proposal through the live pointer, whatever the proposal count', async () => {
+    const classHash = '0x1234abcd';
+    const p = verifierOpPayload(OWNER_KINDS.EIP191_SECP256K1, classHash);
+    const opId = verifierOpId(OWNER_KINDS.EIP191_SECP256K1, classHash, 40); // past the old 24-count scan
+    expect(BigInt(opId)).toBe(BigInt(hash.computePoseidonHashOnElements([p.kind, p.payload, '0x28'])));
+    const slot = BigInt(pendingLiveStorageKey(p.kind, p.payload)).toString(16);
+    const opKey = BigInt(opId).toString(16);
+    const live = fakeProvider({ ops: { [opKey]: pending('ADD_VERIFIER', 2) }, storage: { [slot]: opId, [generationKey]: '0x2' } });
+    expect(await new KamuiReader(live.provider, ACCOUNT).verifierProposal(OWNER_KINDS.EIP191_SECP256K1, classHash)).toEqual({ opId: '0x' + opKey, op: expect.objectContaining({ kind: 'ADD_VERIFIER' }) });
+    const stale = fakeProvider({ ops: { [opKey]: pending('ADD_VERIFIER', 2) }, storage: { [slot]: opId, [generationKey]: '0x3' } });
+    expect(await new KamuiReader(stale.provider, ACCOUNT).verifierProposal(OWNER_KINDS.EIP191_SECP256K1, classHash)).toBeNull();
   });
 });

@@ -174,6 +174,21 @@ export async function saveUnrecordedSessions(sessions: RegistrySession[]): Promi
   else await remove('unrecorded-sessions');
 }
 
+/**
+ * Guardians proposed from this device whose key is only known from a signature (an Ethereum
+ * wallet), so their proposal can be found and finished after a reload without asking again.
+ */
+export type GuardianCandidate = { kind: string; pubkey: string[]; label: string };
+
+export async function loadGuardianCandidates(): Promise<GuardianCandidate[]> {
+  return (await unseal<GuardianCandidate[]>(await get<Sealed>('guardian-candidates'))) ?? [];
+}
+
+export async function saveGuardianCandidates(candidates: GuardianCandidate[]): Promise<void> {
+  if (candidates.length) await put('guardian-candidates', await seal(candidates));
+  else await remove('guardian-candidates');
+}
+
 /** Forgets this device's key and account. The key stays an owner on chain until it is removed. */
 export async function forget(): Promise<void> {
   await remove('device');
@@ -183,4 +198,5 @@ export async function forget(): Promise<void> {
   await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await remove('unrecorded-sessions');
+  await remove('guardian-candidates');
 }

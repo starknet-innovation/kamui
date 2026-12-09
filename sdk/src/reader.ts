@@ -1,13 +1,29 @@
 // Read-only view of a Kamui account.
 import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
-import { type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
-import { verifierOpId } from './owners.js';
+import { MAX_GUARDIANS, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
+import { verifierOpPayload } from './owners.js';
 import { ownerKey } from './signers.js';
 import { sameFelt, shortStringText, toHex } from './utils.js';
 
-/** A timelocked proposal as `get_pending_op` returns it. `kind` is empty for an unknown id. */
-export type PendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean };
+/**
+ * A timelocked proposal as `get_pending_op` returns it. `kind` is empty for an unknown id.
+ * `generation` is the owner set generation it was made under: it can only execute while the
+ * account's generation (`KamuiReader.pendingGeneration`) is the same.
+ */
+export type PendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
+
+// PendingOpsComponent's storage (contracts/src/pending_ops.cairo), embedded flat
+// (`#[substorage(v0)]`), has no getter for the generation or the live pointers, so they are read
+// as storage: a scalar lives at `sn_keccak(name)`, a `Map<felt252, _>` entry at
+// `pedersen(sn_keccak(name), key)` reduced below 2^251 - 256.
+const STORAGE_ADDRESS_BOUND = (1n << 251n) - 256n;
+const PENDING_GENERATION_KEY = toHex(hash.starknetKeccak('Pending_generation'));
+/** The storage address of `Pending_live[poseidon(kind, payload)]`, the id of the op last proposed for that change. */
+export function pendingLiveStorageKey(kind: string, payload: string): string {
+  const liveKey = hash.computePoseidonHashOnElements([toHex(kind), toHex(payload)]);
+  return toHex(BigInt(hash.computePedersenHash(toHex(hash.starknetKeccak('Pending_live')), liveKey)) % STORAGE_ADDRESS_BOUND);
+}
 
 /** An owner as the account stores it: its kind, its key as felts, and the slot it occupies. */
 export type OwnerRecord = { slot: number; kind: string; pubkey: string[] };
@@ -43,6 +59,12 @@ export class KamuiReader {
 
   private async felt(entrypoint: string, calldata: string[] = []): Promise<string> {
     return (await this.call(entrypoint, calldata))[0]!;
+  }
+
+  private async storage(key: string): Promise<string> {
+    // RpcProvider answers `{ value }`; other providers may answer the bare felt.
+    const result = (await this.provider.getStorageAt(this.address, key)) as unknown as string | { value: string };
+    return typeof result === 'string' ? result : result.value;
   }
 
   async isDeployed(): Promise<boolean> {
@@ -93,7 +115,7 @@ export class KamuiReader {
 
   /** A timelocked proposal by its id: `kind` is the op kind (`ADD_VERIFIER`, ...), `payload` the hash of its arguments. Unknown ids read as zeros. */
   async pendingOp(opId: string): Promise<PendingOp> {
-    const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled] = await this.call('get_pending_op', [toHex(opId)]);
+    const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled, generation] = await this.call('get_pending_op', [toHex(opId)]);
     return {
       kind: BigInt(kind!) === 0n ? '' : shortStringText(kind!),
       payload: toHex(payload!),
@@ -102,30 +124,56 @@ export class KamuiReader {
       expiresAt: Number(BigInt(expiresAt!)),
       executed: BigInt(executed!) === 1n,
       cancelled: BigInt(cancelled!) === 1n,
+      generation: Number(BigInt(generation!)),
     };
   }
 
-  /**
-   * The live proposal to add `classHash` for `kind`, if one exists: proposals are numbered by the
-   * account's count, so the first `maxCount` ids are tried (`verifierOpId`). Returns the id and the
-   * op, or null when none is pending.
-   */
-  async verifierProposal(kind: string, classHash: string, maxCount = 24): Promise<{ opId: string; op: PendingOp } | null> {
-    return this.liveOp(Array.from({ length: maxCount }, (_, count) => verifierOpId(kind, classHash, count)), 'ADD_VERIFIER');
+  /** The owner set generation: bumped on every owner change, which kills every proposal made before it. */
+  async pendingGeneration(): Promise<number> {
+    return Number(BigInt(await this.storage(PENDING_GENERATION_KEY)));
+  }
+
+  /** Whether `op` could still execute, as the contract's `live_op_id` judges it: not executed, cancelled or expired, and from the current generation. */
+  static isLive(op: PendingOp, opKind: string, generation: number, now = Math.floor(Date.now() / 1000)): boolean {
+    return op.kind === opKind && !op.executed && !op.cancelled && op.expiresAt >= now && op.generation === generation;
   }
 
   /**
-   * The newest live proposal (not executed, cancelled or expired) among candidate ids, which are
-   * the ids of one change under successive proposal counts (`verifierOpId`, `guardianOpId`).
+   * The live proposal for one change (`kind` is the op kind tag as a felt, `payload` its payload
+   * hash, e.g. from `guardianOpPayload`), read from the account's own pointer to it, whatever the
+   * proposal count was. Null when none is live.
+   */
+  async liveOpFor(kind: string, payload: string): Promise<{ opId: string; op: PendingOp } | null> {
+    const opId = await this.storage(pendingLiveStorageKey(kind, payload));
+    if (BigInt(opId) === 0n) return null;
+    const [op, generation] = await Promise.all([this.pendingOp(opId), this.pendingGeneration()]);
+    return KamuiReader.isLive(op, shortStringText(kind), generation) ? { opId: toHex(opId), op } : null;
+  }
+
+  /**
+   * The live proposal to add `classHash` for `kind`, if one exists, read from the account's own
+   * pointer to it (`liveOpFor`), whatever the proposal count has reached. Returns the id and the
+   * op, or null when none is pending.
+   */
+  async verifierProposal(kind: string, classHash: string): Promise<{ opId: string; op: PendingOp } | null> {
+    const { kind: opKind, payload } = verifierOpPayload(kind, classHash);
+    return this.liveOpFor(opKind, payload);
+  }
+
+  /**
+   * The newest live proposal (not executed, cancelled or expired, and from the current owner set
+   * generation) among candidate ids, which are the ids of one change under successive proposal
+   * counts (`verifierOpId`, `guardianOpId`).
    */
   async liveOp(ids: readonly string[], opKind: string): Promise<{ opId: string; op: PendingOp } | null> {
     // Eight reads at a time: public nodes rate-limit `starknet_call`.
     const ops: PendingOp[] = [];
     for (let i = 0; i < ids.length; i += 8) ops.push(...(await Promise.all(ids.slice(i, i + 8).map((opId) => this.pendingOp(opId)))));
+    const generation = await this.pendingGeneration();
     const now = Math.floor(Date.now() / 1000);
     for (let i = ops.length - 1; i >= 0; i--) {
       const op = ops[i]!;
-      if (op.kind === opKind && !op.executed && !op.cancelled && op.expiresAt > now) return { opId: ids[i]!, op };
+      if (KamuiReader.isLive(op, opKind, generation, now)) return { opId: ids[i]!, op };
     }
     return null;
   }
@@ -135,10 +183,12 @@ export class KamuiReader {
     return this.felt('get_verifier_class', [toHex(kind)]);
   }
 
-  /** Every guardian with its id, kind, key and weight. */
+  /**
+   * Every guardian with its id, kind, key and weight. Removing a guardian empties its slot without
+   * moving the others (`execute_remove_guardian`), so every slot is read, not the first `count`.
+   */
   async guardians(): Promise<GuardianRecord[]> {
-    const count = Number(BigInt(await this.felt('get_guardian_count')));
-    const records = await Promise.all(Array.from({ length: count }, async (_, id) => {
+    const records = await Promise.all(Array.from({ length: MAX_GUARDIANS }, async (_, id) => {
       const [kind, length, ...rest] = await this.call('get_guardian', [toHex(id)]);
       const n = Number(BigInt(length!));
       return { id, kind: toHex(kind!), pubkey: rest.slice(0, n).map((f) => toHex(f)), weight: Number(BigInt(rest[n]!)) };

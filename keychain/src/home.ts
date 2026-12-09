@@ -21,7 +21,7 @@ import {
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
-import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord } from './vault';
+import { forget, loadGuardianCandidates, loadKnownPasskeys, loadUnrecordedSessions, saveGuardianCandidates, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, provider } from './context';
 import { isSameOwner, rpId, type Signing } from './owner';
 import { TIMELOCK_HOURS, eip191Status, ethereumProvider, ethereumWalletAcceptance, executeEip191Call, inWords, proposeEip191Call, starknetWalletAcceptance, starknetWallets } from './wallets';
@@ -236,11 +236,16 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
   const nodes: Node[] = [el('h2', 'Guardians')];
   const wallets = await starknetWallets();
   // Candidates this browser can name without a signature: the Starknet wallet extensions.
-  const candidates: { kind: string; pubkey: string[]; label: string }[] = [];
+  const candidates: GuardianCandidate[] = [];
   for (const wallet of wallets) {
     try { candidates.push(await starknetWalletGuardian(wallet, record.chainId)); } catch { /* not usable as a guardian here */ }
   }
-  const state = await readGuardians(reader, record.account, candidates);
+  // Guardians proposed from here whose key took a signature to learn (an Ethereum wallet): kept
+  // so their proposal is still found, and can be finished, after a reload.
+  const proposed = await loadGuardianCandidates();
+  const state = await readGuardians(reader, record.account, [...candidates, ...proposed]);
+  const stillPending = proposed.filter((c) => state.pending.some((p) => p.kind === 'add' && p.label === c.label));
+  if (stillPending.length !== proposed.length) await saveGuardianCandidates(stillPending);
   const send = async (calls: Call[]) => {
     await sendAsOwner(signing, record, calls);
     status('');
@@ -310,6 +315,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
         if (!c) throw new Error('No Ethereum wallet was found.');
         if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) throw new Error('This wallet is already a guardian.');
         status('Proposing the guardian…');
+        await saveGuardianCandidates([...proposed.filter((p) => !sameFelt(ownerKey(p.kind, p.pubkey), ownerKey(c.kind, c.pubkey))), c]);
         await send([guardianCalls.proposeAdd(record.account, c)]);
       }));
     }

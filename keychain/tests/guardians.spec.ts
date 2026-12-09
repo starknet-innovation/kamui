@@ -85,4 +85,34 @@ test.describe('guardians', () => {
     await expect(page.getByText('Removing Starknet wallet (guardian 1) is proposed; it can be completed in 48 hours.')).toBeVisible();
     expect(world.sponsorRequests[3]!.calls[0]!.selector).toBe(selectorOf('propose_remove_guardian'));
   });
+
+  test('a proposal is found whatever the proposal count, and dies with an owner change', async ({ page }) => {
+    const world = await setup(page);
+    // The account has made 40 proposals before this one: far past any fixed range of counts.
+    world.proposalCount = 40;
+    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' }).click();
+    await confirm(page);
+    const opId = opIdHex(guardianOpId({ add: { kind: OWNER_KINDS.STARK_SNIP12, pubkey: [WALLET_PUB, WALLET_ADDRESS], weight: 1 } }, 40));
+    expect(world.pendingOps.has(opId)).toBe(true);
+    world.pendingOps.get(opId)!.validAfter = Math.floor(Date.now() / 1000) - 1;
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Finish: adding fake wallet (starknet wallet) as a guardian' })).toBeVisible();
+
+    // The owner set changes: the proposal can no longer execute, so it is not offered.
+    world.generation += 1;
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Finish: adding fake wallet (starknet wallet) as a guardian' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toBeVisible();
+  });
+
+  test('guardians after a removed one are still listed', async ({ page }) => {
+    const world = await setup(page);
+    // Slot 0 was removed on chain; the guardian in slot 1 stays in slot 1.
+    world.guardians = [undefined, { kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x' + BigInt(WALLET_PUB).toString(16), '0x' + BigInt(WALLET_ADDRESS).toString(16)], weight: 1 }];
+    world.guardianThreshold = 1;
+    await page.reload();
+    await expect(page.getByRole('cell', { name: 'Starknet wallet' })).toBeVisible();
+    await expect(page.getByText('1 of 1 guardian must approve a recovery.')).toBeVisible();
+  });
 });

@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
+import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -81,12 +81,14 @@ export type World = {
   /** Timelocked proposals by op id (hex), as `get_pending_op` answers. */
   pendingOps: Map<string, FakePendingOp>;
   proposalCount: number;
+  /** The owner set generation: every owner change bumps it, and proposals from an older one are dead. */
+  generation: number;
   /** Wallet account contracts on the fake chain: address to the Stark public key `get_owner` answers. */
   walletContracts: Map<bigint, string>;
   /** Proposals made while this is set are executable at once, as if 48 hours had passed. */
   timelockElapsed?: boolean;
-  /** Guardians by id, the threshold, the recovery nonce and the recovery in flight. */
-  guardians: { kind: string; pubkey: string[]; weight: number }[];
+  /** Guardians by slot (a removed one leaves a hole, as on chain), the threshold, the recovery nonce and the recovery in flight. */
+  guardians: ({ kind: string; pubkey: string[]; weight: number } | undefined)[];
   guardianThreshold: number;
   recoveryNonce: number;
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
@@ -94,15 +96,18 @@ export type World = {
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
   recoveryDelayElapsed?: boolean;
+  /** The relay starts the next initiation on chain but its answer is lost (a 502), as if the network dropped it. */
+  initiationAnswerLost?: boolean;
 };
 
-export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean };
+export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
+  world.generation += 1;
   world.anchor += 1n;
   world.epoch += 1;
   world.sessions.clear();
@@ -224,7 +229,7 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : world.verifierClasses.get(kind) ?? '0x0'];
     }
     case selector('get_guardian_count'):
-      return [hex(world.guardians.length)];
+      return [hex(world.guardians.filter(Boolean).length)];
     case selector('get_guardian'): {
       const g = world.guardians[Number(BigInt(calldata[0]!))];
       return g ? [g.kind, hex(g.pubkey.length), ...g.pubkey, hex(g.weight)] : ['0x0', '0x0', '0x0'];
@@ -243,8 +248,8 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
     }
     case selector('get_pending_op'): {
       const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
-      if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-      return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0'];
+      if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+      return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0', hex(op.generation)];
     }
     case selector('get_owners_anchor'):
       return [hex(world.anchor)];
@@ -286,6 +291,18 @@ function rpc(world: World, method: string, params: any): unknown {
       const request = params.request ?? params[0];
       if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
       return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
+    }
+    case 'starknet_getStorageAt': {
+      // The PendingOps storage the reader reads directly: the generation, and the live pointer
+      // per (kind, payload), which names the op proposed last for it until it executes or is cancelled.
+      const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
+      if (!isAccount(contract)) return '0x0';
+      if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
+      let live = '0x0';
+      for (const [opId, op] of world.pendingOps) {
+        if (BigInt(pendingLiveStorageKey(op.kind, op.payload)) === key && !op.executed && !op.cancelled) live = opId;
+      }
+      return live;
     }
     case 'starknet_getTransactionStatus':
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
@@ -363,7 +380,9 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       const [kind, length] = [hex(BigInt(call.data[1]!)), Number(BigInt(call.data[2]!))];
       const pubkey = call.data.slice(3, 3 + length).map((f) => hex(BigInt(f)));
       executeOp(world, hex(BigInt(call.data[0]!)));
-      world.guardians.push({ kind, pubkey, weight: Number(BigInt(call.data[3 + length]!)) });
+      // The first empty slot, as execute_add_guardian picks it.
+      const slot = world.guardians.findIndex((g) => !g);
+      world.guardians[slot === -1 ? world.guardians.length : slot] = { kind, pubkey, weight: Number(BigInt(call.data[3 + length]!)) };
       if (world.guardianThreshold === 0) world.guardianThreshold = 1;
       if (world.pendingRecovery) world.pendingRecovery.active = false;
     } else if (call.selector === selector('propose_remove_guardian')) {
@@ -372,8 +391,9 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
     } else if (call.selector === selector('execute_remove_guardian')) {
       executeOp(world, hex(BigInt(call.data[0]!)));
-      world.guardians.splice(Number(BigInt(call.data[1]!)), 1);
-      world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.length);
+      // The slot is emptied, the others stay where they are (execute_remove_guardian).
+      world.guardians[Number(BigInt(call.data[1]!))] = undefined;
+      world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
     } else if (call.selector === selector('propose_guardian_threshold')) {
       const t = Number(BigInt(call.data[0]!));
       propose(world, hex(BigInt(guardianOpId({ threshold: t }, world.proposalCount))), 'GUARDIAN_THRESHOLD', hash.computePoseidonHashOnElements([shortStringFelt('threshold'), hex(t)]));
@@ -391,7 +411,7 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       const opId = hex(BigInt(verifierOpId(kind, classHash, world.proposalCount++)));
       const now = Math.floor(Date.now() / 1000);
       const validAfter = world.timelockElapsed ? now - 1 : now + VERIFIER_TIMELOCK_SECONDS;
-      world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt('ADD_VERIFIER'))), payload: hex(BigInt(hash.computePoseidonHashOnElements([kind, classHash]))), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false });
+      world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt('ADD_VERIFIER'))), payload: hex(BigInt(hash.computePoseidonHashOnElements([kind, classHash]))), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false, generation: world.generation });
     } else if (call.selector === selector('execute_verifier_class')) {
       const [opId, kind, classHash] = [hex(BigInt(call.data[0]!)), hex(BigInt(call.data[1]!)), hex(BigInt(call.data[2]!))];
       const op = world.pendingOps.get(opId);
@@ -420,7 +440,7 @@ function propose(world: World, opId: string, kind: string, payload: string) {
   world.proposalCount++;
   const now = Math.floor(Date.now() / 1000);
   const validAfter = world.timelockElapsed ? now - 1 : now + VERIFIER_TIMELOCK_SECONDS;
-  world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt(kind))), payload: hex(BigInt(payload)), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false });
+  world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt(kind))), payload: hex(BigInt(payload)), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false, generation: world.generation });
 }
 function executeOp(world: World, opId: string) {
   const op = world.pendingOps.get(opId);
@@ -533,11 +553,22 @@ export async function installFakes(context: BrowserContext, world: World) {
       if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
       world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
       world.recoveryNonce += 1;
+      if (world.initiationAnswerLost) {
+        world.initiationAnswerLost = false;
+        return json(route, { error: 'BAD_GATEWAY' }, 502);
+      }
       return json(route, { transaction_hash: '0xccc' });
+    }
+    if (body.action === 'clear') {
+      const r = world.pendingRecovery;
+      if (!r?.active || now <= r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+      r.active = false;
+      world.recoveryNonce += 1;
+      return json(route, { transaction_hash: '0xeee' });
     }
     if (body.action === 'finalize') {
       const r = world.pendingRecovery;
-      if (!r?.active || r.readyAt > now || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+      if (!r?.active || r.readyAt > now || now > r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
       r.active = false;
       world.recoveryNonce += 1;
       if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));

@@ -41,7 +41,12 @@ class PlaceholderSigner extends Signer {
  * kind (`OWNER_VALIDATE_GAS`) to the bounds. The real signature is asked for once, at `execute`.
  */
 export class OwnerAccount extends Account {
-  private readonly placeholder: PlaceholderSigner;
+  /**
+   * The same account with the placeholder signer, used only for estimates. A separate instance
+   * rather than swapping `this.signer` across an await, so overlapping estimates and an `execute`
+   * never see the placeholder.
+   */
+  private readonly estimator: Account;
 
   constructor(
     options: Omit<AccountOptions, 'signer'>,
@@ -50,23 +55,17 @@ export class OwnerAccount extends Account {
     readonly validateGas: bigint = OWNER_VALIDATE_GAS[owner.kind] ?? 0n,
   ) {
     super({ ...options, signer: new EnvelopeSigner(owner, slot) });
-    this.placeholder = new PlaceholderSigner(owner.kind, slot);
+    this.estimator = new Account({ ...options, provider: this.provider, signer: new PlaceholderSigner(owner.kind, slot) });
   }
 
   override async estimateInvokeFee(calls: AllowArray<Call>, details: UniversalDetails = {}): Promise<EstimateFeeResponseOverhead> {
-    const real = this.signer;
-    this.signer = this.placeholder;
-    try {
-      const estimate = await super.estimateInvokeFee(calls, { ...details, skipValidate: true });
-      const l2 = estimate.resourceBounds.l2_gas;
-      return {
-        ...estimate,
-        overall_fee: estimate.overall_fee + this.validateGas * l2.max_price_per_unit,
-        resourceBounds: { ...estimate.resourceBounds, l2_gas: { ...l2, max_amount: l2.max_amount + this.validateGas } },
-      };
-    } finally {
-      this.signer = real;
-    }
+    const estimate = await this.estimator.estimateInvokeFee(calls, { ...details, skipValidate: true });
+    const l2 = estimate.resourceBounds.l2_gas;
+    return {
+      ...estimate,
+      overall_fee: estimate.overall_fee + this.validateGas * l2.max_price_per_unit,
+      resourceBounds: { ...estimate.resourceBounds, l2_gas: { ...l2, max_amount: l2.max_amount + this.validateGas } },
+    };
   }
 }
 
