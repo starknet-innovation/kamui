@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import { EthSigner, RpcError, constants, hash, stark, transaction, type Call, type InvocationsSignerDetails } from 'starknet';
 import { crc32c, gcpSecp256k1Kms, metadataTokenSource, pemToSec1, readLimitedJson, type Fetch, type Secp256k1Kms } from './gcp-kms';
 import { GcpKmsEthSigner, digestBytes, ozEthPublicKeyCalldata, ozEthSignature, sec1FromOzEthPublicKey } from './gcp-kms-signer';
@@ -9,24 +10,24 @@ import { DEFAULT_RELAYER_SALT, OZ_ETH_ACCOUNT_CLASS_HASH, describeRelayer, parse
 // Synthetic test-only keys. Never used on any network.
 const PRIVATE = '0x1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020101';
 const OTHER = '0x2222222222222222222222222222222222222222222222222222222222222222';
-const PUB = `0x${Buffer.from(secp256k1.getPublicKey(PRIVATE.slice(2), false)).toString('hex')}`;
-const OTHER_PUB = `0x${Buffer.from(secp256k1.getPublicKey(OTHER.slice(2), false)).toString('hex')}`;
+const PUB = `0x${Buffer.from(secp256k1.getPublicKey(hexToBytes(PRIVATE.slice(2)), false)).toString('hex')}`;
+const OTHER_PUB = `0x${Buffer.from(secp256k1.getPublicKey(hexToBytes(OTHER.slice(2)), false)).toString('hex')}`;
 const VERSION = 'projects/kamui-test/locations/europe-west1/keyRings/relayer/cryptoKeys/relayer-k1/cryptoKeyVersions/1';
 const SEPOLIA = constants.StarknetChainId.SN_SEPOLIA;
-const N = secp256k1.CURVE.n;
+const N = secp256k1.Point.Fn.ORDER;
 
 const SPKI_PREFIX = '3056301006072a8648ce3d020106052b8104000a034200';
 const pemOf = (pub: string) => `-----BEGIN PUBLIC KEY-----\n${Buffer.from(SPKI_PREFIX + pub.slice(2), 'hex').toString('base64').match(/.{1,64}/g)!.join('\n')}\n-----END PUBLIC KEY-----\n`;
 
 /** In-process fake: signs like Cloud KMS (DER, possibly high-s) with a known key. */
 function fakeKms(key = PRIVATE, opts: { highS?: boolean } = {}): Secp256k1Kms {
-  const pub = `0x${Buffer.from(secp256k1.getPublicKey(key.slice(2), false)).toString('hex')}`;
+  const pub = `0x${Buffer.from(secp256k1.getPublicKey(hexToBytes(key.slice(2)), false)).toString('hex')}`;
   return {
     keyVersion: VERSION,
     async describe() { return { name: VERSION, algorithm: 'EC_SIGN_SECP256K1_SHA256', protectionLevel: 'HSM', state: 'ENABLED', publicKey: pub }; },
     async signDigest(digest) {
-      const sig = secp256k1.sign(digest, key.slice(2), { lowS: true, prehash: false });
-      return opts.highS ? new secp256k1.Signature(sig.r, N - sig.s).toDERRawBytes() : sig.toDERRawBytes();
+      const sig = secp256k1.Signature.fromBytes(secp256k1.sign(digest, hexToBytes(key.slice(2)), { lowS: true, prehash: false }));
+      return opts.highS ? new secp256k1.Signature(sig.r, N - sig.s).toBytes('der') : sig.toBytes('der');
     },
   };
 }
@@ -48,8 +49,8 @@ function fakeRest(overrides: { version?: Record<string, unknown>; publicKey?: Re
         const body = JSON.parse(String(init?.body));
         const digest = Buffer.from(body.digest.sha256, 'base64');
         expect(body.digestCrc32c).toBe(String(crc32c(digest)));
-        const sig = secp256k1.sign(digest, PRIVATE.slice(2), { lowS: true, prehash: false });
-        const der = (overrides.highS ? new secp256k1.Signature(sig.r, N - sig.s) : sig).toDERRawBytes();
+        const sig = secp256k1.Signature.fromBytes(secp256k1.sign(digest, hexToBytes(PRIVATE.slice(2)), { lowS: true, prehash: false }));
+        const der = (overrides.highS ? new secp256k1.Signature(sig.r, N - sig.s) : sig).toBytes('der');
         return json({ name: VERSION, verifiedDigestCrc32c: true, protectionLevel: 'HSM', signature: Buffer.from(der).toString('base64'), signatureCrc32c: String(crc32c(der)), ...overrides.sign });
       }
       return new Response('not found', { status: 404 });
@@ -75,7 +76,7 @@ function ozVerifies(txHash: string, sig: string[], pub = PUB): boolean {
   const [rl, rh, sl, sh] = sig.map(BigInt) as [bigint, bigint, bigint, bigint];
   if ([rl, rh, sl, sh].some((v) => v >= 1n << 128n)) return false;
   const r = rl + (rh << 128n), s = sl + (sh << 128n);
-  return secp256k1.verify(new secp256k1.Signature(r, s), digestBytes(txHash), pub.slice(2), { lowS: false, prehash: false });
+  return secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digestBytes(txHash), hexToBytes(pub.slice(2)), { lowS: false, prehash: false });
 }
 const invokeHash = (calls: Call[], d: InvocationsSignerDetails) => hash.calculateInvokeTransactionHash({
   ...d, senderAddress: d.walletAddress, compiledCalldata: transaction.getExecuteCalldata(calls, '1'), version: d.version,

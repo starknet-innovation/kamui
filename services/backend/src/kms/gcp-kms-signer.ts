@@ -12,7 +12,8 @@
 // signature that does not verify under it is refused, so a swapped KMS key cannot sign silently.
 // Only INVOKE transactions are signed by default. DEPLOY_ACCOUNT is enabled only for the operator
 // script, and only for this key's own account. Typed messages and DECLARE are refused.
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import {
   CallData, hash, stark, transaction,
   type Call, type DeclareSignerDetails, type DeployAccountSignerDetails, type InvocationsSignerDetails,
@@ -20,7 +21,7 @@ import {
 } from 'starknet';
 import type { Secp256k1Kms } from './gcp-kms';
 
-const N = secp256k1.CURVE.n;
+const N = secp256k1.Point.Fn.ORDER;
 const HALF_N = N >> 1n;
 const MASK_128 = (1n << 128n) - 1n;
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -32,7 +33,7 @@ const hex = (n: bigint) => `0x${n.toString(16)}`;
 /** Validates an uncompressed SEC1 secp256k1 point (`0x04` + x + y) and returns it lowercase. */
 export function assertSec1Point(publicKey: string): string {
   if (!/^0x04[0-9a-fA-F]{128}$/.test(publicKey)) throw new Error('KMS_PUBLIC_KEY_INVALID');
-  try { secp256k1.ProjectivePoint.fromHex(publicKey.slice(2)).assertValidity(); }
+  try { secp256k1.Point.fromHex(publicKey.slice(2)).assertValidity(); }
   catch { throw new Error('KMS_PUBLIC_KEY_INVALID'); }
   return publicKey.toLowerCase();
 }
@@ -72,12 +73,13 @@ export function digestBytes(value: string | bigint): Uint8Array {
 export function ozEthSignature(der: Uint8Array, digest: Uint8Array, publicKey: string): string[] {
   let r: bigint, s: bigint;
   try {
-    const parsed = secp256k1.Signature.fromDER(der).normalizeS();
-    r = parsed.r; s = parsed.s;
+    const parsed = secp256k1.Signature.fromBytes(der, 'der');
+    r = parsed.r; s = parsed.s > HALF_N ? N - parsed.s : parsed.s; // noble 2 has no normalizeS()
   } catch { throw new Error('KMS_SIGNATURE_INVALID'); }
   if (r <= 0n || r >= N || s <= 0n || s > HALF_N) throw new Error('KMS_SIGNATURE_INVALID');
   let valid = false;
-  try { valid = secp256k1.verify(new secp256k1.Signature(r, s), digest, publicKey.slice(2), { lowS: true, prehash: false }); }
+  // noble 2: verify takes compact signature bytes and key bytes, and hashes the message unless prehash is false.
+  try { valid = secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digest, hexToBytes(publicKey.slice(2)), { lowS: true, prehash: false }); }
   catch { valid = false; }
   if (!valid) throw new Error('KMS_SIGNATURE_MISMATCH');
   return [r & MASK_128, r >> 128n, s & MASK_128, s >> 128n].map(hex);
