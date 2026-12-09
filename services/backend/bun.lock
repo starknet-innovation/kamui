@@ -5,6 +5,7 @@
     "": {
       "name": "social-backend",
       "dependencies": {
+        "@noble/curves": "2.4.0",
         "garaga": "1.1.0",
         "starknet": "11.12.0",
       },

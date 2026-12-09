@@ -1,5 +1,5 @@
 // Independently retain only public transaction receipt/bounds metadata, never calldata.
-import { existsSync,readFileSync,writeFileSync } from 'node:fs';
+import { readFileSync,writeFileSync } from 'node:fs';
 const [kind,transactionHash]=process.argv.slice(2);
 const RPC='https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
 const path=new URL('../../results/run-12-receipts.json',import.meta.url);
@@ -10,7 +10,9 @@ try{
  const bounds=transaction.resource_bounds;
  const max=bounds?Object.values(bounds).reduce((s:bigint,b:any)=>s+BigInt(b.max_amount)*BigInt(b.max_price_per_unit),0n)+BigInt(transaction.tip??0)*BigInt(bounds.l2_gas?.max_amount??0):null;
  const record={kind,transaction_hash:transactionHash,execution_status:receipt.execution_status,finality_status:receipt.finality_status,block_number:receipt.block_number,actual_fee:{amount:receipt.actual_fee?.amount,unit:receipt.actual_fee?.unit},maximum_signed_fri:max===null?undefined:String(max),sender_address:transaction.sender_address};
- const previous=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):[];
+ const previous=readRows(path);
  const rows=previous.filter((r:any)=>r.transaction_hash!==transactionHash);rows.push(record);
  writeFileSync(path,JSON.stringify(rows,null,2)+'\n');console.log(JSON.stringify(record,null,2));
 }catch{console.error('PUBLIC_RECEIPT_CHECK_FAILED');process.exitCode=1;}
+// Read once and treat a missing file as empty: no exists-then-read window.
+function readRows(file:URL):any[]{try{return JSON.parse(readFileSync(file,'utf8'));}catch(error:any){if(error?.code==='ENOENT')return [];throw error;}}

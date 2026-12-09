@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { constants, hash } from 'starknet';
 import { mkdtemp, writeFile, chmod, symlink, rm, stat, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { KmsK1Signer, type KmsPort } from './signer';
 import { HttpReadRpc, OperatorRpcError, parseOperatorInput, preflight, reviewAndSign,
   readPrivateInput, reservePrivateOutput, safeStatus, type OperatorInput, type ReadRpc, type ReadMethod } from './operator';
 function fixture() {
-  const secret = secp256k1.utils.randomPrivateKey();
+  const secret = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(secret, false)).toString('hex')}`;
   const keyId = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
   let kmsRequests = 0;
@@ -22,7 +22,7 @@ function fixture() {
     async sign(_id, digest) {
       kmsRequests++;
       return { $metadata: {}, KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256',
-        Signature: secp256k1.sign(digest, secret).toDERRawBytes() };
+        Signature: secp256k1.Signature.fromBytes(secp256k1.sign(digest, secret, { prehash: false })).toBytes('der') };
     },
   };
   const input = parseOperatorInput({ schema: 'kamui.kms-operator.v1', region: 'eu-west-1', keyId, publicKey,

@@ -21,8 +21,12 @@ export type LogEntry = {
   /** Class name of an unexpected error. Never its message: messages may quote input. */
   error_class?: string;
   port?: number;
-  /** Whether the KMS key has replicas in other Regions. Logged once at startup. */
+  /** Which KMS holds the key. Logged once at startup. */
+  kms_provider?: 'aws' | 'gcp';
+  /** Whether the AWS KMS key has replicas in other Regions. Logged once at startup. */
   multi_region?: boolean;
+  /** Cloud KMS protection level of the key version. Logged once at startup. */
+  protection_level?: 'HSM' | 'SOFTWARE';
 };
 
 export type Logger = (entry: LogEntry) => void;

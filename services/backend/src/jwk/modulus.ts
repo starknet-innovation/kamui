@@ -129,16 +129,18 @@ const UNKNOWN_KID_FELT = shortStringFelt(UNKNOWN_KID).replace(/^0x0*/, '');
 /**
  * The key the registry stores for (iss, kid), as 24 limbs, read from
  * storage with `get_key`. null when the registry has no such key. Any other failure throws, so
- * a node error can never be mistaken for "no key".
+ * a node error can never be mistaken for "no key". With `blockNumber`, storage is read as of
+ * that block (`block_id: {block_number}`) instead of the node's default (latest).
  */
-export async function storedKey(ctx: { provider: { callContract(call: { contractAddress: string; entrypoint: string; calldata: string[] }): Promise<string[]> }; registryContractAddress: string }, iss: string, kid: string): Promise<bigint[] | null> {
+export async function storedKey(ctx: { provider: { callContract(call: { contractAddress: string; entrypoint: string; calldata: string[] }, blockIdentifier?: number): Promise<string[]> }; registryContractAddress: string }, iss: string, kid: string, blockNumber?: number): Promise<bigint[] | null> {
   let felts: string[];
   try {
-    felts = await ctx.provider.callContract({
+    const call = {
       contractAddress: ctx.registryContractAddress,
       entrypoint: 'get_key',
       calldata: CallData.compile([byteArray.byteArrayFromString(iss), byteArray.byteArrayFromString(kid)]),
-    });
+    };
+    felts = await (blockNumber === undefined ? ctx.provider.callContract(call) : ctx.provider.callContract(call, blockNumber));
   } catch (e) {
     const text = `${(e as Error).message ?? ''} ${JSON.stringify((e as { baseError?: unknown }).baseError ?? '')}`;
     if (text.includes(UNKNOWN_KID) || text.toLowerCase().includes(UNKNOWN_KID_FELT)) return null;

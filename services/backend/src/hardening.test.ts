@@ -1,6 +1,6 @@
 // Kamui: the limiter, the client address, logs, metrics and the proof queue.
 import { describe, expect, test } from 'bun:test';
-import { resolveChain } from './env';
+import { confirmChainWithin, resolveChain } from './env';
 import { HttpError } from './http';
 import { MemoryLimiter } from './limiter';
 import { errorCode, log, setLogSink } from './log';
@@ -103,6 +103,17 @@ describe('chain', () => {
     const wrong = await resolveChain({ getChainId: async () => '0x534e5f4d41494e' } as any, 'SN_SEPOLIA', 1);
     await expect(wrong.confirmed).rejects.toThrow('SN_MAIN');
     expect((await resolveChain({ getChainId: async () => '0x534e5f4d41494e' } as any, '')).chain).toBe('SN_MAIN');
+  });
+
+  test('a one-shot job waits a bounded time for chain confirmation and fails if it cannot get it', async () => {
+    const ok = await resolveChain({ getChainId: async () => '0x534e5f5345504f4c4941' } as any, 'SN_SEPOLIA', 1);
+    await confirmChainWithin(ok.confirmed, 1000);
+    const down = await resolveChain({ getChainId: async () => { throw new Error('down'); } } as any, 'SN_SEPOLIA', 1000);
+    await expect(confirmChainWithin(down.confirmed, 50)).rejects.toThrow('CHAIN_UNCONFIRMED');
+    const hung = await resolveChain({ getChainId: () => new Promise<string>(() => {}) } as any, 'SN_SEPOLIA', 5);
+    await expect(confirmChainWithin(hung.confirmed, 50)).rejects.toThrow('CHAIN_UNCONFIRMED');
+    const wrong = await resolveChain({ getChainId: async () => '0x534e5f4d41494e' } as any, 'SN_SEPOLIA', 1);
+    await expect(confirmChainWithin(wrong.confirmed, 1000)).rejects.toThrow('SN_MAIN');
   });
 });
 

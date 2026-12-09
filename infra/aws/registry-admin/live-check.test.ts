@@ -2,11 +2,11 @@ import { test, expect } from 'bun:test';
 import { mkdtemp, writeFile, chmod, mkdir, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { type KmsPort, digestBytes } from './signer';
 import { challenge, parseLiveCheckInput, checkKmsInteroperability, runLiveCheck, readLiveCheckInput } from './live-check';
 function fixture() {
-  const key = secp256k1.utils.randomPrivateKey();
+  const key = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(key, false)).toString('hex')}`;
   const keyId = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
   const input = { region: 'eu-west-1', keyId, publicKey };
@@ -14,9 +14,9 @@ function fixture() {
   const port: KmsPort = {
     async getPublicKey() { calls.push('getPublicKey'); return { KeyId: keyId, KeyUsage: 'SIGN_VERIFY', KeySpec: 'ECC_SECG_P256K1',
       SigningAlgorithms: ['ECDSA_SHA_256'], PublicKey: Buffer.from('3056301006072a8648ce3d020106052b8104000a034200' + publicKey.slice(2), 'hex'), $metadata: {} }; },
-    async sign(_keyId, digest) { calls.push('sign'); const low = secp256k1.sign(digest, key);
-      const high = new secp256k1.Signature(low.r, secp256k1.CURVE.n - low.s);
-      return { KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: high.toDERRawBytes(), $metadata: {} }; },
+    async sign(_keyId, digest) { calls.push('sign'); const low = secp256k1.Signature.fromBytes(secp256k1.sign(digest, key, { prehash: false }));
+      const high = new secp256k1.Signature(low.r, secp256k1.Point.Fn.ORDER - low.s);
+      return { KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: high.toBytes('der'), $metadata: {} }; },
   };
   return { input, port, calls };
 }

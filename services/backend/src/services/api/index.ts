@@ -35,6 +35,7 @@ import { type RecoverContext } from '../recovery/recover';
 import { MemoryLedger, loadBudgets } from '../sponsor/budgets';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { buildApp, metricsResponse, parseLimits } from './app';
+import { gcpKmsRelayerSigner, parseRelayerSigner, relayerStartupEvent } from '../../kms/relayer-signer';
 
 const number = (name: string, fallback: number) => {
   const value = Number(process.env[name] ?? fallback);
@@ -55,7 +56,15 @@ async function main(): Promise<void> {
     provider, chainId, registryAddress: env(`${chain}_REGISTRY_ADDRESS`), relayerAddress: env('RELAYER_ADDRESS'),
   });
   // Kamui: signing keys come from the secret source (secrets.ts), not straight from the environment.
+  // RELAYER_SIGNER=gcp-kms signs in a Cloud KMS HSM instead and reads no relayer key (kms/relayer-signer.ts).
+  let relayerMode: ReturnType<typeof parseRelayerSigner>;
+  try { relayerMode = parseRelayerSigner(process.env.RELAYER_SIGNER); }
+  catch { log('error', 'relayer_signer_config_invalid'); process.exit(1); }
   const secrets = secretSource();
+  const relayerSigner = relayerMode === 'gcp-kms'
+    ? await gcpKmsRelayerSigner({ env: process.env, provider, chainId }).catch((e) => { log('error', relayerStartupEvent(e)); process.exit(1); })
+    : await secrets.get('RELAYER_PRIVATE_KEY');
+  if (relayerMode === 'gcp-kms') log('info', 'relayer_signer_ready', { signer: 'gcp-kms' });
   // Kamui: in process. Replace both with shared implementations when the api is replicated.
   const limiter = new MemoryLimiter();
   const ledger = new MemoryLedger();
@@ -63,7 +72,7 @@ async function main(): Promise<void> {
   const ctx: RecoverContext = {
     provider,
     assertPaidAvailable: () => assertRestoreReady(process.env),
-    relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: await secrets.get('RELAYER_PRIVATE_KEY') }),
+    relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: env('KAMUI_ACCOUNT_CLASS_HASH'),
     audiences: {
       'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
@@ -79,7 +88,13 @@ async function main(): Promise<void> {
   const storage = await openBackendStorage(process.env, `${chainId}:${ctx.classHash}`, () => {
     log('error', 'postgres_writer_lease_lost');
     process.exit(1);
-  }).catch(() => { log('error', 'storage_startup_failed'); process.exit(1); });
+  }).catch((e) => {
+    // Only fixed codes: driver errors can carry the URL. TLS refusals carry a TLS code, no secrets.
+    const message = e instanceof Error ? e.message : '';
+    const code = e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' && /^[A-Z_]{3,60}$/.test(e.code) ? e.code : undefined;
+    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+)$/.test(message) ? message : code });
+    process.exit(1);
+  });
   const { store, recoveryJobs } = storage;
   ctx.funding = storage.funding;
 

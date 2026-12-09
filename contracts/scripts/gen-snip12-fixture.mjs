@@ -3,7 +3,7 @@
 // every wallet uses. Run with `bun run gen-snip12-fixture.mjs` or node.
 // Ported from haycarlitos/shhh-wallet-cairo scripts/ts/gen-stark-snip12-fixture.mjs (MIT).
 import { writeFileSync } from "node:fs";
-import { TypedDataRevision, ec, num, shortString, typedData } from "starknet";
+import { CairoBytes31, TypedDataRevision, ec, num, typedData } from "starknet";
 
 const CHAIN_ID = "SN_MAIN";
 const WALLET = 0x5eban; // the Kamui account the approval is for
@@ -58,10 +58,12 @@ const guardianRecovery = {
 };
 
 const rev1 = TypedDataRevision.ACTIVE;
+// starknet.js 11 removed shortString.encodeShortString; CairoBytes31 is its replacement.
+const shortStringFelt = (text) => CairoBytes31.fromText(text).toHexString();
 const poseidon = (xs) => ec.starkCurve.poseidonHashMany(xs.map((x) => BigInt(x)));
 const domainTypeHash = typedData.getTypeHash(approval.types, "StarknetDomain", rev1);
 const domainHash = typedData.getStructHash(approval.types, "StarknetDomain", domain, rev1);
-const byHand = poseidon([domainTypeHash, shortString.encodeShortString("Kamui"), 1n, shortString.encodeShortString(CHAIN_ID), 1n]);
+const byHand = poseidon([domainTypeHash, shortStringFelt("Kamui"), 1n, shortStringFelt(CHAIN_ID), 1n]);
 if (BigInt(byHand) !== BigInt(domainHash)) throw new Error("domain hash recipe drift");
 
 const approvalTypeHash = typedData.getTypeHash(approval.types, "Approval", rev1);

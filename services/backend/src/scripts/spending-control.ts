@@ -23,6 +23,6 @@ try {
   console.log(JSON.stringify({ status: 'ok', paused: await funding.isPaused() }));
 } catch (error) {
   const message = error instanceof Error ? error.message : '';
-  console.error(JSON.stringify({ status: 'refused', error: /^(POSTGRES_[A-Z_]+|DATABASE_URL_[A-Z_]+|STORAGE_BACKEND_INVALID|SQLITE_PATHS_WITH_POSTGRES)$/.test(message) ? message : 'SPENDING_CONTROL_FAILED' }));
+  console.error(JSON.stringify({ status: 'refused', error: /^(POSTGRES_[A-Z_]+|DATABASE_URL_[A-Z_]+|DATABASE_CA_FILE_[A-Z_]+|STORAGE_BACKEND_INVALID|SQLITE_PATHS_WITH_POSTGRES)$/.test(message) ? message : 'SPENDING_CONTROL_FAILED' }));
   process.exitCode = 1;
 } finally { await lease?.close(); }

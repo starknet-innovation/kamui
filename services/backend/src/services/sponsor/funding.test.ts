@@ -175,7 +175,7 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       p.global = bound({ maxFeePerTx: fee, maxFeePerPeriod: fee, perAccountMaxFeePerPeriod: fee });
       p.operations.recovery = { ...p.global };
       const order: string[] = [];
-      const ctx: any = { funding: new PostgresFunding(sql, p), relayer: { getSignedTransaction: async () => fixture.transaction }, provider: { getChainId: async () => fixture.chainId,
+      const ctx: any = { funding: new PostgresFunding(sql, p), relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async () => fixture.transaction }, provider: { getChainId: async () => fixture.chainId,
         invokeSignedTx: async () => { order.push('send'); return { transaction_hash: fixture.transaction_hash }; } } };
       const journal = { beforeSend: async () => { expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(1); order.push('journal'); }, deploymentConfirmed() {} };
       await journaledTransaction(ctx, {} as any, {}, journal, 'recover', { address: '0x1', identity: '0x2' });
@@ -191,7 +191,7 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const p = policy(); const fee = signedMaxFee(fixture.transaction as any);
       p.global = bound({ maxFeePerTx: fee, maxFeePerPeriod: fee, perAccountMaxFeePerPeriod: fee }); p.operations.recovery = { ...p.global };
       let restored = false, sends = 0;
-      const ctx: any = { funding: new PostgresFunding(sql, p), assertPaidAvailable: () => { if (restored) throw Error('RESTORE_RECONCILIATION_REQUIRED'); }, relayer: { getSignedTransaction: async () => fixture.transaction }, provider: { getChainId: async () => fixture.chainId, invokeSignedTx: async () => { sends++; return { transaction_hash: fixture.transaction_hash }; } } };
+      const ctx: any = { funding: new PostgresFunding(sql, p), assertPaidAvailable: () => { if (restored) throw Error('RESTORE_RECONCILIATION_REQUIRED'); }, relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async () => fixture.transaction }, provider: { getChainId: async () => fixture.chainId, invokeSignedTx: async () => { sends++; return { transaction_hash: fixture.transaction_hash }; } } };
       await expect(journaledTransaction(ctx, {} as any, {}, { beforeSend() { restored = true; }, deploymentConfirmed() {} }, 'recover', { address: '0x1', identity: '0x2' })).rejects.toThrow('RESTORE_RECONCILIATION_REQUIRED');
       expect(sends).toBe(0); expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(1);
     });

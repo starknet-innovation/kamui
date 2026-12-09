@@ -117,7 +117,7 @@ test('intent is committed before broadcast, and a journal failure prevents the s
   let intent: TransactionIntent | undefined;
   let sends = 0;
   const ctx = {
-    relayer: { getSignedTransaction: async () => fixture.transaction },
+    relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async () => fixture.transaction },
     provider: { getChainId: async () => fixture.chainId, invokeSignedTx: async () => {
       sends++;
       expect(intent?.transaction_hash).toBe(fixture.transaction_hash);

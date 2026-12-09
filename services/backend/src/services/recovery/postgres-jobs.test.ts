@@ -41,7 +41,7 @@ async function withDatabase(work:(sql:SQL, second:SQL) => Promise<void>) {
 test('an asynchronous intent commit finishes before broadcast and rejection prevents sending', async () => {
   let sends=0, commit!:()=>void;
   const gate = new Promise<void>(resolve=>{commit=resolve;});
-  const ctx:any = { relayer:{getSignedTransaction:async()=>fixture.transaction}, provider:{getChainId:async()=>fixture.chainId,invokeSignedTx:async()=>{sends++;return {transaction_hash:fixture.transaction_hash};}} };
+  const ctx:any = { relayer:{estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction:async()=>fixture.transaction}, provider:{getChainId:async()=>fixture.chainId,invokeSignedTx:async()=>{sends++;return {transaction_hash:fixture.transaction_hash};}} };
   const work = journaledTransaction(ctx,{contractAddress:'0x1',entrypoint:'recover'}, {}, {beforeSend:async()=>{await gate;},deploymentConfirmed(){}},'recover',result);
   await Bun.sleep(5); expect(sends).toBe(0);
   commit(); await work; expect(sends).toBe(1);

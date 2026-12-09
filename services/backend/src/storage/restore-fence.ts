@@ -1,6 +1,6 @@
 // Host-owned state outside PGDATA. A stale PostgreSQL restore must never restore
 // its own admission permission. The API mounts this file read-only.
-import { readFileSync, lstatSync, mkdirSync, openSync, writeFileSync, fsyncSync, fchmodSync, closeSync, renameSync, unlinkSync, rmdirSync } from 'node:fs';
+import { readFileSync, lstatSync, fstatSync, mkdirSync, openSync, writeFileSync, fsyncSync, fchmodSync, closeSync, renameSync, unlinkSync, rmdirSync, constants } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../http';
@@ -21,9 +21,17 @@ export const RESTORE_REPLAY_WAIT_MS = 600_000;
 export function readRestoreGate(path: string): RestoreGate {
   try {
     if (!isAbsolute(path)) throw new Error();
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw new Error();
-    const value = JSON.parse(readFileSync(path, 'utf8')) as RestoreGate;
+    // Open once without following a symlink, then check and read that same descriptor, so the
+    // file cannot be swapped between the check and the read. O_NONBLOCK keeps a FIFO from
+    // blocking the open before the regular-file check can refuse it.
+    const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let text: string;
+    try {
+      const stat = fstatSync(descriptor);
+      if (!stat.isFile() || stat.size > 4096) throw new Error();
+      text = readFileSync(descriptor, 'utf8');
+    } finally { closeSync(descriptor); }
+    const value = JSON.parse(text) as RestoreGate;
     if (value.version !== 1 || !['blocked', 'ready'].includes(value.state) || !UUID.test(value.generation)
       || !['fresh', 'restore'].includes(value.reason) || !Number.isSafeInteger(value.changedAt) || value.changedAt <= 0
       || (value.state === 'ready' && (!['fresh', 'restored'].includes(value.mode!) || (value.mode === 'fresh') !== (value.reason === 'fresh') || (typeof value.reviewRef !== 'string' || !REF.test(value.reviewRef))))) throw new Error();

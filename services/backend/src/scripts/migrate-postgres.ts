@@ -23,7 +23,7 @@ try {
 } catch (error) {
   // SQL/driver/FS exceptions can contain URLs, paths or row contents. Print only known codes.
   const message = error instanceof Error ? error.message : '';
-  const safe = /^(SQLITE_MIGRATION_[A-Z_]+|RECOVERY_DB_NETWORK_MISMATCH|POSTGRES_[A-Z_]+)$/.test(message);
+  const safe = /^(SQLITE_MIGRATION_[A-Z_]+|RECOVERY_DB_NETWORK_MISMATCH|POSTGRES_[A-Z_]+|DATABASE_CA_FILE_[A-Z_]+)$/.test(message);
   console.error(JSON.stringify({ status: 'refused', error: safe ? message : 'SQLITE_MIGRATION_FAILED' }));
   process.exitCode = 1;
 }
