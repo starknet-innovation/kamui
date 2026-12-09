@@ -20,7 +20,17 @@ pub const RECOVERY_DELAY: u64 = 604800;
 /// After that the pending record is dead and a new proof is needed. Fixed at 7 days.
 pub const FINALIZE_WINDOW: u64 = 604800;
 
-/// Pinned Registry contract address
+/// The JwkRegistry this class trusts for its issuer keys and audiences, pinned per network: a
+/// Scarb feature picks it, so a mainnet build and a Sepolia build are two class hashes and a
+/// build for one network can never verify against the other's registry (see Scarb.toml).
+/// Mainnet: deployed 1 December 2026 from the deployer, roles to be handed to the Foundation's
+/// administrator (contracts/docs/mainnet-proof.md).
+#[cfg(feature: 'mainnet')]
+pub const JWK_REGISTRY_ADDRESS: ContractAddress =
+    0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237;
+/// Sepolia: the registry the hosted keychain and the prover use
+/// (services/backend/deployments.env, SN_SEPOLIA_REGISTRY_ADDRESS).
+#[cfg(feature: 'sepolia')]
 pub const JWK_REGISTRY_ADDRESS: ContractAddress =
     0x4bc2b2afcce053e788511a851e6aeb004d18adb243df4fe852e1b727bd09808;
 

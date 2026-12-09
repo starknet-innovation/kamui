@@ -27,7 +27,7 @@ pub impl OutsideExecutionSNIP12Metadata of openzeppelin_utils::cryptography::sni
 
 #[starknet::component]
 pub mod KamuiCoreComponent {
-    use OwnersComponent::ReadTrait as OwnersReadTrait;
+    use OwnersComponent::{ReadTrait as OwnersReadTrait, VerifyTrait as OwnersVerifyTrait};
     use SRC5Component::InternalTrait as SRC5InternalTrait;
     use SessionKeyComponent::InternalTrait as SessionInternalTrait;
     use SpendingPolicyComponent::InternalTrait as SpendingInternalTrait;
@@ -42,7 +42,7 @@ pub mod KamuiCoreComponent {
     use starknet::account::Call;
     use starknet::storage::{Map, StorageMapReadAccess, StorageMapWriteAccess};
     use starknet::{get_block_timestamp, get_caller_address, get_contract_address, get_tx_info};
-    use crate::owners::OwnersComponent;
+    use crate::owners::{OWNER_ENVELOPE_TAG, OwnersComponent};
     use crate::session::component::SessionKeyComponent;
     use crate::session::interface::SESSION_KEY_INTERFACE_ID;
     use crate::session::spending::SpendingPolicyComponent;
@@ -82,16 +82,18 @@ pub mod KamuiCoreComponent {
         ) -> Array<Span<felt252>> {
             assert(get_caller_address().is_zero(), Errors::INVALID_CALLER);
             assert(is_tx_version_valid(), Errors::INVALID_TX_VERSION);
-            // A 4-element signature is a session's: `[session_pubkey, r, s, valid_until]`.
+            // A 4-element signature is a session's: `[session_pubkey, r, s, valid_until]`. An
+            // owner envelope starts with the tag and is never a session.
             let signature = get_tx_info().unbox().signature;
-            if signature.len() == 4 {
+            if signature.len() == 4 && *signature.at(0) != OWNER_ENVELOPE_TAG {
                 let mut spending = get_dep_component_mut!(ref self, Spending);
                 spending.check_and_update_spending(*signature.at(0), calls.span());
             }
             execute_calls(calls.span())
         }
 
-        /// 2 elements: any owner key. 4 elements: session (SNIP-41). Anything else is refused.
+        /// Tagged envelope: an owner of any kind. 2 elements: a STARK owner key. 4 elements:
+        /// session (SNIP-41). Anything else is refused. The tag is checked before any length.
         /// Returns 0 instead of panicking on an invalid signature.
         fn __validate__(ref self: ComponentState<TContractState>, calls: Array<Call>) -> felt252 {
             // Only the protocol validates transactions. A contract calling this mid-transaction
@@ -101,7 +103,10 @@ pub mod KamuiCoreComponent {
             }
             let tx_info = get_tx_info().unbox();
             let signature = tx_info.signature;
-            let valid = if signature.len() == 2 {
+            let valid = if is_owner_envelope(signature) {
+                let mut owners = get_dep_component_mut!(ref self, Owners);
+                owners.is_valid_owner_envelope(tx_info.transaction_hash, signature)
+            } else if signature.len() == 2 {
                 let owners = get_dep_component!(@self, Owners);
                 owners.is_valid_owner_signature(tx_info.transaction_hash, signature)
             } else if signature.len() == 4 {
@@ -124,7 +129,12 @@ pub mod KamuiCoreComponent {
             self: @ComponentState<TContractState>, hash: felt252, signature: Array<felt252>,
         ) -> felt252 {
             let signature = signature.span();
-            let valid = if signature.len() == 2 {
+            let valid = if is_owner_envelope(signature) {
+                // Read-only entry point: the verifier runs without the reentrancy flag. The
+                // registry timelock is what keeps an unreviewed class out.
+                let owners = get_dep_component!(self, Owners);
+                owners.is_valid_owner_envelope_unguarded(hash, signature)
+            } else if signature.len() == 2 {
                 let owners = get_dep_component!(self, Owners);
                 owners.is_valid_owner_signature(hash, signature)
             } else if signature.len() == 4 {
@@ -172,7 +182,14 @@ pub mod KamuiCoreComponent {
             assert(!self.SRC9_nonces.read(nonce), Errors::DUPLICATED_NONCE);
 
             let message_hash = outside_execution.get_message_hash(get_contract_address());
-            if signature.len() == 4 {
+            let is_session = signature.len() == 4 && !is_owner_envelope(signature);
+            if is_owner_envelope(signature) {
+                let mut owners = get_dep_component_mut!(ref self, Owners);
+                assert(
+                    owners.is_valid_owner_envelope(message_hash, signature),
+                    Errors::INVALID_SIGNATURE,
+                );
+            } else if is_session {
                 let session = get_dep_component!(@self, Session);
                 assert(
                     session
@@ -193,7 +210,7 @@ pub mod KamuiCoreComponent {
             self.SRC9_nonces.write(nonce, true);
 
             // Spending policies apply to a session's sponsored calls too.
-            if signature.len() == 4 {
+            if is_session {
                 let mut spending = get_dep_component_mut!(ref self, Spending);
                 spending.check_and_update_spending(*signature.at(0), outside_execution.calls);
             }
@@ -206,6 +223,11 @@ pub mod KamuiCoreComponent {
         ) -> bool {
             !self.SRC9_nonces.read(nonce)
         }
+    }
+
+    /// Whether a signature is an owner envelope: the tag comes first, before any length rule.
+    fn is_owner_envelope(signature: Span<felt252>) -> bool {
+        signature.len() > 0 && *signature.at(0) == OWNER_ENVELOPE_TAG
     }
 
     #[generate_trait]

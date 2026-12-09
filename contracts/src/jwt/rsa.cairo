@@ -735,14 +735,31 @@ fn pkcs1_sha256_limbs(hash: [u32; 8]) -> Span<felt252> {
     );
     array![
         // w0: hash tail and DigestInfo
-        h5 * 0x10000000000000000 + h6 * POW32 + h7, h2 * 0x10000000000000000 + h3 * POW32 + h4,
-        0x05000420 * 0x10000000000000000 + h0 * POW32 + h1, 0x0d0609608648016503040201,
+        h5 * 0x10000000000000000 + h6 * POW32 + h7,
+        h2 * 0x10000000000000000 + h3 * POW32 + h4,
+        0x05000420 * 0x10000000000000000 + h0 * POW32 + h1,
+        0x0d0609608648016503040201,
         // w1
-        0xffffffffffffffff00303130, U96_MAX, U96_MAX, U96_MAX, // w2..w4: padding
-        U96_MAX, U96_MAX,
-        U96_MAX, U96_MAX, U96_MAX, U96_MAX, U96_MAX, U96_MAX, U96_MAX, U96_MAX, U96_MAX,
+        0xffffffffffffffff00303130,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX, // w2..w4: padding
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
+        U96_MAX,
         U96_MAX, // w5: padding start, 0x00 0x01
-        U96_MAX, 0x0001ffff, 0, 0,
+        U96_MAX,
+        0x0001ffff,
+        0,
+        0,
     ]
         .span()
 }

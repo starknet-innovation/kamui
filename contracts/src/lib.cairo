@@ -1,8 +1,18 @@
 pub mod account;
 pub mod core;
+pub mod guardians;
 pub mod kms_admin;
 pub mod mocks;
 pub mod owners;
+pub mod pending_ops;
+pub mod signer {
+    pub mod classes;
+    pub mod interface;
+    pub mod snip12;
+    pub mod stark;
+    pub mod stark_snip12;
+    pub mod webauthn_p256;
+}
 pub mod session {
     pub mod component;
     pub mod interface;

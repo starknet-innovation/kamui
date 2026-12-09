@@ -112,7 +112,26 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         || selector == selector!("revoke_all_sessions")
         // Owner set
         || selector == selector!("add_owner")
+        || selector == selector!("add_owner_of_kind")
         || selector == selector!("remove_owner")
+        // Verifier registry
+        || selector == selector!("propose_verifier_class")
+        || selector == selector!("execute_verifier_class")
+        || selector == selector!("propose_remove_verifier_class")
+        || selector == selector!("execute_remove_verifier_class")
+        || selector == selector!("cancel_registry_op")
+        // Guardians and guardian recovery
+        || selector == selector!("propose_add_guardian")
+        || selector == selector!("execute_add_guardian")
+        || selector == selector!("propose_remove_guardian")
+        || selector == selector!("execute_remove_guardian")
+        || selector == selector!("propose_guardian_threshold")
+        || selector == selector!("execute_guardian_threshold")
+        || selector == selector!("cancel_guardians_op")
+        || selector == selector!("initiate_guardian_recovery")
+        || selector == selector!("finalize_guardian_recovery")
+        || selector == selector!("cancel_guardian_recovery")
+        || selector == selector!("clear_expired_guardian_recovery")
         // Protocol entry points
         || selector == selector!("__validate__")
         || selector == selector!("__validate_declare__")

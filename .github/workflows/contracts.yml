@@ -1,5 +1,6 @@
-# Checks the Cairo contracts' formatting on every pull request that touches them. The scarb version
-# comes from contracts/.tool-versions, so CI formats with the same toolchain the repo pins.
+# Formats, builds and tests the Cairo contracts on every pull request that touches them. The
+# scarb and starknet-foundry versions come from contracts/.tool-versions, so CI runs the same
+# toolchain the repo pins.
 
 name: contracts
 
@@ -29,3 +30,24 @@ jobs:
       - name: scarb fmt --check
         working-directory: contracts
         run: scarb fmt --check
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - uses: software-mansion/setup-scarb@v1.5.0
+        with:
+          tool-versions: contracts/.tool-versions
+
+      - uses: foundry-rs/setup-snfoundry@v4
+        with:
+          tool-versions: contracts/.tool-versions
+
+      - name: scarb build
+        working-directory: contracts
+        run: scarb build
+
+      - name: snforge test
+        working-directory: contracts
+        run: snforge test

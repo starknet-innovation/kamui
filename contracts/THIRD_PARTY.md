@@ -43,3 +43,30 @@ Upstream states that this code is a proof of concept and not audited for product
 
 Used as a dependency at v4.0.1. `src/core.cairo` follows the structure of OpenZeppelin's
 `SRC9Component` for the owner path of `execute_from_outside_v2`.
+
+## haycarlitos/shhh-wallet-cairo (MIT)
+
+Ported from https://github.com/haycarlitos/shhh-wallet-cairo at commit `ab9a9e9` (V8.5, the
+class live on Starknet mainnet since 2026-10-14). Nothing is copied unchanged: the files below
+are rewritten for Kamui's component model, its owner set and its session epoch, and each keeps a
+note of its source at the top.
+
+- `src/signer/interface.cairo` from `src/signer/interface.cairo`: the `ISigner` trait, the
+  kind tags and `owner_commitment`.
+- `src/signer/stark.cairo` from `src/signer/stark/verifier.cairo`, with `r` and `s` range
+  checks added.
+- `src/signer/webauthn_p256.cairo` from `src/signer/webauthn_p256/verifier.cairo`, with the
+  user-verified flag, the fixed challenge position, the closing-quote check, the low-s rule and
+  size bounds added, and the unused `y_parity` and `challenge_offset` fields removed.
+- `src/signer/stark_snip12.cairo` from `src/signer/stark_snip12/verifier.cairo`, under Kamui's
+  SNIP-12 domain (`src/signer/snip12.cairo`).
+- `src/owners.cairo`: the owner-of-a-kind model, the verifier registry, the reentrancy flag
+  around verifier calls and the fail-closed dispatch come from `src/account.cairo` and
+  `src/owner_set/`; the slot model, anchor and hooks are Kamui's.
+- `scripts/gen-webauthn-fixture.mjs` and `scripts/gen-snip12-fixture.mjs` from
+  `scripts/ts/gen-webauthn-fixture.mjs` and `scripts/ts/gen-stark-snip12-fixture.mjs`.
+
+Licence: MIT, Copyright (c) 2026 Carlos Castillo. The licence text is in
+`licenses/shhh-wallet-cairo-LICENSE`.
+
+Upstream's reviews are listed in its `audits/README.md`; none is a third-party audit.
