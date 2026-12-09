@@ -31,6 +31,7 @@ export default defineConfig({
           { text: 'Guardians', link: '/guide/guardians' },
           { text: 'Sponsorship', link: '/guide/sponsorship' },
           { text: 'Popup mode', link: '/guide/popup' },
+          { text: 'Frame mode', link: '/guide/frame' },
           { text: 'Status and limitations', link: '/guide/limitations' },
         ],
       },

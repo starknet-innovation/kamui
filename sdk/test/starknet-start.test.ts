@@ -20,7 +20,7 @@ import {
   useSwitchChain,
 } from '@starknetfoundation/starknet-start-react';
 import { sessionSignTypedData } from '../src';
-import { KamuiStandardWallet, KamuiWallet, KamuiWalletError, useKamuiReconnect, type KamuiReconnect } from '../src/starknet-start';
+import { KamuiStandardWallet, KamuiWallet, KamuiWalletError, registerKamuiStandardWallet, useKamuiReconnect, type KamuiReconnect } from '../src/starknet-start';
 import { ACCOUNT, GAME, KEYCHAIN, SEPOLIA, TOKEN, TX, keychainAnswers, signInMessage, world } from './wallet-helpers';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -404,5 +404,37 @@ describe('under <StarknetConfig>', () => {
     expect(seen.account.address).toBeUndefined();
     expect(wallet.lastEnd?.reason).toBe('revoked');
     await unmount();
+  });
+});
+
+describe('wallet-standard discovery', () => {
+  /** A wallet-standard app as `@wallet-standard/app` behaves: listens for wallets, then says it is ready. */
+  function app(page: EventTarget) {
+    const listed: unknown[] = [];
+    const api = { register: (...wallets: unknown[]) => { listed.push(...wallets); return () => { for (const w of wallets) listed.splice(listed.indexOf(w), 1); }; } };
+    page.addEventListener('wallet-standard:register-wallet', (event) => ((event as CustomEvent<(api: unknown) => void>).detail)(api));
+    page.dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: api }));
+    return listed;
+  }
+
+  test('registerKamuiStandardWallet lists the wallet with the apps already on the page and with the ones that start later', () => {
+    const page = new EventTarget();
+    const early = app(page);
+    const kamui = new KamuiStandardWallet(world().options, { watch: false });
+    const unregister = registerKamuiStandardWallet(kamui, page);
+    expect(early).toEqual([kamui]);
+    const late = app(page);
+    expect(late).toEqual([kamui]);
+    expect(isStarknetWallet(kamui)).toBe(true);
+    unregister();
+    expect(early).toEqual([]);
+    expect(late).toEqual([]);
+    // Unlisted: an app that starts now is not given it.
+    expect(app(page)).toEqual([]);
+  });
+
+  test('without a window it does nothing', () => {
+    const kamui = new KamuiStandardWallet(world().options, { watch: false });
+    expect(registerKamuiStandardWallet(kamui, undefined)).toBeFunction();
   });
 });

@@ -21,16 +21,18 @@ export const status = (text: string) => (statusLine.textContent = text);
  */
 export function button(label: string, onClick: () => void | false | Promise<void | false>, primary = false): HTMLButtonElement {
   const node = el('button', label, primary ? 'primary' : '');
+  // A consent button held back by frame mode (src/frame.ts) stays held.
+  const enable = () => {
+    for (const b of view.querySelectorAll('button')) b.disabled = b.dataset.consent === 'held';
+  };
   node.onclick = async () => {
     for (const b of view.querySelectorAll('button')) b.disabled = true;
     try {
-      if ((await onClick()) === false) {
-        for (const b of view.querySelectorAll('button')) b.disabled = false;
-      }
+      if ((await onClick()) === false) enable();
     } catch (error) {
       status('');
       view.append(el('p', (error as Error).message, 'error'));
-      for (const b of view.querySelectorAll('button')) b.disabled = false;
+      enable();
     }
   };
   return node;

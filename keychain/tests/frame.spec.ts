@@ -1,0 +1,295 @@
+// Frame mode (sdk/src/frame.ts, src/frame.ts) in Chrome: an app page that runs the SDK embeds the
+// keychain in a hidden iframe, posts its requests into it and gets the answers back, with no
+// reload and no popup. The app is on another site than the keychain (127.0.0.1 against
+// localhost). A browser gives such a frame storage of its own, so the keychain signs in inside it
+// with a passkey, or borrows the page's storage through the Storage Access API; Playwright's
+// Chrome, though, runs with third-party storage partitioning turned off, so here the frame sees
+// the storage of the keychain's own pages, as a browser granting storage access would show it.
+// The partitioned paths are exercised on a device that has forgotten its key. Everything outside
+// the keychain is faked as in the other tests.
+//
+// The app is a real server here, not a route: Chrome counts a page answered by a route as public
+// and refuses to let it embed a loopback server (its local network access check).
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { toFragment } from '../../sdk/src';
+import { ACCOUNT, KEYCHAIN, installFakes, newWorld, type World } from './fakes';
+
+const APP_PORT = 5197;
+const APP = `http://127.0.0.1:${APP_PORT}`;
+const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
+const FRAME = 'iframe[title="Kamui"]';
+
+test.skip(({ browserName }) => browserName !== 'chromium', 'frame mode is exercised in Chrome: the virtual authenticator and the Storage Access API handle are Chrome features');
+
+let bundle = '';
+let appServer: Server;
+test.beforeAll(async () => {
+  const out = mkdtempSync(join(tmpdir(), 'kamui-frame-app-'));
+  try {
+    execFileSync(process.env.BUN ?? 'bun', ['build', fileURLToPath(new URL('./frame-app.ts', import.meta.url)), '--target=browser', '--outfile', join(out, 'app.js')], { stdio: 'pipe' });
+    bundle = readFileSync(join(out, 'app.js'), 'utf8');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+  appServer = createServer((request, response) => {
+    if (request.url === '/app.js') {
+      response.writeHead(200, { 'content-type': 'text/javascript' });
+      return response.end(bundle);
+    }
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<!doctype html><title>app</title><p>app</p><script type="module" src="/app.js"></script>');
+  });
+  await new Promise<void>((resolve) => appServer.listen(APP_PORT, '127.0.0.1', resolve));
+});
+test.afterAll(() => new Promise<void>((resolve) => appServer.close(() => resolve())));
+
+/** A platform authenticator with resident keys, for the whole tab, frames included. */
+async function authenticator(page: Page): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+}
+
+async function confirm(page: Page) {
+  const box = page.getByRole('alertdialog');
+  await box.getByRole('button', { name: /^Yes/ }).click();
+  await expect(box).toHaveCount(0);
+}
+
+/**
+ * The fakes, a sign-in at the keychain as a page (with a passkey added when asked), and the app's
+ * page, which runs the SDK and is marked so that a reload would show.
+ */
+async function setup(context: BrowserContext, page: Page, { passkey = false, forget = false } = {}): Promise<World> {
+  const world = newWorld();
+  await installFakes(context, world);
+  await authenticator(page);
+  await page.goto(`${KEYCHAIN}/`);
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  if (passkey) {
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await confirm(page);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+  }
+  if (forget) {
+    // The device key leaves this browser; the passkey, if any, stays an owner of the account.
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  }
+  await page.goto(`${APP}/`);
+  await page.waitForFunction(() => 'kamui' in window);
+  await page.evaluate(() => void ((window as any).neverReloaded = true));
+  return world;
+}
+
+/** The app starts a request in the frame and keeps the outcome in `window.outcome`. */
+async function start(page: Page, call: 'connect' | 'execute', frameOptions: Record<string, unknown> = {}) {
+  await page.evaluate(
+    ({ call, keychainUrl, redirectUri, game, frameOptions }) => {
+      const kamui = (window as any).kamui;
+      const controller = new AbortController();
+      (window as any).controller = controller;
+      const options = { ...frameOptions, signal: controller.signal };
+      delete (window as any).outcome;
+      const request =
+        call === 'connect'
+          ? kamui.connectWithFrame(
+              { keychainUrl, redirectUri, appName: 'Example Game', validUntil: Math.floor(Date.now() / 1000) + 3600, maxCalls: 20, calls: [{ to: game, entrypoint: 'move' }] },
+              sessionStorage,
+              options,
+            )
+          : kamui.executeWithFrame({ keychainUrl, redirectUri, appName: 'Example Game', calls: [{ contractAddress: game, entrypoint: 'move', calldata: ['0x1'] }] }, options);
+      request.then(
+        (value: unknown) => ((window as any).outcome = { ok: true, value }),
+        (error: Error & { code?: string }) => ((window as any).outcome = { ok: false, message: error.message, code: error.code }),
+      );
+    },
+    { call, keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, game: GAME, frameOptions },
+  );
+}
+
+async function outcome(page: Page) {
+  await page.waitForFunction(() => 'outcome' in window, null, { polling: 50 });
+  return page.evaluate(() => (window as any).outcome);
+}
+
+/** Clicks a consent button: held while it appears and until it is wholly in view, then live. */
+async function consent(page: Page, name: string) {
+  const button = page.frameLocator(FRAME).getByRole('button', { name, exact: true });
+  await expect(button).toBeVisible();
+  await expect(button).toBeDisabled();
+  await button.scrollIntoViewIfNeeded();
+  await expect(button).toBeEnabled({ timeout: 3000 });
+  await button.click();
+}
+
+test.describe('frame mode', () => {
+  test('the frame page is embeddable by the one app its address names, and by no one else', async ({ page }) => {
+    const good = await page.request.get(`${KEYCHAIN}/frame?app=${encodeURIComponent(APP)}`);
+    expect(good.status()).toBe(200);
+    expect(good.headers()['content-security-policy']).toContain(`frame-ancestors ${APP}`);
+    expect(good.headers()['content-security-policy']).not.toContain("frame-ancestors 'none'");
+    for (const path of ['/frame', '/frame?app=', '/frame?app=junk', '/frame?app=http://evil.example', `/frame?app=${encodeURIComponent('https://game.example/play')}`, `/frame?app=${encodeURIComponent("https://game.example; script-src 'unsafe-inline'")}`]) {
+      const bad = await page.request.get(`${KEYCHAIN}${path}`);
+      expect(bad.status(), path).toBe(400);
+    }
+    const plain = await page.request.get(`${KEYCHAIN}/connect`);
+    expect(plain.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+  });
+
+  test('signed in at the keychain, the app connects in the frame and then approves a transaction, and the page is never reloaded', async ({ page, context }) => {
+    const world = await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+
+    // The frame finds the key this browser holds for Kamui, and shows the request at once.
+    await expect(page.locator(FRAME)).toBeVisible();
+    await expect(frame.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await expect(frame.locator('.origin')).toHaveText(APP);
+    const visits = world.issuerVisits;
+    await consent(page, 'Approve');
+
+    const connected = await outcome(page);
+    expect(connected.ok).toBe(true);
+    expect(connected.value.account).toBe(ACCOUNT);
+    expect(world.issuerVisits).toBe(visits);
+    expect(world.sponsorRequests).toHaveLength(1);
+    await expect(page.locator(FRAME)).toBeHidden();
+    expect(await page.evaluate(() => (window as any).neverReloaded)).toBe(true);
+    expect(page.url()).toBe(`${APP}/`);
+    expect(JSON.parse((await page.evaluate(() => sessionStorage.getItem('kamui.connection')))!).account).toBe(ACCOUNT);
+
+    // The next request goes through the same frame.
+    await start(page, 'execute');
+    await expect(page.locator(FRAME)).toBeVisible();
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    await expect(frame.locator('.origin')).toHaveText(APP);
+    await consent(page, 'Approve');
+    const approved = await outcome(page);
+    expect(approved.ok).toBe(true);
+    expect(approved.value.transactionHash).toMatch(/^0x[0-9a-f]+$/);
+    expect(world.sponsorRequests).toHaveLength(2);
+    await expect(page.locator(FRAME)).toBeHidden();
+    expect(await page.evaluate(() => (window as any).neverReloaded)).toBe(true);
+    expect(await page.evaluate(() => document.querySelectorAll('iframe').length)).toBe(1);
+  });
+
+  test('a device without a key signs in inside the frame with a passkey, and no issuer is visited', async ({ page, context }) => {
+    const world = await setup(context, page, { passkey: true, forget: true });
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(page.locator(FRAME)).toBeVisible();
+    await expect(frame.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(frame.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
+    await expect(frame.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+    await expect(frame.getByRole('button', { name: 'Open Kamui in a new window' })).toBeVisible();
+    const visits = world.issuerVisits;
+    const recoveries = world.recoverRequests.length;
+    await frame.getByRole('button', { name: 'Use a passkey' }).click();
+
+    await expect(frame.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await consent(page, 'Approve');
+    const connected = await outcome(page);
+    expect(connected.ok).toBe(true);
+    expect(connected.value.account).toBe(ACCOUNT);
+    expect(world.issuerVisits).toBe(visits);
+    expect(world.recoverRequests).toHaveLength(recoveries);
+    expect(world.sponsorRequests).toHaveLength(2); // adding the passkey, then the session
+    await expect(page.locator(FRAME)).toBeHidden();
+    expect(await page.evaluate(() => (window as any).neverReloaded)).toBe(true);
+  });
+
+  test('the frame can ask the browser for the storage of the keychain\'s own pages, and says when no key is there', async ({ page, context }) => {
+    await setup(context, page, { forget: true });
+    await context.grantPermissions(['storage-access']);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await frame.getByRole('button', { name: "Use this browser's Kamui key" }).click();
+    await expect(frame.locator('p.error')).toContainText('No Kamui key was found in this browser');
+    await expect(page.locator(FRAME)).toBeVisible();
+  });
+
+  test('a refusal in the frame rejects with the keychain\'s reason', async ({ page, context }) => {
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await frame.getByRole('button', { name: 'Deny' }).click();
+    const result = await outcome(page);
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe('keychain: denied by the user');
+    await expect(page.locator(FRAME)).toBeHidden();
+    expect(await page.evaluate(() => sessionStorage.getItem('kamui.connection'))).toBeNull();
+  });
+
+  test('cancelling from the app hides the frame and the keychain puts the request away', async ({ page, context }) => {
+    await setup(context, page, { forget: true });
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await page.evaluate(() => (window as any).controller.abort());
+    expect(await outcome(page)).toMatchObject({ ok: false, code: 'aborted' });
+    await expect(page.locator(FRAME)).toBeHidden();
+    await expect(frame.getByRole('heading')).toHaveCount(0);
+    // The next request is shown for what it is, not as the cancelled one.
+    await start(page, 'execute');
+    await expect(frame.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(frame.getByText(`${APP} asks you to approve a transaction. Sign in first.`)).toBeVisible();
+  });
+
+  test('the consent button stays held while the frame is too small to show the request', async ({ page, context }) => {
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await expect(approve).toBeVisible();
+    await page.setViewportSize({ width: 300, height: 380 });
+    await approve.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    await expect(approve).toBeDisabled();
+    await expect(frame.getByText('Kamui needs more room to show this request.')).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await approve.scrollIntoViewIfNeeded();
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+    await expect(frame.getByText('Kamui needs more room')).toHaveCount(0);
+  });
+
+  test('a request posted by the page for another app\'s address is refused without drawing anything', async ({ page, context }) => {
+    await setup(context, page);
+    await page.evaluate(({ keychainUrl }) => (window as any).kamui.prepareFrame(keychainUrl), { keychainUrl: KEYCHAIN });
+    await page.waitForFunction(() => document.querySelector('iframe') !== null);
+    // Let the keychain in the frame load and say it is ready.
+    await page.waitForTimeout(500);
+    const forged = toFragment({
+      v: 1, kind: 'connect', id: '0xf0', redirectUri: 'https://evil.example/', appName: 'Evil',
+      session: { publicKey: '0x1', validUntil: Math.floor(Date.now() / 1000) + 3600, maxCalls: 1, maxFeePerTx: '0x0', calls: [{ to: GAME, entrypoint: 'move' }] },
+    } as any);
+    const answer = await page.evaluate(
+      ({ fragment, keychainUrl }) =>
+        new Promise((resolve) => {
+          window.addEventListener('message', (event) => {
+            if (event.origin === keychainUrl && event.data?.kamui === 'frame-result') resolve(event.data.fragment);
+          });
+          document.querySelector('iframe')!.contentWindow!.postMessage({ kamui: 'frame-request', kind: 'connect', fragment }, keychainUrl);
+          setTimeout(() => resolve(null), 2000);
+        }),
+      { fragment: forged, keychainUrl: KEYCHAIN },
+    );
+    // The keychain answers that request's id with a refusal, to the page, and shows nothing.
+    expect(typeof answer).toBe('string');
+    expect(JSON.parse(atob((answer as string).replace(/^#kamui=/, '').replace(/-/g, '+').replace(/_/g, '/')))).toMatchObject({ id: '0xf0', ok: false });
+    await expect(page.frameLocator(FRAME).getByRole('heading')).toHaveCount(0);
+    await expect(page.locator(FRAME)).toBeHidden();
+  });
+});

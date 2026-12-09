@@ -39,6 +39,31 @@ export type KamuiStandardWalletOptions = {
   watch?: boolean | WatchSessionOptions;
 };
 
+/** What a wallet-standard app hands a wallet: `register` lists it and returns how to unlist it. */
+type RegisterApi = { register: (...wallets: WalletWithStarknetFeatures[]) => () => void };
+
+/**
+ * Lists the wallet with every wallet-standard app on the page, as `@wallet-standard/wallet`'s
+ * `registerWallet` does and without the dependency: dispatches `wallet-standard:register-wallet`
+ * for the apps already listening, and answers `wallet-standard:app-ready` from the ones that start
+ * later. A get-starknet 6 picker then shows Kamui without being given it. Returns how to unlist it
+ * everywhere. Does nothing without a window (a server).
+ */
+export function registerKamuiStandardWallet(wallet: KamuiStandardWallet, target: EventTarget | undefined = typeof window !== 'undefined' ? window : undefined): () => void {
+  if (!target || typeof CustomEvent === 'undefined') return () => {};
+  const unregisters: (() => void)[] = [];
+  const callback = (api: RegisterApi | undefined) => {
+    if (api && typeof api.register === 'function') unregisters.push(api.register(wallet));
+  };
+  const onAppReady = (event: Event) => callback((event as CustomEvent<RegisterApi>).detail);
+  target.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: callback }));
+  target.addEventListener('wallet-standard:app-ready', onAppReady);
+  return () => {
+    target.removeEventListener('wallet-standard:app-ready', onAppReady);
+    for (const unregister of unregisters.splice(0)) unregister();
+  };
+}
+
 export class KamuiStandardWallet implements WalletWithStarknetFeatures {
   readonly version = '1.0.0' as const;
   readonly name: string;

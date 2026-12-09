@@ -1,6 +1,8 @@
 // The pending connect, execute or sign-message request (survives the trip to the issuer), and the
 // answer sent back.
 import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type SignMessageRequest } from '../../sdk/src';
+import { framed, postFrameResult } from './frame';
+import { show } from './ui';
 
 export const REQUEST = 'kamui.keychain.request';
 
@@ -22,6 +24,12 @@ type Answer =
 
 export function answer(request: { id: string; redirectUri: string }, result: Answer) {
   sessionStorage.removeItem(REQUEST);
+  // Framed, the answer is posted to the app's page and this frame waits for the next request.
+  if (framed()) {
+    postFrameResult(new URL(request.redirectUri).origin, { v: 1, id: request.id, ...result });
+    show();
+    return;
+  }
   location.assign(resultUrl(request, { v: 1, id: request.id, ...result }));
 }
 

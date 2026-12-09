@@ -437,9 +437,11 @@ export function parseAuthenticatorData(authData: Uint8Array): { rpIdHash: Uint8A
 /**
  * Checks `clientDataJSON` the way the verifier parses it: the exact prefix, the challenge for
  * `messageHash` at byte 36 followed by `",`, and the size bounds. Then, as JSON, the fields the
- * verifier does not look at: `type`, the origin when one is expected, and `crossOrigin`.
+ * verifier does not look at: `type`, the origin when one is expected, and `crossOrigin`, which
+ * is refused unless `framed` says the passkey is meant to be used from the keychain's own frame
+ * inside an app's page (frame mode).
  */
-export function checkClientData(clientData: Uint8Array, messageHash: string, expectedOrigin?: string): { origin: string } {
+export function checkClientData(clientData: Uint8Array, messageHash: string, expectedOrigin?: string, framed = false): { origin: string } {
   if (clientData.length < WEBAUTHN_LIMITS.clientDataMin || clientData.length > WEBAUTHN_LIMITS.clientDataMax) {
     throw new Error(`signers: client data of ${clientData.length} bytes is outside [${WEBAUTHN_LIMITS.clientDataMin}, ${WEBAUTHN_LIMITS.clientDataMax}]`);
   }
@@ -457,7 +459,7 @@ export function checkClientData(clientData: Uint8Array, messageHash: string, exp
   if (parsed.type !== 'webauthn.get' || parsed.challenge !== challenge) throw new Error('signers: client data does not match its bytes');
   if (typeof parsed.origin !== 'string') throw new Error('signers: client data has no origin');
   if (expectedOrigin !== undefined && parsed.origin !== expectedOrigin) throw new Error(`signers: the passkey was used from ${parsed.origin}, not ${expectedOrigin}`);
-  if (parsed.crossOrigin === true) throw new Error('signers: the passkey was used inside a frame of another origin');
+  if (parsed.crossOrigin === true && !framed) throw new Error('signers: the passkey was used inside a frame of another origin');
   return { origin: parsed.origin };
 }
 
@@ -466,9 +468,9 @@ export function checkClientData(clientData: Uint8Array, messageHash: string, exp
  * `r`, `s` (low form). Checks everything the verifier checks first, so a payload the contract would
  * refuse never costs a transaction.
  */
-export function webauthnPayload(assertion: WebAuthnAssertion, messageHash: string, expectedOrigin?: string): string[] {
+export function webauthnPayload(assertion: WebAuthnAssertion, messageHash: string, expectedOrigin?: string, framed = false): string[] {
   parseAuthenticatorData(assertion.authenticatorData);
-  checkClientData(assertion.clientDataJSON, messageHash, expectedOrigin);
+  checkClientData(assertion.clientDataJSON, messageHash, expectedOrigin, framed);
   const sig = assertion.signature instanceof Uint8Array
     ? (assertion.signature.length === 64 ? parseRawP256Signature(assertion.signature) : parseDerSignature(assertion.signature))
     : normalizeP256Signature(assertion.signature);
@@ -555,7 +557,17 @@ function browserCredentials(): PasskeyCredentials {
   return nav.credentials as PasskeyCredentials;
 }
 
-/** Whether this browser can register and use a platform passkey with user verification. */
+/**
+ * Whether this browser has WebAuthn at all: enough to sign in with a passkey that lives on a
+ * security key, a phone or a password manager, which `passkeysAvailable` does not see. Gate a
+ * sign-in button on this and let the browser offer whatever authenticators it has.
+ */
+export function webAuthnAvailable(): boolean {
+  const g = globalThis as { PublicKeyCredential?: unknown; navigator?: { credentials?: { get?: unknown } } };
+  return typeof g.PublicKeyCredential === 'function' && typeof g.navigator?.credentials?.get === 'function';
+}
+
+/** Whether this browser can register and use a platform passkey with user verification. Use it to suggest adding one, not to gate signing in with one. */
 export async function passkeysAvailable(): Promise<boolean> {
   const pkc = (globalThis as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
   if (!pkc?.isUserVerifyingPlatformAuthenticatorAvailable) return false;
@@ -692,6 +704,8 @@ export function passkeyOwnerSigner(args: {
   publicKey: P256PublicKey;
   rpId: string;
   origin?: string;
+  /** The passkey is used from the keychain's frame inside an app's page, so the browser marks the assertion `crossOrigin`. */
+  framed?: boolean;
   credentials?: PasskeyCredentials;
   timeoutMs?: number;
   /** Called with the authenticator's counter after each signature, for clone detection. */
@@ -719,7 +733,7 @@ export function passkeyOwnerSigner(args: {
         clientDataJSON: new Uint8Array(asserted.response.clientDataJSON),
         signature: new Uint8Array(asserted.response.signature),
       };
-      const payload = webauthnPayload(assertion, messageHash, args.origin);
+      const payload = webauthnPayload(assertion, messageHash, args.origin, args.framed);
       if (!(await assertionIsForRpId(assertion.authenticatorData, args.rpId))) throw new Error(`signers: the assertion is not for ${args.rpId}`);
       if (!(await verifyWebauthnAssertion(assertion, args.publicKey))) throw new Error('signers: the assertion does not verify under the registered key');
       args.onSignCount?.(parseAuthenticatorData(assertion.authenticatorData).signCount);

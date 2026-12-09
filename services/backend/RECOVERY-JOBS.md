@@ -37,6 +37,9 @@ The command reads no signing key and submits no transaction. It verifies the fin
 
 ## Verification and limits
 
+**Guardian recovery relays (`POST /recovery/guardian`) are debited, not journalled.** Each relay is one durable debit keyed by the account, the action and the account's recovery nonce, so a step that already happened is refused by the ledger (`409 FUNDING_ALREADY_DEBITED`) before it costs anything. The same key means a relay that fails between the debit and the broadcast cannot be retried until the nonce moves, and an account with no owner left cannot move it. Resolution today is the operator's: confirm from the chain that no transaction with that intent landed (the account's recovery state and nonce are unchanged), then remove the debit row for that id so the next relay is accepted. Journalling the signed relay transaction under the debit id, as recovery jobs do, would let the api check this itself; it is not implemented.
+
+
 SQLite tests abruptly exit a child process during work and after an intent commit, reopen SQLite, reconcile successful and reverted receipts, retain locks through missing/unavailable receipts, check terminal retention and retry deduplication, enforce finalized replacement resolution, inspect the database for secret sentinels, and check restrictive permissions. A public Sepolia run-9 invoke fixture independently anchors the V3 hash calculation; another test verifies a real SDK signer signature with proof-fact commitment and fails verification if facts are dropped.
 
 PostgreSQL integration tests additionally cover asynchronous commits, concurrent admission, restart/reconciliation and imported SQLite replay/journal state.

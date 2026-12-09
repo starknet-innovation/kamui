@@ -17,9 +17,10 @@ export const wallet = new KamuiWallet({
   }),
 });
 
-// Lists Kamui next to extension wallets for anything that scans `window.starknet_*`
-// (get-starknet v4 discovery).
-injectKamuiWallet(wallet);
+// Lists Kamui next to extension wallets: as `window.starknet_kamui` for anything that scans
+// `window.starknet_*` or reads that key (get-starknet v4, starknet-react's `injected({ id: 'kamui' })`),
+// and announced with `starknet:announceWallet` for discovery that listens. Returns how to undo it.
+export const uninject = injectKamuiWallet(wallet);
 
 /**
  * Call on every page load. Null until the user has connected. The result is a starknet.js

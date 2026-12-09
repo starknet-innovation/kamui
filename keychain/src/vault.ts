@@ -16,6 +16,15 @@ import type { StoredOwner } from './owner';
 const DATABASE = 'kamui-keychain';
 const STORE = 'vault';
 
+/**
+ * Where the database is opened. The page's own IndexedDB, unless the keychain runs framed inside
+ * an app's page and the browser handed it the page's unpartitioned storage (src/frame.ts).
+ */
+let factory: IDBFactory = indexedDB;
+export function useIndexedDb(unpartitioned: IDBFactory): void {
+  factory = unpartitioned;
+}
+
 type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 
 export type AccountRecord = {
@@ -41,7 +50,7 @@ export type KnownPasskey = { account?: string; credentialId: string; publicKey: 
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
+    const request = factory.open(DATABASE, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

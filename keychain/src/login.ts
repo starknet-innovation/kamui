@@ -18,7 +18,7 @@ import {
   parseAuthenticatorData,
   parseLoginRedirect,
   parsePepperFile,
-  passkeysAvailable,
+  webAuthnAvailable,
   pepperFromFile,
   toBase64Url,
   type LoginAttempt,
@@ -29,6 +29,7 @@ import {
 import { loadLogin, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
+import { framed, requestPageStorage, storageAccessAvailable } from './frame';
 import { config, provider, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { button, el, sameFelt, short, show, status } from './ui';
@@ -111,7 +112,7 @@ async function signInWithPasskey(resume: Resume) {
   // The authenticator is asked first, straight from the click: some browsers want the gesture.
   const found = await discoverPasskey({ rpId: rpId() });
   if (!found.account) throw new Error('This passkey is not attached to a Kamui account.');
-  checkClientData(found.assertion.clientDataJSON, found.challengeHash, location.origin);
+  checkClientData(found.assertion.clientDataJSON, found.challengeHash, location.origin, framed());
   if (!(await assertionIsForRpId(found.assertion.authenticatorData, rpId()))) throw new Error('This passkey was made for another site.');
   const chainId = await provider.getChainId();
   let classHash: string;
@@ -137,7 +138,52 @@ async function signInWithPasskey(resume: Resume) {
   await resume();
 }
 
+/**
+ * Sign-in inside an app's frame (./frame.ts). The browser gives the frame storage of its own, so
+ * the key this browser keeps for Kamui's own pages is out of reach, and an issuer's page cannot
+ * be shown in a frame. Three ways in: a passkey (the authenticator is not partitioned), the
+ * page's own storage through the Storage Access API where the browser grants it, or Kamui in a
+ * window of its own.
+ */
+function showFrameSignIn(resume: Resume, reason: string) {
+  const pending = pendingRequest();
+  const request = pending?.request;
+  const nodes: Node[] = [el('h2', 'Sign in')];
+  if (pending) {
+    const origin = new URL(pending.request.redirectUri).origin;
+    const asks = pending.kind === 'connect' ? 'wants to connect' : pending.kind === 'execute' ? 'asks you to approve a transaction' : 'asks you to sign a message';
+    nodes.push(el('p', `${origin} ${asks}. Sign in first.`));
+  }
+  if (reason) nodes.push(el('p', reason, 'note'));
+  // Offered wherever WebAuthn exists: the passkey may be on a security key, a phone or a
+  // password manager, which a platform-authenticator check does not see.
+  const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume), true);
+  passkeyButton.hidden = !webAuthnAvailable();
+  const passkeyNote = el('p', 'A passkey you added to your account signs you in here directly.', 'note');
+  passkeyNote.hidden = passkeyButton.hidden;
+  nodes.push(passkeyButton, passkeyNote);
+  if (storageAccessAvailable()) {
+    nodes.push(
+      button("Use this browser's Kamui key", async () => {
+        await requestPageStorage();
+        if (!(await loadLogin())) throw new Error('No Kamui key was found in this browser. Open Kamui in a new window and sign in there first, or use a passkey.');
+        await resume();
+      }),
+      el('p', 'If you have signed in to Kamui in this browser before, the browser can let this frame use that key. It will ask you first.', 'note'),
+    );
+  }
+  nodes.push(
+    button('Open Kamui in a new window', () => {
+      window.open(`${location.origin}/`, '_blank', 'noopener');
+    }),
+    el('p', 'Signing in with Google or Apple, and recovering with a guardian, happen in Kamui\'s own window. Come back here afterwards.', 'note'),
+  );
+  if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
+  show(...nodes);
+}
+
 export function showSignIn(resume: Resume, reason = '') {
+  if (framed()) return showFrameSignIn(resume, reason);
   const pending = pendingRequest();
   const request = pending?.request;
   const nodes: Node[] = [el('h2', 'Sign in')];
@@ -188,14 +234,10 @@ export function showSignIn(resume: Resume, reason = '') {
   );
   if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
   const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
-  passkeyButton.hidden = true;
+  passkeyButton.hidden = !webAuthnAvailable();
   const passkeyNote = el('p', 'If you added a passkey to your account on another device, it signs you in here directly: no proving, and no session is ended.', 'note');
-  passkeyNote.hidden = true;
+  passkeyNote.hidden = passkeyButton.hidden;
   nodes.push(passkeyButton, passkeyNote);
-  void passkeysAvailable().then((available) => {
-    passkeyButton.hidden = !available;
-    passkeyNote.hidden = !available;
-  });
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
   const guardianNote = el('p', '', 'note');
   const guardianButton = button('Recover with a guardian', () => showGuardianRecovery(resume));

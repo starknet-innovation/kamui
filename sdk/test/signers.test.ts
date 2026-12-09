@@ -32,6 +32,7 @@ import {
   parseDerSignature,
   parseRawP256Signature,
   passkeyOwnerSigner,
+  webAuthnAvailable,
   passkeyPublicKeyFromAttestation,
   passkeyPublicKeyFromSpki,
   placeholderPayload,
@@ -240,6 +241,26 @@ describe('P-256 signatures', () => {
     expect(() => parseRawP256Signature(new Uint8Array([...be32(0n), ...be32(s)]))).toThrow(/out of range/);
     expect(parseRawP256Signature(new Uint8Array([...be32(r), ...be32(high)]))).toEqual({ r, s });
     expect(() => parseRawP256Signature(new Uint8Array(63))).toThrow(/64 bytes/);
+  });
+});
+
+describe('WebAuthn availability', () => {
+  test('webAuthnAvailable needs PublicKeyCredential and credentials.get, nothing more', () => {
+    const g = globalThis as any;
+    const saved = { pkc: g.PublicKeyCredential, nav: g.navigator };
+    try {
+      g.PublicKeyCredential = function PublicKeyCredential() {};
+      g.navigator = { credentials: { get: () => {} } };
+      expect(webAuthnAvailable()).toBe(true);
+      g.navigator = { credentials: {} };
+      expect(webAuthnAvailable()).toBe(false);
+      g.navigator = { credentials: { get: () => {} } };
+      g.PublicKeyCredential = undefined;
+      expect(webAuthnAvailable()).toBe(false);
+    } finally {
+      g.PublicKeyCredential = saved.pkc;
+      g.navigator = saved.nav;
+    }
   });
 });
 

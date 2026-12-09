@@ -127,6 +127,16 @@ The requests and answers above are unchanged when the keychain runs in a popup; 
 - The app adds the query parameter `kamui_popup=1` to `redirectUri`. Its page at that address, seeing the parameter and an answer in the fragment, posts `{ "kamui": "popup-result", "fragment": "#kamui=<answer>" }` on the `BroadcastChannel` named `kamui.popup` (and to `window.opener` with its own origin as the target, if there is one), then closes. The page that opened the popup takes the first such message whose answer carries its request's `id`.
 - Before it navigates to the issuer, a keychain that has a pending request and a `window.opener` posts `{ "kamui": "leaving-for-issuer", "id": "<request id>" }` to the opener, with the origin of `redirectUri` as the target origin. It tells the app that the popup may from now on look closed without being closed.
 
+## Frame mode
+
+The requests and answers are the same when the keychain runs in an iframe; they travel by `postMessage` instead of the URL. The conventions, in [`sdk/src/frame.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/frame.ts) and [`keychain/src/frame.ts`](https://github.com/starknet-innovation/kamui/blob/main/keychain/src/frame.ts):
+
+- The app embeds `<keychain>/frame?app=<its origin>` with `allow="publickey-credentials-get; publickey-credentials-create"`. The keychain serves that page with `frame-ancestors <that origin>`; the `app` value must be a bare origin, https or http on a loopback name, or the page is a 400.
+- The keychain posts `{ "kamui": "frame-ready" }` to its parent, addressed to that origin, once it listens.
+- The app posts `{ "kamui": "frame-request", "kind": "connect" | "execute" | "signMessage", "fragment": "#kamui=<request>" }` into the frame, addressed to the keychain's origin. The keychain takes it only from its parent window and only when the message's origin is the one its address names; the request's `redirectUri` must be on that origin too. One request at a time: a second one is answered `the keychain is busy with another request`.
+- The keychain posts `{ "kamui": "frame-result", "fragment": "#kamui=<answer>" }` to its parent, addressed to the app's origin. The app takes the first such message from the frame's window and the keychain's origin whose answer carries its request's `id`.
+- The app may post `{ "kamui": "frame-cancel", "id": "<request id>" }` to withdraw a request; the keychain puts it away and draws nothing.
+
 ## Signing session calls
 
 A sponsored session call is an SNIP-9 v2 outside execution (`execute_from_outside_v2`) on the user's account.

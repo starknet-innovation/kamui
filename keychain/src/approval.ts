@@ -22,6 +22,7 @@ import {
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import { config, provider } from './context';
+import { guardConsent } from './frame';
 import { answer } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
@@ -90,8 +91,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     return;
   }
 
-  nodes.push(
-    button('Approve', async () => {
+  const approve = button('Approve', async () => {
       status('Approving the session…');
       const calls = createSessionCalls(record.account, params, limits);
       const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
@@ -102,10 +102,21 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
       await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
       answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash });
-    }, true),
-    button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })),
-  );
+    }, true);
+  nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
   show(...nodes);
+}
+
+/** The consent button, its refusal and the line frame mode writes when it holds the consent back. */
+function consent(yes: HTMLButtonElement, no: HTMLButtonElement): Node[] {
+  const held = el('p', '', 'warn');
+  held.hidden = true;
+  guardConsent(yes, held);
+  // Shown only while there is something to say.
+  const sync = new MutationObserver(() => (held.hidden = held.textContent === ''));
+  sync.observe(held, { childList: true, characterData: true, subtree: true });
+  held.hidden = held.textContent === '';
+  return [held, yes, no];
 }
 
 //
@@ -166,17 +177,15 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     return;
   }
 
-  nodes.push(
-    button('Approve', async () => {
+  const approve = button('Approve', async () => {
       status('Sending the transaction…');
       const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
       const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
       status('Waiting for the network…');
       await provider.waitForTransaction(transactionHash);
       answer(request, { ok: true, transactionHash });
-    }, true),
-    button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })),
-  );
+    }, true);
+  nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
   show(...nodes);
 }
 
@@ -235,8 +244,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     return;
   }
 
-  nodes.push(
-    button('Sign', async () => {
+  const sign = button('Sign', async () => {
       status('Signing…');
       const signature = await signing.typedData(data);
       // What the site's verifier will ask the account. If it says no, do not hand the site a
@@ -245,8 +253,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
         throw new Error('Your account does not accept this device\'s signature. Sign in again and retry.');
       }
       answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
-    }, true),
-    button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })),
-  );
+    }, true);
+  nodes.push(...consent(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
   show(...nodes);
 }
