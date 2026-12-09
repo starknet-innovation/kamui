@@ -22,7 +22,8 @@ const KEYCHAIN = 'https://keychain.example';
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 const KEY = '0x5f513650a95ebc650404cfb1da39de4eba808aab4273f0c9a0d6d3bb09d3966';
-const BASE = 0x1000n;
+// BigInt(), not a 0x…n literal: Code Quality cannot type the literal and flags every use as undefined.
+const BASE = BigInt(0x1000);
 const SEPOLIA = '0x534e5f5345504f4c4941';
 
 /** An account's view of one session: which offsets are used, and how often it was asked. */
