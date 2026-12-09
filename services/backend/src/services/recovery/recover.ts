@@ -9,7 +9,7 @@ import type { Proof } from '../prover/prove';
 import type { ProofQueue } from '../prover/queue';
 import type { RecoveryJournal } from './jobs';
 import type { FundingController } from '../sponsor/funding';
-import { journaledTransaction, withRelayerLock, waitForAcceptedTransaction } from './transaction';
+import { journaledTransaction, validatedRelayerDetails, withRelayerLock, waitForAcceptedTransaction } from './transaction';
 import { assertPepperShape, confirmPepper, type PepperSettings } from './pepper';
 
 export type RecoverContext = {
@@ -144,7 +144,7 @@ async function runRecovery(req: RecoverRequest, ctx: RecoverContext, token: Jwt,
         const call = deployCall(token.aud, identity, ctx.classHash);
         const transaction_hash = ctx.journal
           ? await journaledTransaction(ctx, call, {}, ctx.journal, 'deploy', { address, identity })
-          : (await withRelayerLock(ctx.relayer, () => ctx.relayer.execute(call))).transaction_hash;
+          : (await withRelayerLock(ctx.relayer, async () => ctx.relayer.execute(call, await validatedRelayerDetails(ctx.relayer, call, {})))).transaction_hash;
         metrics.relayerTransactions.inc({ kind: 'deploy' });
         await waitForAcceptedTransaction(ctx.provider, transaction_hash);
         log('info', 'account_deployed', { account: address, tx: transaction_hash });
@@ -208,7 +208,7 @@ export async function relayRecover(
       if (!result) throw new Error('RECOVERY_JOURNAL_RESULT_REQUIRED');
       transaction_hash = await journaledTransaction(ctx, call, { proof, proofFacts }, ctx.journal, 'recover', result);
     } else {
-      ({ transaction_hash } = await withRelayerLock(ctx.relayer, () => ctx.relayer.execute(call, { proof, proofFacts })));
+      ({ transaction_hash } = await withRelayerLock(ctx.relayer, async () => ctx.relayer.execute(call, await validatedRelayerDetails(ctx.relayer, call, { proof, proofFacts }))));
     }
   } catch (e) {
     if (e instanceof RpcError) throw new HttpError(400, `REVERTED: ${revertReason(e)}`);

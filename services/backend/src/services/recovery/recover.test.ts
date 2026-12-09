@@ -50,7 +50,7 @@ function context(over: Partial<RecoverContext> = {}) {
       callContract: async () => (seen.rpc++, ['0x1']),
       waitForTransaction: async () => ({ execution_status: 'SUCCEEDED', finality_status: 'ACCEPTED_ON_L2' }),
     },
-    relayer: { execute: async (call: unknown, details: unknown) => (seen.sent.push({ call, details }), { transaction_hash: '0xfeed' }) },
+    relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), execute: async (call: unknown, details: unknown) => (seen.sent.push({ call, details }), { transaction_hash: '0xfeed' }) },
     prover: { account: {}, url: 'http://prover.test' },
     classHash: CLASS,
     audiences: { [GOOGLE]: AUD },
