@@ -122,7 +122,7 @@ new KamuiStandardWallet(options, { watch: false });
 
 ## Without Starknet Start
 
-`KamuiStandardWallet` is a thin wrapper around `KamuiWallet` from `@kamui/sdk`, which has the shape get-starknet 4 calls a wallet object: `id`, `name`, `icon`, `request`, `on`, `off`. Use it directly with starknet.js's `WalletAccount`, or expose it as `window.starknet_kamui`:
+`KamuiStandardWallet` is a thin wrapper around `KamuiWallet` from `@kamui/sdk`, which has the shape get-starknet 4 calls a wallet object: `id`, `name`, `icon`, `request`, `on`, `off`. Use it directly: `wallet.account()` is a starknet.js `Account` for the session, and nothing else needs installing. You can also expose it as `window.starknet_kamui`. starknet.js 11 deprecates `WalletAccount`, its get-starknet 4 wrapper, and plans to remove it in 12, so don't build on it:
 
 <<< @/snippets/starknet-start/get-starknet.ts
 

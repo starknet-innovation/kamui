@@ -1,6 +1,6 @@
 // Without a wallet library: the same session as a get-starknet v4 wallet object (`request`, `on`, `off`).
-import { RpcProvider, WalletAccount } from 'starknet';
-import { KamuiWallet, injectKamuiWallet } from '@kamui/sdk';
+import { RpcProvider } from 'starknet';
+import { KamuiWallet, injectKamuiWallet, type SessionAccount } from '@kamui/sdk';
 
 const provider = new RpcProvider({ nodeUrl: 'https://YOUR-SEPOLIA-RPC' });
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -21,11 +21,14 @@ export const wallet = new KamuiWallet({
 // (get-starknet v4 discovery).
 injectKamuiWallet(wallet);
 
-/** Call on every page load. Null until the user has connected. */
-export async function kamuiAccount(): Promise<WalletAccount | null> {
+/**
+ * Call on every page load. Null until the user has connected. The result is a starknet.js
+ * `Account` whose `execute` goes through the wallet (sponsored, within the session's calls).
+ */
+export async function kamuiAccount(): Promise<SessionAccount | null> {
   // Reads the keychain's answer if the user just came back, then checks the session on chain.
   if (!(await wallet.resume())) return null;
-  return WalletAccount.connectSilent(provider, wallet);
+  return wallet.account();
 }
 
 /** From a click. Leaves the page; `kamuiAccount()` returns the account on the next load. */
