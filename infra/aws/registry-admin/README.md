@@ -2,6 +2,8 @@
 
 The administrator contract is not audited. Live Sepolia KMS signing, deployment and a harmless Ping passed on 12 November 2026; see [run 13](../../../spikes/s1/results/run-13-kms-admin.md). Role/profile/key setup was live-tested in the existing backend test account with explicit user authorization. The user selected KMS custody with a **k1 signer** on 12 November 2026. This replaces the hardware/offline-key recommendation with manual, off-server access to a KMS-held signing key. Three IAM roles/profiles and one dedicated native k1 KMS key were created and verified; the separate administrator account is deployed on Sepolia, but no registry role handoff has been performed.
 
+> **Google Cloud KMS:** the same operator flow also works with a Cloud KMS `EC_SIGN_SECP256K1_SHA256` HSM key (`"provider": "gcp"`). See [GCP.md](GCP.md). AWS behaviour below is unchanged.
+
 ## Design
 
 `contracts/src/kms_admin.cairo` defines a **separate** immutable `KmsK1Admin` account. Its constructor fixes the full secp256k1 public key; it has no social recovery, session keys, key setter, outside execution or upgrade entrypoint. It supports V3 invoke/deploy validation and their query forms. Declaration and generic message signing are intentionally disabled in the operator adapter. This is a minimal administrative account, not a general wallet connector or full SRC-6 integration.

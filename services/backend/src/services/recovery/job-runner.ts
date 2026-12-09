@@ -2,7 +2,7 @@
 // locked: a failed journal write is never permission to broadcast or repeat a payment.
 import type { RpcProvider } from 'starknet';
 import { metrics } from '../../metrics';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { ConfirmedTransactionReverted } from './transaction';
 import type { RecoverResult } from './recover';
 import type { RecoveryJournal, RecoveryStatus, TransactionIntent } from './jobs';
@@ -52,8 +52,11 @@ export class RecoveryJobRunner {
         if (intent && error instanceof ConfirmedTransactionReverted && BigInt(error.transactionHash) === BigInt((JSON.parse(intent) as TransactionIntent).transaction_hash)) {
           if (await this.store.finish(key, { status: 'failed', error: 'RECOVERY_REVERTED', httpStatus: 400, transaction_hash: error.transactionHash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
         } else if (intent) {
-          // Missing/timeout/rejection does not prove that this hash was never accepted.
-          await this.store.markReconciling(row, (JSON.parse(intent) as TransactionIntent).transaction_hash);
+          // Missing/timeout/rejection does not prove that this hash was never accepted. Log why the
+          // send failed (code only, never upstream text), or a rejected send is invisible.
+          const transaction_hash = (JSON.parse(intent) as TransactionIntent).transaction_hash;
+          log('warn', 'recovery_send_uncertain', { tx: transaction_hash, error: errorCode(error), rpc_code: typeof (error as { code?: unknown })?.code === 'number' ? (error as { code: number }).code : undefined });
+          await this.store.markReconciling(row, transaction_hash);
         } else {
           const described = failure(error);
           if (await this.store.finish(key, { status: 'failed', error: described.error, httpStatus: described.status }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });

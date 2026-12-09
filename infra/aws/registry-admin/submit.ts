@@ -3,7 +3,8 @@ import { constants as fsConstants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, join, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import { CallData, constants, hash, stark, transaction } from 'starknet';
 import { digestBytes } from './signer';
 import { parseOperatorInput, preflight, readPrivateInput, type OperatorInput, type ReadRpc, type ReadMethod,
@@ -109,7 +110,7 @@ export function prepareSubmission(rawInput: OperatorInput, rawArtifact: unknown)
   const limbs = artifact.signature.map(n => integer(n, 1n << 128n));
   const r = limbs[0] + (limbs[1] << 128n), s = limbs[2] + (limbs[3] << 128n);
   try {
-    if (s > secp256k1.CURVE.n / 2n || !secp256k1.verify(new secp256k1.Signature(r, s), digestBytes(computed), input.publicKey.slice(2)))
+    if (s > secp256k1.Point.Fn.ORDER / 2n || !secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digestBytes(computed), hexToBytes(input.publicKey.slice(2)), { prehash: false }))
       throw new Error();
   } catch { throw new Error('SUBMIT_SIGNATURE_INVALID'); }
   const resource_bounds = Object.fromEntries(Object.entries(bounds).map(([name, bound]) => [name,

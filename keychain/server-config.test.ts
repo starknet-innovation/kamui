@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { keychainOrigin } from './server-config';
+import { forwardedFor, keychainOrigin, trustProxySetting } from './server-config';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -106,3 +106,26 @@ test('proxy forwards a caller sponsor credential only to sponsor and strips upst
     expect((await fetch(`http://127.0.0.1:${port}/api/metrics`)).status).toBe(404);
   } finally { child.kill(); await child.exited; backend.stop(true); }
 },10_000);
+
+test('KEYCHAIN_TRUST_PROXY: production ignores X-Forwarded-For unless told, true appends, a number picks one hop', () => {
+  expect(trustProxySetting(undefined, true)).toEqual({ mode: 'none' });
+  expect(trustProxySetting('false', true)).toEqual({ mode: 'none' });
+  expect(trustProxySetting('true', true)).toEqual({ mode: 'append' });
+  expect(trustProxySetting('2', true)).toEqual({ mode: 'hops', hops: 2 });
+  expect(trustProxySetting(undefined, false)).toEqual({ mode: 'append' });
+  for (const bad of ['yes', '0', '10', '-1', ' 2']) expect(() => trustProxySetting(bad, true)).toThrow(/KEYCHAIN_TRUST_PROXY/);
+});
+
+test('forwarded address: lean host (Caddy, append) is unchanged', () => {
+  expect(forwardedFor('203.0.113.7', '172.18.0.2', { mode: 'append' })).toBe('203.0.113.7, 172.18.0.2');
+  expect(forwardedFor('6.6.6.6', '172.18.0.2', { mode: 'none' })).toBe('172.18.0.2');
+  expect(forwardedFor(null, undefined, { mode: 'none' })).toBeUndefined();
+});
+
+test('forwarded address behind a Google load balancer (2): only the client, never a spoofed entry or the LB', () => {
+  const lb = { mode: 'hops', hops: 2 } as const;
+  expect(forwardedFor('203.0.113.7,34.111.1.1', '169.254.1.1', lb)).toBe('203.0.113.7');
+  expect(forwardedFor('6.6.6.6, 203.0.113.7, 34.111.1.1', '169.254.1.1', lb)).toBe('203.0.113.7');
+  expect(forwardedFor('34.111.1.1', '169.254.1.1', lb)).toBeUndefined();
+  expect(forwardedFor(null, '169.254.1.1', lb)).toBeUndefined();
+});

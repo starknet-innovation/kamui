@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  KAMUI_ACCOUNT_CLASS_HASH
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -32,6 +32,7 @@ const need = (value: string | undefined, name: string) => {
 };
 
 const PORT = Number(process.env.PORT ?? 5173);
+const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, production);
 const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
@@ -108,13 +109,13 @@ const security = {
 const respond = (body: string, type: string) => new Response(body, { headers: { 'content-type': type, ...security } });
 
 /**
- * Headers for a proxied /api request: the client's address appended to X-Forwarded-For, so the
- * backend can rate-limit per client and not per proxy, and the app key if the page sent one.
+ * Headers for a proxied /api request: the client's address in X-Forwarded-For (see
+ * trustProxySetting), so the backend can rate-limit per client and not per proxy, and the app
+ * key if the page sent one.
  */
 function proxyHeaders(request: Request, clientAddress: string | undefined): Record<string, string> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  const trusted = !production || process.env.KEYCHAIN_TRUST_PROXY === 'true';
-  const forwarded = [trusted ? request.headers.get('x-forwarded-for') : undefined, clientAddress].filter(Boolean).join(', ');
+  const forwarded = forwardedFor(request.headers.get('x-forwarded-for'), clientAddress, trustProxy);
   if (forwarded) headers['x-forwarded-for'] = forwarded;
   const appKey = request.headers.get('x-kamui-app-key');
   if (appKey) headers['x-kamui-app-key'] = appKey;

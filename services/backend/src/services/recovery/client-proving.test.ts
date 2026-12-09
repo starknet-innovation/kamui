@@ -48,7 +48,7 @@ function context() {
       getTransactionReceipt: async () => accepted,
       invokeSignedTx: async (tx: any) => { seen.broadcasts++; seen.lastHash = signedTransactionHash(tx, fixture.chainId); if (seen.lostResponse) throw Error('socket lost'); return { transaction_hash: seen.lastHash }; },
     },
-    relayer: { getSignedTransaction: async (_call: unknown, details: any) => {
+    relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async (_call: unknown, details: any) => {
       seen.signed++;
       if (seen.reject) throw new HttpError(400, 'REVERTED: SECRET_PROOF_ECHO_MUST_NOT_PERSIST');
       return { ...fixture.transaction, proof: details.proof, proof_facts: details.proofFacts };

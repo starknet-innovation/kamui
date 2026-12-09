@@ -33,6 +33,17 @@ describe('amounts', () => {
     expect(formatTokenAmount(42n, 0)).toBe('42');
     // No rounding, however large: every digit is kept.
     expect(formatTokenAmount(123_456_789_012_345_678_901_234_567_890n, 18)).toBe('123,456,789,012.34567890123456789');
+    expect(formatTokenAmount(100n, 2)).toBe('1');
+    expect(formatTokenAmount(1_000n, 0)).toBe('1,000');
+    expect(formatTokenAmount(100_000n, 0)).toBe('100,000');
+  });
+
+  test('stay fast on huge amounts with long runs of zeros', () => {
+    const huge = 10n ** 200_000n + 1n;
+    const start = performance.now();
+    const text = formatTokenAmount(huge * 10n ** 77n, 77);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(text.endsWith(',001')).toBe(true);
   });
 
   test('refuse negative amounts and nonsense decimals', () => {

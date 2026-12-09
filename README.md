@@ -52,7 +52,7 @@ snforge test
 | [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check` |
 | [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching `keychain/` or `sdk/` | Type checks and Chromium browser tests |
 | [sdk-package](.github/workflows/sdk-package.yml) | PRs touching `sdk/` | Builds the SDK package and uses the packed tarball from a scratch project (plain Node, Bun, type declarations). Publishes to npm only on a manual run |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, services or backup image | Container builds (not a release) |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, services or backup image; pushes to `main` | Container builds (not a release); on `main`, pushes `keychain`, `backend` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
 | [terraform](.github/workflows/terraform.yml) | PRs touching `infra/aws/terraform/` | `terraform fmt`, and a read-only plan of `github-oidc` in both test accounts |
 

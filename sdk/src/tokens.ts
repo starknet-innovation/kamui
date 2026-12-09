@@ -34,9 +34,21 @@ export function formatTokenAmount(amount: bigint, decimals: number): string {
   if (amount < 0n) throw new Error('token amount: negative');
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 77) throw new Error('token amount: bad decimals');
   const digits = amount.toString().padStart(decimals + 1, '0');
-  const whole = digits.slice(0, digits.length - decimals).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const fraction = digits.slice(digits.length - decimals).replace(/0+$/, '');
+  const whole = groupThousands(digits.slice(0, digits.length - decimals));
+  // Trailing zeros are trimmed by scanning, not with a regex: /0+$/ backtracks quadratically
+  // on long runs of zeros, and the amount comes from outside.
+  let end = digits.length;
+  while (end > digits.length - decimals && digits[end - 1] === '0') end--;
+  const fraction = digits.slice(digits.length - decimals, end);
   return fraction ? `${whole}.${fraction}` : whole;
+}
+
+/** "1234567" -> "1,234,567". Linear in the length of the input. */
+function groupThousands(digits: string): string {
+  const head = digits.length % 3 || 3;
+  let out = digits.slice(0, head);
+  for (let i = head; i < digits.length; i += 3) out += ',' + digits.slice(i, i + 3);
+  return out;
 }
 
 /** A symbol fit to show: 1 to 12 letters, digits, dots, dashes or underscores. Anything else is dropped. */

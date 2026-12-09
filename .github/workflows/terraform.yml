@@ -47,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
 
-      - uses: hashicorp/setup-terraform@v3.1.2
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: 1.10.5
           terraform_wrapper: false
@@ -55,7 +55,7 @@ jobs:
       - name: Check formatting
         run: terraform fmt -check -recursive infra/aws/terraform
 
-      - uses: aws-actions/configure-aws-credentials@v4.0.2
+      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
           role-to-assume: ${{ matrix.account == 'backend' && vars.AWS_BACKEND_PLAN_ROLE_ARN || vars.AWS_PEPPER_PLAN_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}

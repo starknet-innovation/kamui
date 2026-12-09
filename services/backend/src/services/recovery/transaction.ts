@@ -5,6 +5,7 @@ import { hash, stark, type Account, type Call, type RpcProvider } from 'starknet
 import type { RecoveryJournal } from './jobs';
 import type { RecoverResult } from './recover';
 import type { FundingController } from '../sponsor/funding';
+import { requireSignedFeeBounds } from './sponsor';
 
 export class ConfirmedTransactionReverted extends HttpError {
   constructor(readonly transactionHash: string) { super(400, 'RECOVERY_REVERTED'); }
@@ -48,6 +49,23 @@ export function signedMaxFee(tx: Pick<Signed, 'resource_bounds' | 'tip'>): bigin
   return resourceFee + BigInt(tx.tip) * BigInt(tx.resource_bounds.l2_gas.max_amount);
 }
 
+type InvokeDetails = NonNullable<Parameters<Account['execute']>[1]>;
+
+/**
+ * Resource bounds for a relayer transaction, estimated WITH validation. starknet.js estimates
+ * with skipValidate by default, and the relayer's secp256k1 `__validate__` is most of the gas:
+ * bounds from a skip-validate estimate make the node refuse the transaction ("Out of gas").
+ * Callers that already pass bounds keep them.
+ */
+export async function validatedRelayerDetails<D extends InvokeDetails>(
+  relayer: Pick<Account, 'estimateInvokeFee'>, call: Call, details: D,
+): Promise<D & { resourceBounds: NonNullable<InvokeDetails['resourceBounds']>; tip: bigint }> {
+  if (details.resourceBounds) return { ...details, resourceBounds: details.resourceBounds, tip: BigInt(details.tip ?? 0) };
+  const estimate = await relayer.estimateInvokeFee(call, { ...details, skipValidate: false, tip: 0n });
+  requireSignedFeeBounds(estimate);
+  return { ...details, resourceBounds: estimate.resourceBounds, tip: 0n };
+}
+
 export async function journaledTransaction(
   ctx: { relayer: Account; provider: RpcProvider; funding?: FundingController; assertPaidAvailable?: () => void | Promise<void> },
   call: Call,
@@ -58,7 +76,7 @@ export async function journaledTransaction(
 ): Promise<string> {
   return withRelayerLock(ctx.relayer, async () => {
   await ctx.assertPaidAvailable?.();
-  const signed = await ctx.relayer.getSignedTransaction(call, details);
+  const signed = await ctx.relayer.getSignedTransaction(call, await validatedRelayerDetails(ctx.relayer, call, details ?? {}));
   const transaction_hash = signedTransactionHash(signed, await ctx.provider.getChainId());
   await ctx.assertPaidAvailable?.();
   if (ctx.funding) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });

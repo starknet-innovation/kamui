@@ -16,3 +16,17 @@ test('API startup never echoes malformed signing configuration in top-level exce
     expect(output).not.toContain('BigInt');
   } finally {rmSync(cwd,{recursive:true,force:true});}
 });
+
+test('API startup refuses an unknown RELAYER_SIGNER or a bare KMS key name before reading any key', async () => {
+  const cwd=mkdtempSync(join(tmpdir(),'kamui-startup-'));
+  try {
+    for (const extra of [{RELAYER_SIGNER:'aws-kms'},{RELAYER_SIGNER:'gcp-kms',RELAYER_KMS_KEY_VERSION:'projects/kamui-test/locations/global/keyRings/r/cryptoKeys/k'}]) {
+      const child=Bun.spawn([process.execPath,join(import.meta.dir,'services/api/index.ts')],{
+        cwd,env:{PATH:process.env.PATH!,HOME:process.env.HOME!,STORAGE_BACKEND:'postgres',DATABASE_URL:'invalid://never-connect',SECRET_SOURCE:'env',RELAYER_ADDRESS:'0x1',RPC_URL:'http://127.0.0.1:1',CHAIN_ID:'SN_SEPOLIA',AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID:'fixture',KAMUI_ACCOUNT_CLASS_HASH:'0x1',...extra},stdout:'pipe',stderr:'pipe'});
+      const output=await new Response(child.stderr).text();
+      expect(await child.exited).toBe(1);
+      expect(output).toContain('relayer_signer_config_invalid');
+      expect(output).not.toContain('keyRings');
+    }
+  } finally {rmSync(cwd,{recursive:true,force:true});}
+});

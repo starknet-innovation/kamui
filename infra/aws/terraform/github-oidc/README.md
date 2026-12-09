@@ -87,7 +87,8 @@ reviewers, since the apply and publish workflows wait on them.
   `AWS_PEPPER_PROTECTED_KMS_KEY_ARNS` (a JSON list, the same as `protected_kms_key_arns`). The
   `backend/` and `pepper/` root modules describe the retired Fargate design and are not planned.
 - `.github/workflows/images.yml` — builds the images on a pull request and, on a manual run,
-  pushes them as `ci-<sha>`. **This is not a release.** `infra/aws/lean/setup/07-build-release.sh`
+  pushes them to ECR as `ci-<sha>` (pushes to `main` go to Google Artifact Registry only, never
+  to ECR). **This is not a release.** `infra/aws/lean/setup/07-build-release.sh`
   remains the only thing that produces an installable one; it pins base images by digest, verifies
   the prover assets, records the keychain's `main.js` hash and writes the private release record
   that scripts 08 to 10 read. No host will install a `ci-` image.

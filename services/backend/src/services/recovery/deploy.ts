@@ -8,7 +8,7 @@ import { HOUR } from '../../limiter';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
 import { HEX, isDeployed, type RecoverContext } from './recover';
-import { withRelayerLock } from './transaction';
+import { validatedRelayerDetails, withRelayerLock } from './transaction';
 
 export type DeployRequest = { aud: string; identity: string };
 export type DeployResult = { address: string; transaction_hash: string | null };
@@ -28,7 +28,7 @@ export async function deployAccount(req: DeployRequest, ip: string, ctx: Recover
   if (!(await ctx.limiter.take(`deploy:${ip}`, DEPLOYS_PER_IP, HOUR))) throw new HttpError(429, 'RATE_LIMITED');
   if (!(await ctx.limiter.take('deploy', ctx.deploysPerHour, HOUR))) throw new HttpError(429, 'DEPLOY_CAP');
 
-  const { transaction_hash } = await withRelayerLock(ctx.relayer, () => ctx.relayer.execute(deployCall(req.aud, req.identity, ctx.classHash)));
+  const { transaction_hash } = await withRelayerLock(ctx.relayer, async () => { const call = deployCall(req.aud, req.identity, ctx.classHash); return ctx.relayer.execute(call, await validatedRelayerDetails(ctx.relayer, call, {})); });
   await ctx.provider.waitForTransaction(transaction_hash);
   metrics.relayerTransactions.inc({ kind: 'deploy' });
   // Kamui: the client address is not logged.

@@ -1,5 +1,7 @@
 # Build from repository root. .dockerignore excludes all local credentials/data.
-FROM oven/bun:1.4.4-slim AS build
+# The base is a build argument so a build can pin it by digest (images.yml and release.py do).
+ARG BUN_IMAGE=oven/bun:1.4.4-slim
+FROM ${BUN_IMAGE} AS build
 WORKDIR /workspace/keychain
 COPY keychain/package.json keychain/bun.lock ./
 RUN bun install --frozen-lockfile && ln -s /workspace/keychain/node_modules /workspace/node_modules
@@ -9,7 +11,7 @@ COPY keychain/scripts ./scripts
 COPY keychain/prover ./prover
 RUN bun scripts/prover-assets.ts --check && bun scripts/build-production.ts
 
-FROM oven/bun:1.4.4-slim
+FROM ${BUN_IMAGE}
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=5173
 WORKDIR /app
 COPY --from=build /workspace/keychain/dist ./dist
