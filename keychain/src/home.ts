@@ -256,18 +256,25 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
 /** The "Guardians" part of the account page. */
 async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume): Promise<Node[]> {
   const nodes: Node[] = [el('h2', 'Guardians')];
+  // The Starknet wallet extensions, found without asking them anything: drawing this page must
+  // never open a wallet's unlock or connection prompt (that would hold the whole page until it is
+  // answered). A wallet is asked for its account only when the user chooses to add it.
   const wallets = await starknetWallets();
-  // Candidates this browser can name without a signature: the Starknet wallet extensions.
-  const candidates: GuardianCandidate[] = [];
-  for (const wallet of wallets) {
-    try { candidates.push(await starknetWalletGuardian(wallet, record.chainId)); } catch { /* not usable as a guardian here */ }
-  }
-  // Guardians proposed from here whose key took a signature to learn (an Ethereum wallet): kept
-  // so their proposal is still found, and can be finished, after a reload.
+  // Guardians proposed from here, kept with the key they were proposed with so their proposal is
+  // still found, and can be finished, after a reload, and so a wallet that is already a guardian
+  // is not offered again; dropped once neither pending nor a guardian.
   const proposed = await loadGuardianCandidates();
-  const state = await readGuardians(reader, record.account, [...candidates, ...proposed]);
-  const stillPending = proposed.filter((c) => state.pending.some((p) => p.kind === 'add' && p.label === c.label));
-  if (stillPending.length !== proposed.length) await saveGuardianCandidates(stillPending);
+  const state = await readGuardians(reader, record.account, proposed);
+  const isGuardian = (c: GuardianCandidate) => state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)));
+  const isPending = (label: string) => state.pending.some((p) => p.kind === 'add' && p.label === label);
+  const remembered = proposed.filter((c) => isPending(c.label) || isGuardian(c));
+  if (remembered.length !== proposed.length) await saveGuardianCandidates(remembered);
+  const propose = async (c: GuardianCandidate) => {
+    if (isGuardian(c)) throw new Error(`This ${c.label} is already a guardian.`);
+    status('Proposing the guardian…');
+    await saveGuardianCandidates([...remembered.filter((p) => !sameFelt(ownerKey(p.kind, p.pubkey), ownerKey(c.kind, c.pubkey))), c]);
+    await send([guardianCalls.proposeAdd(record.account, c)]);
+  };
   const send = async (calls: Call[]) => {
     await sendAsOwner(signing, record, calls);
     status('');
@@ -325,13 +332,13 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
   }
 
   if (state.guardians.length < MAX_GUARDIANS) {
-    for (const c of candidates) {
-      if (state.pending.some((p) => p.kind === 'add' && p.label === c.label)) continue;
-      if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) continue;
-      nodes.push(button(`Add ${c.label} as a guardian`, async () => {
-        if (!(await ask(`Add ${c.label} as a guardian? It will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
-        status('Proposing the guardian…');
-        await send([guardianCalls.proposeAdd(record.account, c)]);
+    for (const wallet of wallets) {
+      const label = `${wallet.name} (Starknet wallet)`;
+      if (isPending(label) || remembered.some((c) => c.label === label && isGuardian(c))) continue;
+      nodes.push(button(`Add ${label} as a guardian`, async () => {
+        if (!(await ask(`Add ${label} as a guardian? It will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
+        status(`${wallet.name} shares its account…`);
+        await propose(await starknetWalletGuardian(wallet, record.chainId));
       }));
     }
     if (ethereumProvider() && (await eip191Status(reader)).state === 'accepted') {
@@ -340,10 +347,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
         status('The Ethereum wallet reveals its key…');
         const c = await ethereumWalletGuardian(record.account);
         if (!c) throw new Error('No Ethereum wallet was found.');
-        if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) throw new Error('This wallet is already a guardian.');
-        status('Proposing the guardian…');
-        await saveGuardianCandidates([...proposed.filter((p) => !sameFelt(ownerKey(p.kind, p.pubkey), ownerKey(c.kind, c.pubkey))), c]);
-        await send([guardianCalls.proposeAdd(record.account, c)]);
+        await propose(c);
       }));
     }
   }

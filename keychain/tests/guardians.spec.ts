@@ -12,23 +12,32 @@ const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d
 const WALLET_PUB = ec.starkCurve.getStarkKey(WALLET_KEY);
 
 test.describe('guardians', () => {
-  async function setup(page: Page): Promise<World> {
+  /** `locked`: the wallet holds `wallet_requestAccounts` open until `window.unlockWallet()`, as a locked extension's prompt does. */
+  async function setup(page: Page, { locked = false } = {}): Promise<World> {
     const world = newWorld();
     world.walletContracts.set(BigInt(WALLET_ADDRESS), WALLET_PUB);
     await installFakes(page.context(), world);
     await page.context().addInitScript(
-      ({ walletAddress, walletChain }) => {
+      ({ walletAddress, walletChain, locked }) => {
+        let unlock: () => void = () => {};
+        const unlocked = locked ? new Promise<void>((resolve) => { unlock = resolve; }) : Promise.resolve();
+        (window as any).unlockWallet = () => unlock();
+        (window as any).walletAccountRequests = 0;
         const wallet = {
           id: 'fakewallet', name: 'Fake Wallet', version: '1',
           async request({ type }: { type: string; params?: unknown }) {
-            if (type === 'wallet_requestAccounts') return [walletAddress];
+            if (type === 'wallet_requestAccounts') {
+              (window as any).walletAccountRequests++;
+              await unlocked;
+              return [walletAddress];
+            }
             if (type === 'wallet_requestChainId') return walletChain;
             throw new Error(`unsupported ${type}`);
           },
         };
         (window as any).starknet_fakewallet = wallet;
       },
-      { walletAddress: WALLET_ADDRESS, walletChain: CHAIN_ID },
+      { walletAddress: WALLET_ADDRESS, walletChain: CHAIN_ID, locked },
     );
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
@@ -41,6 +50,31 @@ test.describe('guardians', () => {
     await expect(box).toHaveCount(0);
   }
   const opIdHex = (id: string) => '0x' + BigInt(id).toString(16);
+
+  test('a locked wallet extension does not hold up the account page: it is asked only when added', async ({ page }) => {
+    const world = await setup(page, { locked: true });
+    // The whole page is drawn, the wallet is offered, and it was not asked for anything.
+    await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
+    await expect(page.getByText('Your account has no guardians.')).toBeVisible();
+    const add = page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' });
+    await expect(add).toBeVisible();
+    expect(await page.evaluate(() => (window as any).walletAccountRequests)).toBe(0);
+
+    // Choosing it asks the wallet; once it answers, the guardian is proposed.
+    await add.click();
+    await confirm(page);
+    await expect.poll(() => page.evaluate(() => (window as any).walletAccountRequests)).toBe(1);
+    await expect(page.getByText('Fake Wallet shares its account…')).toBeVisible();
+    await page.evaluate(() => (window as any).unlockWallet());
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
+    expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('propose_add_guardian'));
+
+    // After a reload the proposal is still shown, again without asking the wallet.
+    await page.reload();
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
+    await expect(add).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).walletAccountRequests)).toBe(0);
+  });
 
   test('a Starknet wallet becomes a guardian after the timelock, the threshold is shown, and the owner vetoes a recovery', async ({ page }) => {
     const world = await setup(page);
@@ -92,6 +126,7 @@ test.describe('guardians', () => {
     world.proposalCount = 40;
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' }).click();
     await confirm(page);
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
     const opId = opIdHex(guardianOpId({ add: { kind: OWNER_KINDS.STARK_SNIP12, pubkey: [WALLET_PUB, WALLET_ADDRESS], weight: 1 } }, 40));
     expect(world.pendingOps.has(opId)).toBe(true);
     world.pendingOps.get(opId)!.validAfter = Math.floor(Date.now() / 1000) - 1;
