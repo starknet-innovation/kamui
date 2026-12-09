@@ -22,6 +22,9 @@ export const status = (text: string) => (statusLine.textContent = text);
  * (src/frame.ts) re-checks a button on every resize or visibility change and must not hand back
  * a button whose approval is still being signed or sent.
  */
+/** Sent to a button when its action has ended and the buttons are handed back (src/frame.ts listens). */
+export const CONSENT_RECHECK = 'kamui:consent-recheck';
+
 export function button(label: string, onClick: () => void | false | Promise<void | false>, primary = false): HTMLButtonElement {
   const node = el('button', label, primary ? 'primary' : '');
   // A consent button held back by frame mode (src/frame.ts) stays held.
@@ -32,15 +35,21 @@ export function button(label: string, onClick: () => void | false | Promise<void
     if (node.dataset.running === 'true') return;
     node.dataset.running = 'true';
     for (const b of view.querySelectorAll('button')) b.disabled = true;
+    let handedBack = false;
     try {
-      if ((await onClick()) === false) enable();
+      if ((await onClick()) === false) handedBack = true;
     } catch (error) {
       status('');
       view.append(el('p', (error as Error).message, 'error'));
-      enable();
+      handedBack = true;
     } finally {
       delete node.dataset.running;
     }
+    if (!handedBack) return;
+    enable();
+    // Frame mode's consent guard may have held this button while it ran (a resize, a visibility
+    // change); now that it is idle again, the guard looks at it afresh.
+    node.dispatchEvent(new Event(CONSENT_RECHECK));
   };
   return node;
 }

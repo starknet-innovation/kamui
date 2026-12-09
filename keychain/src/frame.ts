@@ -17,6 +17,7 @@
 //     the frame is large enough to show the request.
 import { FRAME_CANCEL, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, isLoopbackHost, toFragment } from '../../sdk/src';
 import { useIndexedDb } from './vault';
+import { CONSENT_RECHECK } from './ui';
 
 /** Set once by `enterFrameMode`; the app origin the frame answers to. */
 let app: string | null = null;
@@ -163,6 +164,7 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement): void {
     update();
   }, CONSENT_DELAY_MS);
   window.addEventListener('resize', update);
+  node.addEventListener(CONSENT_RECHECK, update);
   if (typeof IntersectionObserver !== 'undefined') {
     const tracks = 'isVisible' in IntersectionObserverEntry.prototype;
     const observer = new IntersectionObserver(

@@ -299,6 +299,33 @@ test.describe('frame mode', () => {
     expect(world.sponsorRequests).toHaveLength(1);
   });
 
+  test('an approval that fails after a resize during it can be tried again', async ({ page, context }) => {
+    await setup(context, page);
+    let fail!: () => void;
+    const failed = new Promise<void>((resolve) => (fail = resolve));
+    let arrived!: () => void;
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fallback();
+      arrived();
+      await failed;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'RELAYER_UNAVAILABLE' }) });
+    });
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await consent(page, 'Approve');
+    await reached;
+    // The guard looks at the button while its approval runs, and holds it.
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await page.waitForTimeout(300);
+    await expect(approve).toBeDisabled();
+    fail();
+    // The approval failed: the button, still fully in view, is offered again without another resize.
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+    expect(await approve.getAttribute('data-running')).toBeNull();
+  });
+
   test('a request withdrawn while its page is loading never draws over the next one, and the next one is answered', async ({ page, context }) => {
     const world = await setup(context, page);
     // The connect page reads the session from the account before it draws; that read waits here.
