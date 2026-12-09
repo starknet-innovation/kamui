@@ -6,6 +6,6 @@
     "preflight": "bun run preflight.ts"
   },
   "dependencies": {
-    "starknet": "10.8.0"
+    "starknet": "11.12.0"
   }
 }
