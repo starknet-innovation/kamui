@@ -559,15 +559,16 @@ function browserCredentials(): PasskeyCredentials {
 
 /**
  * Whether this browser has WebAuthn at all: enough to sign in with a passkey that lives on a
- * security key, a phone or a password manager, which `passkeysAvailable` does not see. Gate a
- * sign-in button on this and let the browser offer whatever authenticators it has.
+ * security key, a phone or a password manager, which `passkeysAvailable` does not see, and to
+ * register one there. Gate sign-in and registration buttons on this and let the browser offer
+ * whatever authenticators it has.
  */
 export function webAuthnAvailable(): boolean {
   const g = globalThis as { PublicKeyCredential?: unknown; navigator?: { credentials?: { get?: unknown } } };
   return typeof g.PublicKeyCredential === 'function' && typeof g.navigator?.credentials?.get === 'function';
 }
 
-/** Whether this browser can register and use a platform passkey with user verification. Use it to suggest adding one, not to gate signing in with one. */
+/** Whether this device has a user-verifying platform authenticator. Security keys, phones and password managers are not counted: gate neither signing in with a passkey nor registering one on this. */
 export async function passkeysAvailable(): Promise<boolean> {
   const pkc = (globalThis as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
   if (!pkc?.isUserVerifyingPlatformAuthenticatorAvailable) return false;

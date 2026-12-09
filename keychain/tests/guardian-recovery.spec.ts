@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_KINDS } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, newWorld, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, landHeldInitiation, newWorld, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -117,6 +117,99 @@ test.describe('guardian recovery', () => {
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
+  });
+
+  test('two wallet extensions that expose the same guardian count it once and send one approval', async ({ page }) => {
+    const world = await setup(page);
+    // A second extension (another id) on the same Starknet account, and a threshold of two that
+    // the one guardian present cannot reach by being found twice.
+    await page.context().addInitScript(() => {
+      const first = (window as any).starknet_fakewallet;
+      (window as any).starknet_otherwallet = { ...first, id: 'otherwallet', name: 'Other Wallet', request: (args: any) => first.request(args) };
+    });
+    await page.reload();
+    world.guardians.push({ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 });
+    world.guardianThreshold = 2;
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await expect(page.getByText('2 guardians; 2 must approve.')).toBeVisible();
+    await expect(page.getByText('1 more approval would be needed from guardians on other devices', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve and start the recovery' })).toHaveCount(0);
+
+    // At a threshold the guardian reaches alone, it approves once.
+    world.guardianThreshold = 1;
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    expect(world.guardianRecoveryRequests).toHaveLength(1);
+    expect(world.guardianRecoveryRequests[0]!.approvals.map((a: { guardianId: number }) => a.guardianId)).toEqual([0]);
+  });
+
+  test('an initiation whose answer was lost before it landed keeps the key until the chain settles it', async ({ page }) => {
+    const world = await setup(page);
+    world.initiationHeld = true;
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByText('Kamui could not send the recovery (BAD_GATEWAY).')).toBeVisible();
+    // Nothing on chain yet, but the initiation may still land: no "Start over", only checking again.
+    await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+    // Giving up asks first, and saying no keeps the key.
+    await page.getByRole('button', { name: 'Give up this recovery' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
+    await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+
+    // It lands after all: the key kept here completes it.
+    const newKey = world.heldInitiation.newPubkey[0] as string;
+    landHeldInitiation(world);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await page.getByRole('button', { name: 'Complete the recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
+  });
+
+  test('an initiation that never landed is let go once its approvals expired on chain', async ({ page }) => {
+    const world = await setup(page);
+    world.initiationHeld = true;
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+    // An hour later on chain: the approvals expired, the account would refuse it in any block.
+    world.chainTimeOffset = 3600;
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('This recovery is not in flight', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Start over' }).click();
+    await expect(page.getByRole('heading', { name: 'Recover with a guardian' })).toBeVisible();
+    landHeldInitiation(world);
+    expect(world.pendingRecovery?.active ?? false).toBe(false);
+  });
+
+  test('a relay the backend refused sends nothing, so the key is dropped and the page stays', async ({ page }) => {
+    const world = await setup(page);
+    world.guardianThreshold = 1;
+    // The fake account refuses approvals shorter than two felts: make the backend refuse.
+    await page.context().route(`${KEYCHAIN}/api/recovery/guardian`, (route) => route.fulfill({ status: 400, json: { error: 'GUARDIAN_REFUSED' } }));
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByText('Kamui could not send the recovery (GUARDIAN_REFUSED).')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recover with a guardian' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Continue the guardian recovery' })).toHaveCount(0);
+    expect(world.pendingRecovery).toBeUndefined();
   });
 
   test('a recovery whose finalization window closed is cleared through the backend before a new one starts', async ({ page }) => {

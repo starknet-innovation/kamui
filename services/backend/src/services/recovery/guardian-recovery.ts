@@ -2,14 +2,16 @@
 // account therefore cannot sponsor itself: initiation with the guardians' approvals, finalization
 // after the delay, and clearing an expired one. The relayer sends them as its own transactions,
 // funded as `recovery`; the account verifies every approval, so this service only checks shapes,
-// the account's class and a fee bound, and pays once per account, action and recovery nonce.
-import { RpcError, hash, type Account } from 'starknet';
+// the account's class and a fee bound, and pays one attempt at a time per account, action and
+// recovery nonce (another attempt only once the chain shows the earlier one failed).
+import { RpcError, hash, type Account, type RpcProvider } from 'starknet';
 import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
-import { maxFee, requireSignedFeeBounds, type SponsorResult } from './sponsor';
-import { withRelayerLock } from './transaction';
+import { requireSignedFeeBounds, type SponsorResult } from './sponsor';
+import { signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
+import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
 import { shortStringFelt } from '../../short-string';
 
@@ -38,11 +40,11 @@ export function parseGuardianRecovery(body: GuardianRecoveryRequest, now: number
   const account = body.account;
   if (BigInt(account) === 0n || BigInt(account) >= CONTRACT_BOUND) throw new HttpError(400, 'BAD_ACCOUNT');
   if (body.action !== 'initiate' && body.action !== 'finalize' && body.action !== 'clear') bad();
-  if (body.action === 'clear') return { account, action: body.action, call: clearExpiredGuardianRecoveryCall(account) };
+  if (body.action === 'clear') return { account, action: body.action, call: clearExpiredGuardianRecoveryCall(account), expiresAt: undefined as number | undefined };
   if (!felt(body.newKind) || !Array.isArray(body.newPubkey) || body.newPubkey.length === 0 || body.newPubkey.length > MAX_GUARDIAN_PUBKEY_FELTS) bad();
   const newPubkey = body.newPubkey!;
   if (!newPubkey.every((f) => typeof f === 'string' && HEX.test(f)) || newPubkey.every((f) => BigInt(f) === 0n)) bad();
-  if (body.action === 'finalize') return { account, action: body.action, call: finalizeGuardianRecoveryCall(account, body.newKind!, newPubkey) };
+  if (body.action === 'finalize') return { account, action: body.action, call: finalizeGuardianRecoveryCall(account, body.newKind!, newPubkey), expiresAt: undefined as number | undefined };
   const expiresAt = body.expiresAt;
   if (!Number.isSafeInteger(expiresAt) || expiresAt! <= now || expiresAt! > now + MAX_APPROVAL_VALIDITY) bad();
   if (!Array.isArray(body.approvals) || body.approvals.length === 0 || body.approvals.length > MAX_GUARDIANS) bad();
@@ -53,13 +55,46 @@ export function parseGuardianRecovery(body: GuardianRecoveryRequest, now: number
     seen.add(a.guardianId);
     if (!Array.isArray(a.signature) || a.signature.length === 0 || a.signature.length > MAX_APPROVAL_FELTS || !a.signature.every((f) => typeof f === 'string' && HEX.test(f))) bad();
   }
-  return { account, action: body.action, call: initiateGuardianRecoveryCall(account, body.newKind!, newPubkey, expiresAt!, approvals) };
+  return { account, action: body.action, call: initiateGuardianRecoveryCall(account, body.newKind!, newPubkey, expiresAt!, approvals), expiresAt: expiresAt as number | undefined };
 }
 
-async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+export type GuardianRecoveryContext = Omit<WalletSponsorContext, 'provider' | 'relayer'> & {
+  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract' | 'getTransactionReceipt' | 'getBlock' | 'invokeSignedTx'>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'>;
+};
+
+/**
+ * Whether an earlier paid attempt of the same step can no longer succeed, from the chain alone:
+ * its receipt is accepted and reverted, or (an initiation) its approvals expired before any
+ * block that could still include it. Anything else, including a receipt not yet accepted, a
+ * success, a missing receipt before expiry or an RPC error, leaves the step paid.
+ */
+async function attemptFailed(provider: GuardianRecoveryContext['provider'], last: GuardianRelayAttempt): Promise<boolean> {
+  let receipt;
+  try { receipt = await provider.getTransactionReceipt(last.transactionHash); }
+  catch (error) {
+    if (!(error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND'))) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
+    receipt = null;
+  }
+  if (receipt) {
+    const accepted = 'finality_status' in receipt && ['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'].includes(receipt.finality_status);
+    return accepted && 'execution_status' in receipt && receipt.execution_status === 'REVERTED';
+  }
+  // Never seen: possibly lost before the broadcast, possibly still on its way. The account
+  // refuses an initiation whose approvals expired (`expires_at > now` on the block timestamp),
+  // and block timestamps do not go back, so once the latest block is past the expiry no later
+  // inclusion can succeed. Finalization and clearing carry no expiry: those wait for the operator.
+  if (last.expiresAt === null) return false;
+  let block;
+  try { block = await provider.getBlock('latest'); } catch { throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE'); }
+  return typeof block?.timestamp === 'number' && block.timestamp >= last.expiresAt;
+}
+
+async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
   const now = ctx.now ?? (() => Math.floor(Date.now() / 1000));
   const parsed = parseGuardianRecovery(body, now());
-  if (!ctx.funding) throw new HttpError(503, 'DURABLE_FUNDING_REQUIRED');
+  const funding = ctx.funding;
+  if (!funding?.lastGuardianRelayAttempt || !funding.debitGuardianRelayAttempt) throw new HttpError(503, 'DURABLE_FUNDING_REQUIRED');
   await ctx.assertPaidAvailable?.();
   return withRelayerLock(ctx.relayer as Account, async () => {
     await ctx.assertPaidAvailable?.();
@@ -68,26 +103,43 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: WalletSp
     try { classHash = await ctx.provider.getClassHashAt(parsed.account); }
     catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'ACCOUNT_NOT_DEPLOYED'); throw error; }
     if (BigInt(classHash) !== BigInt(ctx.classHash)) throw new HttpError(400, 'WRONG_CLASS');
-    // One paid attempt per account, action and recovery nonce: the nonce moves with every
-    // initiation, cancellation, finalization and clearing, so a retry of the same step is free
-    // to the ledger and a replay after the step happened is refused by the account.
+    // One paid attempt at a time per account, action and recovery nonce. The nonce moves with
+    // every initiation, cancellation, finalization and clearing, so a step that happened is
+    // refused by the account. A step whose paid transaction failed on chain without moving the
+    // nonce (an initiation included after its approvals expired) gets another attempt, debited
+    // again: no refund, but no step is locked for good by one failed transaction.
     const [nonce] = await ctx.provider.callContract({ contractAddress: parsed.account, entrypoint: 'get_recovery_nonce', calldata: [] });
     if (!nonce || !HEX.test(nonce)) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
-    const debitId = hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
+    const base = hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
+    const last = await funding.lastGuardianRelayAttempt!(base);
+    if (last && !(await attemptFailed(ctx.provider, last))) throw new HttpError(409, 'GUARDIAN_RELAY_PENDING');
+    const attempt = last ? last.attempt + 1 : 0;
+    // Attempt 0 keeps the id debits had before attempts were numbered, so a step paid before
+    // this change is still refused by the ledger rather than paid twice.
+    const debitId = attempt === 0 ? base : hash.computePoseidonHashOnElements([base, '0x' + attempt.toString(16)]);
     let estimate;
     try { estimate = await ctx.relayer.estimateInvokeFee(parsed.call, { skipValidate: false, tip: 0n }); }
     catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(400, 'GUARDIAN_REFUSED'); throw error; }
     requireSignedFeeBounds(estimate);
+    // Sign in memory and record the transaction's hash with the debit, before broadcasting:
+    // whatever happens to the answer, the next attempt is judged by this hash's receipt.
+    const signed = await ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n });
+    const transaction_hash = signedTransactionHash(signed, ctx.chainId);
     await ctx.assertPaidAvailable?.();
-    await ctx.funding!.debit({ kind: 'recovery', account: parsed.account, maxFee: maxFee(estimate), id: debitId, external: false });
+    await funding.debitGuardianRelayAttempt!(
+      { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
+      { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },
+    );
     await ctx.assertPaidAvailable?.();
     // No refund after this boundary: an error can conceal a paid submission.
-    return ctx.relayer.execute(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n });
+    const response = await ctx.provider.invokeSignedTx(signed);
+    if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
+    return { transaction_hash };
   });
 }
 
 /** Fixed-label telemetry only; no approval, key or account is logged. */
-export async function sponsorGuardianRecovery(body: GuardianRecoveryRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+export async function sponsorGuardianRecovery(body: GuardianRecoveryRequest, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
   try {
     const result = await fundGuardianRecovery(body, ctx);
     metrics.relayerTransactions.inc({ kind: 'recovery' });

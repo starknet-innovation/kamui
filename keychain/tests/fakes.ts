@@ -98,7 +98,26 @@ export type World = {
   recoveryDelayElapsed?: boolean;
   /** The relay starts the next initiation on chain but its answer is lost (a 502), as if the network dropped it. */
   initiationAnswerLost?: boolean;
+  /** The relay sends the next initiation but its answer is lost (a 502) before it lands; `landHeldInitiation` lands it later. */
+  initiationHeld?: boolean;
+  heldInitiation?: any;
+  /** Seconds added to the latest block's timestamp, to move the chain past an approval's expiry. */
+  chainTimeOffset?: number;
 };
+
+/** Lands the initiation `initiationHeld` kept back, as the account would if it is still valid then. */
+export function landHeldInitiation(world: World): void {
+  const body = world.heldInitiation;
+  world.heldInitiation = undefined;
+  if (!body || world.pendingRecovery?.active || Math.floor(Date.now() / 1000) + (world.chainTimeOffset ?? 0) >= body.expiresAt) return;
+  startRecovery(world, body);
+}
+
+function startRecovery(world: World, body: any): void {
+  const now = Math.floor(Date.now() / 1000);
+  world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
+  world.recoveryNonce += 1;
+}
 
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
@@ -280,7 +299,7 @@ function rpc(world: World, method: string, params: any): unknown {
       return CHAIN_ID;
     case 'starknet_specVersion':
       return '0.10.0';
-    case 'starknet_getBlockWithTxHashes': return { block_hash: '0x1', block_number: 100, transactions: [], timestamp: Math.floor(Date.now()/1000), status: 'ACCEPTED_ON_L2' };
+    case 'starknet_getBlockWithTxHashes': return { block_hash: '0x1', block_number: 100, transactions: [], timestamp: Math.floor(Date.now()/1000) + (world.chainTimeOffset ?? 0), status: 'ACCEPTED_ON_L2' };
     case 'starknet_getNonce': return '0x0';
     case 'starknet_blockNumber':
       return 100;
@@ -549,10 +568,17 @@ export async function installFakes(context: BrowserContext, world: World) {
     world.guardianRecoveryRequests.push(body);
     const now = Math.floor(Date.now() / 1000);
     if (body.action === 'initiate') {
+      // parseGuardianRecovery refuses a guardian named twice before anything else.
+      const ids = (body.approvals as { guardianId: number }[]).map((a) => a.guardianId);
+      if (new Set(ids).size !== ids.length) return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
       const weight = (body.approvals as { guardianId: number; signature: string[] }[]).reduce((n, a) => n + (world.guardians[a.guardianId]?.weight ?? 0), 0);
       if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
-      world.recoveryNonce += 1;
+      if (world.initiationHeld) {
+        world.initiationHeld = false;
+        world.heldInitiation = body;
+        return json(route, { error: 'BAD_GATEWAY' }, 502);
+      }
+      startRecovery(world, body);
       if (world.initiationAnswerLost) {
         world.initiationAnswerLost = false;
         return json(route, { error: 'BAD_GATEWAY' }, 502);

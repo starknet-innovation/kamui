@@ -200,6 +200,40 @@ test.describe('passkeys', () => {
     }, key);
   }
 
+  test('a browser without a platform authenticator adds a passkey on a security key and signs in with it', async ({ page }) => {
+    const world = newWorld();
+    await installFakes(page.context(), world);
+    await installApp(page.context(), APP);
+    if (page.context().browser()?.browserType().name() === 'chromium') {
+      // A roaming authenticator only: a USB security key with resident keys and user verification.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('WebAuthn.enable');
+      await cdp.send('WebAuthn.addVirtualAuthenticator', {
+        options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+      });
+    } else {
+      await installSoftwareAuthenticator(page.context(), { verified: true });
+    }
+    // And no user-verifying platform authenticator, whatever the browser would say.
+    await page.context().addInitScript(() => {
+      Object.defineProperty(PublicKeyCredential, 'isUserVerifyingPlatformAuthenticatorAvailable', { value: () => Promise.resolve(false), configurable: true });
+    });
+    await signInWithGoogle(page);
+    expect(await page.evaluate(() => PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())).toBe(false);
+
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    expect(world.kindOwners).toHaveLength(1);
+    expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
+
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page, true);
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+  });
+
   test('a device signed in with a synced passkey it never added still excludes that passkey from a new registration', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);

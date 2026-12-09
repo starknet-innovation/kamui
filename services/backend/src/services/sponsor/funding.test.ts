@@ -4,7 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { FUNDING_SCHEMA_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, sponsorBudgetsFromFundingPolicy, type FundingLimit, type FundingPolicy } from './funding';
 import { MemoryLedger } from './budgets';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
-import { journaledTransaction, signedMaxFee } from '../recovery/transaction';
+import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
+import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
+import { RpcError } from 'starknet';
 import fixture from '../recovery/fixtures/invoke-v3.json';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
@@ -184,6 +186,51 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       ctx.relayer.getSignedTransaction = async () => ({ ...fixture.transaction, nonce: '0x999' });
       await expect(journaledTransaction(ctx, {} as any, {}, journal, 'prepare', { address: '0x3', identity: '0x2' })).rejects.toThrow('FUNDING_DISABLED');
       expect(order).toEqual([]);
+    });
+  });
+  test('a guardian initiation that reverted on chain is paid again under another id; one still in flight is not', async () => {
+    await withDatabase(async sql => {
+      const p = policy(); const fee = signedMaxFee(fixture.transaction as any);
+      p.global = bound({ maxFeePerTx: fee, maxFeePerPeriod: 10n * fee, perAccountMaxFeePerPeriod: 10n * fee }); p.operations.recovery = { ...p.global };
+      const now = 1_800_000_000, account = '0x123';
+      const receipts = new Map<string, unknown>();
+      let signed = 0; const sent: string[] = [];
+      const sign = () => ({ ...fixture.transaction, nonce: '0x' + (0x2000 + signed++).toString(16) });
+      const ctx: any = {
+        classHash: '0x456', chainId: fixture.chainId, now: () => now, funding: new PostgresFunding(sql, p),
+        provider: {
+          getChainId: async () => fixture.chainId, getClassHashAt: async () => '0x456', callContract: async () => ['0x5'],
+          getTransactionReceipt: async (h: string) => { const r = receipts.get(BigInt(h).toString()); if (!r) throw new RpcError({ code: 29, message: 'Transaction hash not found' } as any, 'starknet_getTransactionReceipt', {}); return r; },
+          getBlock: async () => ({ timestamp: now }),
+          invokeSignedTx: async (tx: any) => { const h = signedTransactionHash(tx, fixture.chainId); sent.push(h); return { transaction_hash: h }; },
+        },
+        relayer: {
+          estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: fixture.transaction.resource_bounds }),
+          getSignedTransaction: async () => sign(),
+          // The relay before attempts were numbered broadcast through execute.
+          execute: async () => { const h = signedTransactionHash(sign() as any, fixture.chainId); sent.push(h); return { transaction_hash: h }; },
+        },
+      };
+      const initiate = (expiresAt: number) => ({ account, action: 'initiate' as const, newKind: '0x1', newPubkey: ['0xabc'], expiresAt, approvals: [{ guardianId: 0, signature: ['0x1', '0x2'] }] });
+      const first = (await sponsorGuardianRecovery(initiate(now + 3600), ctx)).transaction_hash;
+      // While the first is not known to have failed, nothing more is paid.
+      await expect(sponsorGuardianRecovery(initiate(now + 1800), ctx)).rejects.toThrow();
+      expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(1);
+      // It reverted on inclusion (its approvals expired): the recovery nonce stayed, and fresh
+      // approvals are relayed and debited again.
+      receipts.set(BigInt(first).toString(), { finality_status: 'ACCEPTED_ON_L2', execution_status: 'REVERTED' });
+      const second = (await sponsorGuardianRecovery(initiate(now + 1800), ctx)).transaction_hash;
+      expect(second).not.toBe(first);
+      expect(sent).toEqual([first, second]);
+      expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits WHERE kind = 'recovery'`)[0].n)).toBe(2);
+      // The ledger itself takes attempts of a step only in order, so two requests that resolved
+      // the same failed attempt cannot both be paid.
+      const [row] = await sql`SELECT base, attempt, transaction_hash FROM guardian_relay_attempts ORDER BY attempt DESC LIMIT 1`;
+      expect(Number(row.attempt)).toBe(1);
+      expect(BigInt(row.transaction_hash)).toBe(BigInt(second));
+      const base = '0x' + String(row.base).slice('guardian:'.length);
+      await expect(ctx.funding.debitGuardianRelayAttempt({ kind: 'recovery', account, maxFee: 1n, id: '0x77' }, { base, attempt: 1, transactionHash: '0x1', expiresAt: null })).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+      expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(2);
     });
   });
   test('a restore guard appearing after journaling prevents the prepared paid send', async () => {

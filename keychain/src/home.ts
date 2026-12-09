@@ -9,7 +9,7 @@ import {
   ownerKey,
   ownerKindName,
   passkeyOwnerSigner,
-  passkeysAvailable,
+  webAuthnAvailable,
   registerPasskey,
   removeOwnerCall,
   revokeAllSessionsCall,
@@ -364,7 +364,10 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
 
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
   const reader = new KamuiReader(provider, record.account);
-  const [owners, anchor, canAddPasskey] = await Promise.all([reader.ownersDetailed(), reader.ownersAnchor(), passkeysAvailable()]);
+  const [owners, anchor] = await Promise.all([reader.ownersDetailed(), reader.ownersAnchor()]);
+  // Any WebAuthn browser can register a passkey: on this device, a security key, a phone or a
+  // password manager, which a platform-authenticator check does not see.
+  const canAddPasskey = webAuthnAvailable();
 
   const ownerRows = owners.map((owner): (string | Node)[] => {
     const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
@@ -397,7 +400,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       // make the passkey the owner instead, so nothing secret stays in browser storage.
       nodes.push(
         el('h2', 'Protect this account with a passkey'),
-        el('p', 'This device signs with a key kept in this browser. Clearing site data loses it, and signing in again means proving again. A passkey lives in this device\'s authenticator (or your password manager), syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.', 'note'),
+        el('p', 'This device signs with a key kept in this browser. Clearing site data loses it, and signing in again means proving again. A passkey lives in an authenticator (this device\'s, a security key, your phone or your password manager), often syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.', 'note'),
         button('Replace this device key with a passkey', async () => {
           if (!(await ask('Replace this device\'s key with a passkey? The key in this browser stops being an owner, and every session on your account will end.', 'Yes, use a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor, device.publicKey);
@@ -413,7 +416,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       );
     } else {
       nodes.push(
-        el('p', 'A passkey lives in this device\'s authenticator (or your password manager) and can sign you in on another device without proving again. Adding one ends every session on your account.', 'note'),
+        el('p', 'A passkey lives in this device\'s authenticator, a security key, your phone or your password manager and can sign you in on another device without proving again. Adding one ends every session on your account.', 'note'),
         button('Add a passkey', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor);

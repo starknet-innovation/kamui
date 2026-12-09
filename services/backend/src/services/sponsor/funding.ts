@@ -32,9 +32,21 @@ export type FundingDebit = {
   credential?: string | null;
   external?: boolean;
 };
+/**
+ * One paid guardian recovery relay. `base` names the step (account, action, recovery nonce);
+ * attempts of one step are numbered from 0 and each is its own debit. The signed transaction's
+ * hash is recorded with the debit, before the broadcast, so a later attempt can be allowed only
+ * once this one is shown on chain to have failed. `expiresAt` is the approvals' expiry of an
+ * initiation (unix seconds), null for the other actions.
+ */
+export type GuardianRelayAttempt = { base: string; attempt: number; transactionHash: string; expiresAt: number | null };
 export interface FundingController {
   authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void;
   debit(request: FundingDebit): Promise<void>;
+  /** The latest recorded attempt of a guardian relay step, or null. */
+  lastGuardianRelayAttempt?(base: string): Promise<GuardianRelayAttempt | null>;
+  /** Debits `request` and records `attempt` in one transaction; refuses an attempt that is not the next one of its step. */
+  debitGuardianRelayAttempt?(request: FundingDebit, attempt: GuardianRelayAttempt): Promise<void>;
 }
 export const FUNDING_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS funding_control (
@@ -54,6 +66,15 @@ CREATE TABLE IF NOT EXISTS funding_debits (
 CREATE INDEX IF NOT EXISTS funding_debits_time ON funding_debits(created_at);
 CREATE INDEX IF NOT EXISTS funding_debits_account ON funding_debits(account, created_at);
 CREATE INDEX IF NOT EXISTS funding_debits_app ON funding_debits(app, created_at);
+CREATE TABLE IF NOT EXISTS guardian_relay_attempts (
+  base TEXT NOT NULL,
+  attempt INTEGER NOT NULL CHECK (attempt >= 0),
+  debit_id TEXT NOT NULL UNIQUE,
+  transaction_hash TEXT NOT NULL,
+  expires_at BIGINT,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (base, attempt)
+);
 `;
 /** Run inside the shared versioned schema transaction for pre-wallet databases. */
 export const FUNDING_V3_MIGRATION_SQL = `
@@ -98,6 +119,10 @@ export function loadFundingPolicy(path?: string): FundingPolicy {
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const accountingLock = (sql: SQL) => sql`SELECT pg_advisory_xact_lock(1262570837, 3)`;
+const relayBase = (base: string): string => {
+  if (typeof base !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(base)) throw new Error('FUNDING_DEBIT_INVALID');
+  return 'guardian:' + BigInt(base).toString(16);
+};
 
 export class PostgresFunding implements FundingController {
   constructor(private readonly sql: SQL, private readonly policy: FundingPolicy, private readonly now = Date.now) {}
@@ -125,26 +150,59 @@ export class PostgresFunding implements FundingController {
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
     await this.sql.begin(async tx => {
       await accountingLock(tx);
-      const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
-      if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
-      if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
-      const check = async (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
-        if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
-        if (request.maxFee > bound.maxFeePerTx) throw new HttpError(402, 'FUNDING_FEE_CEILING');
-        const cutoff = now - bound.periodSeconds * 1000;
-        const [counts] = scope === 'global'
-          ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff}`
-          : scope === 'operation'
-          ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
-          : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
-        if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
-        if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
-      };
-      await check(this.policy.global, 'global');
-      await check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
-      if (request.kind === 'sponsor') await check(this.policy.apps[request.appKey!]!, 'app');
-      await tx`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES (${id}, ${request.kind}, ${account}, ${app}, ${request.maxFee.toString()}, ${now}, ${request.external ?? false})`;
+      await this.debitWithin(tx, request, id, account, app, now);
     });
+  }
+
+  async lastGuardianRelayAttempt(base: string): Promise<GuardianRelayAttempt | null> {
+    const key = relayBase(base);
+    const [row] = await this.sql`SELECT attempt, transaction_hash, expires_at FROM guardian_relay_attempts WHERE base = ${key} ORDER BY attempt DESC LIMIT 1`;
+    if (!row) return null;
+    return { base, attempt: Number(row.attempt), transactionHash: row.transaction_hash, expiresAt: row.expires_at === null ? null : Number(row.expires_at) };
+  }
+
+  async debitGuardianRelayAttempt(request: FundingDebit, attempt: GuardianRelayAttempt): Promise<void> {
+    if (request.kind !== 'recovery' || request.external || !request.id || !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_INVALID');
+    if (!Number.isSafeInteger(attempt.attempt) || attempt.attempt < 0 || attempt.attempt > 2 ** 31 - 1) throw new Error('FUNDING_DEBIT_INVALID');
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(attempt.transactionHash) || (attempt.expiresAt !== null && (!Number.isSafeInteger(attempt.expiresAt) || attempt.expiresAt < 0))) throw new Error('FUNDING_DEBIT_INVALID');
+    const key = relayBase(attempt.base);
+    if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
+    const account = '0x' + BigInt(request.account).toString(16);
+    const id = 'tx:' + BigInt(request.id).toString(16);
+    const now = this.now();
+    if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      // Attempts of a step are taken one at a time, in order: a second request that resolved
+      // the same earlier attempt loses here, before it is debited.
+      const [last] = await tx`SELECT MAX(attempt) AS attempt FROM guardian_relay_attempts WHERE base = ${key}`;
+      const expected = last?.attempt === null || last?.attempt === undefined ? 0 : Number(last.attempt) + 1;
+      if (attempt.attempt !== expected) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
+      await this.debitWithin(tx, request, id, account, null, now);
+      await tx`INSERT INTO guardian_relay_attempts (base, attempt, debit_id, transaction_hash, expires_at, created_at) VALUES (${key}, ${attempt.attempt}, ${id}, ${'0x' + BigInt(attempt.transactionHash).toString(16)}, ${attempt.expiresAt}, ${now})`;
+    });
+  }
+
+  private async debitWithin(tx: SQL, request: FundingDebit, id: string, account: string, app: string | null, now: number): Promise<void> {
+    const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
+    if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
+    if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
+    const check = async (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
+      if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
+      if (request.maxFee > bound.maxFeePerTx) throw new HttpError(402, 'FUNDING_FEE_CEILING');
+      const cutoff = now - bound.periodSeconds * 1000;
+      const [counts] = scope === 'global'
+        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff}`
+        : scope === 'operation'
+        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
+        : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
+      if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
+      if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
+    };
+    await check(this.policy.global, 'global');
+    await check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
+    if (request.kind === 'sponsor') await check(this.policy.apps[request.appKey!]!, 'app');
+    await tx`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES (${id}, ${request.kind}, ${account}, ${app}, ${request.maxFee.toString()}, ${now}, ${request.external ?? false})`;
   }
 
   async setPaused(paused: boolean): Promise<void> {

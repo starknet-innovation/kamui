@@ -347,11 +347,11 @@ Which of the account's passkey owners (`{ slot, pubkey }` from `ownersDetailed`)
 
 ### `passkeysAvailable(): Promise<boolean>`
 
-Whether this browser can register and use a platform passkey with user verification. Use it to suggest adding a passkey, not to gate signing in with one.
+Whether this device has a user-verifying platform authenticator (`isUserVerifyingPlatformAuthenticatorAvailable`). It says nothing of security keys, phones or password managers, so do not gate signing in with a passkey, or registering one, on it.
 
 ### `webAuthnAvailable(): boolean`
 
-Whether this browser has WebAuthn at all. A passkey on a security key, a phone or a password manager signs in through `discoverPasskey` where `passkeysAvailable` is false, so the keychain's "Use a passkey" button is gated on this.
+Whether this browser has WebAuthn at all. A passkey on a security key, a phone or a password manager signs in through `discoverPasskey` where `passkeysAvailable` is false, and `registerPasskey` can create one there too, so the keychain's "Use a passkey" and "Add a passkey" buttons are gated on this.
 
 ### `approvalTypedData(chainId, account, messageHash): TypedData`
 

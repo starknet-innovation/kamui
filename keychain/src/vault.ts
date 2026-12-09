@@ -39,7 +39,12 @@ export type AccountRecord = {
 };
 
 /** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
-export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number };
+/**
+ * A guardian recovery this device started. `expiresAt` and `recoveryNonce` are what the guardians'
+ * approvals were bound to, and `transactionHash` is the relay's answer if one came: together they
+ * tell when the initiation can no longer land. Records saved before they existed lack them.
+ */
+export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number; expiresAt?: number; recoveryNonce?: number; transactionHash?: string };
 
 /**
  * A passkey added to an account from this device, so a second registration for that account can
