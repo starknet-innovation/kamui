@@ -1,6 +1,8 @@
 # Built from backend/ as context:  docker compose build api
-# Kamui: an exact version, not a floating tag. Pin the digest too when the image is built for production.
-FROM oven/bun:1.4.4
+# Kamui: an exact version, not a floating tag. Production builds pass the digest-pinned base
+# as BUN_IMAGE (images.yml and release.py do).
+ARG BUN_IMAGE=oven/bun:1.4.4
+FROM ${BUN_IMAGE}
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production

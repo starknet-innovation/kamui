@@ -1,11 +1,22 @@
 # Builds the container images from the committed Dockerfiles, and on a manual run pushes them to
-# the release registry through OIDC. No AWS access key is stored in GitHub.
+# a registry through OIDC: AWS ECR (the lean hosts) or Google Artifact Registry (the GCP hosting
+# defined in starknet-innovation/kamui-offchain). No cloud access key is stored in GitHub.
 #
 # This is NOT a release. infra/aws/lean/setup/07-build-release.sh remains the only thing that
 # produces an installable one: it pins every base image by digest, verifies the pinned prover
 # assets, records the keychain's main.js hash, and writes the private release record that scripts
 # 08 to 10 read. A push from here lands images tagged ci-<sha>, which no host will ever install.
 # Use it to catch build breakage on a pull request, and to have an image to inspect or run.
+#
+# On GCP the ci-<sha> images ARE what gets deployed: Terraform in kamui-offchain takes each image
+# by the digest this workflow prints in the job summary. Each Dockerfile names its base image as a
+# build argument defaulting to a version tag; this workflow resolves that tag to its linux/amd64
+# manifest digest once, builds FROM the digest (as release.py does), and writes both the base
+# digest and the pushed image digest to the job summary, so a rerun can be compared with it. Only keychain, backend (API and watcher)
+# and pepper are pushed there; Cloud SQL and the Google load balancer replace the postgres and
+# caddy images. GCP push uses repository variables GCP_WIF_PROVIDER (the workload identity
+# provider resource name), GCP_IMAGE_PUSH_SA (the service account allowed to write the
+# repository) and GCP_ARTIFACT_REGISTRY (<region>-docker.pkg.dev/<project>/<repository>).
 
 name: images
 
@@ -21,10 +32,18 @@ on:
   workflow_dispatch:
     inputs:
       push:
-        description: Push the built images to ECR as ci-<sha>
+        description: Push the built images as ci-<sha>
         required: true
         type: boolean
         default: false
+      registry:
+        description: Where to push (ecr = AWS lean hosts, gcp = Google Artifact Registry)
+        required: true
+        type: choice
+        options:
+          - ecr
+          - gcp
+        default: ecr
 
 permissions:
   contents: read
@@ -39,8 +58,10 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Pushing needs the credential, so it waits for this environment's reviewers.
-    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.push) && 'aws-backend-apply' || '' }}
+    # Pushing needs the credential, so it waits for this environment's reviewers. Each registry
+    # trusts only its own environment: ECR's role is bound to aws-backend-apply, the GCP
+    # workload identity provider to gcp-image-push.
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.push) && (inputs.registry == 'gcp' && 'gcp-image-push' || 'aws-backend-apply') || '' }}
     permissions:
       contents: read
       id-token: write
@@ -50,19 +71,24 @@ jobs:
         include:
           # Contexts and Dockerfiles match infra/aws/lean/install/release.py exactly, so a build
           # that passes here is the same build script 07 performs.
+          # base_arg is the Dockerfile's ARG holding the base image; its default is the tag.
           - image: keychain
             context: .
             dockerfile: keychain/Dockerfile
+            base_arg: BUN_IMAGE
             prover_assets: true
           - image: backend
             context: services/backend
             dockerfile: services/backend/src/services/api/Dockerfile
+            base_arg: BUN_IMAGE
           - image: pepper
             context: services/pepper
             dockerfile: services/pepper/Dockerfile
+            base_arg: BUN_IMAGE
           - image: postgres
             context: infra/aws/lean/backup
             dockerfile: infra/aws/lean/backup/Dockerfile
+            base_arg: POSTGRES_IMAGE
     steps:
       - uses: actions/checkout@v4.2.2
 
@@ -81,23 +107,58 @@ jobs:
 
       - uses: docker/setup-buildx-action@c47758b77c9736f4b2ef4073d4d51994fabfe349 # v3.7.1
 
+      # Freeze the base: read the tag from the Dockerfile's ARG default, resolve it once to the
+      # index digest and its single linux/amd64 child, and build FROM <repo>@<child digest>.
+      - name: Pin base image
+        id: base
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          BASE_ARG: ${{ matrix.base_arg }}
+        run: |
+          set -euo pipefail
+          tag=$(sed -n "s/^ARG ${BASE_ARG}=\(.*\)$/\1/p" "$DOCKERFILE")
+          if ! [[ "$tag" =~ ^[a-z0-9./-]+:[A-Za-z0-9._-]+$ ]]; then
+            echo "$DOCKERFILE: ARG ${BASE_ARG}=<repository>:<tag> not found" >&2
+            exit 1
+          fi
+          manifest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag")
+          index=$(jq -r '.digest' <<<"$manifest")
+          amd64=$(jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64" and ((.platform.variant // "") == ""))] | if length == 1 then .[0].digest else "" end' <<<"$manifest")
+          for digest in "$index" "$amd64"; do
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "$tag: no single linux/amd64 manifest" >&2
+              exit 1
+            fi
+          done
+          pinned="${tag%:*}@${amd64}"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ${{ matrix.image }}"
+            echo "Base \`$tag\`: index \`$index\`, built from linux/amd64 \`$pinned\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build
+        env:
+          BASE_BUILD_ARG: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
         run: |
           set -euo pipefail
           docker buildx build --platform linux/amd64 \
+            --build-arg "$BASE_BUILD_ARG" \
             --file '${{ matrix.dockerfile }}' \
             --tag 'kamui-${{ matrix.image }}:ci' \
             --load '${{ matrix.context }}'
+          id=$(docker image inspect 'kamui-${{ matrix.image }}:ci' --format '{{.Id}}')
+          echo "Built image id \`$id\`" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
-        if: github.event_name == 'workflow_dispatch' && inputs.push
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'
         with:
           role-to-assume: ${{ vars.AWS_BACKEND_PUBLISH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: gha-publish-${{ github.run_id }}
 
       - name: Push
-        if: github.event_name == 'workflow_dispatch' && inputs.push
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'
         env:
           REGISTRY: ${{ vars.AWS_BACKEND_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
         run: |
@@ -112,3 +173,37 @@ jobs:
           digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
           echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
           docker logout "$REGISTRY"
+
+      # GCP: short-lived token for the push service account, through workload identity
+      # federation. The postgres image is not pushed: Cloud SQL replaces it.
+      - id: gcp-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp' && matrix.image != 'postgres'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUSH_SA }}
+          token_format: access_token
+          access_token_lifetime: 900s
+          create_credentials_file: false
+
+      - name: Push to Artifact Registry
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp' && matrix.image != 'postgres'
+        env:
+          REPOSITORY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
+          ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$REPOSITORY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "GCP_ARTIFACT_REGISTRY must be <region>-docker.pkg.dev/<project>/<repository>" >&2
+            exit 1
+          fi
+          host="${REPOSITORY%%/*}"
+          echo "$ACCESS_TOKEN" | docker login --username oauth2accesstoken --password-stdin "$host"
+          # With immutable tags on the repository a rerun on the same commit fails rather than
+          # replacing an image someone may have deployed by digest.
+          target="$REPOSITORY/${{ matrix.image }}:ci-${GITHUB_SHA:0:12}"
+          docker tag 'kamui-${{ matrix.image }}:ci' "$target"
+          docker push "$target"
+          digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
+          echo "Pushed \`${{ matrix.image }}\`: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          docker logout "$host"
