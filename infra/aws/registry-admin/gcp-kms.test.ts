@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import { constants, hash, stark, transaction, type InvocationsSignerDetails } from 'starknet';
 import { KmsK1Signer, digestBytes, recoveryParity, type Config } from './signer';
 import { GCP_KEY_VERSION, crc32c, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
@@ -11,7 +12,7 @@ const KNOWN_SECRET = '0101010101010101010101010101010101010101010101010101010101
 const VERSION = 'projects/kamui-test-project/locations/europe-west1/keyRings/kamui-registry-admin-sepolia'
   + '/cryptoKeys/registry-admin/cryptoKeyVersions/1';
 const TOKEN = 'synthetic-test-token-not-real';
-const N = secp256k1.CURVE.n;
+const N = secp256k1.Point.Fn.ORDER;
 
 function pemFor(publicKey: Uint8Array): string {
   const der = Buffer.concat([Buffer.from('3056301006072a8648ce3d020106052b8104000a034200', 'hex'), Buffer.from(publicKey)]);
@@ -23,7 +24,9 @@ type Tamper = Partial<{
   highS: boolean; status: number;
 }>;
 /** Simulates the three Cloud KMS REST calls used by the provider, backed by noble/curves. */
-function fakeKms(secret: string | Uint8Array = KNOWN_SECRET, tamper: Tamper = {}) {
+function fakeKms(secretInput: string | Uint8Array = KNOWN_SECRET, tamper: Tamper = {}) {
+  // noble 2 takes secret keys as bytes only.
+  const secret = typeof secretInput === 'string' ? hexToBytes(secretInput.replace(/^0x/, '')) : secretInput;
   const publicKey = secp256k1.getPublicKey(secret, false);
   const pem = pemFor(publicKey);
   const requests: { url: string; method: string; headers: Record<string, string>; body?: any }[] = [];
@@ -44,9 +47,9 @@ function fakeKms(secret: string | Uint8Array = KNOWN_SECRET, tamper: Tamper = {}
     } else if (path === `${VERSION}:asymmetricSign` && init.method === 'POST') {
       const digest = Buffer.from(body.digest.sha256, 'base64');
       const verified = String(crc32c(digest)) === body.digestCrc32c;
-      let sig: InstanceType<typeof secp256k1.Signature> = secp256k1.sign(digest, secret);
+      let sig: InstanceType<typeof secp256k1.Signature> = secp256k1.Signature.fromBytes(secp256k1.sign(digest, secret, { prehash: false }));
       if (tamper.highS) sig = new secp256k1.Signature(sig.r, N - sig.s);
-      const der = Buffer.from(sig.toDERRawBytes());
+      const der = Buffer.from(sig.toBytes('der'));
       out = { name: VERSION, signature: der.toString('base64'), signatureCrc32c: String(crc32c(der)),
         verifiedDigestCrc32c: verified, protectionLevel: 'HSM', ...tamper.sign };
     } else return new Response('{}', { status: 404 });
@@ -88,7 +91,7 @@ describe('GCP Cloud KMS k1 provider', () => {
     const { r, s } = limbs(felts);
     expect(s <= N / 2n).toBe(true);
     // Exactly what Cairo's secp256k1 verification checks: (r, s) over the raw 32-byte hash.
-    expect(secp256k1.verify(new secp256k1.Signature(r, s), digestBytes(digestHex), f.publicKey.slice(2))).toBe(true);
+    expect(secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digestBytes(digestHex), hexToBytes(f.publicKey.slice(2)), { prehash: false })).toBe(true);
     expect(recoveryParity(r, s, digestBytes(digestHex), f.publicKey)).toBe(KAT_PARITY);
   });
 
@@ -107,13 +110,13 @@ describe('GCP Cloud KMS k1 provider', () => {
     expect(f.requests.map(r => `${r.method} ${r.url.split('/').pop()}`)).toEqual(
       ['GET 1', 'GET publicKey', 'POST 1:asymmetricSign']);
     const { r, s } = limbs(felts);
-    expect(secp256k1.verify(new secp256k1.Signature(r, s), digestBytes(expected), f.publicKey.slice(2))).toBe(true);
+    expect(secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digestBytes(expected), hexToBytes(f.publicKey.slice(2)), { prehash: false })).toBe(true);
   });
 
   test('high-s KMS signatures are normalised to low-s', async () => {
     const f = fakeKms(KNOWN_SECRET, { highS: true });
     const der = await f.provider.signDigest(digestBytes('0x42'));
-    expect(secp256k1.Signature.fromDER(der).s > N / 2n).toBe(true);
+    expect(secp256k1.Signature.fromBytes(der, 'der').s > N / 2n).toBe(true);
     const { r, s } = limbs(await signerFor(f).signTransaction(calls, details) as string[]);
     expect(s <= N / 2n).toBe(true);
     expect(r).toBeGreaterThan(0n);
@@ -296,7 +299,7 @@ describe('operator flow with provider "gcp"', () => {
     } };
     const artifact = await reviewAndSign(parsed, { rpc, kms: f.provider, confirm: async () => true });
     const { r, s } = limbs(artifact.signature);
-    expect(secp256k1.verify(new secp256k1.Signature(r, s), digestBytes(artifact.transactionHash), f.publicKey.slice(2))).toBe(true);
+    expect(secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digestBytes(artifact.transactionHash), hexToBytes(f.publicKey.slice(2)), { prehash: false })).toBe(true);
     const serialized = JSON.stringify(artifact);
     expect(serialized).not.toContain(VERSION); expect(serialized).not.toContain('projects/');
     expect(serialized).not.toContain(TOKEN);

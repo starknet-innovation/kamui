@@ -1,11 +1,12 @@
 /** Operator-only signer. No secret-key input, cloud KMS mutations, RPC or broadcast path. */
 import { KMSClient, GetPublicKeyCommand, SignCommand,
   type GetPublicKeyCommandOutput, type SignCommandOutput } from '@aws-sdk/client-kms';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import { CallData, constants, hash, stark, transaction,
   type SignerInterface, type Signature, type Call, type InvocationsSignerDetails,
   type DeployAccountSignerDetails, type DeclareSignerDetails, type TypedData } from 'starknet';
-const N = secp256k1.CURVE.n;
+const N = secp256k1.Point.Fn.ORDER;
 const MASK = (1n << 128n) - 1n;
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 export interface KmsPort {
@@ -98,7 +99,8 @@ export function digestBytes(value: string): Uint8Array {
 }
 export function signatureFelts(der: Uint8Array): string[] {
   try {
-    const { r, s } = secp256k1.Signature.fromDER(der).normalizeS();
+    const parsed = secp256k1.Signature.fromBytes(der, 'der');
+    const r = parsed.r, s = parsed.s > N / 2n ? N - parsed.s : parsed.s; // noble 2 has no normalizeS()
     if (r <= 0n || r >= N || s <= 0n || s > N / 2n) throw new Error();
     return [r & MASK, r >> 128n, s & MASK, s >> 128n].map(n => `0x${n.toString(16)}`);
   } catch { throw new Error('KMS_SIGNATURE_INVALID'); }
@@ -111,7 +113,7 @@ export function spkiKey(bytes: Uint8Array): string {
     || !Buffer.from(bytes.subarray(0, prefix.length)).equals(prefix)
     || bytes[prefix.length] !== 4) throw new Error('KMS_PUBLIC_KEY_INVALID');
   const point = bytes.subarray(prefix.length);
-  try { secp256k1.ProjectivePoint.fromHex(point).assertValidity(); }
+  try { secp256k1.Point.fromBytes(point).assertValidity(); }
   catch { throw new Error('KMS_PUBLIC_KEY_INVALID'); }
   return `0x${Buffer.from(point).toString('hex')}`;
 }
@@ -129,7 +131,7 @@ export class KmsK1Signer implements SignerInterface {
       throw new Error('KMS_CONFIG_INVALID');
     this.provider = isK1Provider(kms) ? kms : awsK1Provider(kms, config.keyId);
     if (this.provider.keyId !== config.keyId) throw new Error('KMS_CONFIG_INVALID');
-    secp256k1.ProjectivePoint.fromHex(config.publicKey.slice(2)).assertValidity();
+    secp256k1.Point.fromHex(config.publicKey.slice(2)).assertValidity();
     felt(config.accountAddress); felt(config.classHash);
     this.config = { ...config, publicKey: config.publicKey.toLowerCase() };
   }
@@ -176,7 +178,7 @@ export class KmsK1Signer implements SignerInterface {
     const felts = signatureFelts(await this.provider.signDigest(digest));
     const r = BigInt(felts[0]) + (BigInt(felts[1]) << 128n);
     const s = BigInt(felts[2]) + (BigInt(felts[3]) << 128n);
-    if (!secp256k1.verify(new secp256k1.Signature(r, s), digest, this.config.publicKey.slice(2)))
+    if (!secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digest, hexToBytes(this.config.publicKey.slice(2)), { prehash: false }))
       throw new Error('KMS_SIGNATURE_INVALID');
     recoveryParity(r, s, digest, this.config.publicKey);
     return felts;

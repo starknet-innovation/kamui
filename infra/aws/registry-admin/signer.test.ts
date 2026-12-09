@@ -1,11 +1,12 @@
 import { describe, expect, test, spyOn } from 'bun:test';
 import { KMSClient, GetPublicKeyCommand, SignCommand } from '@aws-sdk/client-kms';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import { constants, hash, stark, transaction, type InvocationsSignerDetails, type DeployAccountSignerDetails } from 'starknet';
 import { KmsK1Signer, awsKmsPort, digestBytes, signatureFelts, type Config, type KmsPort, type Review } from './signer';
 function fixture(approve: Config['approve'] = async () => true) {
   // Ephemeral synthetic key lives only in this test; never serialized or printed.
-  const key = secp256k1.utils.randomPrivateKey();
+  const key = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(key, false)).toString('hex')}`;
   const der = Buffer.from('3056301006072a8648ce3d020106052b8104000a034200' + publicKey.slice(2), 'hex');
   const keyId = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
@@ -15,10 +16,10 @@ function fixture(approve: Config['approve'] = async () => true) {
       SigningAlgorithms: ['ECDSA_SHA_256'], PublicKey: der, $metadata: {} }; },
     async sign(_id, digest) {
       requests.push(digest);
-      const low = secp256k1.sign(digest, key);
+      const low = secp256k1.Signature.fromBytes(secp256k1.sign(digest, key, { prehash: false }));
       // KMS can return high-s. The adapter must normalize before Cairo verification.
-      const high = new secp256k1.Signature(low.r, secp256k1.CURVE.n - low.s);
-      return { KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: high.toDERRawBytes(), $metadata: {} };
+      const high = new secp256k1.Signature(low.r, secp256k1.Point.Fn.ORDER - low.s);
+      return { KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: high.toBytes('der'), $metadata: {} };
     },
   };
   const config: Config = { keyId, publicKey, accountAddress: '0x123', classHash: '0x456', maxFeeFri: 1000n, approve };
@@ -51,8 +52,8 @@ describe('operator KMS k1 signer', () => {
     expect(reviewed?.maxFeeFri).toBe('68');
     expect(result).toHaveLength(4);
     const signature = fromFelts(result);
-    expect(signature.s <= secp256k1.CURVE.n / 2n).toBe(true);
-    expect(secp256k1.verify(signature, f.requests[0], f.config.publicKey.slice(2))).toBe(true);
+    expect(signature.s <= secp256k1.Point.Fn.ORDER / 2n).toBe(true);
+    expect(secp256k1.verify(signature.toBytes('compact'), f.requests[0], hexToBytes(f.config.publicKey.slice(2)), { prehash: false })).toBe(true);
   });
   test('review rejection does not contact KMS', async () => {
     const f = fixture(async () => false);
@@ -130,7 +131,7 @@ describe('operator KMS k1 signer', () => {
 test('public DER vector matches the shared Cairo signature', async () => {
   const vector = await Bun.file(new URL('./public-vector.json', import.meta.url)).json();
   expect(signatureFelts(Buffer.from(vector.der, 'hex'))).toEqual(vector.felts);
-  expect(secp256k1.verify(fromFelts(vector.felts), digestBytes(vector.digest), vector.publicKey.slice(2))).toBe(true);
+  expect(secp256k1.verify(fromFelts(vector.felts).toBytes('compact'), digestBytes(vector.digest), hexToBytes(vector.publicKey.slice(2)), { prehash: false })).toBe(true);
 });
 
 test('AWS SDK port sends DIGEST with ECDSA_SHA_256 and performs no other operations', async () => {

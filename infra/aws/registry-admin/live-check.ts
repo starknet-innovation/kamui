@@ -3,7 +3,8 @@ import { constants as fsConstants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { hexToBytes } from '@noble/curves/utils.js';
 import { awsKmsPort, digestBytes, signatureFelts, type KmsPort } from './signer';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -30,7 +31,7 @@ export function parseLiveCheckInput(raw: unknown): LiveCheckInput {
     || value.keyId.split(':')[3] !== value.region
     || typeof value.publicKey !== 'string' || !/^0x04[0-9a-f]{128}$/i.test(value.publicKey))
     throw new Error('LIVE_INPUT_INVALID');
-  try { secp256k1.ProjectivePoint.fromHex(value.publicKey.slice(2)).assertValidity(); }
+  try { secp256k1.Point.fromHex(value.publicKey.slice(2)).assertValidity(); }
   catch { throw new Error('LIVE_INPUT_INVALID'); }
   return { region: value.region, keyId: value.keyId, publicKey: value.publicKey.toLowerCase() };
 }
@@ -70,7 +71,7 @@ export async function checkKmsInteroperability(
     signature = signatureFelts(signed.Signature);
     const r = BigInt(signature[0]) + (BigInt(signature[1]) << 128n);
     const s = BigInt(signature[2]) + (BigInt(signature[3]) << 128n);
-    if (!secp256k1.verify(new secp256k1.Signature(r, s), digest, config.publicKey.slice(2))) throw new Error();
+    if (!secp256k1.verify(new secp256k1.Signature(r, s).toBytes('compact'), digest, hexToBytes(config.publicKey.slice(2)), { prehash: false })) throw new Error();
   } catch { throw new Error('LIVE_KMS_SIGNATURE_INVALID'); }
   return { schema: 'kamui.kms-interoperability.v1', status: 'verified', challenge: probe,
     publicKey: config.publicKey, signature, signingCalls: 1, starknetTransactionsSubmitted: 0 };

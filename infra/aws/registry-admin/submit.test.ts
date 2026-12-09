@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { secp256k1 } from '@noble/curves/secp256k1';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { constants, hash, stark, transaction } from 'starknet';
 import { mkdtemp, chmod, rm, readFile, writeFile, stat } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -14,7 +14,7 @@ async function temporary(run: (journal: string) => Promise<void>) {
   finally { await rm(directory, { recursive: true, force: true }); }
 }
 function fixture(deploy = false, maximumScale = 1n) {
-  const secret = secp256k1.utils.randomPrivateKey();
+  const secret = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(secret, false)).toString('hex')}`;
   const keyId = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
   const declared = { sierra_program: [], contract_class_version: '0.1.0', entry_points_by_type: { EXTERNAL: [], CONSTRUCTOR: [], L1_HANDLER: [] }, abi: '[]' };
@@ -40,7 +40,7 @@ function fixture(deploy = false, maximumScale = 1n) {
     : hash.calculateInvokeTransactionHash({ ...details, senderAddress: accountAddress,
       compiledCalldata: transaction.getExecuteCalldata((tx as any).calls, '1') });
   const artifact: SignedArtifact = { schema: 'kamui.kms-signed.v1', kind: deploy ? 'deploy' : 'invoke', transactionHash: txHash,
-    signature: signatureFelts(secp256k1.sign(digestBytes(txHash), secret).toDERRawBytes()), account: accountAddress, classHash,
+    signature: signatureFelts(secp256k1.Signature.fromBytes(secp256k1.sign(digestBytes(txHash), secret, { prehash: false })).toBytes('der')), account: accountAddress, classHash,
     chainId: constants.StarknetChainId.SN_SEPOLIA, transaction: structuredClone(input.transaction),
     observation: { blockHash: '0xabc', chainId: constants.StarknetChainId.SN_SEPOLIA, account: accountAddress, classHash, nonce: deploy ? '0' : '1' } };
   const history: { method: SubmitMethod; params: Record<string, unknown> }[] = [];
