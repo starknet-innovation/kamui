@@ -22,8 +22,9 @@ export function readRestoreGate(path: string): RestoreGate {
   try {
     if (!isAbsolute(path)) throw new Error();
     // Open once without following a symlink, then check and read that same descriptor, so the
-    // file cannot be swapped between the check and the read.
-    const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // file cannot be swapped between the check and the read. O_NONBLOCK keeps a FIFO from
+    // blocking the open before the regular-file check can refuse it.
+    const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     let text: string;
     try {
       const stat = fstatSync(descriptor);
