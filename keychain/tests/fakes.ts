@@ -127,7 +127,9 @@ const u256 = (value: bigint) => [hex(value & ((1n << 128n) - 1n)), hex(value >> 
 export function signedBy(messageHash: string, r: string, s: string, publicKey: string): boolean {
   for (const bit of [0, 1]) {
     try {
-      const point = new ec.starkCurve.Signature(BigInt(r), BigInt(s)).addRecoveryBit(bit).recoverPublicKey(BigInt(messageHash).toString(16).padStart(64, '0'));
+      // @scure/starknet 2 (starknet.js 11) takes the hash as bytes only; a hex string throws.
+      const hash = Uint8Array.from(Buffer.from(BigInt(messageHash).toString(16).padStart(64, '0'), 'hex'));
+      const point = new ec.starkCurve.Signature(BigInt(r), BigInt(s)).addRecoveryBit(bit).recoverPublicKey(hash);
       if (BigInt(`0x${point.toHex(true).slice(2)}`) === BigInt(publicKey)) return true;
     } catch { /* no point for this recovery bit */ }
   }
