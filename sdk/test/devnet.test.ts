@@ -8,8 +8,8 @@
 // Skipped when no devnet answers on DEVNET_URL (default http://127.0.0.1:5050).
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { Account, RpcProvider, ec, json, num, typedData as snip12, type Call, type TypedData } from 'starknet';
-import { secp256k1 } from '@noble/curves/secp256k1';
-import { keccak_256 } from '@noble/hashes/sha3';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 import {
   KamuiReader,
   OWNER_KINDS,
@@ -456,7 +456,7 @@ describe.skipIf(!devnetUp)('devnet', () => {
     expect(await reader.verifierProposal(kind, classHash)).toBeNull();
 
     // An Ethereum key behind personal_sign: the acceptance reveals its public key.
-    const priv = secp256k1.utils.randomPrivateKey();
+    const priv = secp256k1.utils.randomSecretKey();
     const pub = secp256k1.getPublicKey(priv, false);
     const address = '0x' + Buffer.from(keccak_256(pub.subarray(1)).subarray(12)).toString('hex');
     let prompts = 0;
@@ -464,10 +464,11 @@ describe.skipIf(!devnetUp)('devnet', () => {
       async request({ method, params }: { method: string; params?: unknown[] }) {
         if (method !== 'personal_sign') throw new Error(method);
         prompts++;
-        const sig = secp256k1.sign(eip191Digest(params![0] as string), priv, { lowS: true });
+        // noble 2 hashes the message itself unless told not to: the digest is already keccak.
+        const sig = secp256k1.sign(eip191Digest(params![0] as string), priv, { prehash: false, lowS: true, format: 'recovered' });
         const bytes = new Uint8Array(65);
-        bytes.set(sig.toCompactRawBytes(), 0);
-        bytes[64] = 27 + sig.recovery!;
+        bytes.set(sig.subarray(1), 0);
+        bytes[64] = 27 + sig[0]!;
         return '0x' + Buffer.from(bytes).toString('hex');
       },
     };

@@ -49,6 +49,7 @@ import {
   type WebAuthnAssertion,
 } from '../src';
 import { ORIGIN, RP_ID, SoftwarePasskeys, cbor, derSignature } from './passkey-helpers';
+import { shortStringFelt } from '../src/utils';
 
 const CONTRACTS = `${import.meta.dir}/../../contracts`;
 const ACCOUNT = '0x222c6332e5b184b8b0ff1016ca6d7cb54a169221b65700cff35ff637e055b3e';
@@ -431,8 +432,8 @@ describe('signers', () => {
 });
 
 describe('Ethereum wallets', async () => {
-  const { secp256k1 } = await import('@noble/curves/secp256k1');
-  const { keccak_256 } = await import('@noble/hashes/sha3');
+  const { secp256k1 } = await import('@noble/curves/secp256k1.js');
+  const { keccak_256 } = await import('@noble/hashes/sha3.js');
   const {
     EVM_KINDS,
     SECP256K1_ORDER,
@@ -456,13 +457,35 @@ describe('Ethereum wallets', async () => {
   const key = { x: bytesToBigInt(pub.subarray(1, 33)), y: bytesToBigInt(pub.subarray(33, 65)) };
   const address = '0x' + Buffer.from(keccak_256(pub.subarray(1)).subarray(12)).toString('hex');
   const walletSign = (digest: Uint8Array, k = priv) => {
-    const sig = secp256k1.sign(digest, k, { lowS: true });
+    // noble 2 hashes the message itself unless told not to: the digest is already keccak.
+    const sig = secp256k1.sign(digest, k, { prehash: false, lowS: true, format: 'recovered' });
     const bytes = new Uint8Array(65);
-    bytes.set(sig.toCompactRawBytes(), 0);
-    bytes[64] = 27 + sig.recovery!;
+    bytes.set(sig.subarray(1), 0);
+    bytes[64] = 27 + sig[0]!;
     return '0x' + Buffer.from(bytes).toString('hex');
   };
   const be = (v: bigint) => hexToBytes('0x' + v.toString(16).padStart(64, '0'));
+
+  test('a published Ethereum vector recovers to its address (noble 2 must not hash the digest again)', () => {
+    // web3.js's documented `accounts.sign('Some data', key)` example, reproduced with viem 2.57:
+    // the EIP-191 digest of the text "Some data" and the 65-byte signature of it by `priv`.
+    const vectorAddress = '0x2c7536e3605d9c16a7a3d7b1898e529396a65c23';
+    const digest = hexToBytes('0x1da44b586eb0729ff70a73c326926f6ed5a25f5b056e7f47fbc6e58d86871655');
+    const signature =
+      '0xb91467e570a6466aa9e9876cbcd013baba02900b8979d43fe208a4a4f339f5fd6007e74cd82e037b800186422fc2da167c747ef045e5d18a5f5d4300f8e1a0291c';
+    expect(address).toBe(vectorAddress);
+    const prefix = new TextEncoder().encode('\x19Ethereum Signed Message:\n9Some data');
+    expect(Buffer.from(keccak_256(prefix)).toString('hex')).toBe(Buffer.from(digest).toString('hex'));
+    const sig = parseEvmSignature(signature);
+    const recovered = recoverEvmPublicKey(digest, sig);
+    expect(recovered).toEqual(key);
+    expect(evmAddressOf(recovered!)).toBe(vectorAddress);
+    expect(verifyEvmSignature(digest, sig, key)).toBe(true);
+    // The same digest hashed once more (noble 2's default `prehash: true`) recovers another key.
+    expect(recoverEvmPublicKey(keccak_256(digest), sig)).not.toEqual(key);
+    // RFC 6979 is deterministic, so the test wallet reproduces the published signature exactly.
+    expect(walletSign(digest)).toBe(signature);
+  });
 
   test('the address is the last 20 bytes of keccak(x || y)', () => {
     expect(evmAddressOf(key)).toBe(address);
@@ -537,7 +560,7 @@ describe('Ethereum wallets', async () => {
     expect(signer.publicKey()).toEqual(key);
     expect(verifyEvmSignature(eip191Digest(HASH), parseEvmSignature(walletSign(eip191Digest(HASH))), evmPublicKeyFromFelts(signer.pubkey))).toBe(true);
 
-    const other = secp256k1.utils.randomPrivateKey();
+    const other = secp256k1.utils.randomSecretKey();
     const impostor = evmOwnerSigner({
       provider: { request: async ({ params }) => walletSign(eip191Digest(params![0] as string), other) },
       address,
@@ -582,7 +605,7 @@ describe('Ethereum wallets', async () => {
 
 describe('verifier registry calls', async () => {
   const { VERIFIER_TIMELOCK_SECONDS, cancelRegistryOpCall, executeVerifierClassCall, proposeVerifierClassCall, proposedOps } = await import('../src');
-  const { hash, shortString } = await import('starknet');
+  const { hash } = await import('starknet');
   test('build the account calls and read the proposal id from the receipt', () => {
     const classHash = '0xabc';
     expect(proposeVerifierClassCall(ACCOUNT, OWNER_KINDS.EIP191_SECP256K1, classHash)).toEqual({
@@ -595,9 +618,9 @@ describe('verifier registry calls', async () => {
     expect(VERIFIER_TIMELOCK_SECONDS).toBe(172_800);
     const receipt = {
       events: [
-        { from_address: '0x999', keys: [hash.getSelectorFromName('OpProposed'), '0x1', shortString.encodeShortString('ADD_VERIFIER')], data: ['0x2', '0x3'] },
+        { from_address: '0x999', keys: [hash.getSelectorFromName('OpProposed'), '0x1', shortStringFelt('ADD_VERIFIER')], data: ['0x2', '0x3'] },
         { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpExecuted'), '0x1'], data: [] },
-        { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpProposed'), '0x77', shortString.encodeShortString('ADD_VERIFIER')], data: ['0x5', '0x6a4f'] },
+        { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpProposed'), '0x77', shortStringFelt('ADD_VERIFIER')], data: ['0x5', '0x6a4f'] },
       ],
     };
     expect(proposedOps(ACCOUNT, receipt)).toEqual([{ opId: '0x77', kind: 'ADD_VERIFIER', payload: '0x5', validAfter: 0x6a4f }]);

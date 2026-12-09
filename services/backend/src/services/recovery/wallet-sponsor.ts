@@ -1,6 +1,6 @@
 // Owner-authorized wallet maintenance only. An app's generic calls use /sponsor instead.
 // The account remains authority; this service only limits which signed actions it funds.
-import { RpcError, hash, shortString, typedData, type Account, type RpcProvider } from 'starknet';
+import { RpcError, hash, typedData, type Account, type RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
@@ -9,6 +9,7 @@ import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { maxFee, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
 import { withRelayerLock } from './transaction';
+import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
@@ -25,7 +26,7 @@ export const MAX_WALLET_CALLS = 33;
 export const MAX_WALLET_OUTSIDE_SECONDS = 900;
 const CONTRACT_BOUND = 1n << 251n;
 const FELT_BOUND = (1n << 251n) + 17n * (1n << 192n) + 1n;
-const VALID = BigInt(shortString.encodeShortString('VALID'));
+const VALID = BigInt(shortStringFelt('VALID'));
 const selectors = Object.fromEntries([
   'add_or_update_session_key', 'add_or_update_scoped_session_key', 'set_spending_policy',
   'remove_spending_policy', 'revoke_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
@@ -130,7 +131,7 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   }
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
-  const debitId=hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
+  const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
   return {request,execution,messageHash,debitId,nonce:message.Nonce as string};
 }
 

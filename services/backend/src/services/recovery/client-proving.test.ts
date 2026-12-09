@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { RpcError, shortString } from 'starknet';
+import { RpcError } from 'starknet';
 import { HttpError } from '../../http';
 import { extractJwt, type Jwk } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
@@ -15,6 +15,7 @@ import { parseRelayRequest, checkRelay, type RelayRequest } from './relay';
 import { signedTransactionHash } from './transaction';
 import type { RecoverContext, RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
+import { shortStringFelt } from '../../short-string';
 
 const AUD = 'kamui-client-proving-test';
 const ISS = 'https://accounts.google.com';
@@ -30,8 +31,8 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const accepted = { execution_status: 'SUCCEEDED', finality_status: 'ACCEPTED_ON_L2' };
 function relay(): RelayRequest {
   return { account: ACCOUNT, newPubkey: NEW_KEY, signature: ['0x1', '0x2'], proof: Buffer.from(HEADER + '00', 'hex').toString('base64'), proofFacts: [
-    shortString.encodeShortString('PROOF2'), shortString.encodeShortString('VIRTUAL_SNOS'), PROGRAM,
-    shortString.encodeShortString('VIRTUAL_SNOS0'), '0x50', '0x123', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1',
+    shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), PROGRAM,
+    shortStringFelt('VIRTUAL_SNOS0'), '0x50', '0x123', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1',
     '0x' + recoverMessageHash(ACCOUNT, IDENTITY, NEW_KEY, ANCHOR, false).toString(16),
   ], override: false };
 }

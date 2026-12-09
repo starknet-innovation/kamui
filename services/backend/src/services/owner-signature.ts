@@ -2,9 +2,9 @@
 // `['KAMUI_SIGNER_V1', slot, kind, payload...]` of an owner of any kind, 5 to 128 felts. A
 // session signature has four elements and is never an owner's; the account would accept it in
 // `is_valid_signature`, so the server refuses it before asking. See contracts/src/owners.cairo.
-import { shortString } from 'starknet';
+import { shortStringFelt } from '../short-string';
 
-export const OWNER_ENVELOPE_TAG = BigInt(shortString.encodeShortString('KAMUI_SIGNER_V1'));
+export const OWNER_ENVELOPE_TAG = BigInt(shortStringFelt('KAMUI_SIGNER_V1'));
 export const OWNER_ENVELOPE_MIN_LEN = 5;
 export const OWNER_ENVELOPE_MAX_LEN = 128;
 

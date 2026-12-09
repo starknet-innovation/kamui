@@ -1,6 +1,6 @@
 // Guardian calls and op ids: pure functions checked against the contract's recipes.
 import { describe, expect, test } from 'bun:test';
-import { hash, shortString } from 'starknet';
+import { hash } from 'starknet';
 import {
   GUARDIAN_ADD_TIMELOCK_SECONDS,
   GUARDIAN_RECOVERY_DELAY_SECONDS,
@@ -18,9 +18,10 @@ import {
   starkOwnerSigner,
   newKeyPair,
 } from '../src';
+import { shortStringFelt } from '../src/utils';
 
 const ACCOUNT = '0x222c6332e5b184b8b0ff1016ca6d7cb54a169221b65700cff35ff637e055b3e';
-const tag = (t: string) => shortString.encodeShortString(t);
+const tag = (t: string) => shortStringFelt(t);
 
 describe('guardians', () => {
   test('calls carry spans and scalars the way the contract reads them', () => {

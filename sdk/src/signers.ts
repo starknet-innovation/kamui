@@ -6,31 +6,31 @@
 //
 // Nothing here talks to the chain. The slot an owner occupies comes from `KamuiReader.ownerSlot`,
 // and the caller adds the envelope with `ownerEnvelope` once it knows it.
-import { secp256k1 } from '@noble/curves/secp256k1';
-import { keccak_256 } from '@noble/hashes/sha3';
-import { ec, hash, shortString, typedData as snip12, type TypedData } from 'starknet';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
+import { ec, hash, typedData as snip12, type TypedData } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
-import { sameFelt, signHash, toHex } from './utils.js';
+import { sameFelt, shortStringFelt, shortStringText, signHash, toHex } from './utils.js';
 
 /** First felt of an owner envelope: the short string `KAMUI_SIGNER_V1`. */
-export const OWNER_ENVELOPE_TAG = shortString.encodeShortString('KAMUI_SIGNER_V1');
+export const OWNER_ENVELOPE_TAG = shortStringFelt('KAMUI_SIGNER_V1');
 /** An envelope is `[tag, slot, kind, payload...]`, with these bounds on its length. */
 export const OWNER_ENVELOPE_MIN_LEN = 5;
 export const OWNER_ENVELOPE_MAX_LEN = 128;
 
 /** The owner kinds the account class ships with, as the short strings the contract uses. */
 export const OWNER_KINDS = {
-  STARK: shortString.encodeShortString('STARK'),
-  WEBAUTHN_P256: shortString.encodeShortString('WEBAUTHN_P256'),
-  STARK_SNIP12: shortString.encodeShortString('STARK_SNIP12'),
+  STARK: shortStringFelt('STARK'),
+  WEBAUTHN_P256: shortStringFelt('WEBAUTHN_P256'),
+  STARK_SNIP12: shortStringFelt('STARK_SNIP12'),
   /** Kinds whose verifier classes enter an account through the timelocked registry. */
-  P256: shortString.encodeShortString('P256'),
-  SECP256K1: shortString.encodeShortString('SECP256K1'),
-  EIP191_SECP256K1: shortString.encodeShortString('EIP191_SECP256K1'),
-  EIP712_SECP256K1: shortString.encodeShortString('EIP712_SECP256K1'),
-  ED25519: shortString.encodeShortString('ED25519'),
-  JWT_ES256: shortString.encodeShortString('JWT_ES256'),
-  JWT_ES256_APPLE_SUB: shortString.encodeShortString('JWT_ES256_APPLE_SUB'),
+  P256: shortStringFelt('P256'),
+  SECP256K1: shortStringFelt('SECP256K1'),
+  EIP191_SECP256K1: shortStringFelt('EIP191_SECP256K1'),
+  EIP712_SECP256K1: shortStringFelt('EIP712_SECP256K1'),
+  ED25519: shortStringFelt('ED25519'),
+  JWT_ES256: shortStringFelt('JWT_ES256'),
+  JWT_ES256_APPLE_SUB: shortStringFelt('JWT_ES256_APPLE_SUB'),
 } as const;
 export type OwnerKind = (typeof OWNER_KINDS)[keyof typeof OWNER_KINDS];
 
@@ -730,7 +730,7 @@ export function passkeyOwnerSigner(args: {
 
 /** The chain id as the short string SNIP-12 wants (`SN_MAIN`), from either form. */
 export function chainIdName(chainId: string): string {
-  return chainId.startsWith('0x') ? shortString.decodeShortString(chainId) : chainId;
+  return chainId.startsWith('0x') ? shortStringText(chainId) : chainId;
 }
 
 /**
@@ -851,7 +851,7 @@ export function placeholderPayload(kind: string): string[] {
 // Point recovery, verification and keccak-256 use `@noble/curves` and `@noble/hashes`, the two
 // libraries starknet.js itself depends on for the Stark curve (its own keccak is Starknet's, masked
 // to 250 bits). Both are declared as peer dependencies so the versions stay the ones starknet
-// resolves.
+// resolves: 2.x since starknet.js 11, ESM-only, imported by their `.js` subpaths.
 
 /** keccak-256 of `bytes` as an integer. */
 function keccak(bytes: Uint8Array): bigint {
@@ -972,6 +972,9 @@ export function evmDigest(kind: string, messageHash: string, context?: { chainId
 /** The key that produced `sig` over `digest`, or null when the signature recovers nothing. */
 export function recoverEvmPublicKey(digest: Uint8Array, sig: EvmSignature): EvmPublicKey | null {
   try {
+    // `Signature#recoverPublicKey` takes the digest as it is. noble 2's top-level
+    // `secp256k1.recoverPublicKey` would hash it again (`prehash: true` by default) and recover
+    // another key.
     const point = new secp256k1.Signature(sig.r, sig.s).addRecoveryBit(sig.yParity).recoverPublicKey(digest);
     return { x: point.x, y: point.y };
   } catch {

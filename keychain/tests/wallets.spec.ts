@@ -2,8 +2,8 @@
 // faked as the objects they inject into the page, signing in the test process the way the real
 // ones sign in their extension. The chain and the backend are the fakes in tests/fakes.ts.
 import { expect, test, type Page } from '@playwright/test';
-import { secp256k1 } from '@noble/curves/secp256k1';
-import { keccak_256 } from '@noble/hashes/sha3';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 import { ec, typedData as snip12 } from 'starknet';
 import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, hexToBytes, verifierOpId } from '../../sdk/src';
 import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, newWorld, selectorOf, type World } from './fakes';
@@ -30,10 +30,11 @@ test.describe('wallets as owners', () => {
     });
     await page.context().route(`${KEYCHAIN}/__fake/eth-sign`, async (route) => {
       const [hash32] = route.request().postDataJSON() as [string, string];
-      const sig = secp256k1.sign(eip191Digest(hash32), ETH_KEY, { lowS: true });
+      // noble 2 hashes the message itself unless told not to: the digest is already keccak.
+      const sig = secp256k1.sign(eip191Digest(hash32), ETH_KEY, { prehash: false, lowS: true, format: 'recovered' });
       const bytes = new Uint8Array(65);
-      bytes.set(sig.toCompactRawBytes(), 0);
-      bytes[64] = 27 + sig.recovery!;
+      bytes.set(sig.subarray(1), 0);
+      bytes[64] = 27 + sig[0]!;
       await route.fulfill({ json: '0x' + Buffer.from(bytes).toString('hex') });
     });
     await page.context().addInitScript(

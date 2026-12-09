@@ -6,9 +6,9 @@ The code is type-checked against the SDK in CI. Full files: [`docs/snippets/node
 
 ## Installation
 
-Install `@kamui/sdk` and `starknet@10.8.0` as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
+Install `@kamui/sdk` and `starknet@11.12.0` as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
 
-The SDK is plain ESM, so Node.js 22 or later imports it with no loader or flag. The files below are TypeScript: run them with **Bun** (`bun run main.ts`) or **tsx** (`npx tsx main.ts`), or compile them first.
+The SDK is plain ESM, so Node.js 22.12 or later (starknet.js 11's minimum) imports it with no loader or flag. The files below are TypeScript: run them with **Bun** (`bun run main.ts`) or **tsx** (`npx tsx main.ts`), or compile them first.
 
 ## How the approval works
 

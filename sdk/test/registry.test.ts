@@ -1,7 +1,7 @@
 // The session registry client: the signed message, the three calls, and how an untrusted
 // listing is read. No network.
 import { describe, expect, test } from 'bun:test';
-import { ec, hash, num, shortString, uint256 } from 'starknet';
+import { ec, hash, num, uint256 } from 'starknet';
 import {
   REGISTRY_MAX_ENTRIES,
   keyPairFromPrivateKey,
@@ -12,6 +12,7 @@ import {
   signRegistryRequest,
   type RegistrySession,
 } from '../src';
+import { shortStringFelt } from '../src/utils';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const SEPOLIA = '0x534e5f5345504f4c4941';
@@ -61,10 +62,10 @@ describe('the signed message', () => {
 
   test('is the poseidon hash the protocol describes', () => {
     const expected = hash.computePoseidonHashOnElements([
-      shortString.encodeShortString('kamui.registry.v2'),
+      shortStringFelt('kamui.registry.v2'),
       SEPOLIA,
       ACCOUNT,
-      shortString.encodeShortString('put'),
+      shortStringFelt('put'),
       '0x6b49d200', // 1800000000
       NONCE,
       SESSION_KEY,
@@ -123,7 +124,7 @@ describe('the signed message', () => {
   });
 
   test('a listing signs 0 as its subject and content, whatever is passed', () => {
-    const expected = hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui.registry.v2'), SEPOLIA, ACCOUNT, shortString.encodeShortString('list'), '0x6b49d200', NONCE, '0x0', '0x0']);
+    const expected = hash.computePoseidonHashOnElements([shortStringFelt('kamui.registry.v2'), SEPOLIA, ACCOUNT, shortStringFelt('list'), '0x6b49d200', NONCE, '0x0', '0x0']);
     expect(registryMessageHash({ chainId: SEPOLIA, account: ACCOUNT, action: 'list', timestamp: NOW, nonce: NONCE })).toBe(expected);
     expect(registryMessageHash({ chainId: SEPOLIA, account: ACCOUNT, action: 'list', timestamp: NOW, nonce: NONCE, subject: SESSION_KEY, session })).toBe(expected);
   });

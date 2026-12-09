@@ -11,7 +11,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "sideEffects": false,
   "main": "./dist/index.js",
@@ -43,12 +43,12 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@noble/curves": "^1.7.0",
-    "@noble/hashes": "^1.6.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@starknet-io/get-starknet-core": ">=6.0.0",
     "@starknetfoundation/starknet-start-react": ">=2.0.0",
     "react": ">=19.0.0",
-    "starknet": "^10.8.0"
+    "starknet": "^11.0.0"
   },
   "peerDependenciesMeta": {
     "@starknet-io/get-starknet-core": {
@@ -62,11 +62,11 @@
     }
   },
   "devDependencies": {
-    "@noble/curves": "~1.7.0",
-    "@noble/hashes": "~1.6.0",
+    "@noble/curves": "~2.4.0",
+    "@noble/hashes": "~2.4.0",
     "@starknet-io/get-starknet-core": "6.1.0",
     "@starknet-io/get-starknet-modal": "6.1.0",
-    "@starknet-io/get-starknet-wallet-standard": "6.1.1",
+    "@starknet-io/get-starknet-wallet-standard": "6.1.4",
     "@starknetfoundation/starknet-start-chains": "1.0.13",
     "@starknetfoundation/starknet-start-providers": "1.1.4",
     "@starknetfoundation/starknet-start-react": "2.0.3",
@@ -77,7 +77,7 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-test-renderer": "19.2.0",
-    "starknet": "10.8.0",
+    "starknet": "11.12.0",
     "typescript": "^5.6.0"
   }
 }

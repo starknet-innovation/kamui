@@ -15,10 +15,10 @@
 // - `content` is `registryContentHash(session)` for `put`, and 0 otherwise: the signature
 //   covers everything the record says, so nobody can change a record on its way to the server.
 // - `nonce` is a random felt. The server accepts each signed message once.
-import { hash, shortString } from 'starknet';
+import { hash } from 'starknet';
 import type { WireSession } from './keychain.js';
 import { ownerEnvelope, type OwnerSigner } from './signers.js';
-import { randomFelt, signHash, toHex, u256Calldata } from './utils.js';
+import { randomFelt, shortStringFelt, signHash, toHex, u256Calldata } from './utils.js';
 
 export type RegistryAction = 'put' | 'list' | 'remove';
 
@@ -43,7 +43,7 @@ export const REGISTRY_MAX_APP_NAME_LENGTH = 60;
 export const REGISTRY_MAX_LIMITS = 32;
 const MAX_CALLS = 64;
 
-const DOMAIN = shortString.encodeShortString('kamui.registry.v2');
+const DOMAIN = shortStringFelt('kamui.registry.v2');
 
 const text = (value: string) => toHex(hash.starknetKeccak(value));
 
@@ -90,7 +90,7 @@ export function registryMessageHash(args: RegistryRequest): string {
     DOMAIN,
     args.chainId,
     args.account,
-    shortString.encodeShortString(args.action),
+    shortStringFelt(args.action),
     toHex(args.timestamp),
     args.nonce,
     args.action === 'list' ? '0x0' : args.subject!,

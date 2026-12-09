@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { PostgresRegistryStore, REGISTRY_SCHEMA_SQL } from './postgres-store';
 import type { StoredSession } from './store';
 import { listSessions, putSession, removeSession, type RegistryContext } from './registry';
-import { shortString } from 'starknet';
+import { shortStringFelt } from '../../short-string';
 
 // Opt in only to an explicitly supplied disposable database. No developer .env is read.
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
@@ -87,7 +87,7 @@ describe.skipIf(!url)('PostgreSQL registry (explicit disposable database)', () =
         store: new PostgresRegistryStore(first, 1), now: () => now,
         provider: {
           getClassHashAt: async () => '0x1',
-          callContract: async () => [shortString.encodeShortString('VALID')],
+          callContract: async () => [shortStringFelt('VALID')],
         } as any,
       };
       const body = { account: '0x1', timestamp: now, nonce: '0x1', signature: ['0x1', '0x2'], session: session('0x2') };

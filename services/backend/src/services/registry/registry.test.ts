@@ -5,12 +5,13 @@
 // itself).
 import { describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
-import { ec, shortString } from 'starknet';
+import { ec } from 'starknet';
 import { registryContentHash, signRegistryRequest, signRegistryRequestWith, type RegistryAction } from '../../../../../sdk/src/registry';
 import { OWNER_ENVELOPE_TAG, starkOwnerSigner } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
 import { listSessions, putSession, registryMessageHash, removeSession, sessionContentHash, type RegistryContext } from './registry';
 import { RegistryStore } from './store';
+import { shortStringFelt } from '../../short-string';
 
 const CHAIN_ID = '0x534e5f5345504f4c4941';
 const CLASS = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
@@ -18,7 +19,7 @@ const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d1
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OWNER = '0x1234567890abcdef1234567890abcdef';
 const STRANGER = '0xfedcba0987654321';
-const VALID = shortString.encodeShortString('VALID');
+const VALID = shortStringFelt('VALID');
 const NOW = 1_800_000_000;
 
 function context(over: { classHash?: string; maxPerAccount?: number } = {}) {

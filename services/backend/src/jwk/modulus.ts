@@ -1,8 +1,9 @@
 // Kamui: how an issuer's RSA key maps to what the on-chain registry stores and emits. Shared by
 // the rotator (which writes keys) and the watcher (which checks what was written). They share
 // this arithmetic and nothing else: no state, no cache, no key.
-import { CallData, byteArray, hash, shortString } from 'starknet';
+import { CallData, byteArray, hash } from 'starknet';
 import type { Jwk } from './verification';
+import { shortStringFelt } from '../short-string';
 
 // Garaga RSA2048PublicKey: 6 u384 chunks x 4 u96 limbs, low to high.
 const LIMB_BITS = 96n;
@@ -123,7 +124,7 @@ export async function registryEvents(provider: EventsProvider, address: string, 
 }
 
 const UNKNOWN_KID = 'UNKNOWN_KID';
-const UNKNOWN_KID_FELT = shortString.encodeShortString(UNKNOWN_KID).replace(/^0x0*/, '');
+const UNKNOWN_KID_FELT = shortStringFelt(UNKNOWN_KID).replace(/^0x0*/, '');
 
 /**
  * The key the registry stores for (iss, kid), as 24 limbs, read from

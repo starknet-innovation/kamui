@@ -1,6 +1,18 @@
-import { ec, num, uint256, type BigNumberish } from 'starknet';
+import { CairoBytes31, ec, num, uint256, type BigNumberish } from 'starknet';
 
 export const toHex = (value: BigNumberish): string => num.toHex(value);
+
+/**
+ * Text as the felt of a Cairo short string: `'STARK'` is `0x535441524b`. starknet.js 11 removed
+ * `shortString.encodeShortString`; this is its replacement, `CairoBytes31.fromText`.
+ */
+export const shortStringFelt = (text: string): string => CairoBytes31.fromText(text).toHexString();
+
+/**
+ * The text a short-string felt spells, leading zero bytes dropped (the felt 0 is `''`). Replaces
+ * starknet.js 10's `shortString.decodeShortString`. Throws for a felt wider than 31 bytes.
+ */
+export const shortStringText = (felt: BigNumberish): string => new CairoBytes31(toHex(felt)).decodeUtf8();
 
 /** Whether two felts are equal, whatever their formatting. */
 export const sameFelt = (a: BigNumberish, b: BigNumberish): boolean => BigInt(a) === BigInt(b);

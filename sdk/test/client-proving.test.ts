@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { RpcError, hash, shortString } from 'starknet';
+import { RpcError, hash } from 'starknet';
 import { accountAddressFromLogin, identity } from '../src/address';
 import { browserRecoverBackend, clientProofFacts, recoveryMessage, V2_HEADER, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
 import { type RecoverRequest } from '../src/login';
+import { shortStringFelt } from '../src/utils';
 
 const CLASS = '0x123';
 const CLAIMS = { iss: 'https://accounts.google.com', aud: 'client', sub: 'subject', nonce: '0x1', iat: 1, exp: 9999999999 };
@@ -13,7 +14,7 @@ const ANCHOR = '0x777';
 const B64 = (data: object) => Buffer.from(JSON.stringify(data)).toString('base64url');
 const request = (): RecoverRequest => ({ jwt: `${B64({ alg: 'RS256', kid: 'k' })}.${B64(CLAIMS)}.c2ln`, account: ACCOUNT, newPubkey: '0x2', blinding: '0x3', pepper: PEPPER, signature: ['0x4', '0x5'], keyProof: ['0x6', '0x7'], override: false });
 const message = (anchor = ANCHOR) => recoveryMessage(ACCOUNT, ACCOUNT_ID, '0x2', anchor);
-const preimage = (anchor = ANCHOR) => ['0x1', '0x8', V2_PROGRAM, shortString.encodeShortString('VIRTUAL_SNOS0'), '0x64', '0xabc', V2_SEPOLIA_CONFIG, '0x1', message(anchor)];
+const preimage = (anchor = ANCHOR) => ['0x1', '0x8', V2_PROGRAM, shortStringFelt('VIRTUAL_SNOS0'), '0x64', '0xabc', V2_SEPOLIA_CONFIG, '0x1', message(anchor)];
 const proof = (anchor = ANCHOR): ClientProof => ({ proof: Buffer.from(V2_HEADER + '00', 'hex').toString('base64'), proofFacts: clientProofFacts(preimage(anchor), message(anchor)) });
 
 function setup(deployed = true) {
@@ -50,7 +51,7 @@ describe('client proof validation', () => {
   test('the recovery statement matches the Cairo message shape, including the account in its payload', () => {
     expect(BigInt(message())).toBe(BigInt(hash.computePoseidonHashOnElements([ACCOUNT, '0x0', '0x5', ACCOUNT, ACCOUNT_ID, '0x2', ANCHOR, '0x0'])));
     const facts = clientProofFacts(preimage(), message());
-    expect(facts).toEqual([shortString.encodeShortString('PROOF2'), shortString.encodeShortString('VIRTUAL_SNOS'), ...preimage().slice(2)]);
+    expect(facts).toEqual([shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), ...preimage().slice(2)]);
   });
 
   test('rejects incompatible output envelopes, program, output version, message count and bindings', () => {
@@ -181,7 +182,7 @@ describe('browser recovery orchestration', () => {
       const p = proof();
       if (mode === 'message') p.proofFacts[8] = '0x1';
       if (mode === 'program') p.proofFacts[2] = '0x1';
-      if (mode === 'version') p.proofFacts[0] = shortString.encodeShortString('PROOF1');
+      if (mode === 'version') p.proofFacts[0] = shortStringFelt('PROOF1');
       if (mode === 'header') p.proof = 'AAAA';
       const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, prove: async () => p });
       await expect(backend.recover({ ...request(), ...(mode === 'account' ? { account: '0x1' } : {}) })).rejects.toThrow('prover:');

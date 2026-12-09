@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { shortString } from 'starknet';
+import { shortStringFelt } from '../../short-string';
 import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryRequest } from './guardian-recovery';
 import type { WalletSponsorContext } from './wallet-sponsor';
@@ -72,5 +72,5 @@ test('durable funding, the right chain and class, and a passing estimate are req
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, chainId: '0x534e5f4d41494e' })).rejects.toThrow('WALLET_CHAIN_MISMATCH');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow();
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toBe(0);
-  expect(shortString.encodeShortString('kamui.guardian.v1')).toMatch(/^0x/);
+  expect(shortStringFelt('kamui.guardian.v1')).toMatch(/^0x/);
 });

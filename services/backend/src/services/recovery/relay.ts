@@ -2,12 +2,13 @@
 // per account at a time, the account's class and keys, and that the facts bind exactly the
 // recovery requested (account, identity, new key, owners anchor, override flag). What slips past
 // still reverts at the free fee estimate in relayRecover.
-import { RpcError, shortString } from 'starknet';
+import { RpcError } from 'starknet';
 import { accountAddress, recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
 import { HOUR } from '../../limiter';
 import { log } from '../../log';
 import { relayRecover, type RecoverContext } from './recover';
+import { shortStringFelt } from '../../short-string';
 
 export type RelayRequest = {
   account: string;
@@ -39,7 +40,7 @@ const V2_HEADER = Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d
 // independent of block number/hash. V4 applies from Starknet 0.14.3; future
 // network/profile changes must review this pin with the program and circuit.
 const SEPOLIA_V2_CONFIG = BigInt('0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57');
-const tag = (s: string) => BigInt(shortString.encodeShortString(s));
+const tag = (s: string) => BigInt(shortStringFelt(s));
 const MARKERS: [number, bigint][] = [[0, tag('PROOF2')], [1, tag('VIRTUAL_SNOS')], [3, tag('VIRTUAL_SNOS0')], [7, 1n]];
 
 export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };

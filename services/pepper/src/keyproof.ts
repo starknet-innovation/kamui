@@ -47,7 +47,8 @@ export function verifyKeyProof(nonce: bigint, proof: KeyProof): void {
   // A Starknet public key is the x coordinate only; either y may be the signer's.
   const ok = ['02', '03'].some((prefix) => {
     try {
-      return verify(sig, hash, prefix + word(pub));
+      // Always the 64-byte r || s. Named, so @scure/starknet 2 does not try DER first.
+      return verify(sig, hash, prefix + word(pub), { format: 'compact' });
     } catch {
       return false;
     }

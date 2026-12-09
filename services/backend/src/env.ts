@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { RpcProvider, shortString } from 'starknet';
+import { RpcProvider } from 'starknet';
+import { shortStringFelt } from './short-string';
 
 // Kamui: public deployment addresses live in deployments.env, loaded here. Upstream keeps them
 // in a committed .env, which this repository's rules do not allow. Values already in the
@@ -69,7 +70,7 @@ export async function resolveChain(provider: Pick<RpcProvider, 'getChainId'>, co
     return { chain: decodeChainId(chainId), chainId, confirmed: Promise.resolve() };
   }
   if (!/^[A-Z0-9_]{1,31}$/.test(configured)) throw new Error('CHAIN_ID must be a chain name such as SN_SEPOLIA');
-  const chainId = shortString.encodeShortString(configured);
+  const chainId = shortStringFelt(configured);
   const confirmed = (async () => {
     while (true) {
       let actual: string;

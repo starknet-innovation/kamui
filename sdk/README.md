@@ -1,6 +1,6 @@
 # Kamui SDK
 
-TypeScript helpers for Kamui accounts, on starknet.js 10: where an account lives, its owner keys, sessions with scopes and spending limits, and sponsored calls.
+TypeScript helpers for Kamui accounts, on starknet.js 11: where an account lives, its owner keys, sessions with scopes and spending limits, and sponsored calls.
 
 It covers the login (from a Google or Apple sign-in to a device key that owns the account) and what happens once a user has an account. Storing the login attempt across the redirect, and the redirect itself, are left to the caller (the keychain).
 

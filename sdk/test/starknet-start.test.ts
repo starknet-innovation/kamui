@@ -233,7 +233,9 @@ describe('under <StarknetConfig>', () => {
     }
     const app = createElement(StarknetConfig, {
       chains: [sepolia],
-      provider: () => w.node.provider,
+      // starknet-start-providers 1.1.4, the latest, still depends on starknet ^10.8.0, so the
+      // provider type it wants is starknet 10's. The node is a starknet 11 RpcProvider.
+      provider: () => w.node.provider as any,
       extraWallets: [wallet],
       queryClient: new QueryClient({ defaultOptions: { mutations: { retry: false } } }),
       children: createElement(Probe),

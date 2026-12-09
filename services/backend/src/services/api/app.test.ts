@@ -1,7 +1,7 @@
 // Kamui: the routes together, driven as HTTP requests with fakes behind them: rate limits on
 // every route that does work, the error mapping, /metrics, and what the logs hold.
 import { describe, expect, test } from 'bun:test';
-import { RpcError, shortString } from 'starknet';
+import { RpcError } from 'starknet';
 import { RecoveryJobs } from '../recovery/jobs';
 import { JwksCache } from '../../jwk/verification';
 import { HttpError } from '../../http';
@@ -12,6 +12,7 @@ import { ProofQueue } from '../prover/queue';
 import { RegistryStore } from '../registry/store';
 import { DEFAULT_MAX_FEE_PER_TX, MemoryLedger } from '../sponsor/budgets';
 import { DEFAULT_LIMITS, buildApp, describeError, metricsResponse, parseLimits, type AppDeps, type RouteName } from './app';
+import { shortStringFelt } from '../../short-string';
 
 const CLASS = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
@@ -237,8 +238,8 @@ test('an unresolved recovery blocks a shaped browser relay before any RPC or pai
   jobs.submit('0x' + 'd'.repeat(62), request, () => new Promise(() => {}), () => ({ status: 500, error: 'INTERNAL' }));
   const { post, seen } = app({ recoveryJobs: jobs });
   const relay = { jobId: '0x' + 'e'.repeat(62), account: ACCOUNT, newPubkey: '0x1', signature: ['0x1', '0x2'], proof: Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc700', 'hex').toString('base64'), proofFacts: [
-    shortString.encodeShortString('PROOF2'), shortString.encodeShortString('VIRTUAL_SNOS'), '0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324',
-    shortString.encodeShortString('VIRTUAL_SNOS0'), '0x1', '0x2', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1', '0x4',
+    shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), '0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324',
+    shortStringFelt('VIRTUAL_SNOS0'), '0x1', '0x2', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1', '0x4',
   ] };
   try {
     const { result } = await quietly(() => post('/relay', relay));
@@ -279,11 +280,11 @@ test('HTTP sponsorship forwards the approved server credential and never logs it
 test('wallet maintenance HTTP path uses owner authorization and its separate funding kind without app credentials', async () => {
   const chainId='0x534e5f5345504f4c4941';
   const before='0x'+(Math.floor(Date.now()/1000)+600).toString(16);
-  const calldata=[shortString.encodeShortString('ANY_CALLER'),'0x42','0x0',before,'0x1',ACCOUNT,'0x'+BigInt((await import('starknet')).hash.getSelectorFromName('revoke_all_sessions')).toString(16),'0x0','0x2','0x1','0x2'];
+  const calldata=[shortStringFelt('ANY_CALLER'),'0x42','0x0',before,'0x1',ACCOUNT,'0x'+BigInt((await import('starknet')).hash.getSelectorFromName('revoke_all_sessions')).toString(16),'0x0','0x2','0x1','0x2'];
   let debits=0,sends=0;
   const sponsor:any={
     classHash:CLASS, funding:{authorizeApp:()=>{throw Error('APP_AUTH_MUST_NOT_BE_USED');},debit:async(request:any)=>{expect(request.kind).toBe('wallet');debits++;}},
-    provider:{getChainId:async()=>chainId,getClassHashAt:async()=>CLASS,callContract:async(call:any)=>call.entrypoint==='is_valid_signature'?[shortString.encodeShortString('VALID')]:['0x1']},
+    provider:{getChainId:async()=>chainId,getClassHashAt:async()=>CLASS,callContract:async(call:any)=>call.entrypoint==='is_valid_signature'?[shortStringFelt('VALID')]:['0x1']},
     relayer:{estimateInvokeFee:async()=>({overall_fee:30n,resourceBounds:{l1_gas:{max_amount:1n,max_price_per_unit:10n},l2_gas:{max_amount:1n,max_price_per_unit:10n},l1_data_gas:{max_amount:1n,max_price_per_unit:10n}}}),execute:async()=>{sends++;return{transaction_hash:'0xabc'};}},
   };
   const {post}=app({sponsor});

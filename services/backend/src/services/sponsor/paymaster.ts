@@ -1,13 +1,14 @@
 // SNIP-29 HTTP integration only. AVNU runs unmodified in a separate process; none of its
 // implementation is linked, copied or adapted here. See PAYMASTER.md for operational limits.
-import { OutsideExecutionVersion, outsideExecution, shortString, type Call } from 'starknet';
+import { OutsideExecutionVersion, outsideExecution, type Call } from 'starknet';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { fetchWithTimeout, type Fetch } from '../../net';
 import { isOwnerSignature } from '../owner-signature';
+import { shortStringFelt } from '../../short-string';
 
 const PRIME = (1n << 251n) + 17n * (1n << 192n) + 1n;
-const ANY_CALLER = shortString.encodeShortString('ANY_CALLER');
+const ANY_CALLER = shortStringFelt('ANY_CALLER');
 export type SignedOutsideExecution = {
   typedData: ReturnType<typeof outsideExecution.getTypedData>;
   signature: string[];
@@ -112,6 +113,6 @@ export function avnuPaymaster(options: { url: string; chainId: string; apiKey?: 
 export function paymasterFromEnvironment(chainId: string, env: Record<string, string | undefined> = process.env): SponsoredPaymaster | undefined {
   if (!env.PAYMASTER_URL) return undefined;
   if (env.PAYMASTER_MAINNET !== undefined && env.PAYMASTER_MAINNET !== 'enabled') throw new Error('PAYMASTER_MAINNET must be "enabled" or unset');
-  if (chainId !== shortString.encodeShortString('SN_SEPOLIA') && env.PAYMASTER_MAINNET !== 'enabled') throw new Error('AVNU sponsorship is enabled only on Sepolia unless PAYMASTER_MAINNET=enabled');
+  if (chainId !== shortStringFelt('SN_SEPOLIA') && env.PAYMASTER_MAINNET !== 'enabled') throw new Error('AVNU sponsorship is enabled only on Sepolia unless PAYMASTER_MAINNET=enabled');
   return avnuPaymaster({ url: env.PAYMASTER_URL, chainId, apiKey: env.PAYMASTER_API_KEY });
 }

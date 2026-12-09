@@ -1,5 +1,5 @@
 import { expect, test, describe } from 'bun:test';
-import { hash, shortString, type Call } from 'starknet';
+import { hash, type Call } from 'starknet';
 import { randomUUID } from 'node:crypto';
 import { SQL } from 'bun';
 import { outsideExecutionCall, outsideExecutionHash } from '../../../../../sdk/src/outside';
@@ -8,6 +8,7 @@ import { addOwnerCall, addOwnerOfKindCall, removeOwnerCall } from '../../../../.
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
+import { shortStringFelt } from '../../short-string';
 
 const now=1_800_000_000,chainId='0x534e5f5345504f4c4941' as const,account='0x123',classHash='0x456';
 const window={executeBefore:now+600};
@@ -17,7 +18,7 @@ const bounds={l1_gas:{max_amount:1n,max_price_per_unit:1n},l2_gas:{max_amount:1n
 function context() {
   const seen={rpc:0,estimated:0,sent:0,debits:0,appAuth:0,signatureHash:'',nonce:'',details:{} as any};
   const ctx:WalletSponsorContext={classHash,chainId,now:()=>now,provider:{getChainId:async()=>{seen.rpc++;return chainId;},getClassHashAt:async()=>{seen.rpc++;return classHash;},callContract:async(call)=>{
-    seen.rpc++;if(call.entrypoint==='is_valid_signature'){seen.signatureHash=(call.calldata as string[])[0]!;return[shortString.encodeShortString('VALID')];} seen.nonce=(call.calldata as string[])[0]!;return['0x1'];
+    seen.rpc++;if(call.entrypoint==='is_valid_signature'){seen.signatureHash=(call.calldata as string[])[0]!;return[shortStringFelt('VALID')];} seen.nonce=(call.calldata as string[])[0]!;return['0x1'];
   }},relayer:{estimateInvokeFee:async(_call,details)=>{seen.estimated++;seen.details=details;return{overall_fee:3n,resourceBounds:bounds} as any;},execute:async()=>{seen.sent++;return{transaction_hash:'0xabc'};}},funding:{authorizeApp(){seen.appAuth++;throw Error('APP_AUTH_NOT_A_WALLET_ROUTE');},debit:async(request)=>{expect(request.kind).toBe('wallet');seen.debits++;}}};
   return {ctx,seen};
 }
@@ -37,7 +38,7 @@ test('an owner envelope is forwarded with its real length; sessions and untagged
   const envelope=[OWNER_ENVELOPE_TAG,'0x1',OWNER_KINDS.WEBAUTHN_P256,...Array(40).fill('0x7')];
   const {ctx,seen}=context();
   let forwarded:string[]=[];
-  ctx.provider.callContract=async(call)=>{seen.rpc++;if(call.entrypoint==='is_valid_signature'){forwarded=call.calldata as string[];return[shortString.encodeShortString('VALID')];}return['0x1'];};
+  ctx.provider.callContract=async(call)=>{seen.rpc++;if(call.entrypoint==='is_valid_signature'){forwarded=call.calldata as string[];return[shortStringFelt('VALID')];}return['0x1'];};
   expect(await sponsorWalletManagement(signed(undefined,'0x1',envelope),ctx)).toEqual({transaction_hash:'0xabc'});
   expect(forwarded[1]).toBe('0x'+envelope.length.toString(16));expect(forwarded.slice(2)).toEqual(envelope);expect(seen.sent).toBe(1);
   const before=seen.rpc;
@@ -72,7 +73,7 @@ test('wrong chain/class, non-owner signature and used nonce never reach fee esti
     if(kind==='chain')ctx.provider.getChainId=async()=> '0x534e5f4d41494e';
     if(kind==='class')ctx.provider.getClassHashAt=async()=> '0x999';
     if(kind==='signature')ctx.provider.callContract=async()=>['0x0'];
-    if(kind==='nonce')ctx.provider.callContract=async(call)=>call.entrypoint==='is_valid_signature'?[shortString.encodeShortString('VALID')]:['0x0'];
+    if(kind==='nonce')ctx.provider.callContract=async(call)=>call.entrypoint==='is_valid_signature'?[shortStringFelt('VALID')]:['0x0'];
     await expect(sponsorWalletManagement(signed(),ctx)).rejects.toThrow();expect(seen.estimated).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
   }
 });
@@ -90,7 +91,7 @@ test('paid nonce identity binds chain/account/nonce despite changed calls/signat
   const first=parseWalletManagement(signed(),chainId,now);
   expect(parseWalletManagement(signed([revokeSessionCall(account,'0x5')],'0x1',['0x7','0x8']),chainId,now).debitId).toBe(first.debitId);
   expect(parseWalletManagement(signed(undefined,'0x2'),chainId,now).debitId).not.toBe(first.debitId);
-  expect(parseWalletManagement(signed(),shortString.encodeShortString('SN_MAIN'),now).debitId).not.toBe(first.debitId);
+  expect(parseWalletManagement(signed(),shortStringFelt('SN_MAIN'),now).debitId).not.toBe(first.debitId);
 });
 
 const url=process.env.KAMUI_TEST_POSTGRES_URL;

@@ -3,9 +3,9 @@
 // transactions; their approvals, whose weights reach the threshold, start a recovery onto a new
 // owner, and seven days later anyone finalizes it. Changes to the set go through the same
 // timelocked registry as verifier classes (48 hours to add or change the threshold, 24 to remove).
-import { hash, shortString, type Call } from 'starknet';
+import { hash, type Call } from 'starknet';
 import { ownerCommitment, type OwnerSigner } from './signers.js';
-import { toHex } from './utils.js';
+import { shortStringFelt, toHex } from './utils.js';
 
 /** Seconds, as the contract defines them. */
 export const GUARDIAN_ADD_TIMELOCK_SECONDS = 172_800;
@@ -82,7 +82,7 @@ export function clearExpiredGuardianRecoveryCall(account: string): Call {
  * `poseidon('remove', id, commitment)`, threshold `poseidon('threshold', threshold)`.
  */
 export function guardianOpId(op: { add: { kind: string; pubkey: readonly string[]; weight: number } } | { remove: { guardianId: number; kind: string; pubkey: readonly string[] } } | { threshold: number }, count: number): string {
-  const tag = (t: string) => shortString.encodeShortString(t);
+  const tag = (t: string) => shortStringFelt(t);
   let kindTag: string;
   let payload: string;
   if ('add' in op) {

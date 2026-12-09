@@ -1,10 +1,10 @@
 // Client-proof orchestration. Only first deployment authentication sends a JWT to the API.
-import { hash, shortString, type RpcProvider } from 'starknet';
+import { hash, type RpcProvider } from 'starknet';
 import { httpRecoverBackend, type RecoverBackend, type RecoverRequest, type RecoveryPollingOptions } from './login.js';
 import { KamuiReader } from './reader.js';
 import { identity, accountAddress } from './address.js';
 import { decodeIdToken } from './login.js';
-import { sameFelt } from './utils.js';
+import { sameFelt, shortStringFelt } from './utils.js';
 
 export const V2_PROGRAM = '0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324';
 // V4 OS config: Sepolia chain ID and STRK fee token, pinned with this V2 profile.
@@ -23,10 +23,10 @@ export function recoveryMessage(account: string, accountIdentity: string, newKey
 /** Validate the bootloader preimage before any proof reaches the paid submission endpoint. */
 export function clientProofFacts(preimage: string[], expectedMessage: string): string[] {
   if (!Array.isArray(preimage) || preimage.length !== 9 || !preimage.every(felt)) throw outputMismatch();
-  const facts = [shortString.encodeShortString('PROOF2'), shortString.encodeShortString('VIRTUAL_SNOS'), ...preimage.slice(2)];
+  const facts = [shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), ...preimage.slice(2)];
   if (BigInt(preimage[0]!) !== 1n || BigInt(preimage[1]!) !== 8n ||
       !sameFelt(facts[2]!, V2_PROGRAM) ||
-      !sameFelt(facts[3]!, shortString.encodeShortString('VIRTUAL_SNOS0')) ||
+      !sameFelt(facts[3]!, shortStringFelt('VIRTUAL_SNOS0')) ||
       BigInt(facts[4]!) > BigInt(Number.MAX_SAFE_INTEGER) ||
       !sameFelt(facts[6]!, V2_SEPOLIA_CONFIG) ||
       BigInt(facts[7]!) !== 1n || !sameFelt(facts[8]!, expectedMessage)) throw outputMismatch();
@@ -43,8 +43,8 @@ function checkedProof(proof: ClientProof, expectedMessage: string): ClientProof 
   const header = Uint8Array.from(V2_HEADER.match(/../g)!, b => Number.parseInt(b, 16));
   if (bytes.length <= header.length || bytes.length > 480_000 || !header.every((b, i) => bytes[i] === b)) throw new Error('prover: incompatible proof profile');
   if (!Array.isArray(proof.proofFacts) || proof.proofFacts.length !== 9 || !proof.proofFacts.every(felt) ||
-      !sameFelt(proof.proofFacts[0]!, shortString.encodeShortString('PROOF2')) ||
-      !sameFelt(proof.proofFacts[1]!, shortString.encodeShortString('VIRTUAL_SNOS'))) throw outputMismatch();
+      !sameFelt(proof.proofFacts[0]!, shortStringFelt('PROOF2')) ||
+      !sameFelt(proof.proofFacts[1]!, shortStringFelt('VIRTUAL_SNOS'))) throw outputMismatch();
   const proofFacts = clientProofFacts(['0x1', '0x8', ...proof.proofFacts.slice(2)], expectedMessage);
   return { proof: proof.proof, proofFacts };
 }

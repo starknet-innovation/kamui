@@ -60,10 +60,11 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # The oldest Node that starknet.js 10 supports, so the plain-Node check is the strict one.
+      # The oldest Node that starknet.js 11 supports (its `engines`, and the SDK's: 22.12 is the
+      # first 22.x that can require() an ES module), so the plain-Node check is the strict one.
       - uses: actions/setup-node@v4.4.0
         with:
-          node-version: 22
+          node-version: '22.12'
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

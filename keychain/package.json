@@ -10,7 +10,7 @@
     "prover:assets": "bun scripts/prover-assets.ts"
   },
   "dependencies": {
-    "starknet": "10.8.0",
+    "starknet": "11.12.0",
     "garaga": "1.1.0"
   },
   "devDependencies": {

@@ -12,12 +12,12 @@
 // owner set instead of one key, a pepper, and no proof at all when the device already owns
 // the account. Storing the attempt across the redirect and doing the redirect itself are left
 // to the caller (the keychain).
-import { hash, shortString, type ProviderInterface } from 'starknet';
+import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { signNewOwner } from './owners.js';
 import { pepperFileMatchesLogin, type PepperFile } from './pepper.js';
 import { KamuiReader } from './reader.js';
-import { randomFelt, sameFelt, signHash, toHex, type KeyPair } from './utils.js';
+import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
 export type LoginProvider = 'google' | 'apple';
 
@@ -111,7 +111,7 @@ export function parseLoginRedirect(
 }
 
 /** 'kamui.pepper.v1' as a short string: separates this signature from any other use of the key. */
-const KEY_PROOF_DOMAIN = shortString.encodeShortString('kamui.pepper.v1');
+const KEY_PROOF_DOMAIN = shortStringFelt('kamui.pepper.v1');
 
 export type KeyProof = { public_key: string; blinding: string; signature: [string, string] };
 
@@ -326,7 +326,7 @@ export async function completeLogin(args: {
   if (!sameFelt(loginNonce(args.device.publicKey, args.attempt.blinding), args.attempt.nonce)) {
     throw new Error('login: this device key is not the one the attempt was started with');
   }
-  if (BigInt(args.pepper.pepper) === 0n && args.chainId === shortString.encodeShortString('SN_MAIN')) {
+  if (BigInt(args.pepper.pepper) === 0n && args.chainId === shortStringFelt('SN_MAIN')) {
     throw new Error('login: pepper 0 is not allowed on mainnet');
   }
 

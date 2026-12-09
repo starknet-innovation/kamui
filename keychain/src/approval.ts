@@ -1,6 +1,6 @@
 // The three requests a site can make: a session (connect), one transaction (execute) and one
 // signed message (sign).
-import { shortString } from 'starknet';
+import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
   callsFromWire,
@@ -190,7 +190,7 @@ function domainText(value: unknown): string {
   if (typeof value !== 'string') return JSON.stringify(value) ?? '';
   if (!/^0x[0-9a-fA-F]+$/.test(value)) return value;
   try {
-    const text = shortString.decodeShortString(value);
+    const text = shortStringText(value);
     return /^[\x20-\x7e]+$/.test(text) ? `${text} (${value})` : value;
   } catch {
     return value;

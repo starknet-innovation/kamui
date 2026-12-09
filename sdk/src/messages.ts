@@ -7,10 +7,10 @@
 // A session's signature is accepted for any message while the session exists and has not
 // expired: there are no calls to check a scope or a limit against. It stops being accepted when
 // the session expires, is revoked, or the account's owners change.
-import { shortString, typedData as snip12, type ProviderInterface, type TypedData } from 'starknet';
+import { typedData as snip12, type ProviderInterface, type TypedData } from 'starknet';
 import { sessionSignature } from './sessions.js';
 import { ownerEnvelope, type OwnerSigner } from './signers.js';
-import { sameFelt, signHash, toHex } from './utils.js';
+import { sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
 /** The hash `account` signs for `data`. It commits to the account, so a signature is not valid for another one. */
 export function typedDataHash(data: TypedData, account: string): string {
@@ -42,7 +42,7 @@ export async function ownerSignTypedDataWith(data: TypedData, account: string, s
 }
 
 /** `starknet::VALIDATED`, what `is_valid_signature` returns for a signature it accepts. */
-const VALIDATED = shortString.encodeShortString('VALID');
+const VALIDATED = shortStringFelt('VALID');
 
 /**
  * Asks the account whether it accepts `signature` for `data` (`is_valid_signature`). This is the
@@ -70,7 +70,7 @@ export function typedDataFelt(value: unknown): bigint | null {
     return BigInt(value);
   } catch {
     try {
-      return BigInt(shortString.encodeShortString(String(value)));
+      return BigInt(shortStringFelt(String(value)));
     } catch {
       return null;
     }

@@ -1,8 +1,8 @@
 // Owner keys: one per device, at most MAX_OWNERS. See contracts/src/owners.cairo. An owner is
 // `(kind, pubkey)`; the functions without a kind are the Stark-key ones the SDK always had.
-import { hash, shortString, type BigNumberish, type Call } from 'starknet';
+import { hash, type BigNumberish, type Call } from 'starknet';
 import { ownerKey, type OwnerSigner } from './signers.js';
-import { signHash, toHex } from './utils.js';
+import { shortStringFelt, shortStringText, signHash, toHex } from './utils.js';
 
 /**
  * What a key signs to become an owner: `poseidon('StarkNet Message', 'accept_ownership',
@@ -11,8 +11,8 @@ import { signHash, toHex } from './utils.js';
  */
 export function newOwnerMessageHash(account: string, anchor: BigNumberish): string {
   return hash.computePoseidonHashOnElements([
-    shortString.encodeShortString('StarkNet Message'),
-    shortString.encodeShortString('accept_ownership'),
+    shortStringFelt('StarkNet Message'),
+    shortStringFelt('accept_ownership'),
     account,
     toHex(anchor),
   ]);
@@ -100,7 +100,7 @@ export function proposedOps(account: string, receipt: { events?: { from_address:
   const selector = hash.getSelectorFromName('OpProposed');
   return (receipt.events ?? [])
     .filter((e) => BigInt(e.from_address) === BigInt(account) && e.keys.length >= 3 && BigInt(e.keys[0]!) === BigInt(selector))
-    .map((e) => ({ opId: toHex(e.keys[1]!), kind: shortString.decodeShortString(e.keys[2]!), payload: toHex(e.data[0] ?? '0x0'), validAfter: Number(BigInt(e.data[1] ?? '0x0')) }));
+    .map((e) => ({ opId: toHex(e.keys[1]!), kind: shortStringText(e.keys[2]!), payload: toHex(e.data[0] ?? '0x0'), validAfter: Number(BigInt(e.data[1] ?? '0x0')) }));
 }
 
 /**
@@ -109,5 +109,5 @@ export function proposedOps(account: string, receipt: { events?: { from_address:
  */
 export function verifierOpId(kind: string, classHash: string, count: number): string {
   const payload = hash.computePoseidonHashOnElements([toHex(kind), toHex(classHash)]);
-  return hash.computePoseidonHashOnElements([shortString.encodeShortString('ADD_VERIFIER'), payload, toHex(count)]);
+  return hash.computePoseidonHashOnElements([shortStringFelt('ADD_VERIFIER'), payload, toHex(count)]);
 }
