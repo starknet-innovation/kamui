@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
 
-      - uses: software-mansion/setup-scarb@v1.5.0
+      - uses: software-mansion/setup-scarb@22f50f68eb6ffacfc173786dab19aa7d49b43441 # v1.5.0
         with:
           tool-versions: contracts/.tool-versions
 
