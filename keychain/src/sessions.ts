@@ -9,17 +9,15 @@ import {
 import { loadUnrecordedSessions, saveUnrecordedSessions, type AccountRecord } from './vault';
 import type { Signing } from './owner';
 import type { Limit } from './tokens';
-import { sameFelt, within } from './ui';
-
-/** How long the keychain waits for the session registry before going on without it. */
-export const REGISTRY_TIMEOUT_MS = 5000;
+import { sameFelt } from './ui';
 
 export const registryFor = (signing: Signing, _record: AccountRecord) => signing.registry();
 
 /**
  * Records an approved session in the registry, so it can be listed and revoked later. It never
- * throws and never takes long: the session exists on chain either way, and the user is on the
- * way back to the app. The session is written to this device's storage first and taken out
+ * throws, and once the request is signed it waits at most `REGISTRY_TIMEOUT_MS` (see
+ * `registryFetch`): the session exists on chain either way, and the user is on the way back to
+ * the app. The session is written to this device's storage first and taken out
  * once the registry has it, so a registry that is down loses nothing: the account page shows
  * the session from here and sends it again.
  */
@@ -27,7 +25,7 @@ export async function recordSession(signing: Signing, record: AccountRecord, ses
   try {
     const others = (await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey));
     await saveUnrecordedSessions([...others, session]);
-    await within(REGISTRY_TIMEOUT_MS, registryFor(signing, record).put(session));
+    await registryFor(signing, record).put(session);
     await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey)));
   } catch {
     // Still in this device's storage, unless storing it is what failed.
@@ -42,7 +40,7 @@ export async function recordedOrigin(signing: Signing, record: AccountRecord, pu
   try {
     const waiting = (await loadUnrecordedSessions()).find((session) => sameFelt(session.publicKey, publicKey));
     if (waiting) return waiting.origin;
-    const listed = await within(REGISTRY_TIMEOUT_MS, registryFor(signing, record).list());
+    const listed = await registryFor(signing, record).list();
     return listed.find((entry) => sameFelt(entry.publicKey, publicKey))?.origin ?? null;
   } catch {
     return null;
@@ -113,7 +111,7 @@ export async function loadSessions(signing: Signing, record: AccountRecord, read
   let listed: RegistryEntry[] = [];
   let registryReachable = true;
   try {
-    listed = await within(REGISTRY_TIMEOUT_MS, registry.list());
+    listed = await registry.list();
   } catch {
     registryReachable = false;
   }

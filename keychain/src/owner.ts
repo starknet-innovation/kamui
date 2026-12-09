@@ -24,6 +24,28 @@ import type { Call, TypedData } from 'starknet';
 import { config, provider } from './context';
 import type { AccountRecord } from './vault';
 
+/** How long the keychain waits for the session registry to answer a signed request. */
+export const REGISTRY_TIMEOUT_MS = 5000;
+
+/**
+ * The registry client's fetch: the request and its whole answer within `REGISTRY_TIMEOUT_MS`.
+ * The client signs each request before it fetches, so only the network is timed: a passkey owner
+ * may take as long as it likes to approve the signature, and a slow approval is not taken for a
+ * registry that cannot be reached.
+ */
+export async function registryFetch(url: string, init: { method: string; headers: Record<string, string>; body: string }): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('registry: timed out')), REGISTRY_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const body = await response.text();
+    const empty = [101, 204, 205, 304].includes(response.status);
+    return new Response(empty ? null : body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** What the vault holds about the owner this device signs as. */
 export type StoredOwner =
   | { kind: 'STARK'; privateKey: string; publicKey: string }
@@ -56,7 +78,7 @@ export type Signing = {
   outside(calls: Call[], executeBefore: number): Promise<Call>;
   /** Typed data signed as the account. */
   typedData(data: TypedData): Promise<string[]>;
-  /** The session registry's client, authorised by this owner. */
+  /** The session registry's client, authorised by this owner. Each request is timed once signed (`registryFetch`). */
   registry(): RegistryClient;
   /** Whether the account still lists this owner. */
   isOwner(): Promise<boolean>;
@@ -74,7 +96,7 @@ export function signingFor(owner: StoredOwner, record: AccountRecord, onSignCoun
       async typedData(data) {
         return ownerSignTypedData(data, record.account, owner.privateKey);
       },
-      registry: () => registryClient({ apiUrl: config.apiUrl, chainId: record.chainId, account: record.account, ownerPrivateKey: owner.privateKey }),
+      registry: () => registryClient({ apiUrl: config.apiUrl, chainId: record.chainId, account: record.account, ownerPrivateKey: owner.privateKey, fetch: registryFetch }),
       isOwner: () => reader.isOwner(owner.publicKey),
     };
   }
@@ -94,7 +116,7 @@ export function signingFor(owner: StoredOwner, record: AccountRecord, onSignCoun
       return ownerSignTypedDataWith(data, record.account, signer, await slot());
     },
     registry: () =>
-      registryClient({ apiUrl: config.apiUrl, chainId: record.chainId, account: record.account, sign: async (request) => signRegistryRequestWith(request, signer, await slot()) }),
+      registryClient({ apiUrl: config.apiUrl, chainId: record.chainId, account: record.account, sign: async (request) => signRegistryRequestWith(request, signer, await slot()), fetch: registryFetch }),
     isOwner: async () => (await reader.ownerSlot(signer.kind, signer.pubkey)) !== null,
   };
 }

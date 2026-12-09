@@ -87,14 +87,3 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
 export const short = (felt: string) => (felt.length > 20 ? `${felt.slice(0, 10)}…${felt.slice(-6)}` : felt);
 export const code = (text: string) => el('code', text);
 export const sameFelt = (a: string, b: string) => BigInt(a) === BigInt(b);
-
-/** Fails if `work` has not settled after `ms`. The work itself is not stopped. */
-export function within<T>(ms: number, work: Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out')), ms);
-    work.then(
-      (value) => (clearTimeout(timer), resolve(value)),
-      (error) => (clearTimeout(timer), reject(error)),
-    );
-  });
-}

@@ -106,6 +106,28 @@ test.describe('guardians', () => {
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toBeVisible();
   });
 
+  test('the threshold is offered as a number of guardians only when every guardian weighs 1', async ({ page }) => {
+    const world = await setup(page);
+    const guardian = (pubkey: string, weight: number) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight });
+    // Weights 2, 1, 1 with a threshold of 3: "2 of 3" would let the weight-2 guardian recover alone.
+    world.guardians = [guardian('0x111', 2), guardian('0x222', 1), guardian('0x333', 1)];
+    world.guardianThreshold = 3;
+    await page.reload();
+    await expect(page.getByText('a recovery needs approvals whose weights add up to 3, out of 4 for all of them', { exact: false })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Weight' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Require / })).toHaveCount(0);
+    await expect(page.getByText('of 3 guardians must approve', { exact: false })).toHaveCount(0);
+
+    // Every guardian at weight 1: the threshold is a count, and can be changed from here.
+    world.guardians = [guardian('0x111', 1), guardian('0x222', 1), guardian('0x333', 1)];
+    world.guardianThreshold = 2;
+    await page.reload();
+    await expect(page.getByText('2 of 3 guardians must approve a recovery.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Require 1 of 3' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Require 3 of 3' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Weight' })).toHaveCount(0);
+  });
+
   test('guardians after a removed one are still listed', async ({ page }) => {
     const world = await setup(page);
     // Slot 0 was removed on chain; the guardian in slot 1 stays in slot 1.

@@ -32,8 +32,12 @@ export type AccountRecord = {
 /** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
 export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number };
 
-/** A passkey added to the account from this device, so a second registration can exclude it. */
-export type KnownPasskey = { credentialId: string; publicKey: { x: string; y: string } };
+/**
+ * A passkey added to an account from this device, so a second registration for that account can
+ * exclude it. `account` is missing from records written before it was kept; those are matched to
+ * an account by the account's owner list instead.
+ */
+export type KnownPasskey = { account?: string; credentialId: string; publicKey: { x: string; y: string } };
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -135,7 +139,7 @@ export async function saveSignCount(count: number): Promise<void> {
   if (owner?.kind === 'WEBAUTHN_P256') await put('owner', await seal({ ...owner, signCount: count }));
 }
 
-/** Passkeys added to the account from this device. */
+/** Passkeys added from this device, for every account it has configured. Kept by `forget`. */
 export async function loadKnownPasskeys(): Promise<KnownPasskey[]> {
   return (await unseal<KnownPasskey[]>(await get<Sealed>('passkeys'))) ?? [];
 }

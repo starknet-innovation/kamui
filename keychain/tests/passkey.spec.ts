@@ -6,7 +6,7 @@
 // class does.
 import { expect, test, type Page } from '@playwright/test';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginSignMessage, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, newWorld, selectorOf, type World } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
 
 const APP = 'http://localhost:5199';
@@ -179,6 +179,105 @@ test.describe('passkeys', () => {
       }
     });
   }
+
+  /** Removes one record from the vault, as a browser that never held it would be. */
+  async function dropVaultKey(page: Page, key: string): Promise<void> {
+    await page.evaluate(async (key) => {
+      const db: IDBDatabase = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('kamui-keychain');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const request = db.transaction('vault', 'readwrite').objectStore('vault').delete(key);
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
+        });
+      } finally {
+        db.close();
+      }
+    }, key);
+  }
+
+  test('a device signed in with a synced passkey it never added still excludes that passkey from a new registration', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page, true);
+    // A browser that never added the passkey: it has no record of it, only the synced credential.
+    await dropVaultKey(page, 'passkeys');
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+
+    // The passkey this device signs as is excluded, so the authenticator refuses to make another
+    // over it, and nothing is sent.
+    const sent = world.sponsorRequests.length;
+    await page.getByRole('button', { name: 'Add a passkey', exact: true }).click();
+    await confirm(page, true);
+    await expect(page.locator('p.error')).toContainText(/InvalidState|exclude|already|registered/i);
+    expect(world.kindOwners).toHaveLength(1);
+    expect(world.sponsorRequests).toHaveLength(sent);
+
+    // The passkey this device signs as is untouched: it still signs for the account.
+    await page.getByRole('button', { name: 'Revoke all sessions' }).click();
+    await confirm(page, true);
+    await expect.poll(() => world.sponsorRequests.length).toBe(sent + 1);
+    expect(world.sponsorRequests.at(-1)!.calls[0]!.selector).toBe(selectorOf('revoke_all_sessions'));
+  });
+
+  test('a passkey this device added to another account does not block a registration for this one', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    const first = world.kindOwners[0]!;
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page, true);
+
+    // Another account (the fake chain serves one state at both addresses, so its owners are reset
+    // to what a different account would have).
+    world.kindOwners = [];
+    world.anchor += 1n;
+    await page.getByRole('button', { name: 'Continue with Apple' }).click();
+    await expect(page.getByText(APPLE_ACCOUNT)).toBeVisible();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await confirm(page, true);
+    await expect(page.getByText('passkey', { exact: true })).toBeVisible();
+    await expect(page.locator('p.error')).toHaveCount(0);
+    expect(world.kindOwners).toHaveLength(1);
+    expect(world.kindOwners[0]!.pubkey).not.toEqual(first.pubkey);
+  });
+
+  test('a passkey owner that takes a while to approve the registry request still gets the session list', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+
+    // The user takes longer than the registry's timeout to approve each assertion.
+    await page.context().addInitScript(() => {
+      const container = navigator.credentials;
+      const get = container.get.bind(container);
+      Object.defineProperty(container, 'get', {
+        configurable: true,
+        value: async (options: CredentialRequestOptions) => {
+          await new Promise((resolve) => setTimeout(resolve, 6_000));
+          return get(options);
+        },
+      });
+    });
+    const asked = world.registryRequests.length;
+    await page.reload();
+    await expect(page.getByText('No site has a session on your account.')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Kamui could not load its list of your sessions', { exact: false })).toHaveCount(0);
+    expect(world.registryRequests.slice(asked).some((request) => request.action === 'list')).toBe(true);
+  });
 
   test('a new account replaces its browser key with a passkey in one sponsored transaction, keeps its recovery file, and signs as the passkey', async ({ page }) => {
     const world = await setup(page);

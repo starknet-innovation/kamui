@@ -38,6 +38,15 @@ export type GuardianState = {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+/** The summed weight of the guardians: the most the threshold can be. */
+export const totalWeight = (guardians: GuardianRecord[]) => guardians.reduce((sum, g) => sum + g.weight, 0);
+
+/**
+ * Whether every guardian has weight 1, as every guardian this page adds does. Only then is the
+ * threshold (a summed weight on chain) the number of guardians who must approve.
+ */
+export const everyWeightOne = (guardians: GuardianRecord[]) => guardians.every((g) => g.weight === 1);
+
 /**
  * Everything the Guardians section shows, in four reads plus the live proposals for the obvious
  * changes. Each proposal is found through the account's own pointer to the live op for that
@@ -56,10 +65,15 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
     const found = await reader.liveOpFor(op.kind, op.payload);
     if (found) pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, ready: found.op.validAfter <= now(), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
   }
+  // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
+  // summed weight; with every guardian at weight 1 that is the number who must approve.
+  const total = totalWeight(guardians);
+  const counted = everyWeightOne(guardians);
   for (let t = 1; t <= Math.max(1, guardians.length); t++) {
     const op = guardianOpPayload({ threshold: t });
     const found = await reader.liveOpFor(op.kind, op.payload);
-    if (found) pending.push({ kind: 'threshold', label: `${t} of ${guardians.length} to recover`, ...found, ready: found.op.validAfter <= now(), execute: executeGuardianThresholdCall(account, found.opId, t) });
+    const label = counted ? `${t} of ${guardians.length} to recover` : `a total weight of ${t} of ${total} to recover`;
+    if (found) pending.push({ kind: 'threshold', label, ...found, ready: found.op.validAfter <= now(), execute: executeGuardianThresholdCall(account, found.opId, t) });
   }
   return { guardians, threshold, recovery, pending };
 }
