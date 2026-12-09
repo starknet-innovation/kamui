@@ -21,7 +21,8 @@
 //                  L2 gas; see PAYMASTER.md for what the external paymaster did with that
 import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { OutsideExecutionVersion, RpcProvider, ec, hash, json, num, outsideExecution, shortString, typedData, type Call } from 'starknet';
+import { OutsideExecutionVersion, RpcProvider, ec, hash, json, num, outsideExecution, typedData, type Call } from 'starknet';
+import { shortStringFelt, shortStringText } from './short-string';
 
 const phase = process.argv[2];
 const RPC = process.env.STARKNET_RPC_URL;
@@ -36,18 +37,18 @@ if (!phase || !PHASES.includes(phase) || !RPC || !BACKEND || (!walletRoute && !A
 
 const STATE = `${import.meta.dir}/mainnet-proof.state.json`;
 const ANY_CALLER = '0x414e595f43414c4c4552';
-const TAG = shortString.encodeShortString('KAMUI_SIGNER_V1');
-const KIND_WEBAUTHN = shortString.encodeShortString('WEBAUTHN_P256');
-const KIND_WALLET = shortString.encodeShortString('STARK_SNIP12');
+const TAG = shortStringFelt('KAMUI_SIGNER_V1');
+const KIND_WEBAUTHN = shortStringFelt('WEBAUTHN_P256');
+const KIND_WALLET = shortStringFelt('STARK_SNIP12');
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const provider = new RpcProvider({ nodeUrl: RPC });
 const chainId = await provider.getChainId();
-if (shortString.decodeShortString(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet');
+if (shortStringText(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet');
 const state = json.parse(await Bun.file(STATE).text());
 const felt = (x: bigint | number | string) => num.toHex(BigInt(x));
 const poseidon = (xs: (bigint | string | number)[]) => felt(ec.starkCurve.poseidonHashMany(xs.map((x) => BigInt(x))));
-const derive = (label: string) => poseidon([state.seed, shortString.encodeShortString(label)]);
-const starkKey = (label: string) => num.toHex(BigInt(derive(label)) % ec.starkCurve.CURVE.n);
+const derive = (label: string) => poseidon([state.seed, shortStringFelt(label)]);
+const starkKey = (label: string) => num.toHex(BigInt(derive(label)) % ec.starkCurve.Point.Fn.ORDER);
 const OWNER_KEY = starkKey('owner');
 const SESSION_KEY = starkKey('session');
 // The session the wallet phases grant and revoke; it never signs anything itself.

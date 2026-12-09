@@ -20,11 +20,11 @@ import {
   json,
   num,
   outsideExecution,
-  shortString,
   typedData,
   type Call,
   type Signature,
 } from 'starknet';
+import { shortStringFelt, shortStringText } from './short-string';
 
 const RPC = process.argv[2] ?? 'http://127.0.0.1:5050';
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
@@ -34,9 +34,9 @@ const WALLET_KEY = '0x3333'; // the Starknet wallet's own signing key
 const WALLET_ADDRESS = '0xb4a3b1e'; // its account address, as the wallet folds it into SNIP-12
 const ANY_CALLER = '0x414e595f43414c4c4552';
 const STRK = 10n ** 18n;
-const TAG = shortString.encodeShortString('KAMUI_SIGNER_V1');
-const KIND_WEBAUTHN = shortString.encodeShortString('WEBAUTHN_P256');
-const KIND_WALLET = shortString.encodeShortString('STARK_SNIP12');
+const TAG = shortStringFelt('KAMUI_SIGNER_V1');
+const KIND_WEBAUTHN = shortStringFelt('WEBAUTHN_P256');
+const KIND_WALLET = shortStringFelt('STARK_SNIP12');
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 
 const provider = new RpcProvider({ nodeUrl: RPC });
@@ -53,7 +53,7 @@ async function rpc<T>(method: string, params: unknown): Promise<T> {
 }
 
 const chainId = await provider.getChainId();
-const chainName = shortString.decodeShortString(chainId);
+const chainName = shortStringText(chainId);
 if (!RPC.includes('127.0.0.1') && !RPC.includes('localhost')) throw new Error('devnet only');
 
 const predeployed = await rpc<{ address: string; private_key: string }[]>('devnet_getPredeployedAccounts', {});
@@ -234,7 +234,7 @@ async function anchor(): Promise<string> {
   return a;
 }
 const acceptanceHash = async () =>
-  poseidon([shortString.encodeShortString('StarkNet Message'), shortString.encodeShortString('accept_ownership'), accountAddress, await anchor()]);
+  poseidon([shortStringFelt('StarkNet Message'), shortStringFelt('accept_ownership'), accountAddress, await anchor()]);
 
 // Fees are estimated with validation on: the default estimate skips the signature check and
 // comes out too low for every path but the plain owner key (see README).

@@ -16,11 +16,11 @@ import {
   json,
   num,
   outsideExecution,
-  shortString,
   typedData,
   type Call,
   type Signature,
 } from 'starknet';
+import { shortStringFelt } from './short-string';
 
 const [accountAddress, keyFile] = process.argv.slice(2);
 if (!accountAddress || !keyFile) throw new Error('usage: sepolia-session.ts <account> <device key file>');
@@ -145,8 +145,8 @@ const secondKey = '0x' + Buffer.from(crypto.getRandomValues(new Uint8Array(31)))
 const secondPub = ec.starkCurve.getStarkKey(secondKey);
 const [anchor] = await read('get_owners_anchor');
 const acceptance = hash.computePoseidonHashOnElements([
-  shortString.encodeShortString('StarkNet Message'),
-  shortString.encodeShortString('accept_ownership'),
+  shortStringFelt('StarkNet Message'),
+  shortStringFelt('accept_ownership'),
   accountAddress,
   anchor,
 ]);
