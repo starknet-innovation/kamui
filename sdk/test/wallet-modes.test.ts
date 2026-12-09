@@ -2,11 +2,12 @@
 // keychain's answer instead of leaving the page. The keychain is the fake of wallet-helpers.ts,
 // answering through a fake popup or a fake frame.
 import { describe, expect, test } from 'bun:test';
-import { FRAME_READY, FRAME_REQUEST, FRAME_RESULT, KamuiWallet, type FrameEnvironment, type PopupEnvironment } from '../src';
+import { hash } from 'starknet';
+import { FRAME_READY, FRAME_REQUEST, FRAME_RESULT, KamuiWallet, type FrameEnvironment, type PopupEnvironment, type SessionEnd } from '../src';
 
 // The popup relay's message, as popup.ts spells it (not exported: apps never post it themselves).
 const POPUP_RESULT = 'popup-result';
-import { ACCOUNT, APP, KEYCHAIN, TX, keychainAnswers, world } from './wallet-helpers';
+import { ACCOUNT, APP, FUTURE, KEYCHAIN, TX, keychainAnswers, sessionRequest, world } from './wallet-helpers';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -116,6 +117,46 @@ describe('KamuiWallet modes', () => {
     expect(new URL(popup.opened[2]!).pathname).toBe('/execute');
     expect(w.tab.navigatedTo).toEqual([]);
   });
+
+  for (const mode of ['frame', 'popup'] as const) {
+    test(`${mode} mode: a watch carries on with the renewed session and still reports its end`, async () => {
+      const later = FUTURE + 3600;
+      let asked = 0;
+      // The first request asks for FUTURE, the renewal for a later deadline.
+      const session = () => sessionRequest({ validUntil: asked++ === 0 ? FUTURE : later });
+      const env = mode === 'frame' ? { frame: { environment: fakeFrame().environment } } : { popup: { environment: fakePopup().environment } };
+      const w = world({ mode, session, ...env });
+      const wallet = new KamuiWallet(w.options);
+      const connection = await wallet.connect();
+      const ends: SessionEnd[] = [];
+      const stop = wallet.watch((end) => ends.push(end), { pollIntervalMs: 5 });
+      await Bun.sleep(20);
+
+      // The keychain answers once the renewal is on chain: the same key registered again with
+      // the later deadline. To the watch on the old connection that reads as `replaced`.
+      const renewing = wallet.renew();
+      w.node.state.validUntil = later;
+      w.node.state.events.push({
+        keys: [hash.getSelectorFromName('SessionKeySet'), connection.session.publicKey],
+        data: [`0x${later.toString(16)}`, '0x3', '0x0', '0x1', '0x1', '0x2'],
+        block_number: 101,
+      });
+      w.node.state.block = 101;
+      const renewed = await renewing;
+      expect(renewed.session.validUntil).toBe(later);
+      await Bun.sleep(30);
+      expect(ends).toEqual([]);
+      expect(wallet.connection).toBe(renewed);
+
+      // Revoking the renewed session still disconnects the wallet.
+      w.node.state.events.push({ keys: [hash.getSelectorFromName('SessionKeyRevoked'), connection.session.publicKey], data: [], block_number: 102 });
+      w.node.state.block = 102;
+      await Bun.sleep(30);
+      expect(ends.map((end) => end.reason)).toEqual(['revoked']);
+      expect(wallet.connection).toBeNull();
+      stop();
+    });
+  }
 
   test('redirect mode is unchanged: connect navigates and never settles', async () => {
     const w = world();

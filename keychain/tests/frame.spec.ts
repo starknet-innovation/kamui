@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { toFragment } from '../../sdk/src';
-import { ACCOUNT, KEYCHAIN, installFakes, newWorld, type World } from './fakes';
+import { ACCOUNT, KEYCHAIN, RPC, installFakes, newWorld, selectorOf, type World } from './fakes';
 
 const APP_PORT = 5197;
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -123,6 +123,52 @@ async function outcome(page: Page) {
   return page.evaluate(() => (window as any).outcome);
 }
 
+/**
+ * Chrome drops clicks into a cross-origin frame for about half a second after the frame appears
+ * (as measured here: a click within ~300 ms of the request showing is lost, with no pointer event
+ * reaching the frame and no error anywhere; one after ~450 ms lands). This looks like Chromium
+ * discarding input to a cross-origin frame that has just appeared or moved, a clickjacking guard.
+ * A person does not click that fast; a test that clicks a button that is not held (Deny, Cancel,
+ * the sign-in ones) right after the frame shows waits it out first. Consent buttons are held
+ * longer than this anyway.
+ */
+async function afterFrameAppears(page: Page) {
+  await page.waitForTimeout(600);
+}
+
+/**
+ * Holds the requests to `url` that `match` picks, until `release` is called; the fakes then answer
+ * them. `reached` settles when the first one arrives.
+ */
+async function hold(context: BrowserContext, url: string | RegExp | ((url: URL) => boolean), match: (body: any) => boolean = () => true) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let arrived!: () => void;
+  const reached = new Promise<void>((resolve) => (arrived = resolve));
+  await context.route(url, async (route) => {
+    let body: unknown = null;
+    try {
+      body = route.request().postDataJSON();
+    } catch { /* no JSON body */ }
+    if (route.request().method() !== 'OPTIONS' && match(body)) {
+      arrived();
+      await released;
+    }
+    await route.fallback();
+  });
+  return { reached, release };
+}
+
+const rpcUrl = (url: URL) => url.href.startsWith(`${RPC}/`) || url.href === 'https://sepolia.nodes.starknet.org/rpc/v0_10';
+
+/** Whether a JSON-RPC body (one call or a batch) reads `entrypoint` from a contract. */
+const readsEntrypoint = (entrypoint: string) => (body: any) =>
+  (Array.isArray(body) ? body : [body]).some((call: any) => {
+    if (call?.method !== 'starknet_call') return false;
+    const request = call.params?.request ?? call.params?.[0];
+    return request && BigInt(request.entry_point_selector) === selectorOf(entrypoint);
+  });
+
 /** Clicks a consent button: held while it appears and until it is wholly in view, then live. */
 async function consent(page: Page, name: string) {
   const button = page.frameLocator(FRAME).getByRole('button', { name, exact: true });
@@ -225,12 +271,72 @@ test.describe('frame mode', () => {
     await start(page, 'connect');
     const frame = page.frameLocator(FRAME);
     await expect(frame.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await afterFrameAppears(page);
     await frame.getByRole('button', { name: 'Deny' }).click();
     const result = await outcome(page);
     expect(result.ok).toBe(false);
     expect(result.message).toBe('keychain: denied by the user');
     await expect(page.locator(FRAME)).toBeHidden();
     expect(await page.evaluate(() => sessionStorage.getItem('kamui.connection'))).toBeNull();
+  });
+
+  test('an approval being sent stays disabled when the frame is resized, and is sent once', async ({ page, context }) => {
+    const world = await setup(context, page);
+    const sending = await hold(context, new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`));
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await consent(page, 'Approve');
+    await sending.reached;
+    // A resize makes the consent guard look at the button again, while its approval is in flight.
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await page.waitForTimeout(300);
+    await expect(approve).toBeDisabled();
+    expect(await approve.getAttribute('data-running')).toBe('true');
+    sending.release();
+    const connected = await outcome(page);
+    expect(connected.ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('a request withdrawn while its page is loading never draws over the next one, and the next one is answered', async ({ page, context }) => {
+    const world = await setup(context, page);
+    // The connect page reads the session from the account before it draws; that read waits here.
+    const sessionRead = await hold(context, rpcUrl, readsEntrypoint('get_session_data'));
+    await start(page, 'connect');
+    await sessionRead.reached;
+    await page.evaluate(() => (window as any).controller.abort());
+    expect(await outcome(page)).toMatchObject({ ok: false, code: 'aborted' });
+
+    await start(page, 'execute');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    // The withdrawn request's page may now finish loading: it must not be drawn.
+    sessionRead.release();
+    await page.waitForTimeout(800);
+    await expect(frame.getByRole('heading', { name: 'Connection request' })).toHaveCount(0);
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    await frame.getByRole('button', { name: 'Deny' }).click();
+    const result = await outcome(page);
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe('keychain: denied by the user');
+    expect(world.sponsorRequests).toHaveLength(0);
+    await expect(page.locator(FRAME)).toBeHidden();
+  });
+
+  test('opening Kamui in a window from the frame leaves the frame\'s buttons working', async ({ page, context }) => {
+    await setup(context, page, { forget: true });
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await afterFrameAppears(page);
+    const opened = context.waitForEvent('page');
+    await frame.getByRole('button', { name: 'Open Kamui in a new window' }).click();
+    await (await opened).close();
+    for (const name of ['Use a passkey', 'Open Kamui in a new window', 'Cancel']) {
+      await expect(frame.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
   });
 
   test('cancelling from the app hides the frame and the keychain puts the request away', async ({ page, context }) => {

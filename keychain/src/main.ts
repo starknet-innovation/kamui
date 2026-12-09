@@ -51,6 +51,8 @@ async function resume() {
       : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.');
   }
   const pending = pendingRequest();
+  // The app withdrew its request while this was loading: the frame goes back to drawing nothing.
+  if (framed() && !pending) return show();
   if (pending?.kind === 'connect') return showApproval(pending.request, signing, login.account);
   if (pending?.kind === 'execute') return showTransaction(pending.request, signing, login.account);
   if (pending?.kind === 'signMessage') return showMessage(pending.request, signing, login.account);

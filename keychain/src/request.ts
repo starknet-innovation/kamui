@@ -22,7 +22,20 @@ type Answer =
   | { ok: true; account: string; chainId: string; signature: string[] }
   | { ok: false; error: string };
 
+/**
+ * Whether a framed request has been withdrawn: the app cancelled it, and the frame may since have
+ * taken another one. Work started for it (a page still loading token details, an approval still
+ * being signed) must then stop without drawing, sending or answering anything. Outside a frame a
+ * request is never withdrawn.
+ */
+export function withdrawn(request: { id: string }): boolean {
+  return framed() && pendingRequest()?.request.id !== request.id;
+}
+
 export function answer(request: { id: string; redirectUri: string }, result: Answer) {
+  // A withdrawn request has no one waiting for its answer, and the record pending now, if any, is
+  // another request's.
+  if (withdrawn(request)) return;
   sessionStorage.removeItem(REQUEST);
   // Framed, the answer is posted to the app's page and this frame waits for the next request.
   if (framed()) {

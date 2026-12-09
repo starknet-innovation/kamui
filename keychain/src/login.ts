@@ -175,6 +175,8 @@ function showFrameSignIn(resume: Resume, reason: string) {
   nodes.push(
     button('Open Kamui in a new window', () => {
       window.open(`${location.origin}/`, '_blank', 'noopener');
+      // Nothing is drawn here: the user comes back to this frame and goes on from its buttons.
+      return false;
     }),
     el('p', 'Signing in with Google or Apple, and recovering with a guardian, happen in Kamui\'s own window. Come back here afterwards.', 'note'),
   );

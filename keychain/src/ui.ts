@@ -17,7 +17,10 @@ export const status = (text: string) => (statusLine.textContent = text);
 /**
  * A button that disables every button on the page while its action runs. An action normally
  * ends by drawing another page or leaving this one. One that does neither (a declined
- * confirmation, a download) returns false, and the buttons work again.
+ * confirmation, a download) returns false, and the buttons work again. While its action runs the
+ * button is marked `data-running`, and a second click does nothing: frame mode's consent guard
+ * (src/frame.ts) re-checks a button on every resize or visibility change and must not hand back
+ * a button whose approval is still being signed or sent.
  */
 export function button(label: string, onClick: () => void | false | Promise<void | false>, primary = false): HTMLButtonElement {
   const node = el('button', label, primary ? 'primary' : '');
@@ -26,6 +29,8 @@ export function button(label: string, onClick: () => void | false | Promise<void
     for (const b of view.querySelectorAll('button')) b.disabled = b.dataset.consent === 'held';
   };
   node.onclick = async () => {
+    if (node.dataset.running === 'true') return;
+    node.dataset.running = 'true';
     for (const b of view.querySelectorAll('button')) b.disabled = true;
     try {
       if ((await onClick()) === false) enable();
@@ -33,6 +38,8 @@ export function button(label: string, onClick: () => void | false | Promise<void
       status('');
       view.append(el('p', (error as Error).message, 'error'));
       enable();
+    } finally {
+      delete node.dataset.running;
     }
   };
   return node;

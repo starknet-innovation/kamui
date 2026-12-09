@@ -132,7 +132,8 @@ export async function requestPageStorage(): Promise<void> {
  * after it appears, disabled while the frame is too small to show the request, disabled until the
  * whole button is in view, and, where the browser reports it (`IntersectionObserver` with
  * `trackVisibility`), disabled while the button is covered, transparent or otherwise not actually
- * visible. `note` gets the reason, when there is one worth telling the user.
+ * visible. It never re-enables the button while its own action runs. `note` gets the reason, when
+ * there is one worth telling the user.
  */
 export function guardConsent(node: HTMLButtonElement, note: HTMLElement): void {
   if (!framed()) return;
@@ -145,7 +146,8 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement): void {
   let visible: boolean | null = null;
   const roomy = () => window.innerWidth >= MIN_FRAME_WIDTH && window.innerHeight >= MIN_FRAME_HEIGHT;
   const update = () => {
-    const ok = armed && roomy() && shown >= 1 && visible !== false;
+    // A button whose action is still running (src/ui.ts) stays disabled whatever the frame does.
+    const ok = armed && roomy() && shown >= 1 && visible !== false && node.dataset.running !== 'true';
     node.disabled = !ok;
     node.dataset.consent = ok ? 'ready' : 'held';
     note.textContent = !roomy()
