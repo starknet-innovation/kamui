@@ -40,6 +40,23 @@ pub trait IJwkRegistry<T> {
     fn last_revocation_block(self: @T) -> u64;
 }
 
+/// Seconds between `propose_upgrade` and the earliest `upgrade`. Fixed at 48 hours.
+pub const UPGRADE_DELAY: u64 = 172800;
+
+/// Kamui: the registry's code decides what every account that pins it trusts, so replacing it
+/// is announced on chain first. `upgrade` only accepts the class proposed at least
+/// `UPGRADE_DELAY` earlier, and a revoker can cancel a proposal without the admin.
+#[starknet::interface]
+pub trait IDelayedUpgrade<T> {
+    /// Announce `new_class_hash`. Admin only. Replaces any earlier proposal and restarts the delay.
+    /// Panics with 'ZERO_CLASS_HASH'.
+    fn propose_upgrade(ref self: T, new_class_hash: starknet::ClassHash);
+    /// Drop the pending proposal. Admin or revoker. Panics with 'NO_PENDING_UPGRADE'.
+    fn cancel_upgrade(ref self: T);
+    /// The proposed class and the timestamp from which `upgrade` accepts it; (0, 0) if none.
+    fn pending_upgrade(self: @T) -> (starknet::ClassHash, u64);
+}
+
 /// Four u96 limbs of one u384, low to high, widened to felts so storage can hold them.
 #[derive(Copy, Drop, Serde, starknet::Store)]
 struct Chunk {
@@ -93,10 +110,10 @@ pub mod JwkRegistry {
         Map, StorageMapReadAccess, StorageMapWriteAccess, StoragePointerReadAccess,
         StoragePointerWriteAccess,
     };
-    use starknet::{ClassHash, ContractAddress};
+    use starknet::{ClassHash, ContractAddress, get_block_timestamp, get_caller_address};
     use crate::jwt::rec_aud_component::{REVOKER_ROLE, RecoveryAudienceComponent};
     use crate::jwt::types::{Issuer, IssuerTrait, slot};
-    use super::{IJwkRegistry, KEY_WRITER_ROLE};
+    use super::{IDelayedUpgrade, IJwkRegistry, KEY_WRITER_ROLE, UPGRADE_DELAY};
 
     component!(path: AccessControlComponent, storage: accesscontrol, event: AccessControlEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);
@@ -131,6 +148,9 @@ pub mod JwkRegistry {
         keys: Map<(felt252, felt252), Option<RSA2048PublicKey>>,
         /// Set once by `initialize`.
         initialized: bool,
+        /// The class `upgrade` will accept, and from when. Zero when nothing is proposed.
+        pending_upgrade: ClassHash,
+        upgrade_ready_at: u64,
     }
 
     #[event]
@@ -139,6 +159,8 @@ pub mod JwkRegistry {
         Initialized: Initialized,
         KeySet: KeySet,
         KeyRemoved: KeyRemoved,
+        UpgradeProposed: UpgradeProposed,
+        UpgradeCancelled: UpgradeCancelled,
         #[flat]
         AccessControlEvent: AccessControlComponent::Event,
         #[flat]
@@ -167,6 +189,20 @@ pub mod JwkRegistry {
     pub struct KeyRemoved {
         pub iss: ByteArray,
         pub kid: ByteArray,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct UpgradeProposed {
+        #[key]
+        pub class_hash: ClassHash,
+        /// Block timestamp from which `upgrade(class_hash)` is accepted.
+        pub ready_at: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct UpgradeCancelled {
+        #[key]
+        pub class_hash: ClassHash,
     }
 
     #[constructor]
@@ -251,9 +287,54 @@ pub mod JwkRegistry {
     }
 
     #[abi(embed_v0)]
+    impl DelayedUpgradeImpl of IDelayedUpgrade<ContractState> {
+        fn propose_upgrade(ref self: ContractState, new_class_hash: ClassHash) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            assert(new_class_hash.is_non_zero(), 'ZERO_CLASS_HASH');
+            let ready_at = get_block_timestamp() + UPGRADE_DELAY;
+            self.pending_upgrade.write(new_class_hash);
+            self.upgrade_ready_at.write(ready_at);
+            self.emit(UpgradeProposed { class_hash: new_class_hash, ready_at });
+        }
+
+        fn cancel_upgrade(ref self: ContractState) {
+            let caller = get_caller_address();
+            assert(
+                self.accesscontrol.has_role(DEFAULT_ADMIN_ROLE, caller)
+                    || self.accesscontrol.has_role(REVOKER_ROLE, caller),
+                'Caller is missing role',
+            );
+            let class_hash = self.pending_upgrade.read();
+            assert(class_hash.is_non_zero(), 'NO_PENDING_UPGRADE');
+            self.clear_pending_upgrade();
+            self.emit(UpgradeCancelled { class_hash });
+        }
+
+        fn pending_upgrade(self: @ContractState) -> (ClassHash, u64) {
+            (self.pending_upgrade.read(), self.upgrade_ready_at.read())
+        }
+    }
+
+    #[generate_trait]
+    impl UpgradeInternalImpl of UpgradeInternalTrait {
+        fn clear_pending_upgrade(ref self: ContractState) {
+            self.pending_upgrade.write(Zero::zero());
+            self.upgrade_ready_at.write(0);
+        }
+    }
+
+    #[abi(embed_v0)]
     impl UpgradeableImpl of IUpgradeable<ContractState> {
+        /// Admin only, and only the class announced with `propose_upgrade` at least
+        /// `UPGRADE_DELAY` ago. Panics with 'UPGRADE_NOT_PROPOSED' or 'UPGRADE_NOT_READY'.
         fn upgrade(ref self: ContractState, new_class_hash: ClassHash) {
             self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            assert(
+                new_class_hash.is_non_zero() && self.pending_upgrade.read() == new_class_hash,
+                'UPGRADE_NOT_PROPOSED',
+            );
+            assert(get_block_timestamp() >= self.upgrade_ready_at.read(), 'UPGRADE_NOT_READY');
+            self.clear_pending_upgrade();
             self.upgradeable.upgrade(new_class_hash);
         }
     }
@@ -261,6 +342,7 @@ pub mod JwkRegistry {
 
 #[cfg(test)]
 mod tests {
+    use core::num::traits::Zero;
     use garaga::signatures::rsa::RSA2048PublicKey;
     use openzeppelin_access::accesscontrol::DEFAULT_ADMIN_ROLE;
     use openzeppelin_interfaces::accesscontrol::{
@@ -271,19 +353,21 @@ mod tests {
         IUpgradeableSafeDispatcher, IUpgradeableSafeDispatcherTrait,
     };
     use snforge_std::{
-        ContractClassTrait, DeclareResultTrait, EventSpyAssertionsTrait, declare, spy_events,
-        start_cheat_caller_address,
+        ContractClassTrait, DeclareResultTrait, EventSpyAssertionsTrait, declare, get_class_hash,
+        spy_events, start_cheat_block_timestamp, start_cheat_caller_address,
     };
     use starknet::syscalls::call_contract_syscall;
-    use starknet::{ContractAddress, SyscallResultTrait};
+    use starknet::{ClassHash, ContractAddress, SyscallResultTrait};
     use crate::jwt::rec_aud_component::{
         IWhitelistedAudienceRecoverableSafeDispatcher,
         IWhitelistedAudienceRecoverableSafeDispatcherTrait, REVOKER_ROLE,
     };
     use crate::jwt::types::Issuer;
     use super::{
-        IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait, IJwkRegistrySafeDispatcher,
-        IJwkRegistrySafeDispatcherTrait, JwkRegistry, KEY_WRITER_ROLE,
+        IDelayedUpgradeDispatcher, IDelayedUpgradeDispatcherTrait, IDelayedUpgradeSafeDispatcher,
+        IDelayedUpgradeSafeDispatcherTrait, IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait,
+        IJwkRegistrySafeDispatcher, IJwkRegistrySafeDispatcherTrait, JwkRegistry, KEY_WRITER_ROLE,
+        UPGRADE_DELAY,
     };
 
     fn owner() -> ContractAddress {
@@ -474,6 +558,11 @@ mod tests {
             Ok(_) => panic!("key writer upgraded the registry"),
             Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
         }
+        match (IDelayedUpgradeSafeDispatcher { contract_address: address })
+            .propose_upgrade(*class.class_hash) {
+            Ok(_) => panic!("key writer proposed an upgrade"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
         match roles.grant_role(DEFAULT_ADMIN_ROLE, owner()) {
             Ok(_) => panic!("key writer granted itself the admin role"),
             Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
@@ -546,6 +635,144 @@ mod tests {
             .initialize(array![(Issuer::Google, "aud")]) {
             Ok(_) => panic!("admin without the key writer role initialized"),
             Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+    }
+
+    /// A second declared class to upgrade to. Its code does not matter here.
+    fn other_class() -> ClassHash {
+        *declare("KmsK1Admin").unwrap_syscall().contract_class().class_hash
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn upgrade_needs_a_proposal_and_the_delay() {
+        let address = deploy_handed_off();
+        let original = get_class_hash(address);
+        let target = other_class();
+        let delayed = IDelayedUpgradeDispatcher { contract_address: address };
+        let upgrade = IUpgradeableSafeDispatcher { contract_address: address };
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000);
+
+        match upgrade.upgrade(target) {
+            Ok(_) => panic!("upgraded without a proposal"),
+            Err(e) => assert!(*e.at(0) == 'UPGRADE_NOT_PROPOSED'),
+        }
+        let mut spy = spy_events();
+        delayed.propose_upgrade(target);
+        assert!(delayed.pending_upgrade() == (target, 1000 + UPGRADE_DELAY));
+        spy
+            .assert_emitted(
+                @array![
+                    (
+                        address,
+                        JwkRegistry::Event::UpgradeProposed(
+                            JwkRegistry::UpgradeProposed {
+                                class_hash: target, ready_at: 1000 + UPGRADE_DELAY,
+                            },
+                        ),
+                    ),
+                ],
+            );
+        match upgrade.upgrade(target) {
+            Ok(_) => panic!("upgraded before the delay"),
+            Err(e) => assert!(*e.at(0) == 'UPGRADE_NOT_READY'),
+        }
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY - 1);
+        match upgrade.upgrade(target) {
+            Ok(_) => panic!("upgraded one second early"),
+            Err(e) => assert!(*e.at(0) == 'UPGRADE_NOT_READY'),
+        }
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        // Only the announced class is accepted, even once the delay has passed.
+        match upgrade.upgrade(original) {
+            Ok(_) => panic!("upgraded to a class that was not proposed"),
+            Err(e) => assert!(*e.at(0) == 'UPGRADE_NOT_PROPOSED'),
+        }
+        assert!(get_class_hash(address) == original);
+        upgrade.upgrade(target).unwrap();
+        assert!(get_class_hash(address) == target);
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn a_new_proposal_restarts_the_delay() {
+        let address = deploy_handed_off();
+        let target = other_class();
+        let delayed = IDelayedUpgradeDispatcher { contract_address: address };
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000);
+        delayed.propose_upgrade(target);
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY - 1);
+        delayed.propose_upgrade(target);
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match (IUpgradeableSafeDispatcher { contract_address: address }).upgrade(target) {
+            Ok(_) => panic!("the first proposal's delay was kept"),
+            Err(e) => assert!(*e.at(0) == 'UPGRADE_NOT_READY'),
+        }
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoker_cancels_a_proposal_without_the_admin() {
+        let address = deploy_handed_off();
+        let target = other_class();
+        let delayed = IDelayedUpgradeDispatcher { contract_address: address };
+        let safe = IDelayedUpgradeSafeDispatcher { contract_address: address };
+        let revoker: ContractAddress = 'revoker'.try_into().unwrap();
+        start_cheat_caller_address(address, governance());
+        IAccessControlDispatcher { contract_address: address }.grant_role(REVOKER_ROLE, revoker);
+        start_cheat_block_timestamp(address, 1000);
+        delayed.propose_upgrade(target);
+
+        // Neither the key writer nor a stranger can cancel; a revoker cannot propose.
+        start_cheat_caller_address(address, owner());
+        match safe.cancel_upgrade() {
+            Ok(_) => panic!("key writer cancelled a proposal"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, revoker);
+        match safe.propose_upgrade(target) {
+            Ok(_) => panic!("revoker proposed an upgrade"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        let mut spy = spy_events();
+        delayed.cancel_upgrade();
+        spy
+            .assert_emitted(
+                @array![
+                    (
+                        address,
+                        JwkRegistry::Event::UpgradeCancelled(
+                            JwkRegistry::UpgradeCancelled { class_hash: target },
+                        ),
+                    ),
+                ],
+            );
+        let (pending, ready_at) = delayed.pending_upgrade();
+        assert!(pending.is_zero() && ready_at == 0);
+        match safe.cancel_upgrade() {
+            Ok(_) => panic!("cancelled twice"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_UPGRADE'),
+        }
+
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match (IUpgradeableSafeDispatcher { contract_address: address }).upgrade(target) {
+            Ok(_) => panic!("upgraded to a cancelled proposal"),
+            Err(e) => assert!(*e.at(0) == 'UPGRADE_NOT_PROPOSED'),
+        }
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn zero_class_is_never_proposed() {
+        let address = deploy_handed_off();
+        start_cheat_caller_address(address, governance());
+        match (IDelayedUpgradeSafeDispatcher { contract_address: address })
+            .propose_upgrade(0.try_into().unwrap()) {
+            Ok(_) => panic!("zero class proposed"),
+            Err(e) => assert!(*e.at(0) == 'ZERO_CLASS_HASH'),
         }
     }
 

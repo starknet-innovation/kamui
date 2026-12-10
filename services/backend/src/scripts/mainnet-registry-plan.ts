@@ -21,7 +21,7 @@ export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d
  * The JwkRegistry with KEY_WRITER_ROLE (contracts/src/jwt/registry.cairo), as `scarb build`
  * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
  */
-export const JWK_REGISTRY_CLASS = '0xc453d7452f6ef70cd3896878b8790d5a8b970be159b75aea79da640747d314';
+export const JWK_REGISTRY_CLASS = '0x66620e99f61ba56db6b991a4d4c3f689e1813ffa4dd380983f98814afa86f20';
 /**
  * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
  * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,

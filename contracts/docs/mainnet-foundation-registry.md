@@ -4,7 +4,7 @@ Status: **prepared, nothing sent.** Every transaction below is unsigned. Adrien 
 
 Decided 10 December 2026: production mainnet gets a Foundation-owned `JwkRegistry` and a new `KamuiAccount` class compiled for it. Carlos's registry `0x1c3441b8…f8237` and class `0x10af11fa…52d0` stay proof artifacts (`mainnet-proof.md`, `mainnet-proof-final-class.md`).
 
-The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19290297**, after the registry got its `KEY_WRITER_ROLE` (see [Roles](#roles)). Before you sign anything, run the planner again: fees, nonces and Google's keys change.
+The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19290494**, after the registry got its `KEY_WRITER_ROLE` (see [Roles](#roles)). Before you sign anything, run the planner again: fees, nonces and Google's keys change.
 
 ## Addresses and classes
 
@@ -14,10 +14,10 @@ The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.
 | KMS admin public key | `0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d` | Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, version 1 (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Read with `infra/aws/registry-admin/gcp-admin-key.ts describe` and checked against `gcloud kms keys versions get-public-key`: they match. The full key-version name stays in the operator's private input (GCP.md). |
 | KMS admin salt | `0x6b616d75695f72656769737472795f61646d696e5f7631` (`'kamui_registry_admin_v1'`) | proposed here |
 | **KMS admin account** | **`0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f`** | `gcp-admin-key.ts describe` and the planner agree. Not deployed. |
-| JwkRegistry class | `0xc453d7452f6ef70cd3896878b8790d5a8b970be159b75aea79da640747d314`, compiled class hash `0x6ab61830b0d7a5ac82354bbb58a199d946df25e10bfcb68fc63dc3e25dffd54` | `scarb build` (scarb 2.22.0). **Not declared on mainnet**: step B0 declares it. The class declared on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
+| JwkRegistry class | `0x66620e99f61ba56db6b991a4d4c3f689e1813ffa4dd380983f98814afa86f20`, compiled class hash `0x16adefa110c6744260fc2741dfa80a57d0626aeeb79624fe74aff39ceac276` | `scarb build` (scarb 2.22.0). **Not declared on mainnet**: step B0 declares it. The class declared on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
 | Registry salt | `0x6a776b5f72656769737472795f736e665f7631` (`'jwk_registry_snf_v1'`) | proposed here |
-| **JwkRegistry** | **`0x34042ea74ac34113f03dfe09983e973a4e4989627c50993332b0372e9408153`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Not deployed. |
-| **KamuiAccount class** | **`0x4835693134c3536ae887eddfc59ab0b4e86e3fd5169ec8e67126a99223c265c`**, compiled class hash `0x73bbdac149446c88d0f0bd0060d63e4a31493c5b8865631ead964c449e9063f` (Blake2s) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
+| **JwkRegistry** | **`0x792a27e0124c74c54f941df23fa9f602dbcd0009f7dcd01e1a1b2e82441167a`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Not deployed. |
+| **KamuiAccount class** | **`0x13ea9fa4f71febdd622907a8fefe802b4bde3f575d385c0c91e748e326e25d3`**, compiled class hash `0x1d00b871e3b6139b1831da2d39c027f7cbec6cb1cafb15ffa800c876d456f75` (Blake2s) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
 | ProverExecutor class | `0x7cd70481617236b1f51c391a7e514995ba937a11ffec590bb489d8b1f1e631a`, compiled `0x13414bad2fb13db8e7ef9bdd6ee54065f9ee936616d3e132d507010417708e7` | `scarb build`. **Not declared on mainnet** (`starknet_getClass` returns `CLASS_HASH_NOT_FOUND`). |
 | **ProverExecutor** | **`0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67`** | UDC, `unique = false`, salt `'prover_executor_v1'`, no calldata (as `deploy-executor.ts`). This is **not** Sepolia's `0x44c92150…bd4c`: today's toolchain gives a different class hash than the Sepolia deploy, although `prover_executor.cairo` has not changed. |
 
@@ -40,34 +40,35 @@ The registry has three roles (`contracts/src/jwt/registry.cairo`, `rec_aud_compo
 
 | Role | May | Held by, once C2 has landed |
 |---|---|---|
-| `DEFAULT_ADMIN_ROLE` (`0x0`) | grant and revoke every role, `add_whitelisted`, `upgrade` | the governance account (a multisig, decision 9) |
-| `REVOKER_ROLE` | `remove_key`, `remove_whitelisted`, with no delay | the governance account, or a separate holder (decision 2) |
+| `DEFAULT_ADMIN_ROLE` (`0x0`) | grant and revoke every role, `add_whitelisted`, `propose_upgrade`, then `upgrade` 48 hours later | the governance account (a multisig, decision 9) |
+| `REVOKER_ROLE` | `remove_key`, `remove_whitelisted` and `cancel_upgrade`, with no delay | the governance account, or a separate holder (decision 2) |
 | `KEY_WRITER_ROLE` | `initialize` (once) and `set_key` | the KMS admin |
 
 The constructor gives its owner, the KMS admin, all three, so the registry's address still depends only on the owner. C2 then moves the first two to governance in one transaction, and the KMS admin keeps `KEY_WRITER_ROLE` only. After C2:
 - **If the Cloud KMS key is lost, disabled or destroyed**, governance names a new key writer with `grant_role(KEY_WRITER_ROLE, new)` and withdraws the old one with `revoke_role`. Before this split, the KMS account was the only admin and nothing could replace it.
 - **The KMS key cannot upgrade the registry**, name another role holder or add a recovery audience. It can still add a key or replace an existing key's modulus, which is what decides whose tokens the accounts accept: a stolen signature with this key is still serious, and governance answers it by revoking the role.
+- **An upgrade takes 48 hours and is announced on chain.** `upgrade(class)` only accepts the class that `propose_upgrade(class)` announced at least `UPGRADE_DELAY` (172800 s) earlier; the proposal emits `UpgradeProposed(class_hash, ready_at)`. The admin or a revoker can drop it with `cancel_upgrade()`, so a REVOKER holder separate from governance (decision 2) is an independent brake. Role grants and `add_whitelisted` are not delayed: replacing a lost key writer has to be quick, and an added audience only opens the override path, which has its own 7-day delay in the account.
 - Nothing in the contract forces C2. This runbook and the planner do: the planner refuses D (declaring the account class) on a deployed registry until C1 and C2 are both done.
 
 ## Order of operations
 
 **Prerequisites before A** (from the independent check of 10 December 2026):
-- **Rebuild and re-check the class before D.** Done after #68 merged (`b354bcd`): rebuilt on main with scarb 2.22.0, the class was `0xbaceb0a5…2aab`. It is `0x48356931…265c` (compiled `0x73bbdac1…063f`) now that it pins the registry of the `KEY_WRITER_ROLE` class. Any later change to the contracts on main changes it again: rebuild and compare with the planner's output immediately before D.
-- **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin all three roles, and `DEFAULT_ADMIN_ROLE` can also `upgrade` the registry, so until C2 lands one KMS key can replace its code. C2 needs the governance account (decision 9), so that decision is a prerequisite of B too: do not deploy a registry whose admin role has nowhere to go. The tooling now accepts `SN_MAIN` behind an explicit `--network mainnet` (see [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms)); the review is still open.
+- **Rebuild and re-check the class before D.** Done after #68 merged (`b354bcd`): rebuilt on main with scarb 2.22.0, the class was `0xbaceb0a5…2aab`. It is `0x13ea9fa4…25d3` (compiled `0x1d00b871…6f75`) now that it pins the registry of the `KEY_WRITER_ROLE` class. Any later change to the contracts on main changes it again: rebuild and compare with the planner's output immediately before D.
+- **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin all three roles, and `DEFAULT_ADMIN_ROLE` can also upgrade the registry (after the 48-hour delay), so until C2 lands one KMS key can announce a replacement of its code. C2 needs the governance account (decision 9), so that decision is a prerequisite of B too: do not deploy a registry whose admin role has nowhere to go. The tooling now accepts `SN_MAIN` behind an explicit `--network mainnet` (see [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms)); the review is still open.
 
 | # | Transaction | Signed by | Estimate (STRK) | Max with planner bounds (STRK) |
 |---|---|---|---:|---:|
 | A | Deploy the KMS admin through the UDC | dev wallet | 0.074382 | 0.223146 |
 | A2 | Send 8 STRK to the KMS admin, for its fees | dev wallet | 0.038805 | 0.116415 |
-| B0 | Declare the JwkRegistry class | dev wallet | 20.929878 | 62.789635 |
+| B0 | Declare the JwkRegistry class | dev wallet | 23.024227 | 69.072682 |
 | B | Deploy the JwkRegistry through the UDC | dev wallet | about 0.07: it cannot be estimated until B0 lands | — |
-| C1 | `initialize` + `set_key` for each current Google key | KMS admin | 0.554746 (proxy) | 3.320428 |
-| C2 | Hand `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` to governance; the admin renounces both | KMS admin | 0.062419 (proxy) | 1.843446 |
-| D | Declare the KamuiAccount class | dev wallet | 96.565918 | 289.697754 |
+| C1 | `initialize` + `set_key` for each current Google key | KMS admin | 0.560683 (proxy) | 3.355945 |
+| C2 | Hand `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` to governance; the admin renounces both | KMS admin | 0.063087 (proxy) | 1.863158 |
+| D | Declare the KamuiAccount class | dev wallet | 97.598383 | 292.795148 |
 | E1 | Declare ProverExecutor | dev wallet | 1.773348 | 5.320045 |
 | E2 | Deploy ProverExecutor through the UDC | dev wallet | about 0.07, like B: it cannot be estimated until E1 lands | — |
 
-Total estimated: **about 120 STRK**, about 97 of it for D and 21 for B0 (both at block 19290297). Plan to hold about 365 STRK across the two signers, because a wallet usually needs its maximum fee available, not the estimate. For comparison, the 10 December KamuiAccount declaration cost 87.0 STRK.
+Total estimated: **about 123 STRK**, about 98 of it for D and 23 for B0 (both at block 19290494). Plan to hold about 375 STRK across the two signers, because a wallet usually needs its maximum fee available, not the estimate. For comparison, the 10 December KamuiAccount declaration cost 87.0 STRK.
 
 How the estimates were made: `starknet_estimateFee` with `SKIP_VALIDATE`, query version `0x1…03`, zero resource bounds, at block 19279844. The l2 gas price was 21,856,783,426 fri.
 - **Dev-wallet rows (A, A2, B, D, E1).** The sender is a stand-in: `0x5dfd1daa…f787`, the mainnet-proof DevAccount. The dev wallet has not been named yet. The wallet's own `__validate__` is not counted; for a standard account it adds roughly 0.01–0.05 STRK. A2 was estimated with a 1-fri transfer, so the stand-in's balance does not matter.
@@ -106,16 +107,16 @@ Check after A2: `STRK.balance_of(admin)` is at least 8 STRK.
 
 ### B0. Declare the JwkRegistry class (dev wallet)
 
-Declare `target/dev/kamui_JwkRegistry.contract_class.json` from the same `scarb build` as D: class `0xc453d745…d314`, compiled class hash `0x6ab61830…fd54`. The planner refuses B0 if the local build gives another class.
+Declare `target/dev/kamui_JwkRegistry.contract_class.json` from the same `scarb build` as D: class `0x66620e99…6f20`, compiled class hash `0x16adefa1…c276`. The planner refuses B0 if the local build gives another class.
 
-Check after B0: `starknet_getClass(0xc453d745…d314)` returns the class.
+Check after B0: `starknet_getClass(0x66620e99…6f20)` returns the class.
 
 ### B. Deploy the JwkRegistry (dev wallet)
 
 ```
 to       0x02ceed65a4bd731034c01113685c831b01c15d7d432f71afb1cf1634b53a2125
 selector deploy_contract
-calldata [0xc453d7452f6ef70cd3896878b8790d5a8b970be159b75aea79da640747d314,    class
+calldata [0x66620e99f61ba56db6b991a4d4c3f689e1813ffa4dd380983f98814afa86f20,    class
           0x6a776b5f72656769737472795f736e665f7631,                              salt
           0x0, 0x1,
           0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f]   owner
@@ -124,7 +125,7 @@ calldata [0xc453d7452f6ef70cd3896878b8790d5a8b970be159b75aea79da640747d314,    c
 The constructor gives the owner `DEFAULT_ADMIN_ROLE`, `REVOKER_ROLE` and `KEY_WRITER_ROLE` (`contracts/src/jwt/registry.cairo`, `constructor`), and refuses a zero owner. No one else gets any role, and only the admin can grant one.
 
 Checks after B:
-- `getClassHashAt(0x34042ea7…8153)` returns `0xc453d745…d314`.
+- `getClassHashAt(0x792a27e0…167a)` returns `0x66620e99…6f20`.
 - `has_role(0x0, admin)`, `has_role(REVOKER_ROLE, admin)` and `has_role(KEY_WRITER_ROLE, admin)` return 1. `REVOKER_ROLE` is `0x23f34913921da558f105cefb578d87278debbbd073a8d552b5de0d168deee30`; `KEY_WRITER_ROLE` is `starknet_keccak("KEY_WRITER_ROLE")`, which the planner uses (`KEY_WRITER_ROLE` in `mainnet-registry-plan.ts`).
 - `has_role(·, dev wallet)` returns 0 for the three roles.
 - `has_role(·, API relayer)` returns 0 for the three roles. Read this on chain; the planner's `--relayer` flag only compares addresses.
@@ -140,7 +141,7 @@ One multicall from the admin, nonce 0:
 
    Google rotates its keys. Run the planner again just before signing; it fetches the keys again.
 
-What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19279844 (nonce 0, tip 0, L1 DA, no paymaster) that hash was `0x1933e17e…6a9`; for the registry address above, at block 19290297, it was `0x4ea4040be60ffe3484ddd772d67ed712d0d4ed1e4aebb8c587a96732b141944`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
+What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19279844 (nonce 0, tip 0, L1 DA, no paymaster) that hash was `0x1933e17e…6a9`; for the registry address above, at block 19290494, it was `0x51f14b69c776dd4413cb54fa3824db1bb43e945954333fef87ab9e72e920362`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
 
 Checks after C1:
 - `is_initialized()` returns 1.
@@ -183,11 +184,11 @@ Checks after C2:
 
 ### D. Declare the KamuiAccount class (dev wallet)
 
-Build it with `cd contracts && scarb build`. The default features are `mainnet`, and the toolchain is scarb 2.22.0 (`.tool-versions`). Declare `target/dev/kamui_KamuiAccount.contract_class.json` with compiled class hash `0x73bbdac149446c88d0f0bd0060d63e4a31493c5b8865631ead964c449e9063f`. Expect class hash `0x4835693134c3536ae887eddfc59ab0b4e86e3fd5169ec8e67126a99223c265c`. `bun run declare:account` does this with `OWNER_*` env keys. Under this runbook, use Adrien's wallet tool instead (sncast or starknet.js), so that no key sits in an env file.
+Build it with `cd contracts && scarb build`. The default features are `mainnet`, and the toolchain is scarb 2.22.0 (`.tool-versions`). Declare `target/dev/kamui_KamuiAccount.contract_class.json` with compiled class hash `0x1d00b871e3b6139b1831da2d39c027f7cbec6cb1cafb15ffa800c876d456f75`. Expect class hash `0x13ea9fa4f71febdd622907a8fefe802b4bde3f575d385c0c91e748e326e25d3`. `bun run declare:account` does this with `OWNER_*` env keys. Under this runbook, use Adrien's wallet tool instead (sncast or starknet.js), so that no key sits in an env file.
 
 Checks after D:
-- `starknet_getClass(0x48356931…265c)` returns the class.
-- Deploy one throwaway KamuiAccount and check that a login proof is verified against `0x34042ea7…8153`. This is the same check as `mainnet-proof-final-class.md`.
+- `starknet_getClass(0x13ea9fa4…25d3)` returns the class.
+- Deploy one throwaway KamuiAccount and check that a login proof is verified against `0x792a27e0…167a`. This is the same check as `mainnet-proof-final-class.md`.
 
 #### `PROOF_VALIDITY_BLOCKS` stays 1000
 
@@ -198,6 +199,17 @@ Mainnet and Sepolia both produce a block every ~1.67–1.70 s. Mainnet measured 
 E1 declares `target/dev/kamui_ProverExecutor.contract_class.json`: class `0x7cd70481…31a`, compiled `0x13414bad…8e7`. E2 calls `UDC.deploy_contract` with calldata `[0x7cd70481617236b1f51c391a7e514995ba937a11ffec590bb489d8b1f1e631a, 0x70726f7665725f6578656375746f725f7631, 0x0, 0x0]`, which deploys at `0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67`. `deploy-executor.ts` does both, but it signs with `OWNER_PRIVATE_KEY`; under this runbook, use Adrien's wallet tool instead.
 
 Check after E2: `getClassHashAt(0xd17ddd1b…e67)` returns `0x7cd70481…31a`.
+
+## Upgrading the registry
+
+The registry's code decides which keys and audiences every pinned account trusts, so an upgrade is the most powerful thing its admin can do. It takes two governance transactions, 48 hours apart:
+
+1. `propose_upgrade(new_class_hash)`. Emits `UpgradeProposed(class_hash, ready_at)`. A second proposal replaces the first and restarts the delay.
+2. After `ready_at`: `upgrade(new_class_hash)`, with the same class. Any other class fails with `UPGRADE_NOT_PROPOSED`; an early call fails with `UPGRADE_NOT_READY`.
+
+`pending_upgrade()` returns the proposed class and `ready_at`, or zeros. During the 48 hours anyone can read the proposed class and compare it with reviewed source, and the admin or any `REVOKER_ROLE` holder can stop it with `cancel_upgrade()`. The watcher must alert on `UpgradeProposed` and `UpgradeCancelled`: an unexpected proposal is the signal to cancel.
+
+The delay protects against the first upgrade only as far as the new class keeps it: review a proposed class for its own `upgrade` path. There is no emergency upgrade without the delay; removing a bad key or audience is immediate and is the emergency lever.
 
 ## The API relayer holds no role
 
@@ -224,13 +236,13 @@ The pins live in `infra/aws/registry-admin/networks.ts`. With `network: 'mainnet
 
 With `network: 'sepolia'` the signer refuses the mainnet key ring, the mainnet public key and the mainnet admin address. Each transaction's chain id must equal the configured network's (`KMS_TRANSACTION_DOMAIN_INVALID`), and the node must report it too (`OPERATOR_CHAIN_MISMATCH`), before KMS is contacted.
 
-On mainnet the signer also only signs these calls, all on the registry `0x34042ea7…8153` (`KMS_OPERATION_FORBIDDEN` otherwise, before the review prompt):
+On mainnet the signer also only signs these calls, all on the registry `0x792a27e0…167a` (`KMS_OPERATION_FORBIDDEN` otherwise, before the review prompt):
 - `initialize`, `set_key`, `add_whitelisted`;
 - `grant_role(REVOKER_ROLE, holder)` and `grant_role(DEFAULT_ADMIN_ROLE, holder)`, where the holder is neither zero nor the admin;
 - `renounce_role(REVOKER_ROLE, admin)`;
 - `renounce_role(DEFAULT_ADMIN_ROLE, admin)`, only when the same transaction has already granted `DEFAULT_ADMIN_ROLE` to another account, so the registry is never left without an admin.
 
-No `upgrade`, no `KEY_WRITER_ROLE` grant or renounce, no `revoke_role`, no `remove_key`, no other contract. After C2 the registry itself refuses everything in this list from the KMS admin except `set_key`. Adding one needs its own reviewed change. The per-transaction fee ceiling is 5 STRK, whatever the input says.
+No `propose_upgrade`, `cancel_upgrade` or `upgrade`, no `KEY_WRITER_ROLE` grant or renounce, no `revoke_role`, no `remove_key`, no other contract. After C2 the registry itself refuses everything in this list from the KMS admin except `set_key`. Adding one needs its own reviewed change. The per-transaction fee ceiling is 5 STRK, whatever the input says.
 
 Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round. They use synthetic keys and fake KMS/RPC only.
 
@@ -278,7 +290,7 @@ Check all of these in `c1-signed.json`:
 - `transactionHash` equals the hash you typed. It differs from the planner's `kmsSignsHash` because step 4 changed the bounds; everything else (calls, nonce) must equal the plan.
 - The bounds are the reviewed validation-enabled ones from step 4, not the planner's.
 - `unsentRequest.method` is `starknet_addInvokeTransaction` (never `starknet_estimateFee`: that is a query signature). In `unsentRequest.params.invoke_transaction`, `sender_address` is `0x47a69bea…5030f` and `nonce` equals `starknet_getNonce(admin)` read now.
-- Every call in `transaction.calls` targets `0x34042ea7…8153`, with the entrypoints and arguments you reviewed: the Google audience and kids for C1; for C2, the four calls of the handoff with the decided governance account and REVOKER holder, in that order.
+- Every call in `transaction.calls` targets `0x792a27e0…167a`, with the entrypoints and arguments you reviewed: the Google audience and kids for C1; for C2, the four calls of the handoff with the decided governance account and REVOKER holder, in that order.
 - `STRK.balance_of(admin)` is at least the reviewed maximum fee.
 - Nothing else has been signed for this nonce. Two signed transactions with the same nonce can both be valid until one lands.
 - The RPC node you submit to reports `SN_MAIN`.
@@ -309,7 +321,7 @@ bun run src/scripts/plan-mainnet-registry.ts \
 
 - **Read-only.** It imports no `Account`, holds no key and never contacts KMS. Every chain request goes through one `rpc()` function that refuses any JSON-RPC method outside a fixed read-only list (`starknet_chainId`, `blockNumber`, `getBlockWithTxHashes`, `call`, `estimateFee`, `getClassHashAt`, `getClass`, `getNonce`). It stops unless the node reports `SN_MAIN`.
 - **What it prints.** The addresses; deployed and declared state; Google's kids; each transaction's signer, calls and full `__execute__` calldata; the estimate, bounds and maximum fee; and, for the admin transactions, the hash KMS would sign.
-- **Compiled class hashes.** Computed for the head block's `starknet_version` (Blake2s on Starknet 0.14.x; Poseidon before 0.14.1), as `infra/aws/registry-admin/live-sepolia.ts` does. On mainnet 0.14.4 the KamuiAccount compiled hash is `0x73bbdac1…063f`; a Poseidon value would be rejected.
+- **Compiled class hashes.** Computed for the head block's `starknet_version` (Blake2s on Starknet 0.14.x; Poseidon before 0.14.1), as `infra/aws/registry-admin/live-sepolia.ts` does. On mainnet 0.14.4 the KamuiAccount compiled hash is `0x1d00b871…6f75`; a Poseidon value would be rejected.
 - **Safety checks.** It refuses a `--public-key` that is not a valid secp256k1 point. C2 is shown as done, and costs nothing in A2, once the KMS admin holds neither `DEFAULT_ADMIN_ROLE` nor `REVOKER_ROLE`. From then on the KMS admin cannot grant anything, so a change of governance or of the revoker is a governance transaction with its own reviewed plan; the planner stops if `--governance` does not hold the admin role (`HANDOFF_MISMATCH`), if `--revoker` does not hold its role (`REVOKER_MISMATCH`), or if the KMS admin holds one of the two roles without the other (`HANDOFF_PARTIAL`). It refuses B0 unless the local build gives the planned registry class. It refuses D on a deployed registry until C1 and C2 are both done. It refuses D unless the built KamuiAccount artifact (the CASM it would declare) carries this registry and not the Sepolia one, so a stale or Sepolia build is caught. It checks the proxy registry still has the class it was deployed with before using its estimates. A Google outage blocks C1 only. `--governance` and `--revoker` also need `--dev-wallet` and `--relayer`, so the holders are checked against both; `--revoker` needs `--governance`. The exported JSON omits the RPC URL. It does not plan C1 when no eligible Google key was fetched. It refuses a `--governance` or `--revoker` that is the KMS admin, the dev wallet or the relayer. Without `--governance`, C2 is estimated with a stand-in holder but its calls, calldata and hash are not exported. A2's amount is left pending if either admin maximum is unavailable. The admin nonces come from the chain once the admin exists, and C1 is shown as done once the registry is initialized.
 - **Consistency checks.** It also confirms that the `component.cairo` mainnet constant equals the registry it plans to deploy, and that the local toolchain builds the planned JwkRegistry class and the declared KmsK1Admin class.
 - **Public key.** It uses the public key above. Pass `--public-key` to override it, which you should do only after re-running `gcp-admin-key.ts describe`.
@@ -317,14 +329,14 @@ bun run src/scripts/plan-mainnet-registry.ts \
 
 ## After it lands (document only; not done in this PR)
 
-- `services/backend/src/services/registry/governance.ts`: add `SN_MAIN → 0x34042ea7…8153` to `CODE_PINS`, and remove the `SN_MAIN_PINNED_REGISTRY_ADDRESS` path and its `REGISTRY_GOVERNANCE_PIN_UNSET` case for mainnet. Update the tests.
-- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x48356931…265c`, `SN_MAIN_REGISTRY_ADDRESS=0x34042ea7…8153`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
+- `services/backend/src/services/registry/governance.ts`: add `SN_MAIN → 0x792a27e0…167a` to `CODE_PINS`, and remove the `SN_MAIN_PINNED_REGISTRY_ADDRESS` path and its `REGISTRY_GOVERNANCE_PIN_UNSET` case for mainnet. Update the tests.
+- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x13ea9fa4…25d3`, `SN_MAIN_REGISTRY_ADDRESS=0x792a27e0…167a`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
 - `infra/gcp/README.md` and the top-level `README.md`: replace "not deployed / not decided" with the addresses and blocks.
-- Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x34042ea7…8153`, and re-enable browser proving on `SN_MAIN` once both exist.
+- Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x792a27e0…167a`, and re-enable browser proving on `SN_MAIN` once both exist.
 
 ## Decisions Adrien still has to make
 
-1. **The dev wallet** that signs A, A2, B0, B, D, E1 and E2. It needs about 120 STRK of estimated fees plus the 8 STRK it sends the admin, or about 365 STRK if it must hold every transaction's maximum fee.
+1. **The dev wallet** that signs A, A2, B0, B, D, E1 and E2. It needs about 123 STRK of estimated fees plus the 8 STRK it sends the admin, or about 375 STRK if it must hold every transaction's maximum fee.
 2. **Who holds `REVOKER_ROLE`**. Not chosen here. Options:
    - a second Cloud KMS key, with its own KmsK1Admin account, separate IAM and a separate operator;
    - a Foundation multisig account (e.g. Argent or Braavos multisig);
@@ -332,8 +344,8 @@ bun run src/scripts/plan-mainnet-registry.ts \
    - the governance account of decision 9 (the planner's default when no `--revoker` is given);
    - leaving it with the KMS admin is no longer an option: C2 moves it.
 
-   The holder must be able to act quickly, since revocation has no delay. It must not be the relayer.
-3. **Custody/security review of `kms_admin.cairo`.** It is marked unaudited, and its header says registry roles must not be handed over before such a review. Step B hands over the three roles at construction, so this has to be decided before B. After C2 the account holds `KEY_WRITER_ROLE` only, which narrows what a flaw in it can reach, but not to nothing: it still writes the keys. Related: upgrades are immediate for whoever holds `DEFAULT_ADMIN_ROLE`; a delay is a separate change.
+   The holder must be able to act quickly, since revocation has no delay. It must not be the relayer. A holder separate from governance can also cancel a proposed upgrade on its own; if governance holds the role itself, only governance can.
+3. **Custody/security review of `kms_admin.cairo`.** It is marked unaudited, and its header says registry roles must not be handed over before such a review. Step B hands over the three roles at construction, so this has to be decided before B. After C2 the account holds `KEY_WRITER_ROLE` only, which narrows what a flaw in it can reach, but not to nothing: it still writes the keys. Related: an upgrade by whoever holds `DEFAULT_ADMIN_ROLE` takes 48 hours and can be cancelled by a revoker (see [Roles](#roles)).
 4. **Whether to use the mainnet KMS operator tooling** described in [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms). The change that adds it (behind `--network mainnet`) has not signed anything on mainnet. It still needs its own review, and the `kms_admin.cairo` review (decision 3) still applies.
 5. **Apple's recovery audience.** Initialize with Google only and add Apple later with `add_whitelisted(1, aud)` plus Apple `set_key`s, or include Apple in C1.
 6. **When to add D3, the override-recovery client.** It can be any time after B, with `add_whitelisted(0, <D3 aud>)` from the governance account (from the KMS admin before C2). It does not have to be in `initialize`.
@@ -356,7 +368,7 @@ It does not replace the human review below.
 
 - The secp256k1 `__validate__` cost of the KMS admin. The 40M L2 gas allowance is a guess with headroom, not a measurement.
 - The admin-transaction estimates were made on a proxy registry of the earlier class, not the real one.
-- The registry class `0xc453d745…d314` has never been declared or deployed on any network; its tests are the snforge suite only.
+- The registry class `0x66620e99…6f20` has never been declared or deployed on any network; its tests are the snforge suite only.
 - The independent check below predates `KEY_WRITER_ROLE`: its addresses and class hashes are the earlier ones.
 - The dev wallet's own validation cost.
 - E2's fee, which cannot be estimated before E1.

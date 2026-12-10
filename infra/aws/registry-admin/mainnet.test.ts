@@ -37,7 +37,7 @@ const noKms: K1Provider = { kind: 'gcp', keyId: MAINNET_RING,
   async publicKey() { throw new Error('must not contact KMS'); }, async signDigest() { throw new Error('must not contact KMS'); } };
 
 // ---- The planner's known-answer vector (services/backend/src/scripts/mainnet-registry-plan.test.ts) ----
-const KAT_INVOKE_HASH = '0x7d128e63e2bd72d4729d5d9a5df7dced2e72b6b0e65b46000d795926530986c';
+const KAT_INVOKE_HASH = '0xeac5c301c3c69da2fdba26e6ef1d452a60cea0eb83cbb5f174f447b22b607a';
 const KAT_CALLS: Call[] = [{ contractAddress: MAINNET_PINS.registry, entrypoint: 'initialize',
   calldata: CallData.compile([1, 0, byteArray.byteArrayFromString('aud.apps.googleusercontent.com')]) }];
 const KAT_BOUNDS = {
@@ -194,6 +194,8 @@ describe('mainnet call allowlist', () => {
   });
   for (const [name, call] of [
     ['upgrade', { contractAddress: R, entrypoint: 'upgrade', calldata: ['0x1'] }],
+    ['propose_upgrade', { contractAddress: R, entrypoint: 'propose_upgrade', calldata: ['0x1'] }],
+    ['cancel_upgrade', { contractAddress: R, entrypoint: 'cancel_upgrade', calldata: [] }],
     ['DEFAULT_ADMIN_ROLE grant to the admin', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', A] }],
     ['DEFAULT_ADMIN_ROLE grant to zero', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', '0x0'] }],
     ['DEFAULT_ADMIN_ROLE renounce without a grant', { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }],

@@ -39,7 +39,7 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   publicKey: '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d',
   account: '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
-  registry: '0x34042ea74ac34113f03dfe09983e973a4e4989627c50993332b0372e9408153',
+  registry: '0x792a27e0124c74c54f941df23fa9f602dbcd0009f7dcd01e1a1b2e82441167a',
   maxFeeFri: 5n * STRK,
 });
 
@@ -74,7 +74,8 @@ export function assertKeyBinding(network: Network, key: KeyBinding, pins: Mainne
  * - `renounce_role(DEFAULT_ADMIN_ROLE, admin)`, only after a `grant_role(DEFAULT_ADMIN_ROLE, holder)`
  *   earlier in the same transaction: the handoff to the governance account (C2) is atomic, so the
  *   registry is never left without an admin.
- * No `upgrade`, no `KEY_WRITER_ROLE` grant, revoke or renounce, no other target. Anything else:
+ * No `propose_upgrade`, `cancel_upgrade` or `upgrade`, no `KEY_WRITER_ROLE` grant, revoke or
+ * renounce, no other target. Anything else:
  * `KMS_OPERATION_FORBIDDEN`. After C2 the admin holds KEY_WRITER_ROLE only, and the registry itself
  * refuses everything here except `initialize` and `set_key`. Sepolia keeps the existing
  * review-only behaviour.

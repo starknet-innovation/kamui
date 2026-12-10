@@ -28,14 +28,14 @@ pub const FINALIZE_WINDOW: u64 = 604800;
 /// Scarb feature picks it, so a mainnet build and a Sepolia build are two class hashes and a
 /// build for one network can never verify against the other's registry (see Scarb.toml).
 /// Mainnet: the Foundation-owned registry, counterfactual until it is deployed
-/// (contracts/docs/mainnet-foundation-registry.md). JwkRegistry class 0xc453d745…d314 deployed
+/// (contracts/docs/mainnet-foundation-registry.md). JwkRegistry class 0x66620e99…6f20 deployed
 /// through the Universal Deployer with unique = false, salt 'jwk_registry_snf_v1' and
 /// owner = the KmsK1Admin account 0x47a69bea…5030f (Cloud KMS key
 /// kamui-registry-admin-mainnet/registry-admin, version 1). The 1 December test registry
 /// 0x1c3441b8…f8237 (contracts/docs/mainnet-proof.md) is a proof artifact only.
 #[cfg(feature: 'mainnet')]
 pub const JWK_REGISTRY_ADDRESS: ContractAddress =
-    0x34042ea74ac34113f03dfe09983e973a4e4989627c50993332b0372e9408153;
+    0x792a27e0124c74c54f941df23fa9f602dbcd0009f7dcd01e1a1b2e82441167a;
 /// Sepolia: the registry the hosted keychain and the prover use
 /// (services/backend/deployments.env, SN_SEPOLIA_REGISTRY_ADDRESS).
 #[cfg(feature: 'sepolia')]
