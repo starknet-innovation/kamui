@@ -39,15 +39,24 @@ export interface SignedArtifact {
   signature: string[]; account: string; classHash: string; chainId: string;
   transaction: OperatorInput['transaction']; observation: Observation;
 }
-/** The exact JSON-RPC request that would submit a signed transaction. This tooling never sends it. */
+/**
+ * The exact JSON-RPC request for a signed transaction. This tooling never sends it. A real (version 3)
+ * signature gives a `starknet_add*Transaction` body; a query-version signature can never be
+ * submitted, so it gives a validation-enabled `starknet_estimateFee` body instead.
+ */
 export interface BroadcastRequest {
   jsonrpc: '2.0'; id: 1;
-  method: 'starknet_addInvokeTransaction' | 'starknet_addDeployAccountTransaction';
+  method: 'starknet_addInvokeTransaction' | 'starknet_addDeployAccountTransaction' | 'starknet_estimateFee';
   params: Record<string, unknown>;
+}
+const QUERY_VERSION = (1n << 128n) + 3n;
+export function isQueryVersion(version: unknown): boolean {
+  try { return BigInt(version as string) === QUERY_VERSION; } catch { return false; }
 }
 /**
  * Mainnet signature output. A different schema from v1 so the Sepolia submitter (submit.ts) refuses
- * it outright; `unsentRequest` is for the operator to submit by hand after the checks in the runbook.
+ * it outright; `unsentRequest` is for the operator to send by hand after the checks in the runbook: a
+ * `starknet_add*Transaction` for a real signature, a `starknet_estimateFee` for a query-version one.
  */
 export interface MainnetSignedArtifact extends Omit<SignedArtifact, 'schema'> {
   schema: 'kamui.kms-signed.v2'; network: 'mainnet'; unsentRequest: BroadcastRequest;
@@ -312,19 +321,22 @@ export function broadcastRequest(input: OperatorInput, transactionHash: string, 
     [name, { max_amount: hex(bound.max_amount), max_price_per_unit: hex(bound.max_price_per_unit) }]));
   const wire = { version: hex(details.version), nonce: hex(details.nonce), signature: signature.map(hex), resource_bounds,
     tip: hex(details.tip), paymaster_data: [], nonce_data_availability_mode: 'L1', fee_data_availability_mode: 'L1' };
+  const query = isQueryVersion(details.version);
+  const estimate = (body: Record<string, unknown>): BroadcastRequest => ({ jsonrpc: '2.0', id: 1, method: 'starknet_estimateFee',
+    params: { request: [body], simulation_flags: [], block_id: 'latest' } });
   let computed: string, request: BroadcastRequest;
   if (tx.kind === 'invoke') {
     const compiled = transaction.getExecuteCalldata(tx.calls, '1');
     computed = hash.calculateInvokeTransactionHash({ ...common, senderAddress: input.accountAddress, compiledCalldata: compiled });
-    request = { jsonrpc: '2.0', id: 1, method: 'starknet_addInvokeTransaction', params: { invoke_transaction: {
-      ...wire, type: 'INVOKE', sender_address: hex(input.accountAddress), calldata: compiled.map(hex), account_deployment_data: [] } } };
+    const body = { ...wire, type: 'INVOKE', sender_address: hex(input.accountAddress), calldata: compiled.map(hex), account_deployment_data: [] };
+    request = query ? estimate(body) : { jsonrpc: '2.0', id: 1, method: 'starknet_addInvokeTransaction', params: { invoke_transaction: body } };
   } else {
     const compiled = CallData.compile(tx.details.constructorCalldata);
     computed = hash.calculateDeployAccountTransactionHash({ ...common, contractAddress: tx.details.contractAddress,
       classHash: tx.details.classHash, salt: tx.details.addressSalt, compiledConstructorCalldata: compiled });
-    request = { jsonrpc: '2.0', id: 1, method: 'starknet_addDeployAccountTransaction', params: { deploy_account_transaction: {
-      ...wire, type: 'DEPLOY_ACCOUNT', class_hash: hex(input.classHash), contract_address_salt: hex(tx.details.addressSalt),
-      constructor_calldata: compiled.map(hex) } } };
+    const body = { ...wire, type: 'DEPLOY_ACCOUNT', class_hash: hex(input.classHash), contract_address_salt: hex(tx.details.addressSalt),
+      constructor_calldata: compiled.map(hex) };
+    request = query ? estimate(body) : { jsonrpc: '2.0', id: 1, method: 'starknet_addDeployAccountTransaction', params: { deploy_account_transaction: body } };
   }
   if (BigInt(computed) !== BigInt(transactionHash) || signature.length !== 4) throw new Error('OPERATOR_SIGNATURE_INVALID');
   return request;
@@ -405,7 +417,11 @@ export async function readOwnedJson(path: string, options: { private: boolean; l
 }
 export async function readPrivateInput(path: string): Promise<OperatorInput> {
   const raw = await readOwnedJson(path, { private: true, limit: LIMIT });
-  try { return parseOperatorInput(raw); } catch { throw new Error('OPERATOR_PRIVATE_FILE_INVALID'); }
+  try { return parseOperatorInput(raw); } catch (error) {
+    // Keep the one status that tells the operator what to fix without revealing file contents.
+    if (error instanceof Error && error.message === 'OPERATOR_NETWORK_REQUIRED') throw error;
+    throw new Error('OPERATOR_PRIVATE_FILE_INVALID');
+  }
 }
 export async function reservePrivateOutput(path: string) {
   if (!isAbsolute(path)) throw new Error('OPERATOR_OUTPUT_INVALID');
@@ -455,9 +471,13 @@ export function parseArgs(argv: string[]): { mode: 'check' | 'sign' | 'prepare';
 export function assertNetwork(input: OperatorInput, network: Network): void {
   if (input.network !== network) throw new Error('OPERATOR_NETWORK_MISMATCH');
 }
-/** Mainnet confirmation names the chain, so a Sepolia habit (`SIGN <hash>`) cannot approve it. */
+/**
+ * Mainnet confirmation names the chain, so a Sepolia habit (`SIGN <hash>`) cannot approve it, and
+ * says when the signature is a fee-estimation query, which can never be submitted.
+ */
 export function confirmationPhrase(review: Review): string {
-  return review.network === 'mainnet' ? `SIGN SN_MAIN ${review.hash}` : `SIGN ${review.hash}`;
+  if (review.network !== 'mainnet') return `SIGN ${review.hash}`;
+  return isQueryVersion(review.details.version) ? `SIGN SN_MAIN ESTIMATE ${review.hash}` : `SIGN SN_MAIN ${review.hash}`;
 }
 const json = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item, 2) + '\n';
 async function main() {
@@ -466,9 +486,11 @@ async function main() {
     const base = await readOwnedJson(values.base, { private: true, limit: LIMIT });
     const plan = await readOwnedJson(values.plan, { private: false, limit: 16 * 1024 * 1024 });
     const rpcUrl = typeof (base as { rpcUrl?: unknown })?.rpcUrl === 'string' ? (base as { rpcUrl: string }).rpcUrl : '';
+    // Unlike `sign`, nothing is authorized here: validate first and reserve the output only on success,
+    // so a stale plan does not leave an empty file that blocks the retry.
+    const input = await prepareMainnetInput(plan, base, values.step as 'C1' | 'C2', new HttpReadRpc(rpcUrl));
     const output = await reservePrivateOutput(values.output);
     try {
-      const input = await prepareMainnetInput(plan, base, values.step as 'C1' | 'C2', new HttpReadRpc(rpcUrl));
       await output.writeFile(json(input)); await output.sync();
       console.log('OPERATOR_PREPARED_NOT_SIGNED');
     } finally { await output.close(); }

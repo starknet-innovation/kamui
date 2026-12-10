@@ -228,7 +228,13 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
      --base /abs/private/base.json --output /abs/private/c1-input.json
    ```
    It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
-4. **Review the fee bounds** in `c1-input.json`. They are the planner's: a proxy estimate plus an unmeasured 40M L2 gas allowance for `__validate__`. This tooling does not estimate fees. If you have a validation-enabled estimate against the deployed admin, edit the bounds to it; `prepare` will no longer match the planner's hash after such an edit, so go straight to `check`.
+4. **Replace the fee bounds with a validation-enabled estimate. This is required before step 5.** The bounds `prepare` copied are the planner's: a proxy estimate plus an unmeasured 40M L2 gas allowance for `__validate__`. Do not sign a real transaction with them. Instead:
+   1. Copy `c1-input.json` to `c1-estimate-input.json`. Set `version` to the query version `"0x100000000000000000000000000000003"` and all six resource-bound values to `"0"`.
+   2. Run `bun operator.ts sign --network mainnet --input …/c1-estimate-input.json --output …/c1-estimate-signed.json`, and type **`SIGN SN_MAIN ESTIMATE <hash>`**. A query-version signature can never be submitted. Its `unsentRequest` is a `starknet_estimateFee` request with validation enabled (`simulation_flags: []`), so the KMS admin's real secp256k1 `__validate__` is counted.
+   3. Send that request by hand (read-only; it costs nothing and uses no nonce): `jq '.unsentRequest' …/c1-estimate-signed.json | curl -sS -X POST -H 'content-type: application/json' --data @- "$MAINNET_RPC_URL"`.
+   4. Put bounds derived from the result into `c1-input.json` (amounts ×1.5, prices ×2, as the planner does). Check that the maximum fee stays under 5 STRK and under the admin's balance. A second person reviews the estimate and the new bounds.
+
+   `c1-input.json` then no longer matches the planner's `kmsSignsHash`; that is expected. Do not run `prepare` again on top of it. Go to step 5.
 5. **Check, then sign**:
    ```sh
    bun operator.ts check --network mainnet --input /abs/private/c1-input.json
@@ -240,8 +246,9 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
 
 Check all of these in `c1-signed.json`:
 - `schema` is `kamui.kms-signed.v2` and `network` is `mainnet`.
-- `transactionHash` equals the hash you typed and the planner's `kmsSignsHash` (unless you changed the bounds in step 4).
-- `unsentRequest.method` is `starknet_addInvokeTransaction`. In `unsentRequest.params.invoke_transaction`, `sender_address` is `0x47a69bea…5030f` and `nonce` equals `starknet_getNonce(admin)` read now.
+- `transactionHash` equals the hash you typed. It differs from the planner's `kmsSignsHash` because step 4 changed the bounds; everything else (calls, nonce) must equal the plan.
+- The bounds are the reviewed validation-enabled ones from step 4, not the planner's.
+- `unsentRequest.method` is `starknet_addInvokeTransaction` (never `starknet_estimateFee`: that is a query signature). In `unsentRequest.params.invoke_transaction`, `sender_address` is `0x47a69bea…5030f` and `nonce` equals `starknet_getNonce(admin)` read now.
 - Every call in `transaction.calls` targets `0x4d0bad70…f2a`, with the entrypoints and arguments you reviewed: the Google audience and kids for C1; for C2, the decided holder and `renounce_role` for the admin.
 - `STRK.balance_of(admin)` is at least the reviewed maximum fee.
 - Nothing else has been signed for this nonce. Two signed transactions with the same nonce can both be valid until one lands.
@@ -258,7 +265,7 @@ Wait for the receipt (`starknet_getTransactionReceipt`) and run the "Checks afte
 
 ### Still not covered
 
-- **Fee estimation** with validation against the deployed admin. The planner's bounds are proxies.
+- **Automatic fee estimation.** The validation-enabled estimate in step 4 is done by hand. The tooling signs the query, and its RPC transport does not call `starknet_estimateFee` itself.
 - **A KMS-signed `DEPLOY_ACCOUNT`** for the admin. The signer supports it on mainnet (pinned class, key and address), but `prepare` does not build it. The runbook deploys the admin through the UDC in step A instead, which needs no KMS signature.
 - **The Sepolia live-budget journal and paid submitter** (`live-budget.ts`, `submit.ts`) stay Sepolia-only on purpose.
 

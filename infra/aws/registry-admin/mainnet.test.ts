@@ -8,7 +8,10 @@ import { CallData, byteArray, constants, hash, type Call, type InvocationsSigner
 import { KmsK1Signer, digestBytes, k1ConstructorCalldata, type K1Provider, type Review } from './signer';
 import { CHAIN_ID, MAINNET_PINS, REVOKER_ROLE, STRK, assertKeyBinding, assertMainnetCalls, parseNetwork,
   type MainnetPins } from './networks';
-import { HttpReadRpc, assertNetwork, broadcastRequest, confirmationPhrase, parseArgs, parseOperatorInput,
+import { mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HttpReadRpc, assertNetwork, readPrivateInput, broadcastRequest, confirmationPhrase, parseArgs, parseOperatorInput,
   prepareMainnetInput, reviewAndSign, type MainnetSignedArtifact, type OperatorInput, type ReadRpc } from './operator';
 import { prepareSubmission } from './submit';
 
@@ -70,8 +73,11 @@ describe('explicit network', () => {
     expect(() => parseArgs(['prepare', '--network', 'mainnet', '--step', 'B', '--plan', '/p', '--base', '/b', '--output', '/o'])).toThrow('OPERATOR_USAGE');
   });
   test('mainnet confirmation names the chain', () => {
-    expect(confirmationPhrase({ network: 'mainnet', hash: '0x1' } as Review)).toBe('SIGN SN_MAIN 0x1');
-    expect(confirmationPhrase({ network: 'sepolia', hash: '0x1' } as Review)).toBe('SIGN 0x1');
+    const details = { version: '0x3' } as Review['details'];
+    const query = { version: '0x100000000000000000000000000000003' } as Review['details'];
+    expect(confirmationPhrase({ network: 'mainnet', hash: '0x1', details } as Review)).toBe('SIGN SN_MAIN 0x1');
+    expect(confirmationPhrase({ network: 'mainnet', hash: '0x1', details: query } as Review)).toBe('SIGN SN_MAIN ESTIMATE 0x1');
+    expect(confirmationPhrase({ network: 'sepolia', hash: '0x1', details } as Review)).toBe('SIGN 0x1');
   });
 });
 
@@ -278,6 +284,35 @@ describe('operator signing on mainnet', () => {
     const tampered = structuredClone(input) as OperatorInput & { transaction: { details: { nonce: string } } };
     tampered.transaction.details.nonce = '4';
     expect(() => broadcastRequest(tampered, KAT_INVOKE_HASH, artifact.signature)).toThrow('OPERATOR_SIGNATURE_INVALID');
+  });
+  test('a query-version signature yields a validation-enabled estimate request, never an add* body', async () => {
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc } = mainnetRpc(pins);
+    const raw = mainnetInput(k.publicKey) as { transaction: { details: Record<string, unknown> } };
+    raw.transaction.details.version = '0x100000000000000000000000000000003';
+    raw.transaction.details.resourceBounds = Object.fromEntries(['l1_gas', 'l2_gas', 'l1_data_gas']
+      .map(n => [n, { max_amount: '0', max_price_per_unit: '0' }]));
+    let phrase = '';
+    const artifact = await reviewAndSign(parseOperatorInput(raw), { rpc, kms: k.provider, mainnetPins: pins,
+      confirm: async review => { phrase = confirmationPhrase(review); return true; } }) as MainnetSignedArtifact;
+    expect(phrase).toBe(`SIGN SN_MAIN ESTIMATE ${artifact.transactionHash}`);
+    expect(artifact.unsentRequest.method).toBe('starknet_estimateFee');
+    const params = artifact.unsentRequest.params as { request: Record<string, unknown>[]; simulation_flags: unknown[] };
+    expect(params.simulation_flags).toEqual([]); // validation enabled
+    expect(params.request[0].version).toBe('0x100000000000000000000000000000003');
+    expect(params.request[0].signature).toEqual(artifact.signature.map(v => `0x${BigInt(v).toString(16)}`));
+  });
+  test('a v2 input file without a valid network reports OPERATOR_NETWORK_REQUIRED', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kamui-net-'));
+    try {
+      const file = join(dir, 'input.json');
+      const { network: _n, ...raw } = mainnetInput(MAINNET_PINS.publicKey);
+      await writeFile(file, JSON.stringify(raw)); await chmod(file, 0o600);
+      await expect(readPrivateInput(file)).rejects.toThrow('OPERATOR_NETWORK_REQUIRED');
+      await writeFile(file, JSON.stringify({ ...raw, network: 'Mainnet' }));
+      await expect(readPrivateInput(file)).rejects.toThrow('OPERATOR_NETWORK_REQUIRED');
+      await writeFile(file, JSON.stringify({ ...raw, network: 'mainnet', rpcUrl: 'ftp://x' }));
+      await expect(readPrivateInput(file)).rejects.toThrow('OPERATOR_PRIVATE_FILE_INVALID');
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
   test('a node that reports Sepolia stops a mainnet signature before KMS', async () => {
     const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey);
