@@ -390,14 +390,14 @@ bun run src/scripts/plan-mainnet-registry.ts --network mainnet \
 
 ## Sepolia dress rehearsal (10 December 2026)
 
-The whole runbook, A to E2, was run once on Sepolia with the same tooling, to find what the mainnet run would trip on. It ran on the branch before #82 (the delayed revoker removal), so it deployed the registry class of that time, `0x5ce15331…19b8`, not today's `0x471aadfa…409a`. The procedure and tooling findings carry over; the class-specific figures do not. A short re-run of B0 to C2 on the new class is cheap (about 21 STRK on Sepolia) if reviewers want it. `SEPOLIA_REHEARSAL_PINS.registry` now names the registry the planner derives for the current class (`0x4a5464ae…a4e`, not deployed yet), so such a re-run works with the tooling as committed; a test fails if the class changes without the pin. Every transaction was shown decoded, with its fee and network, and approved before it was signed. Every "Checks after" list was run against the chain.
+The whole runbook, A to E2, was run once on Sepolia with the same tooling, to find what the mainnet run would trip on. The first run (A to E2) used the registry class of the time, `0x5ce15331…19b8`. After #82 (delayed revoker removal) changed it to `0x471aadfa…409a`, B0 to C2 were **run again on the new class** the same day, with the same KMS admin and holders (see [Re-run on the current class](#re-run-on-the-current-class-b0-to-c2)). `SEPOLIA_REHEARSAL_PINS.registry` names that second registry; a test fails if the class changes without the pin. Every transaction was shown decoded, with its fee and network, and approved before it was signed. Every "Checks after" list was run against the chain.
 
 ### What was deployed (Sepolia only)
 
 | | Address or class | Notes |
 |---|---|---|
 | KMS admin (KmsK1Admin) | `0x5d5d1ed8392e874352c450af58f2009b503b7dba4f237e8100af10c039c106d` | Dedicated Sepolia Cloud KMS key (ring `kamui-registry-admin-sepolia`, key `registry-admin`, v1), never the mainnet ring. Pinned in `networks.ts` as `SEPOLIA_REHEARSAL_PINS`. |
-| JwkRegistry | `0x7652fd1837b208338b8d64ba1915be18d33b0c4d7fea40a690f2a9ce9cfe761` | Class `0x5ce15331…19b8`, deployed at block 19442467. Sepolia Google audience whitelisted; both current Google kids stored. |
+| JwkRegistry (first run) | `0x7652fd1837b208338b8d64ba1915be18d33b0c4d7fea40a690f2a9ce9cfe761` | Earlier class `0x5ce15331…19b8`, deployed at block 19442467. Sepolia Google audience whitelisted; both current Google kids stored. |
 | Governance stand-in | `0x66fb4e0de0cc19a658c014bcc6e15d26e3dc1d53357b7762b0ffe12dedf8573` | A Sepolia dev account; holds `DEFAULT_ADMIN_ROLE` after C2. |
 | Revoker stand-in | `0x2e96e6e563f18dfdfa0cd4db57e7ba948037bd9bf9033b43c018f3ad2710384` | A Sepolia dev account; holds `REVOKER_ROLE` after C2. |
 | KamuiAccount (rehearsal build) | `0x416c0795a0139a46aa48d3395f52aa2d8d133ca6e42f00b6eb18bd41bf3c5e` | `scarb build` with the mainnet constant in `component.cairo` replaced, locally, by the rehearsal registry. Not committed. |
@@ -406,6 +406,16 @@ The whole runbook, A to E2, was run once on Sepolia with the same tooling, to fi
 Fees paid (STRK): A0 4.71, A 0.068, B0 19.62, B ≈0.07, A2 0.037, C1 0.891, C2 0.395, D 84.94, E1 1.480, E2 0.025. The C1 and C2 maxima with ×1.5/×2 bounds were 2.909 and 1.304 STRK, under the 5 STRK cap.
 
 Checks that passed: the admin's class and public-key limbs; after B, the admin held all three roles and nobody else (dev wallet, both Sepolia relayers, governance, revoker) held any; after C1, `is_initialized`, the audience whitelisted, `get_key` and the `KeySet` events for both kids, revocation counters zero, and `watch:once` with 4 keys verified and 0 alerts; after C2, the admin held only `KEY_WRITER_ROLE`, governance only `DEFAULT_ADMIN_ROLE`, the revoker only `REVOKER_ROLE`, and the `RoleGranted`/`RoleRevoked` events matched. The planner accepted D only after C2 and confirmed the artifact carries the rehearsal registry. The API's `REQUIRE_OFFLINE_REGISTRY_ADMIN` gate logic passed for both relayers and refused the admin and governance accounts (run through the `SN_MAIN` code path; see finding 11). A local keychain, API and pepper service pointed at these contracts deployed a KamuiAccount for a real Google sign-in (`0x6c2bd403…d718`, 0.147 STRK, relayer-paid). With the keychain's pinned prover (v1.0.2), browser proving then failed (finding 15). With the v1.1.2 executor module swapped in locally (not committed; the prover module and the virtual OS program unchanged), the same sign-in proved in the browser (Chrome, Incognito) and the relayer submitted `recover`: tx `0x5633c0f2…88b7`, `SUCCEEDED`, 1.65 STRK, recovery job `succeeded`. So the classes built per D and E work end to end once the prover pin moves.
+
+### Re-run on the current class (B0 to C2)
+
+| | Value |
+|---|---|
+| JwkRegistry | `0x4a5464ae43b3fe4955c314f42bd72b1a9027fc67d18df5b171d43e8c0df6a4e`, class `0x471aadfa…409a` (compiled `0x271c10a5…04a`), deployed at block 19445493 |
+| Fees (STRK) | B0 20.771, B 0.068, A2 0.028 (2 STRK sent: the planner's shortfall after the admin's 6.71 STRK), C1 0.851 (max 2.809), C2 0.377 (max 1.245) |
+| `__validate__` | 18,445,702 L2 gas on C1 and 18,454,645 on C2, as in the first run |
+
+All the checks after B, C1 and C2 passed again, now including `pending_revoker_removal() == (0, 0)`. After C1, `watch:once` (with #77's class-hash and governance checks) reported 4 keys verified, 0 key alerts, 0 governance alerts, class `0x471aadfa…409a`. After C2, the admin held only `KEY_WRITER_ROLE`, governance only `DEFAULT_ADMIN_ROLE`, the revoker only `REVOKER_ROLE`, and the `RoleGranted`/`RoleRevoked` events matched the handoff. #82's delay applies to removing a revoker through governance; the admin's own `renounce_role(REVOKER_ROLE)` in C2 still takes effect at once, as the runbook assumes. A one-shot `watch:once` without a state file logs these role changes as history, not alerts, by design (`governance.ts`); live alerting on them needs the watcher running with a state file from before C2. D and E were not re-run: D needs a KamuiAccount built for this registry, and E does not depend on it.
 
 ### Findings, and what changed
 
@@ -418,7 +428,7 @@ Checks that passed: the admin's class and public-key limbs; after B, the admin h
 7. **The secp256k1 `__validate__` cost was unmeasured.** *Measured:* about 18.45M L2 gas (C1: 48.94M validated against 30.50M skip-validate; C2 the same). The 40M allowance stays as headroom.
 8. **The confirmation phrase is easy to paste short** (about 70 characters). The first estimate signature received only `SIGN`: it was refused correctly and nothing was signed, but the retry then failed with a generic `OPERATOR_FAILED` because the empty output file was still there. *Fixed:* `OPERATOR_OUTPUT_EXISTS`, plus a one-line hint for it and for `KMS_NOT_APPROVED`.
 9. **On Sepolia the estimate phrase did not say ESTIMATE.** *Fixed:* the rehearsal profile types `SIGN SN_SEPOLIA [ESTIMATE] <hash>`, the same shape as mainnet. Legacy Sepolia keeps `SIGN <hash>`.
-10. **Reads right after a receipt can disagree.** B0's class answered "not found" while its receipt was `PRE_CONFIRMED`. *Runbook:* wait for `ACCEPTED_ON_L2` before each "Checks after".
+10. **Reads right after a receipt can disagree.** B0's class answered "not found" while its receipt was `PRE_CONFIRMED`. In the re-run a new class answered "not found" once even after `ACCEPTED_ON_L2`, and the planner once failed with "Block not found" on the head block, because the public RPC sits behind several nodes. *Runbook:* wait for `ACCEPTED_ON_L2` before each "Checks after", and retry a not-found read once before acting on it.
 11. **The API governance gate cannot point at a second Sepolia registry.** Sepolia is pinned in code to the hosted registry (`governance.ts`), so `REQUIRE_OFFLINE_REGISTRY_ADMIN=true` refuses the rehearsal registry with `REGISTRY_GOVERNANCE_PIN_MISMATCH`. That is by design, and the code was not changed. The gate's role checks were run through the `SN_MAIN` path instead, with a configured pin.
 12. **Wallet metadata can be stale.** Two sncast accounts marked `deployed = true` were not deployed on Sepolia. The planner caught it (`HOLDER_NOT_DEPLOYED`). *Runbook:* read the governance and revoker accounts on chain before C2.
 13. **D for a non-mainnet registry needs a source edit.** Only the `mainnet` and `sepolia` features exist, and each pins one registry. The rehearsal replaced the mainnet constant locally and reverted it afterwards. That is acceptable for a rehearsal, but it must never be committed.
@@ -467,10 +477,10 @@ It does not replace the human review below.
 ## What was not verified
 
 - On mainnet, the secp256k1 `__validate__` cost of the KMS admin. It was measured on Sepolia (about 18.45M L2 gas), not on mainnet.
-- The mainnet admin-transaction estimates were made on a proxy registry of the earlier class, not the real one. The Sepolia rehearsal ran C1 and C2 on a real registry, but of the class before the delayed revoker removal (`0x5ce15331…19b8`).
-- The registry class `0x471aadfa…409a` has never been declared or deployed on any network; its tests are the snforge suite only. The Sepolia rehearsal predates it.
+- The mainnet admin-transaction estimates were made on a proxy registry of the earlier class, not the real one. The Sepolia rehearsal ran C1 and C2 on real registries of both the earlier class and the current one.
+- The registry class `0x471aadfa…409a` has never been declared or deployed on mainnet. It was declared and deployed on Sepolia in the rehearsal's re-run.
 - The independent check below predates `KEY_WRITER_ROLE` and the delayed revoker removal: its addresses and class hashes are the earlier ones.
-- The B0, C1, C2 and D fee figures, and the C1 hash, were not re-read for the class with the delayed revoker removal.
+- The mainnet B0, C1, C2 and D fee figures, and the C1 hash, were not re-read for the class with the delayed revoker removal. On Sepolia that class's B0 was 20.77 STRK, and C1 and C2 cost what they did on the earlier class.
 - The dev wallet's own validation cost.
 - E2's fee, which cannot be estimated before E1.
 - Sepolia's block time (only mainnet's was measured).
