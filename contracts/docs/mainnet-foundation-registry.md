@@ -17,7 +17,7 @@ The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.
 | JwkRegistry class | `0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506` | already declared on mainnet; `scarb build` reproduces it |
 | Registry salt | `0x6a776b5f72656769737472795f736e665f7631` (`'jwk_registry_snf_v1'`) | proposed here |
 | **JwkRegistry** | **`0x4d0bad702a94dd00043c67105bee5a70cde80f46d2e6a9f25857a5a1afb0f2a`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Not deployed. |
-| **KamuiAccount class** | **`0x4406cb8ea8147fd942c4e95f0284e03f1be5b0a7b8ed0124d76618796db1d20`**, compiled class hash `0x5af1edc96a168b1fa0c6dda6fc36343b2eb3ee6d51d12c17da41d228e43b266` (Blake2s; the Poseidon CASM hash would be `0x555a3754…cdd`) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
+| **KamuiAccount class** | **`0xbaceb0a540f1d40ebfa240db932bf88fa0ece9e7300ec53d81db9f04202aab`**, compiled class hash `0x1ec268c1af328688176d7c7520dce4c417efcf862abe2975b0530658d13e1b0` (Blake2s; the Poseidon CASM hash would be `0x555a3754…cdd`) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
 | ProverExecutor class | `0x7cd70481617236b1f51c391a7e514995ba937a11ffec590bb489d8b1f1e631a`, compiled `0x13414bad2fb13db8e7ef9bdd6ee54065f9ee936616d3e132d507010417708e7` | `scarb build`. **Not declared on mainnet** (`starknet_getClass` returns `CLASS_HASH_NOT_FOUND`). |
 | **ProverExecutor** | **`0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67`** | UDC, `unique = false`, salt `'prover_executor_v1'`, no calldata (as `deploy-executor.ts`). This is **not** Sepolia's `0x44c92150…bd4c`: today's toolchain gives a different class hash than the Sepolia deploy, although `prover_executor.cairo` has not changed. |
 
@@ -37,7 +37,7 @@ So the KamuiAccount class can be compiled and checked before the registry exists
 ## Order of operations
 
 **Prerequisites before A** (from the independent check of 10 December 2026):
-- **#68 merged, then this branch rebased and the class rebuilt.** The class hash in D depends on `contracts/src/session/component.cairo` as changed by #68. Building `main` with only this PR's `component.cairo` gives `0xbaceb0a5…2aab`, not `0x4406cb8e…d20`. After any rebase, rebuild and re-check the class hash and compiled class hash before D.
+- **Rebuild and re-check the class before D.** Done after #68 merged (`b354bcd`): rebuilt on main with scarb 2.22.0, the class is `0xbaceb0a5…2aab` (compiled `0x1ec268c1…e1b0`). It was `0x4406cb8e…d20` before #67 and #68 changed `session/component.cairo` and `core.cairo`. Any later change to the contracts on main changes it again: rebuild and compare with the planner's output immediately before D.
 - **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin both roles, and `DEFAULT_ADMIN_ROLE` can also `upgrade` the registry, so one KMS key can replace its code. Until the tooling accepts `SN_MAIN`, the admin cannot sign C1 or C2.
 
 | # | Transaction | Signed by | Estimate (STRK) | Max with planner bounds (STRK) |
@@ -46,12 +46,12 @@ So the KamuiAccount class can be compiled and checked before the registry exists
 | A2 | Send 8 STRK to the KMS admin, for its fees | dev wallet | 0.038805 | 0.116415 |
 | B | Deploy the JwkRegistry through the UDC | dev wallet | 0.065748 | 0.197245 |
 | C1 | `initialize` + `set_key` for each current Google key | KMS admin | 0.585624 (proxy) | 3.505414 |
-| D | Declare the KamuiAccount class | dev wallet | 101.615006 | 304.845019 |
+| D | Declare the KamuiAccount class | dev wallet | 103.041212 | 309.123637 |
 | E1 | Declare ProverExecutor | dev wallet | 1.773348 | 5.320045 |
 | E2 | Deploy ProverExecutor through the UDC | dev wallet | about 0.07, like B: it cannot be estimated until E1 lands | — |
 | C2 | Grant `REVOKER_ROLE` to its holder, then the admin renounces it | KMS admin | 0.040001 (proxy) | 1.868544 |
 
-Total estimated: **about 104.3 STRK**, about 102 of it for D. Plan to hold about 320 STRK across the two signers, because a wallet usually needs its maximum fee available, not the estimate. For comparison, the 10 December KamuiAccount declaration cost 87.0 STRK.
+Total estimated: **about 105.7 STRK**, about 103 of it for D (re-estimated for the rebuilt class at block 19282205; the other rows were within 2% of these values there). Plan to hold about 320 STRK across the two signers, because a wallet usually needs its maximum fee available, not the estimate. For comparison, the 10 December KamuiAccount declaration cost 87.0 STRK.
 
 How the estimates were made: `starknet_estimateFee` with `SKIP_VALIDATE`, query version `0x1…03`, zero resource bounds, at block 19279844. The l2 gas price was 21,856,783,426 fri.
 - **Dev-wallet rows (A, A2, B, D, E1).** The sender is a stand-in: `0x5dfd1daa…f787`, the mainnet-proof DevAccount. The dev wallet has not been named yet. The wallet's own `__validate__` is not counted; for a standard account it adds roughly 0.01–0.05 STRK. A2 was estimated with a 1-fri transfer, so the stand-in's balance does not matter.
@@ -138,10 +138,10 @@ So the D3 override-recovery client does not need to be in `initialize`: add it l
 
 ### D. Declare the KamuiAccount class (dev wallet)
 
-Build it with `cd contracts && scarb build`. The default features are `mainnet`, and the toolchain is scarb 2.22.0 (`.tool-versions`). Declare `target/dev/kamui_KamuiAccount.contract_class.json` with compiled class hash `0x5af1edc96a168b1fa0c6dda6fc36343b2eb3ee6d51d12c17da41d228e43b266`. Expect class hash `0x4406cb8ea8147fd942c4e95f0284e03f1be5b0a7b8ed0124d76618796db1d20`. `bun run declare:account` does this with `OWNER_*` env keys. Under this runbook, use Adrien's wallet tool instead (sncast or starknet.js), so that no key sits in an env file.
+Build it with `cd contracts && scarb build`. The default features are `mainnet`, and the toolchain is scarb 2.22.0 (`.tool-versions`). Declare `target/dev/kamui_KamuiAccount.contract_class.json` with compiled class hash `0x1ec268c1af328688176d7c7520dce4c417efcf862abe2975b0530658d13e1b0`. Expect class hash `0xbaceb0a540f1d40ebfa240db932bf88fa0ece9e7300ec53d81db9f04202aab`. `bun run declare:account` does this with `OWNER_*` env keys. Under this runbook, use Adrien's wallet tool instead (sncast or starknet.js), so that no key sits in an env file.
 
 Checks after D:
-- `starknet_getClass(0x4406cb8e…d20)` returns the class.
+- `starknet_getClass(0xbaceb0a5…2aab)` returns the class.
 - Deploy one throwaway KamuiAccount and check that a login proof is verified against `0x4d0bad70…f2a`. This is the same check as `mainnet-proof-final-class.md`.
 
 #### `PROOF_VALIDITY_BLOCKS` stays 1000
@@ -217,13 +217,13 @@ bun run src/scripts/plan-mainnet-registry.ts \
 ## After it lands (document only; not done in this PR)
 
 - `services/backend/src/services/registry/governance.ts`: add `SN_MAIN → 0x4d0bad70…f2a` to `CODE_PINS`, and remove the `SN_MAIN_PINNED_REGISTRY_ADDRESS` path and its `REGISTRY_GOVERNANCE_PIN_UNSET` case for mainnet. Update the tests.
-- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x4406cb8e…d20`, `SN_MAIN_REGISTRY_ADDRESS=0x4d0bad70…f2a`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
+- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0xbaceb0a5…2aab`, `SN_MAIN_REGISTRY_ADDRESS=0x4d0bad70…f2a`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
 - `infra/gcp/README.md` and the top-level `README.md`: replace "not deployed / not decided" with the addresses and blocks.
 - Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x4d0bad70…f2a`, and re-enable browser proving on `SN_MAIN` once both exist.
 
 ## Decisions Adrien still has to make
 
-1. **The dev wallet** that signs A, A2, B, D, E1 and E2. It needs about 104 STRK of estimated fees plus the 8 STRK it sends the admin, or about 320 STRK if it must hold every transaction's maximum fee.
+1. **The dev wallet** that signs A, A2, B, D, E1 and E2. It needs about 106 STRK of estimated fees plus the 8 STRK it sends the admin, or about 320 STRK if it must hold every transaction's maximum fee.
 2. **Who holds `REVOKER_ROLE`**. Not chosen here. Options:
    - a second Cloud KMS key, with its own KmsK1Admin account, separate IAM and a separate operator;
    - a Foundation multisig account (e.g. Argent or Braavos multisig);
