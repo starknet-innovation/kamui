@@ -100,9 +100,11 @@ jobs:
           set -euo pipefail
           for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
 
+      # The backend's own pinned TypeScript (package.json devDependencies). `bunx tsc` would
+      # fetch the unrelated npm package named `tsc` on a runner that has no compiler installed.
       - name: Typecheck
         working-directory: services/backend
-        run: bunx tsc --noEmit
+        run: bun run typecheck
 
       - name: Test
         working-directory: services/backend
