@@ -135,6 +135,56 @@ export function governanceHandoffCalls(registry: string, owner: string, governan
   ];
 }
 
+/** What the deployed registry holds of C1, read from chain. `keys` is undefined when the issuer's keys could not be fetched. */
+export type RegistryContent = {
+  initialized: boolean;
+  /** `is_whitelisted(Google, GOOGLE_RECOVERY_AUD)`. */
+  audienceWhitelisted: boolean;
+  /** Each key Google publishes now, and what `get_key` returns for its kid (null: no such key). */
+  keys?: { kid: string; limbs: bigint[]; stored: bigint[] | null }[];
+};
+export type C1Plan =
+  | { status: 'done' }
+  | { status: 'calls'; calls: Call[]; initialize: boolean }
+  | { status: 'blocked'; reason: string };
+
+/**
+ * What is left of C1 on a registry, from its content rather than from `is_initialized` alone:
+ * an `initialize` without keys leaves a registry no Google proof verifies against. C1 is done
+ * only when the registry is initialized, the Google recovery audience is whitelisted and every
+ * key Google publishes now is stored with the same modulus. Otherwise the missing writes are
+ * planned, and `initialize` is not repeated (it reverts on a second call). A stored key that
+ * differs from the published one is never overwritten by a plan: it blocks.
+ * `ownerIsAdmin`: whether the KMS admin still holds DEFAULT_ADMIN_ROLE, which `add_whitelisted` needs.
+ */
+export function c1Plan(registry: string, content: RegistryContent, ownerIsAdmin: boolean): C1Plan {
+  if (!content.keys || content.keys.length === 0) return { status: 'blocked', reason: "Google's current keys are not available, so the registry's keys cannot be planned or checked" };
+  const differs = content.keys.find((k) => k.stored && (k.stored.length !== k.limbs.length || k.stored.some((limb, i) => limb !== k.limbs[i])));
+  if (differs) return { status: 'blocked', reason: `REGISTRY_KEY_MISMATCH: the registry stores another modulus than Google publishes for kid ${differs.kid}; investigate before any write` };
+  const missing = content.keys.filter((k) => !k.stored).map((k) => setKeyCall(registry, 0, k.kid, k.limbs));
+  if (!content.initialized) return { status: 'calls', initialize: true, calls: [initializeCall(registry, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]), ...missing] };
+  if (!content.audienceWhitelisted && !ownerIsAdmin) {
+    return { status: 'blocked', reason: 'the registry is initialized without the Google recovery audience, and the KMS admin no longer holds DEFAULT_ADMIN_ROLE: the governance account must send add_whitelisted(Google, recovery aud)' };
+  }
+  const calls = [...(content.audienceWhitelisted ? [] : [addWhitelistedCall(registry, 0, GOOGLE_RECOVERY_AUD)]), ...missing];
+  return calls.length ? { status: 'calls', initialize: false, calls } : { status: 'done' };
+}
+
+/**
+ * Why D (declaring the account class that pins the registry) is refused on a deployed registry,
+ * or undefined when it may go ahead. The class is declared only once the registry it pins works
+ * for Google recovery (C1), the KMS admin is reduced to key writer (C2), and a named governance
+ * account has been read on chain as the holder of DEFAULT_ADMIN_ROLE: without that last read,
+ * "the KMS admin holds no admin role" also describes a registry nobody administers.
+ */
+export function declareRefusal(s: { registryDeployed: boolean; c1Done: boolean; c2Done: boolean; governanceIsAdmin: boolean | undefined }): string | undefined {
+  if (!s.registryDeployed) return undefined;
+  if (!s.c1Done || !s.c2Done) return 'REFUSED: the registry is deployed but C1 and the governance handoff (C2) are not both done; the account class is declared only once the KMS admin holds KEY_WRITER_ROLE alone';
+  if (s.governanceIsAdmin === undefined) return 'REFUSED: C2 is done, but no governance account was named: pass --governance so its DEFAULT_ADMIN_ROLE is read on chain before the account class is declared';
+  if (!s.governanceIsAdmin) return 'REFUSED: --governance does not hold DEFAULT_ADMIN_ROLE on the registry';
+  return undefined;
+}
+
 export function strkTransferCall(to: string, amountFri: bigint): Call {
   const mask = (1n << 128n) - 1n;
   return { contractAddress: STRK_TOKEN, entrypoint: 'transfer', calldata: [hex(to), hex(amountFri & mask), hex(amountFri >> 128n)] };
