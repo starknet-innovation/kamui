@@ -65,6 +65,8 @@ function checkedProof(proof: ClientProof, expectedMessage: string, chainId: stri
 
 export function browserRecoverBackend(args: {
   apiUrl: string; provider: RpcProvider; classHash: string; prove: ClientProver;
+  /** The network the caller is configured for (chain id felt). The provider must report the same one. */
+  chainId: string;
   polling?: RecoveryPollingOptions; send?: Parameters<typeof httpRecoverBackend>[1];
   onStatus?: (message: string) => void;
   /** Local proving is complete; submission may now broadcast and cannot be cancelled. */
@@ -74,10 +76,12 @@ export function browserRecoverBackend(args: {
 }): RecoverBackend {
   return { async recover(request) {
     args.assertSupported?.();
+    if (!v2ConfigFor(args.chainId)) throw new Error('prover: no proving profile for this network');
     const claims = decodeIdToken(request.jwt);
     if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
     const id = identity(claims, request.pepper);
     if (!sameFelt(accountAddress(args.classHash, claims.aud, id), request.account)) throw new Error('prover: account mismatch');
+    if (!sameFelt(await args.provider.getChainId(), args.chainId)) throw new Error('prover: the RPC is on another network than this keychain');
     const reader = new KamuiReader(args.provider, request.account);
     if (!(await reader.isDeployed())) {
       args.onStatus?.('Deploying your account…');
@@ -90,7 +94,7 @@ export function browserRecoverBackend(args: {
       throw new Error('prover: owners changed; start a fresh sign-in before proving');
     }
     const expected = recoveryMessage(request.account, id, request.newPubkey, anchor);
-    const proof = checkedProof(await args.prove(request, anchor), expected, await args.provider.getChainId());
+    const proof = checkedProof(await args.prove(request, anchor), expected, args.chainId);
     args.onSubmitting?.();
     args.onStatus?.('Submitting your proof…');
     return httpRecoverBackend<ClientProof & { account: string; newPubkey: string; signature: string[]; override: false }>(args.apiUrl, args.send, args.polling, '/relay').recover({

@@ -106,7 +106,7 @@ describe('browser recovery orchestration', () => {
   test('existing-account proof submission contains no JWT, pepper, blinding, key proof or adapter extras', async () => {
     const f = setup();
     let proved = 0;
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, polling: { pollIntervalMs: 0 }, send: f.send, prove: async (r, anchor) => {
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, polling: { pollIntervalMs: 0 }, send: f.send, prove: async (r, anchor) => {
       proved++;
       expect(r.jwt).toBe(request().jwt);
       expect(anchor).toBe(ANCHOR);
@@ -129,7 +129,7 @@ describe('browser recovery orchestration', () => {
   test('first deployment authenticates before proving and uses distinct job capabilities', async () => {
     const f = setup(false);
     let proved = false;
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, polling: { pollIntervalMs: 0 }, prove: async (_r, anchor) => {
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, polling: { pollIntervalMs: 0 }, prove: async (_r, anchor) => {
       expect(f.state.deployed).toBe(true);
       expect(f.waits).toEqual(['0xa']);
       expect(anchor).toBe('0x0');
@@ -144,17 +144,39 @@ describe('browser recovery orchestration', () => {
     expect(f.requests[2]!.body).not.toHaveProperty('jwt');
   });
 
+  test('the configured network decides: an RPC on another network, or a network without a profile, is refused before any request or proof', async () => {
+    const f = setup(false);
+    let proved = 0;
+    f.provider.getChainId = async () => MAINNET;
+    const wrongRpc = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, prove: async () => { proved++; return proof(); } });
+    await expect(wrongRpc.recover(request())).rejects.toThrow('the RPC is on another network than this keychain');
+    const noProfile = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: '0x1234', provider: f.provider, send: f.send, prove: async () => { proved++; return proof(); } });
+    await expect(noProfile.recover(request())).rejects.toThrow('no proving profile for this network');
+    expect(proved).toBe(0);
+    expect(f.requests).toHaveLength(0);
+  });
+
+  test('a mainnet keychain accepts only a mainnet proof', async () => {
+    const f = setup();
+    f.provider.getChainId = async () => MAINNET;
+    const mainnetProof = (anchor: string): ClientProof => ({ proof: Buffer.from(V2_HEADER + '00', 'hex').toString('base64'), proofFacts: clientProofFacts(preimage(anchor, V2_MAINNET_CONFIG), message(anchor), MAINNET) });
+    const ok = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: MAINNET, provider: f.provider, polling: { pollIntervalMs: 0 }, send: f.send, prove: async (_r, anchor) => mainnetProof(anchor) });
+    expect(await ok.recover(request())).toEqual({ transaction_hash: '0xb' });
+    const sepoliaProof = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: MAINNET, provider: f.provider, send: f.send, prove: async (_r, anchor) => proof(anchor) });
+    await expect(sepoliaProof.recover(request())).rejects.toThrow('recovery output mismatch');
+  });
+
   test('unsupported proving fails before first-deployment authentication or chain access', async () => {
     const f = setup(false);
     f.provider.getClassHashAt = async () => { throw Error('must not read'); };
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, assertSupported: () => { throw Error('unsupported browser'); }, prove: async () => { throw Error('must not prove'); } });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, assertSupported: () => { throw Error('unsupported browser'); }, prove: async () => { throw Error('must not prove'); } });
     await expect(backend.recover(request())).rejects.toThrow('unsupported browser');
     expect(f.requests).toEqual([]);
   });
 
   test('a failed browser proof never falls back to an API prover or submits private input', async () => {
     const f = setup();
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, prove: async () => { throw Error('browser memory exhausted'); } });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, prove: async () => { throw Error('browser memory exhausted'); } });
     await expect(backend.recover(request())).rejects.toThrow('browser memory exhausted');
     expect(f.requests).toEqual([]);
   });
@@ -163,7 +185,7 @@ describe('browser recovery orchestration', () => {
     const f = setup(false);
     let proved = 0;
     f.provider.getClassHashAt = async () => { throw Error('must not read'); };
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, prove: async () => { proved++; return proof(); } });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, prove: async () => { proved++; return proof(); } });
     const jwt = `${B64({ alg: 'RS256', kid: 'k' })}.${B64({ ...CLAIMS, exp: Math.floor(Date.now() / 1000) + 899 })}.c2ln`;
     await expect(backend.recover({ ...request(), jwt })).rejects.toThrow('expires too soon');
     expect(proved).toBe(0);
@@ -173,7 +195,7 @@ describe('browser recovery orchestration', () => {
   test('a changed signature anchor stops before expensive proving or relay', async () => {
     const f = setup();
     let proved = 0;
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, prove: async () => { proved++; return proof(); } });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, prove: async () => { proved++; return proof(); } });
     await expect(backend.recover({ ...request(), ownersAnchor: '0x778' })).rejects.toThrow('owners changed');
     expect(proved).toBe(0);
     expect(f.requests).toEqual([]);
@@ -186,11 +208,11 @@ describe('browser recovery orchestration', () => {
   test('submission hook runs once after proof validation and before any relay request', async () => {
     const f = setup();
     const events: string[] = [];
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, polling: { pollIntervalMs: 0 }, prove: async () => { events.push('prove'); return proof(); }, onSubmitting: () => events.push('submitting'), onStatus: status => events.push(status), send: async (url, init) => { events.push(new URL(url).pathname); return f.send(url, init); } });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, polling: { pollIntervalMs: 0 }, prove: async () => { events.push('prove'); return proof(); }, onSubmitting: () => events.push('submitting'), onStatus: status => events.push(status), send: async (url, init) => { events.push(new URL(url).pathname); return f.send(url, init); } });
     await backend.recover(request());
     expect(events).toEqual(['prove', 'submitting', 'Submitting your proof…', '/relay', '/recover/status']);
     let submitted = 0;
-    const failed = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, prove: async () => ({ ...proof(), proofFacts: [] }), onSubmitting: () => { submitted++; } });
+    const failed = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, prove: async () => ({ ...proof(), proofFacts: [] }), onSubmitting: () => { submitted++; } });
     await expect(failed.recover(request())).rejects.toThrow('recovery output mismatch');
     expect(submitted).toBe(0);
   });
@@ -198,7 +220,7 @@ describe('browser recovery orchestration', () => {
   test('RPC outages are not mistaken for a first deployment and do not send the token', async () => {
     const f = setup();
     f.provider.getClassHashAt = async () => { throw Error('RPC unavailable'); };
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, prove: async () => proof() });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, prove: async () => proof() });
     await expect(backend.recover(request())).rejects.toThrow('RPC unavailable');
     expect(f.requests).toEqual([]);
   });
@@ -209,7 +231,7 @@ describe('browser recovery orchestration', () => {
       if (!f.state.deployed) throw { isType: (name: string) => name === 'CONTRACT_NOT_FOUND', baseError: { code: 20 } };
       return CLASS;
     };
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, polling: { pollIntervalMs: 0 }, prove: async (_r, anchor) => proof(anchor) });
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, polling: { pollIntervalMs: 0 }, prove: async (_r, anchor) => proof(anchor) });
     expect(await backend.recover(request())).toEqual({ transaction_hash: '0xb' });
     expect(f.requests[0]!.path).toBe('/deploy/authenticated');
   });
@@ -222,7 +244,7 @@ describe('browser recovery orchestration', () => {
       if (mode === 'program') p.proofFacts[2] = '0x1';
       if (mode === 'version') p.proofFacts[0] = shortStringFelt('PROOF1');
       if (mode === 'header') p.proof = 'AAAA';
-      const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, send: f.send, prove: async () => p });
+      const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, prove: async () => p });
       await expect(backend.recover({ ...request(), ...(mode === 'account' ? { account: '0x1' } : {}) })).rejects.toThrow('prover:');
       expect(f.requests).toEqual([]);
     }
@@ -231,7 +253,7 @@ describe('browser recovery orchestration', () => {
   test('a lost relay response retries identical proof and capability without re-proving', async () => {
     const f = setup();
     let attempts = 0, proved = 0;
-    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, provider: f.provider, polling: { pollIntervalMs: 0 }, prove: async () => { proved++; return proof(); }, send: async (url, init) => {
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, polling: { pollIntervalMs: 0 }, prove: async () => { proved++; return proof(); }, send: async (url, init) => {
       if (url.endsWith('/relay') && ++attempts === 1) {
         // The attempt was accepted, but its HTTP response was lost.
         f.requests.push({ path: '/relay', body: JSON.parse(init.body) });

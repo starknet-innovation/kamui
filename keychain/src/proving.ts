@@ -16,9 +16,10 @@ export function provingSupported(): boolean {
   return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && WebAssembly.validate(MEMORY64);
 }
 // The primary endpoint per network; the transport itself checks the chain id and falls back.
-const PROVING_ENDPOINTS = new Set([SEPOLIA_PROVER_RPC, MAINNET_PROVER_RPC]);
-export function assertBrowserProvingSupported(endpoint = PROVING_RPC_ENDPOINT) {
-  if (!PROVING_ENDPOINTS.has(endpoint)) throw new Error('Browser proving requires a pinned public Starknet RPC endpoint.');
+const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };
+/** Accepts only the pinned endpoint of the keychain's own network. */
+export function assertBrowserProvingSupported(endpoint: string, chain: string) {
+  if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
   if (!provingSupported()) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
@@ -62,9 +63,9 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
 
 type Receipt = { kind: string; proof?: number[]; output_preimage?: string[] };
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
-export function browserProver(args: { rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal }): ClientProver {
+export function browserProver(args: { chain: string; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal }): ClientProver {
   return async (request, anchor) => {
-    assertBrowserProvingSupported(args.rpcUrl);
+    assertBrowserProvingSupported(args.rpcUrl, args.chain);
     const lifetime = new AbortController();
     const deadline = Date.now() + PROVING_TIMEOUT_MS;
     let controller: Controller | undefined;

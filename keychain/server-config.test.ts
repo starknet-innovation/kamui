@@ -170,7 +170,7 @@ describe('chain profile', () => {
       .toMatchObject({ proverExecutor: '0x123', jwkRegistry: '0x456', classHash: '0x789' });
   });
 
-  test('SN_MAIN without an executor and a registry turns browser proving off and reads the mainnet values', () => {
+  test('SN_MAIN without an executor turns browser proving off and reads the mainnet values', () => {
     const profile = chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments);
     expect(profile).toEqual({
       chain: 'SN_MAIN', browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '',
@@ -178,29 +178,50 @@ describe('chain profile', () => {
     });
   });
 
-  test('SN_MAIN never uses the Sepolia executor, registry or class, and names what it ignores without both', () => {
-    const profile = chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123' }, { ...deployments, SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: undefined, SN_MAIN_REGISTRY_ADDRESS: '0x77' });
-    expect(profile.browserProving).toBe(false);
-    expect(profile.proverExecutor).toBe('');
-    expect(profile.jwkRegistry).toBe('');
-    expect(profile.classHash).toBeUndefined();
-    expect(profile.ignored).toEqual(['PROVER_EXECUTOR_ADDRESS']);
-    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', JWK_REGISTRY_ADDRESS: '0xabc', KAMUI_ACCOUNT_CLASS_HASH: '0xdef' }, deployments))
-      .toMatchObject({ browserProving: false, jwkRegistry: '', classHash: '0xdef', ignored: ['JWK_REGISTRY_ADDRESS'] });
+  // A production entry for the tests: the real table has none until the Foundation's class exists.
+  const registries = {
+    '0xc1': { registry: '0xabc', production: true, note: 'test production class' },
+    '0xc2': { registry: '0xdef', production: false, note: 'test proof class' },
+  };
+
+  test('SN_MAIN never uses the Sepolia executor, registry or class, and names what it ignores', () => {
+    const profile = chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123' }, { ...deployments, SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: undefined, SN_MAIN_REGISTRY_ADDRESS: '0x77' }, false, registries);
+    expect(profile).toMatchObject({ browserProving: false, proverExecutor: '', jwkRegistry: '', classHash: undefined, ignored: ['PROVER_EXECUTOR_ADDRESS'] });
+    // A class not in the table never proves, and its registry setting cannot be checked: ignored.
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123', JWK_REGISTRY_ADDRESS: '0xabc', KAMUI_ACCOUNT_CLASS_HASH: '0xc9' }, deployments, false, registries))
+      .toMatchObject({ browserProving: false, jwkRegistry: '', classHash: '0xc9', ignored: ['PROVER_EXECUTOR_ADDRESS', 'JWK_REGISTRY_ADDRESS'] });
   });
 
-  test('SN_MAIN proves in the browser once the environment names a non-zero executor and registry', () => {
-    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123', JWK_REGISTRY_ADDRESS: '0xabc' }, deployments)).toEqual({
+  test('SN_MAIN proves in the browser only for a production class, against the registry the class trusts', () => {
+    const on = { CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123' };
+    expect(chainProfile(on, deployments, false, registries)).toEqual({
       chain: 'SN_MAIN', browserProving: true,
       proverRpcUrl: MAINNET_PROVER_RPC, proverRpcFallbackUrl: MAINNET_PROVER_RPC_FALLBACK,
       proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', defaultRpcUrl: undefined, eip191VerifierClass: '0x1911', ignored: [],
     });
-    // No defaults: deployments.env cannot turn it on, and zero or malformed values do not count.
-    expect(chainProfile({ CHAIN_ID: 'SN_MAIN' }, { ...deployments, SN_MAIN_REGISTRY_ADDRESS: '0x77', SN_MAIN_PROVER_EXECUTOR_ADDRESS: '0x88' }).browserProving).toBe(false);
-    for (const [PROVER_EXECUTOR_ADDRESS, JWK_REGISTRY_ADDRESS] of [['0x0', '0xabc'], ['0x123', '0x0'], ['123', '0xabc'], ['0x123', 'registry'], ['0x123', '']]) {
-      const profile = chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS, JWK_REGISTRY_ADDRESS }, deployments);
-      expect(profile).toMatchObject({ browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '', proverExecutor: '', jwkRegistry: '' });
+    // The same registry, written another way, is accepted.
+    expect(chainProfile({ ...on, JWK_REGISTRY_ADDRESS: '0x0ABC' }, deployments, false, registries).jwkRegistry).toBe('0xabc');
+    // A non-production class (Carlos's proof class) never proves; zero or malformed executors do not count.
+    expect(chainProfile({ ...on, KAMUI_ACCOUNT_CLASS_HASH: '0xc2' }, deployments, false, registries).browserProving).toBe(false);
+    for (const PROVER_EXECUTOR_ADDRESS of ['0x0', '123', '', undefined]) {
+      expect(chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS }, deployments, false, registries))
+        .toMatchObject({ browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '', proverExecutor: '', jwkRegistry: '' });
     }
+  });
+
+  test('SN_MAIN refuses to start when JWK_REGISTRY_ADDRESS names another registry than the class trusts', () => {
+    expect(() => chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123', JWK_REGISTRY_ADDRESS: '0x77' }, deployments, false, registries)).toThrow('CLASS_REGISTRY_MISMATCH JWK_REGISTRY_ADDRESS');
+    expect(() => chainProfile({ CHAIN_ID: 'SN_MAIN', JWK_REGISTRY_ADDRESS: '0xabc', KAMUI_ACCOUNT_CLASS_HASH: '0xc2' }, deployments, false, registries)).toThrow('CLASS_REGISTRY_MISMATCH');
+    // The real table: the proof class 0x10af… trusts only the test registry, and never proves.
+    const proofClass = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
+    expect(() => chainProfile({ CHAIN_ID: 'SN_MAIN', KAMUI_ACCOUNT_CLASS_HASH: proofClass, JWK_REGISTRY_ADDRESS: '0x1234' }, deployments)).toThrow('CLASS_REGISTRY_MISMATCH');
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', KAMUI_ACCOUNT_CLASS_HASH: proofClass, PROVER_EXECUTOR_ADDRESS: '0x123' }, deployments).browserProving).toBe(false);
+  });
+
+  test('the class table is the same file in the keychain and the API', async () => {
+    const keychain = await Bun.file(new URL('./class-registry.ts', import.meta.url)).text();
+    const api = await Bun.file(new URL('../services/backend/src/class-registry.ts', import.meta.url)).text();
+    expect(keychain).toBe(api);
   });
 
   test('the mainnet prover endpoints are the pinned transport\'s mainnet allow-list', async () => {
@@ -213,10 +234,15 @@ describe('chain profile', () => {
   test('chain-prefixed values are read from the environment before deployments.env, after the generic names', () => {
     const env = { CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xe1', SN_MAIN_REGISTRY_ADDRESS: '0xe2', SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS: '0xe3' };
     // The production image has no deployments.env: the prefixed environment names alone are enough.
-    expect(chainProfile(env, {})).toMatchObject({ classHash: '0xe1', jwkRegistry: '0xe2', eip191VerifierClass: '0xe3' });
-    expect(chainProfile(env, deployments)).toMatchObject({ classHash: '0xe1', jwkRegistry: '0xe2', eip191VerifierClass: '0xe3' });
-    expect(chainProfile({ ...env, KAMUI_ACCOUNT_CLASS_HASH: '0xf1', JWK_REGISTRY_ADDRESS: '0xf2', EIP191_SECP256K1_VERIFIER_CLASS: '0xf3' }, deployments))
-      .toMatchObject({ classHash: '0xf1', jwkRegistry: '0xf2', eip191VerifierClass: '0xf3' });
+    // On mainnet the registry comes from the class (class-registry.ts), never from these settings.
+    expect(chainProfile(env, {})).toMatchObject({ classHash: '0xe1', jwkRegistry: '', eip191VerifierClass: '0xe3' });
+    expect(chainProfile(env, deployments)).toMatchObject({ classHash: '0xe1', jwkRegistry: '', eip191VerifierClass: '0xe3' });
+    expect(chainProfile({ ...env, KAMUI_ACCOUNT_CLASS_HASH: '0xf1', EIP191_SECP256K1_VERIFIER_CLASS: '0xf3' }, deployments))
+      .toMatchObject({ classHash: '0xf1', eip191VerifierClass: '0xf3' });
+    expect(chainProfile({ CHAIN_ID: 'SN_SEPOLIA', SN_SEPOLIA_REGISTRY_ADDRESS: '0xe6' }, deployments).jwkRegistry).toBe('0xe6');
+    // A prefixed class in the table is bound like the generic one.
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xc1', PROVER_EXECUTOR_ADDRESS: '0x123' }, {}, false, registries))
+      .toMatchObject({ browserProving: true, jwkRegistry: '0xabc' });
     expect(chainProfile({ CHAIN_ID: 'SN_SEPOLIA', SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH: '0xe5' }, deployments).classHash).toBe('0xe5');
     // Another chain's prefixed names are never read.
     expect(chainProfile({ CHAIN_ID: 'SN_MAIN', SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH: '0xe5' }, {}).classHash).toBeUndefined();

@@ -30,6 +30,7 @@ import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
+import { assertMainnetRegistryMatchesClass } from '../../class-registry';
 import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { MemoryLedger, loadBudgets, type Budgets } from '../sponsor/budgets';
@@ -68,6 +69,21 @@ async function main(): Promise<void> {
   // Kamui: with CHAIN_ID set the api starts without the RPC and checks the chain in the background.
   const { chain, chainId, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
+  // On mainnet the class decides the registry (class-registry.ts): a registry setting that names
+  // another one would have the gate and the watcher check a registry the accounts do not trust.
+  if (chain === 'SN_MAIN') {
+    try {
+      assertMainnetRegistryMatchesClass(accountClassHash(chain), {
+        SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
+        SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      const setting = /^CLASS_REGISTRY_MISMATCH (SN_MAIN_REGISTRY_ADDRESS|SN_MAIN_PINNED_REGISTRY_ADDRESS)$/.exec(message)?.[1];
+      log('error', setting ? 'class_registry_mismatch' : 'account_class_unset', setting ? { setting, chain } : { chain });
+      process.exit(1);
+    }
+  }
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
   if (governanceFlag === 'true') {
