@@ -232,6 +232,27 @@ describe('frame mode', () => {
     expect(browser.state.visible).toBe(false);
   });
 
+  test('aborting a queued request rejects it at once, posts nothing for it and leaves the active one alone', async () => {
+    const browser = fakeBrowser();
+    const first = connectWithFrame(options, memoryStore(), { environment: browser.environment });
+    const controller = new AbortController();
+    const second = connectWithFrame(options, memoryStore(), { environment: browser.environment, signal: controller.signal });
+    browser.ready();
+    await tick();
+    expect(browser.requests()).toHaveLength(1);
+    controller.abort();
+    const outcome = await Promise.race([second.then(() => 'resolved', (e: KeychainFrameError) => e.code), new Promise((r) => setTimeout(() => r('still pending'), 50))]);
+    expect(outcome).toBe('aborted');
+    // The active request is untouched: still shown, not cancelled, and answered as usual.
+    expect(browser.state.visible).toBe(true);
+    expect(browser.cancels()).toHaveLength(0);
+    browser.deliver({ kamui: FRAME_RESULT, fragment: connectAnswer(browser.requests()[0]!.data.fragment) });
+    expect((await first).account).toBe(ACCOUNT);
+    await tick();
+    // Nothing is ever posted for the aborted one.
+    expect(browser.requests()).toHaveLength(1);
+  });
+
   test('an abort before the frame is ready posts nothing into it', async () => {
     const browser = fakeBrowser();
     const controller = new AbortController();

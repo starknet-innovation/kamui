@@ -366,10 +366,26 @@ function viaFrame<T>(
   // The pending request stays in this page's memory, as in popup mode. Nothing is reloaded.
   const pending = memoryStore();
   const fragment = new URL(begin(pending)).hash;
-  const run = () => awaitFrame(frame, kind, fragment, options, environment).then((answer) => finish(answer, pending)!);
-  const result = frame.queue.then(run, run);
-  frame.queue = result.catch(() => {});
-  return result;
+  const signal = options.signal;
+  const aborted = () => new KeychainFrameError('aborted', 'keychain: the request was cancelled');
+  // A request aborted while it waits its turn is never posted: it rejects at once, and the
+  // request the frame is showing goes on untouched.
+  let started = false;
+  const run = () => {
+    if (signal?.aborted) return Promise.reject(aborted());
+    started = true;
+    return awaitFrame(frame, kind, fragment, options, environment).then((answer) => finish(answer, pending)!);
+  };
+  const queued = frame.queue.then(run, run);
+  frame.queue = queued.catch(() => {});
+  if (!signal) return queued;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      if (!started) reject(aborted());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    queued.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 /**
