@@ -1,18 +1,20 @@
 // Mainnet (SN_MAIN) signing: explicit network, pinned key/account/registry, call allowlist, the
-// planner's KMS digest known-answer vector, and no path from a Sepolia key or chain to a mainnet
+// strict decoding of every call, the issuer check on set_key, the planner's KMS digest known-answer
+// vector, and no path from a Sepolia key or chain to a mainnet
 // signature (or back). Synthetic keys and fake KMS/RPC only: nothing here contacts KMS or a chain.
 import { describe, expect, test } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { hexToBytes } from '@noble/curves/utils.js';
-import { CallData, byteArray, constants, hash, type Call, type InvocationsSignerDetails } from 'starknet';
+import { CallData, byteArray, constants, hash, transaction, type Call, type InvocationsSignerDetails } from 'starknet';
 import { KmsK1Signer, digestBytes, k1ConstructorCalldata, type K1Provider, type Review } from './signer';
-import { CHAIN_ID, MAINNET_PINS, REVOKER_ROLE, STRK, assertKeyBinding, assertMainnetCalls, parseNetwork,
-  type MainnetPins } from './networks';
+import { CHAIN_ID, MAINNET_PINS, REVOKER_ROLE, STRK, assertKeyBinding, assertMainnetCalls, decodeMainnetCalls,
+  describeMainnetCalls, parseNetwork, type IssuerName, type MainnetPins } from './networks';
 import { mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpReadRpc, assertNetwork, readPrivateInput, broadcastRequest, confirmationPhrase, parseArgs, parseOperatorInput,
-  prepareMainnetInput, reviewAndSign, type MainnetSignedArtifact, type OperatorInput, type ReadRpc } from './operator';
+import { HttpIssuerKeys, HttpReadRpc, ISSUER_JWKS_URL, assertNetwork, readPrivateInput, broadcastRequest, confirmationPhrase,
+  parseArgs, parseOperatorInput, preflight, prepareMainnetInput, reviewAndSign, reviewText, safeStatus,
+  type IssuerKeys, type MainnetSignedArtifact, type OperatorInput, type ReadRpc } from './operator';
 import { prepareSubmission } from './submit';
 
 const MAINNET_RING = 'projects/kamui-test-project/locations/europe-west1/keyRings/kamui-registry-admin-mainnet/cryptoKeys/registry-admin/cryptoKeyVersions/1';
@@ -31,8 +33,10 @@ function fakeKey(keyId: string, kind: 'gcp' | 'aws' = 'gcp') {
   };
   return { provider, publicKey, requests: () => requests };
 }
-/** The production pins with the synthetic key in place of the real one (the real private key is in an HSM). */
-const testPins = (publicKey: string): MainnetPins => ({ ...MAINNET_PINS, publicKey });
+/** The production pins, except the Google audience: the planner's vector initializes with a placeholder one. */
+const KAT_PINS: MainnetPins = { ...MAINNET_PINS, googleRecoveryAud: 'aud.apps.googleusercontent.com' };
+/** And with the synthetic key in place of the real one (the real private key is in an HSM). */
+const testPins = (publicKey: string): MainnetPins => ({ ...KAT_PINS, publicKey });
 const noKms: K1Provider = { kind: 'gcp', keyId: MAINNET_RING,
   async publicKey() { throw new Error('must not contact KMS'); }, async signDigest() { throw new Error('must not contact KMS'); } };
 
@@ -51,6 +55,31 @@ const katDetails = (chainId: string = CHAIN_ID.mainnet): InvocationsSignerDetail
   nonceDataAvailabilityMode: 'L1', feeDataAvailabilityMode: 'L1',
 });
 const MAX_C1 = 4n * STRK;
+
+// ---- Issuer keys. Fixtures only: no test fetches a JWKS. ----
+// A dated sample, not a pin: one RS256 key Google published on 10 December 2026 (public data), kept
+// because the planner computed its `KeySet` modulus hash independently (runbook step C1, block 19279844).
+const SAMPLE_KID = '943a3a5d7d919625a454e489b75c29adab57acba';
+const SAMPLE_N = 'pIpnzA2ezyEERJSxiqpLBmMeIqATH-V6iuBtKIibXEyYovujrx8niqTeO6RIyXT6uDUUv0V2kJ8V_iWYFxzXY1BqK9IfcAmjg0XUDoyTVkoyLsF0gj299LH-zw5vCvy8jmamFIZKAbKcQ5hpHvSittM1vl-6vVL-i2GxyGbMA9aY6Hq15NylS1t7ELTYfQimlnvxcb7_DM0cuS5U1SfbCZMCpKhh0nrSlYds240oxpCJOV2rBahs_Ea5c7tezS1nwVC9W_E-bR9TF6BHkC_fv-E8DcWfkI_6geaJzBhINNxBfjx-w1-WUp2Jz3YYFWEfeQjxMqu-Fg6cGxwk7V16uQ';
+const SAMPLE_MODULUS_HASH = '0x3f2391b684125930c3b17aafa4bd9768547af43d6a703ad55abc97a3f3e3129';
+/** A second modulus of the right shape (2048 bits, odd) that no issuer publishes. */
+const OTHER_N = Buffer.from(`c5${'5a'.repeat(254)}01`, 'hex').toString('base64url');
+/** The planner's encoding (services/backend/src/jwk/modulus.ts `modulusLimbs`), repeated here so the decoder is tested against it. */
+function limbsOf(nBase64url: string): string[] {
+  const n = BigInt('0x' + Buffer.from(nBase64url, 'base64url').toString('hex'));
+  const mask = (1n << 96n) - 1n;
+  return Array.from({ length: 24 }, (_, i) => String((n >> (96n * BigInt(i))) & mask));
+}
+/** As the planner's `setKeyCall`: issuer index, ByteArray kid, 24 limbs. */
+const setKey = (issuer: number, kid: string, limbs: string[]): Call => ({ contractAddress: MAINNET_PINS.registry,
+  entrypoint: 'set_key', calldata: CallData.compile([issuer, byteArray.byteArrayFromString(kid), ...limbs]) });
+const jwk = (kid: string, n: string, patch: Record<string, unknown> = {}) => ({ kty: 'RSA', alg: 'RS256', use: 'sig', e: 'AQAB', kid, n, ...patch });
+/** Fixture JWKS per issuer; counts requests. */
+function fakeIssuers(google: unknown[] = [jwk(SAMPLE_KID, SAMPLE_N), jwk('other-kid', OTHER_N)], apple: unknown[] = []) {
+  const asked: IssuerName[] = [];
+  const issuers: IssuerKeys = { async jwks(issuer) { asked.push(issuer); return { keys: issuer === 'Google' ? google : apple }; } };
+  return { issuers, asked };
+}
 
 describe('explicit network', () => {
   test('only the literal names; no default, no chain-id spellings', () => {
@@ -91,7 +120,7 @@ describe('KMS digest known-answer test on SN_MAIN (same vector as the planner)',
     let reviewed: Review | undefined;
     const signer = new KmsK1Signer(noKms, { network: 'mainnet', keyId: MAINNET_RING, publicKey: MAINNET_PINS.publicKey,
       accountAddress: MAINNET_PINS.account, classHash: MAINNET_PINS.classHash, maxFeeFri: MAX_C1,
-      approve: async review => { reviewed = review; return false; } });
+      approve: async review => { reviewed = review; return false; } }, { mainnetPins: KAT_PINS });
     await expect(signer.signTransaction(KAT_CALLS, katDetails())).rejects.toThrow('KMS_NOT_APPROVED');
     expect(reviewed?.hash).toBe(KAT_INVOKE_HASH);
     expect(reviewed?.network).toBe('mainnet');
@@ -179,9 +208,9 @@ describe('mainnet call allowlist', () => {
     { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] },
     { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }];
   test('runbook C1 and C2 calls pass', () => {
-    expect(() => assertMainnetCalls([...KAT_CALLS,
-      { contractAddress: R, entrypoint: 'set_key', calldata: ['0', '1', '2'] },
-      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: ['1', '0', '0', '0'] }])).not.toThrow();
+    expect(() => assertMainnetCalls([...KAT_CALLS, setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N)),
+      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([1, byteArray.byteArrayFromString('page.kamui.signin')]) }],
+      KAT_PINS)).not.toThrow();
     expect(() => assertMainnetCalls([
       { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, holder] },
       { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }])).not.toThrow();
@@ -209,7 +238,7 @@ describe('mainnet call allowlist', () => {
     ['remove_key', { contractAddress: R, entrypoint: 'remove_key', calldata: ['0'] }],
   ] as [string, Call][]) {
     test(`refuses ${name}, before review or KMS`, async () => {
-      expect(() => assertMainnetCalls([...KAT_CALLS, call])).toThrow('KMS_OPERATION_FORBIDDEN');
+      expect(() => assertMainnetCalls([...KAT_CALLS, call], KAT_PINS)).toThrow('KMS_OPERATION_FORBIDDEN');
       let asked = false;
       const signer = new KmsK1Signer(noKms, { network: 'mainnet', keyId: MAINNET_RING, publicKey: MAINNET_PINS.publicKey,
         accountAddress: A, classHash: MAINNET_PINS.classHash, maxFeeFri: MAX_C1, approve: async () => { asked = true; return true; } });
@@ -359,22 +388,22 @@ describe('prepare: planner --json step to operator input, with the live nonce', 
       ],
     };
   }
-  test('with the production pins, C1 becomes a v2 input whose hash is the planner\'s', async () => {
+  test('with the production key, account and registry pins, C1 becomes a v2 input whose hash is the planner\'s', async () => {
     const { rpc, methods } = mainnetRpc(MAINNET_PINS);
-    const input = await prepareMainnetInput(plan(), base, 'C1', rpc);
+    const input = await prepareMainnetInput(plan(), base, 'C1', rpc, KAT_PINS);
     expect(input.network).toBe('mainnet');
     expect(input.schema).toBe('kamui.kms-operator.v2');
     expect(input.transaction.details.nonce).toBe('3');
     expect(methods).toContain('starknet_getNonce');
     // And the signer computes the same digest for that input.
     let reviewed = '';
-    await expect(reviewAndSign(input, { rpc, kms: noKms, confirm: async review => { reviewed = review.hash; return false; } }))
+    await expect(reviewAndSign(input, { rpc, kms: noKms, mainnetPins: KAT_PINS, confirm: async review => { reviewed = review.hash; return false; } }))
       .rejects.toThrow('KMS_NOT_APPROVED');
     expect(reviewed).toBe(KAT_INVOKE_HASH);
   });
   test('a nonce that moved on chain means a stale plan', async () => {
     const { rpc } = mainnetRpc(MAINNET_PINS, { starknet_getNonce: '0x4' });
-    await expect(prepareMainnetInput(plan(), base, 'C1', rpc)).rejects.toThrow('OPERATOR_NONCE_MISMATCH');
+    await expect(prepareMainnetInput(plan(), base, 'C1', rpc, KAT_PINS)).rejects.toThrow('OPERATOR_NONCE_MISMATCH');
   });
   test('refuses a hash that does not match, a step not ready, another registry, or a Sepolia node', async () => {
     const { rpc } = mainnetRpc(MAINNET_PINS);
@@ -384,6 +413,222 @@ describe('prepare: planner --json step to operator input, with the live nonce', 
     await expect(prepareMainnetInput(other, base, 'C1', rpc)).rejects.toThrow('OPERATOR_PLAN_INVALID');
     await expect(prepareMainnetInput(plan(), { ...base, network: 'sepolia' }, 'C1', rpc)).rejects.toThrow('OPERATOR_INPUT_INVALID');
     const sepoliaNode = mainnetRpc(MAINNET_PINS, { starknet_chainId: constants.StarknetChainId.SN_SEPOLIA }).rpc;
-    await expect(prepareMainnetInput(plan(), base, 'C1', sepoliaNode)).rejects.toThrow('OPERATOR_CHAIN_MISMATCH');
+    await expect(prepareMainnetInput(plan(), base, 'C1', sepoliaNode, KAT_PINS)).rejects.toThrow('OPERATOR_CHAIN_MISMATCH');
+  });
+});
+
+describe('mainnet calls are decoded exactly, or refused', () => {
+  const R = MAINNET_PINS.registry, A = MAINNET_PINS.account;
+  const aud = MAINNET_PINS.googleRecoveryAud;
+  const init = (...pairs: [number, string][]): Call => ({ contractAddress: R, entrypoint: 'initialize',
+    calldata: CallData.compile([pairs.length, ...pairs.flatMap(([issuer, value]) => [issuer, byteArray.byteArrayFromString(value)])]) });
+  const data = (call: Call) => call.calldata as string[];
+  const refused = (call: Call, code = 'KMS_OPERATION_FORBIDDEN') => expect(() => decodeMainnetCalls([call])).toThrow(code);
+
+  test('the encoding under test is the planner\'s, and the limb order is the registry\'s', async () => {
+    const backend = `${import.meta.dir}/../../../services/backend/src`;
+    expect(await Bun.file(`${backend}/jwk/modulus.ts`).text())
+      .toContain('Array.from({ length: LIMBS }, (_, i) => (n >> (LIMB_BITS * BigInt(i))) & mask)');
+    expect(await Bun.file(`${backend}/scripts/mainnet-registry-plan.ts`).text())
+      .toContain("calldata: CallData.compile([issuer, byteArray.byteArrayFromString(kid), ...limbs])");
+    expect(await Bun.file(`${import.meta.dir}/../../../contracts/src/jwt/types.cairo`).text())
+      .toMatch(/pub enum Issuer \{\s+Google,\s+Apple,\s+\}/);
+  });
+  test('decode(encode(jwk)) round-trips a real 2048-bit modulus, with the hash the registry emits', () => {
+    const [call] = decodeMainnetCalls([setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N))]);
+    expect(call).toEqual({ entrypoint: 'set_key', issuer: 'Google', kid: SAMPLE_KID, modulus: { bits: 2048,
+      sha256: new Bun.CryptoHasher('sha256').update(Buffer.from(SAMPLE_N, 'base64url')).digest('hex'),
+      n: SAMPLE_N, modulusHash: SAMPLE_MODULUS_HASH } });
+    // Reversed limbs are a different number: the order is not interchangeable.
+    const reversed = limbsOf(SAMPLE_N).reverse();
+    expect(() => decodeMainnetCalls([setKey(0, SAMPLE_KID, reversed)])).toThrow('KMS_OPERATION_FORBIDDEN');
+    expect(decodeMainnetCalls([setKey(1, 'GNCf4J83Oh', limbsOf(OTHER_N))])[0]).toMatchObject({ issuer: 'Apple', kid: 'GNCf4J83Oh', modulus: { n: OTHER_N } });
+  });
+  test('initialize, add_whitelisted and the role calls decode to names and strings', () => {
+    expect(decodeMainnetCalls([init([0, aud], [1, 'page.kamui.signin']),
+      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([1, byteArray.byteArrayFromString('page.kamui.other')]) },
+      { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc'] },
+      { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }])).toEqual([
+      { entrypoint: 'initialize', audiences: [{ issuer: 'Google', audience: aud }, { issuer: 'Apple', audience: 'page.kamui.signin' }] },
+      { entrypoint: 'add_whitelisted', issuer: 'Apple', audience: 'page.kamui.other' },
+      { entrypoint: 'grant_role', role: 'REVOKER_ROLE', holder: '0xabc' },
+      { entrypoint: 'renounce_role', role: 'REVOKER_ROLE', holder: A },
+    ]);
+  });
+  test('initialize may whitelist only the pinned Google audience', () => {
+    refused(init([0, 'aud.apps.googleusercontent.com']), 'KMS_AUDIENCE_MISMATCH');
+    refused(init([1, 'page.kamui.signin'], [0, `${aud}x`]), 'KMS_AUDIENCE_MISMATCH');
+    expect(safeStatus(new Error('KMS_AUDIENCE_MISMATCH'))).toBe('KMS_AUDIENCE_MISMATCH');
+  });
+  test('the audit case: set_key with 24 arbitrary limbs is refused before review and before KMS', async () => {
+    const arbitrary: Call = { contractAddress: R, entrypoint: 'set_key', calldata: ['0', '0', '0x6b6964', '3', ...Array(24).fill('1')] };
+    refused(arbitrary);
+    let asked = false;
+    const signer = new KmsK1Signer(noKms, { network: 'mainnet', keyId: MAINNET_RING, publicKey: MAINNET_PINS.publicKey,
+      accountAddress: A, classHash: MAINNET_PINS.classHash, maxFeeFri: MAX_C1, approve: async () => { asked = true; return true; } });
+    await expect(signer.signTransaction([arbitrary], katDetails())).rejects.toThrow('KMS_OPERATION_FORBIDDEN');
+    expect(asked).toBe(false);
+    // The operator path stops at the same place, without asking an issuer or a node.
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc, methods } = mainnetRpc(pins), { issuers, asked: fetched } = fakeIssuers();
+    const raw = mainnetInput(k.publicKey) as { transaction: { calls: Call[] } };
+    raw.transaction.calls = [arbitrary];
+    await expect(reviewAndSign(parseOperatorInput(raw), { rpc, issuers, kms: k.provider, mainnetPins: pins,
+      confirm: async () => { asked = true; return true; } })).rejects.toThrow('KMS_OPERATION_FORBIDDEN');
+    expect(asked).toBe(false); expect(k.requests()).toBe(0); expect(fetched).toEqual([]); expect(methods).toEqual([]);
+  });
+  test('a modulus that is not odd and exactly 2048 bits, or a limb over 96 bits, is refused', () => {
+    const good = limbsOf(SAMPLE_N), n = BigInt('0x' + Buffer.from(SAMPLE_N, 'base64url').toString('hex'));
+    const limbs = (value: bigint) => Array.from({ length: 24 }, (_, i) => String((value >> (96n * BigInt(i))) & ((1n << 96n) - 1n)));
+    refused(setKey(0, SAMPLE_KID, Array(24).fill('0')));
+    refused(setKey(0, SAMPLE_KID, limbs(n - 1n)));               // even
+    refused(setKey(0, SAMPLE_KID, limbs(n >> 1n | 1n)));          // 2047 bits
+    refused(setKey(0, SAMPLE_KID, [...good.slice(0, 22), '1', '0'])); // above 2048 bits
+    refused(setKey(0, SAMPLE_KID, [String(1n << 96n), ...good.slice(1)]));
+    refused(setKey(0, SAMPLE_KID, good.slice(0, 23)));            // one limb short
+    refused(setKey(0, SAMPLE_KID, [...good, '0']));               // one felt too many
+  });
+  test('a bad issuer index, a malformed ByteArray or trailing calldata is refused', () => {
+    const good = limbsOf(SAMPLE_N), ok = setKey(0, SAMPLE_KID, good);
+    refused(setKey(2, SAMPLE_KID, good));
+    refused({ ...ok, calldata: [String(1n << 200n), ...data(ok).slice(1)] });
+    // kid "kid" is [0 words, 0x6b6964, 3]: wrong pending length, pending word too wide, 31-byte pending, short word count.
+    refused({ ...ok, calldata: ['0', '0', '0x6b6964', '2', ...good] });
+    refused({ ...ok, calldata: ['0', '0', '0x6b6964', '4', ...good] });
+    refused({ ...ok, calldata: ['0', '0', '0x6b6964', '31', ...good] });
+    refused({ ...ok, calldata: ['0', '1', '0x6b6964', '3', ...good] });
+    refused({ ...ok, calldata: ['0', '1', String(1n << 248n), '0', '0', ...good] });
+    refused({ ...ok, calldata: ['0', '0', '0', '0', ...good] });          // empty kid
+    refused({ ...ok, calldata: ['0', '0', '0x6b2064', '3', ...good] });    // a space
+    refused({ ...ok, calldata: ['0', '0', '0x6b0a64', '3', ...good] });    // a line feed
+    refused({ ...ok, calldata: ['0', '0', '0x6bc364', '3', ...good] });    // not ASCII
+    expect(decodeMainnetCalls([{ ...ok, calldata: ['0', '0', '0x6b6964', '3', ...good] }])[0]).toMatchObject({ kid: 'kid' });
+    const whitelist: Call = { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([1, byteArray.byteArrayFromString('page.kamui.signin')]) };
+    refused({ ...whitelist, calldata: [...data(whitelist), '0'] });
+    refused({ ...whitelist, calldata: data(whitelist).slice(0, -1) });
+    refused({ ...whitelist, calldata: ['1', '0', '0', '0'] });
+    refused({ ...init([0, aud]), calldata: [...data(init([0, aud])), '0'] });
+    refused({ ...init([0, aud]), calldata: ['2', ...data(init([0, aud])).slice(1)] });
+    refused({ contractAddress: R, entrypoint: 'initialize', calldata: ['0'] });
+    refused({ contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc', '0'] });
+    // An entrypoint is looked up as an own entry of the table, never through a prototype.
+    for (const entrypoint of ['constructor', 'toString', '__proto__', 'hasOwnProperty'])
+      refused({ contractAddress: R, entrypoint, calldata: [] });
+  });
+});
+
+describe('a mainnet set_key must carry the key its issuer publishes', () => {
+  const sampleCall = () => setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N));
+  function inputWith(publicKey: string, calls: Call[]) {
+    const raw = mainnetInput(publicKey) as { transaction: { calls: Call[] } };
+    raw.transaction.calls = [...raw.transaction.calls, ...calls];
+    return parseOperatorInput(raw);
+  }
+  test('a correct plan passes, and the review carries the decoded fields before the confirmation phrase', async () => {
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc } = mainnetRpc(pins), { issuers, asked } = fakeIssuers();
+    let shown: Review | undefined;
+    const artifact = await reviewAndSign(inputWith(k.publicKey, [sampleCall()]), { rpc, issuers, kms: k.provider, mainnetPins: pins,
+      confirm: async review => { shown = review; return true; } }) as MainnetSignedArtifact;
+    expect(shown?.calls).toHaveLength(2); // the raw calls are still there
+    expect(shown?.decoded).toEqual([
+      { entrypoint: 'initialize', audiences: [{ issuer: 'Google', audience: 'aud.apps.googleusercontent.com' }] },
+      { entrypoint: 'set_key', issuer: 'Google', kid: SAMPLE_KID, modulus: expect.objectContaining({ n: SAMPLE_N, modulusHash: SAMPLE_MODULUS_HASH }) },
+    ]);
+    expect(shown?.issuerCheck).toEqual([`Google kid "${SAMPLE_KID}": modulus equals the RS256 key published at ${ISSUER_JWKS_URL.Google}`]);
+    const text = reviewText(shown!);
+    for (const line of ['1. initialize: 1 recovery audience(s)', '     Google audience "aud.apps.googleusercontent.com"',
+      `2. set_key: Google kid "${SAMPLE_KID}"`, `     n ${SAMPLE_N.slice(0, 16)}…${SAMPLE_N.slice(-16)}`,
+      `     KeySet modulus_hash ${SAMPLE_MODULUS_HASH}`, `Issuer check: Google kid "${SAMPLE_KID}"`, '"entrypoint": "set_key"'])
+      expect(text).toContain(line);
+    expect(text).toMatch(/modulus 2048 bits, sha256 [0-9a-f]{64}\n/);
+    // Before the prompt (preflight, then for the review) and again after the confirmation.
+    expect(asked).toEqual(['Google', 'Google', 'Google']);
+    expect(artifact.transactionHash).toBe(shown!.hash);
+    expect(confirmationPhrase(shown!)).toBe(`SIGN SN_MAIN ${shown!.hash}`);
+  });
+  test('a modulus that differs from the published one for that kid is refused before review and KMS', async () => {
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc } = mainnetRpc(pins), { issuers } = fakeIssuers();
+    let asked = false;
+    // OTHER_N is published, but under another kid.
+    await expect(reviewAndSign(inputWith(k.publicKey, [setKey(0, SAMPLE_KID, limbsOf(OTHER_N))]), { rpc, issuers, kms: k.provider,
+      mainnetPins: pins, confirm: async () => { asked = true; return true; } })).rejects.toThrow('OPERATOR_JWK_MISMATCH');
+    expect(asked).toBe(false); expect(k.requests()).toBe(0);
+    expect(safeStatus(new Error('OPERATOR_JWK_MISMATCH'))).toBe('OPERATOR_JWK_MISMATCH');
+  });
+  test('refuses a kid the issuer does not publish, publishes twice, or publishes as anything but an RS256 signing key', async () => {
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc } = mainnetRpc(pins);
+    const input = inputWith(k.publicKey, [sampleCall()]);
+    for (const keys of [[], [jwk('other-kid', SAMPLE_N)], [jwk(SAMPLE_KID, SAMPLE_N), jwk(SAMPLE_KID, SAMPLE_N)],
+      [jwk(SAMPLE_KID, SAMPLE_N, { kty: 'EC' })], [jwk(SAMPLE_KID, SAMPLE_N, { e: 'Aw' })], [jwk(SAMPLE_KID, SAMPLE_N, { alg: 'RS384' })],
+      [jwk(SAMPLE_KID, SAMPLE_N, { use: 'enc' })], [jwk(SAMPLE_KID, `${SAMPLE_N}=`)], [jwk(SAMPLE_KID, SAMPLE_N, { n: 7 })], [null, 'x']])
+      await expect(preflight(input, rpc, pins, fakeIssuers(keys).issuers)).rejects.toThrow('OPERATOR_JWK_MISMATCH');
+    // The same kid under the other issuer is not a match: an Apple set_key is checked against Apple.
+    const apple = inputWith(k.publicKey, [setKey(1, SAMPLE_KID, limbsOf(SAMPLE_N))]);
+    await expect(preflight(apple, rpc, pins, fakeIssuers().issuers)).rejects.toThrow('OPERATOR_JWK_MISMATCH');
+    await expect(preflight(apple, rpc, pins, fakeIssuers([], [jwk(SAMPLE_KID, SAMPLE_N)]).issuers)).resolves.toBeDefined();
+  });
+  test('without the issuer\'s keys nothing is signed: no source, a failed fetch or a document without keys', async () => {
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc } = mainnetRpc(pins);
+    const input = inputWith(k.publicKey, [sampleCall()]);
+    const failing: IssuerKeys = { async jwks() { throw new Error('offline'); } }, empty: IssuerKeys = { async jwks() { return {}; } };
+    for (const issuers of [undefined, failing, empty]) {
+      await expect(reviewAndSign(input, { rpc, issuers, kms: k.provider, mainnetPins: pins, confirm: async () => true }))
+        .rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+    }
+    expect(k.requests()).toBe(0);
+    // A transaction without set_key needs no issuer.
+    await expect(preflight(parseOperatorInput(mainnetInput(k.publicKey)), rpc, pins)).resolves.toBeDefined();
+  });
+  test('a key the issuer withdraws while the prompt is open stops the signature before KMS', async () => {
+    const k = fakeKey(MAINNET_RING), pins = testPins(k.publicKey), { rpc } = mainnetRpc(pins);
+    let rotated = false;
+    const issuers: IssuerKeys = { async jwks() { return { keys: rotated ? [jwk(SAMPLE_KID, OTHER_N)] : [jwk(SAMPLE_KID, SAMPLE_N)] }; } };
+    await expect(reviewAndSign(inputWith(k.publicKey, [sampleCall()]), { rpc, issuers, kms: k.provider, mainnetPins: pins,
+      confirm: async () => { rotated = true; return true; } })).rejects.toThrow('OPERATOR_JWK_MISMATCH');
+    expect(k.requests()).toBe(0);
+  });
+  test('prepare refuses an edited plan whose hash was recomputed, and accepts the issuer\'s key', async () => {
+    const base = { schema: 'kamui.kms-operator-base.v1', network: 'mainnet', provider: 'gcp', keyId: MAINNET_RING,
+      maxFeeFri: String(MAX_C1), rpcUrl: 'https://rpc.invalid' };
+    const { rpc } = mainnetRpc(MAINNET_PINS);
+    const planWith = (key: Call) => {
+      const calls = [...KAT_CALLS, key];
+      // What an editor of the plan would do: recompute the hash over the edited calls.
+      const kmsSignsHash = hash.calculateInvokeTransactionHash({ ...katDetails(), senderAddress: MAINNET_PINS.account,
+        compiledCalldata: transaction.getExecuteCalldata(calls, '1'), nonceDataAvailabilityMode: 0, feeDataAvailabilityMode: 0 } as never);
+      return { network: { chainId: CHAIN_ID.mainnet, block: 1 },
+        addresses: { kmsAdmin: MAINNET_PINS.account, registry: MAINNET_PINS.registry, kmsAdminPublicKey: MAINNET_PINS.publicKey },
+        transactions: [{ id: 'C1', sender: MAINNET_PINS.account, nonce: '3', calls, bounds: wireBounds, kmsSignsHash }] };
+    };
+    const { issuers } = fakeIssuers();
+    const input = await prepareMainnetInput(planWith(sampleCall()), base, 'C1', rpc, KAT_PINS, issuers);
+    expect(input.transaction.kind === 'invoke' && input.transaction.calls).toHaveLength(2);
+    await expect(prepareMainnetInput(planWith(setKey(0, SAMPLE_KID, limbsOf(OTHER_N))), base, 'C1', rpc, KAT_PINS, issuers))
+      .rejects.toThrow('OPERATOR_JWK_MISMATCH');
+    await expect(prepareMainnetInput(planWith(sampleCall()), base, 'C1', rpc, KAT_PINS)).rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+    // With the production audience pin, the planner vector's placeholder audience is itself refused.
+    await expect(prepareMainnetInput(planWith(sampleCall()), base, 'C1', rpc, MAINNET_PINS, issuers)).rejects.toThrow('KMS_AUDIENCE_MISMATCH');
+  });
+  test('the issuer transport fetches only the two fixed URLs, with GET and no redirect', async () => {
+    const seen: [string, RequestInit][] = [];
+    const send = (async (url: string, init: RequestInit) => { seen.push([url, init]);
+      return new Response(JSON.stringify({ keys: [jwk(SAMPLE_KID, SAMPLE_N)] })); }) as never;
+    const http = new HttpIssuerKeys(send);
+    expect(await http.jwks('Google')).toEqual({ keys: [jwk(SAMPLE_KID, SAMPLE_N)] });
+    await http.jwks('Apple');
+    expect(seen.map(([url]) => url)).toEqual(['https://www.googleapis.com/oauth2/v3/certs', 'https://appleid.apple.com/auth/keys']);
+    expect(seen.every(([, init]) => init.method === 'GET' && init.redirect === 'error' && init.body === undefined)).toBe(true);
+    await expect(http.jwks('https://example.invalid/keys' as never)).rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+    await expect(http.jwks('constructor' as never)).rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+    expect(seen).toHaveLength(2);
+    const failing = (status: number, body: string) => new HttpIssuerKeys((async () => new Response(body, { status })) as never);
+    await expect(failing(500, '{}').jwks('Google')).rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+    await expect(failing(200, 'not json').jwks('Google')).rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+    await expect(failing(200, 'x'.repeat(256 * 1024 + 1)).jwks('Google')).rejects.toThrow('OPERATOR_JWK_UNAVAILABLE');
+  });
+  test('the decoded text for C2 names the role and the holder', () => {
+    expect(describeMainnetCalls(decodeMainnetCalls([
+      { contractAddress: MAINNET_PINS.registry, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc'] },
+      { contractAddress: MAINNET_PINS.registry, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, MAINNET_PINS.account] }])))
+      .toEqual(['1. grant_role: REVOKER_ROLE to 0xabc', `2. renounce_role: REVOKER_ROLE by ${MAINNET_PINS.account}`]);
   });
 });

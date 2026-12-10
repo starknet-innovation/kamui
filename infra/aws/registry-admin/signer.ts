@@ -6,8 +6,8 @@ import { hexToBytes } from '@noble/curves/utils.js';
 import { CallData, hash, stark, transaction,
   type SignerInterface, type Signature, type Call, type InvocationsSignerDetails,
   type DeployAccountSignerDetails, type DeclareSignerDetails, type TypedData } from 'starknet';
-import { CHAIN_ID, MAINNET_PINS, assertKeyBinding, assertMainnetCalls, parseNetwork,
-  type MainnetPins, type Network } from './networks';
+import { CHAIN_ID, MAINNET_PINS, assertKeyBinding, decodeMainnetCalls, parseNetwork,
+  type DecodedCall, type MainnetPins, type Network } from './networks';
 const N = secp256k1.Point.Fn.ORDER;
 const MASK = (1n << 128n) - 1n;
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -31,6 +31,10 @@ export const AWS_KEY_ARN = /^arn:[a-z-]+:kms:[a-z0-9-]+:\d{12}:key\/[0-9a-f-]{36
 export interface Review {
   kind: 'invoke' | 'deploy'; network: Network; hash: string; account: string; chainId: string;
   maxFeeFri: string; details: InvocationsSignerDetails | DeployAccountSignerDetails; calls?: Call[];
+  /** Mainnet invokes only: every call decoded (issuer, kid, audience, modulus fingerprint, role). */
+  decoded?: DecodedCall[];
+  /** Added by operator.ts: one line per `set_key` whose modulus equalled the issuer's published key. */
+  issuerCheck?: string[];
 }
 export interface Config {
   /**
@@ -213,14 +217,15 @@ export class KmsK1Signer implements SignerInterface {
     const maximum = this.check(details);
     if (BigInt(details.walletAddress) !== BigInt(this.config.accountAddress) || details.cairoVersion !== '1')
       throw new Error('KMS_ACCOUNT_MISMATCH');
-    if (this.config.network === 'mainnet') assertMainnetCalls(snapshot, this.pins);
+    const decoded = this.config.network === 'mainnet' ? decodeMainnetCalls(snapshot, this.pins) : undefined;
     const txHash = hash.calculateInvokeTransactionHash({ ...details,
       senderAddress: details.walletAddress,
       compiledCalldata: transaction.getExecuteCalldata(snapshot, '1'),
       nonceDataAvailabilityMode: stark.intDAM(details.nonceDataAvailabilityMode),
       feeDataAvailabilityMode: stark.intDAM(details.feeDataAvailabilityMode) });
     return this.sign({ kind: 'invoke', network: this.config.network, hash: txHash, account: this.config.accountAddress,
-      chainId: String(details.chainId), maxFeeFri: String(maximum), details, calls: snapshot });
+      chainId: String(details.chainId), maxFeeFri: String(maximum), details, calls: snapshot,
+      ...(decoded ? { decoded } : {}) });
   }
   async signDeployAccountTransaction(input: DeployAccountSignerDetails): Promise<Signature> {
     const details = structuredClone(input);

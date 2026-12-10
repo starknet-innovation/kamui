@@ -141,6 +141,8 @@ One multicall from the admin, nonce 0:
 
    Google rotates its keys. Run the planner again just before signing; it fetches the keys again.
 
+The operator tooling does not take these calls on trust from the plan file. It decodes each one and shows the issuer, audience, kid and a fingerprint of each modulus before the confirmation phrase. It refuses an `initialize` whose Google audience is not the one above, and it refuses a `set_key` whose modulus is not the key Google publishes under that kid when the tool itself fetches `https://www.googleapis.com/oauth2/v3/certs`. See [What the tooling enforces on mainnet](#what-the-tooling-enforces-on-mainnet). The `KeySet modulus_hash` it prints for each key is the value to compare with the `KeySet` events in the checks below.
+
 What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19279844 (nonce 0, tip 0, L1 DA, no paymaster) that hash was `0x1933e17e…6a9`; for the registry address above, at block 19290494, it was `0x51f14b69c776dd4413cb54fa3824db1bb43e945954333fef87ab9e72e920362`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
 
 Checks after C1:
@@ -244,7 +246,19 @@ On mainnet the signer also only signs these calls, all on the registry `0x792a27
 
 No `propose_upgrade`, `cancel_upgrade` or `upgrade`, no `KEY_WRITER_ROLE` grant or renounce, no `revoke_role`, no `remove_key`, no other contract. After C2 the registry itself refuses everything in this list from the KMS admin except `set_key`. Adding one needs its own reviewed change. The per-transaction fee ceiling is 5 STRK, whatever the input says.
 
-Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round. They use synthetic keys and fake KMS/RPC only.
+The arguments of those calls are checked too. Each call must decode exactly into what its entrypoint takes, with no felt missing or left over (`KMS_OPERATION_FORBIDDEN` otherwise):
+- an issuer is index 0 (Google) or 1 (Apple);
+- a kid or an audience is a well-formed ByteArray of printable ASCII, not empty;
+- a key is 24 limbs below 2^96, least significant first, forming an odd modulus of exactly 2048 bits;
+- a Google audience in `initialize` must be `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com`, pinned in `networks.ts` (`KMS_AUDIENCE_MISMATCH` otherwise).
+
+**Issuer check.** For every `set_key`, the operator tool fetches the issuer's published keys itself (`https://www.googleapis.com/oauth2/v3/certs` or `https://appleid.apple.com/auth/keys`, and no other URL) and requires that kid to be published exactly once, as an RS256 signing key with `e` = `AQAB` and the same modulus. A different modulus or an unpublished kid stops with `OPERATOR_JWK_MISMATCH`; keys that cannot be fetched stop with `OPERATOR_JWK_UNAVAILABLE`. It runs in `prepare`, in `check`, and in `sign` both before the prompt and again after the confirmation, before Cloud KMS is called. This matters because `prepare`'s hash comparison takes both the calls and `kmsSignsHash` from the same plan file: a plan edited to replace a key's modulus, with its hash recomputed, passes that comparison. It does not pass the issuer check.
+
+**Decoded review.** `sign` prints the raw calls, then each call decoded: issuer and audience for `initialize` and `add_whitelisted`; issuer, kid, the modulus's SHA-256, the ends of its base64url `n` and its `KeySet` modulus hash for `set_key`; role and holder for the role calls; and a line for each key the issuer check matched. The confirmation phrase comes after that. `infra/aws/registry-admin/OPERATOR.md` shows a sample.
+
+**What these checks do not do.** They are in the operator tool, so they protect only signatures made through it. A principal with `cloudkms.signerVerifier` on the key can ask Cloud KMS to sign any digest directly, and neither the allowlist nor the decoding nor the issuer check applies. No issuer publishes its audiences, so an Apple audience and any `add_whitelisted` audience are shown decoded and compared with nothing: the operator must read them. The tool still does not simulate the transaction or estimate its fee.
+
+Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round, that malformed or arbitrary calldata is refused before the review, and that a `set_key` whose modulus is not the issuer's is refused before Cloud KMS. They use synthetic keys, fake KMS/RPC and fixture issuer keys only.
 
 ### Who runs it, and with which key
 
@@ -268,7 +282,7 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
    bun operator.ts prepare --network mainnet --step C1 --plan /abs/private/plan.json \
      --base /abs/private/base.json --output /abs/private/c1-input.json
    ```
-   It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
+   It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It decodes every call and compares each `set_key` with the key Google publishes now (`OPERATOR_JWK_MISMATCH`; if Google has rotated since the planner ran, run the planner again). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
 4. **Replace the fee bounds with a validation-enabled estimate. This is required before step 5.** The bounds `prepare` copied are the planner's: a proxy estimate plus an unmeasured 40M L2 gas allowance for `__validate__`. Do not sign a real transaction with them. Instead:
    1. Copy `c1-input.json` to `c1-estimate-input.json`. Set `version` to the query version `"0x100000000000000000000000000000003"` and all six resource-bound values to `"0"`.
    2. Run `bun operator.ts sign --network mainnet --input …/c1-estimate-input.json --output …/c1-estimate-signed.json`, and type **`SIGN SN_MAIN ESTIMATE <hash>`**. A query-version signature can never be submitted. Its `unsentRequest` is a `starknet_estimateFee` request with validation enabled (`simulation_flags: []`), so the KMS admin's real secp256k1 `__validate__` is counted.
@@ -281,7 +295,7 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
    bun operator.ts check --network mainnet --input /abs/private/c1-input.json
    bun operator.ts sign  --network mainnet --input /abs/private/c1-input.json --output /abs/private/c1-signed.json
    ```
-   `sign` prints a mainnet banner and the full review, then asks you to type **`SIGN SN_MAIN <hash>`**. The Sepolia phrase `SIGN <hash>` does not work on mainnet. It re-runs the preflight right before Cloud KMS is called and prints `OPERATOR_SIGNED_NOT_BROADCAST`.
+   Both commands repeat the issuer check. `sign` prints a mainnet banner, the full review and then the decoded calls. Read them before typing anything: the audience is the one in step C1, each kid is one the planner listed, and each `KeySet modulus_hash` equals the planner's modulus hash for that kid. Then it asks you to type **`SIGN SN_MAIN <hash>`**. The Sepolia phrase `SIGN <hash>` does not work on mainnet. It re-runs the preflight and the issuer check right before Cloud KMS is called and prints `OPERATOR_SIGNED_NOT_BROADCAST`.
 
 ### Before submitting
 
@@ -306,6 +320,9 @@ Wait for the receipt (`starknet_getTransactionReceipt`) and run the "Checks afte
 
 ### Still not covered
 
+- **Direct use of Cloud KMS.** Everything in "What the tooling enforces on mainnet" constrains this tool, not the key. IAM on the key decides who else can sign.
+- **Simulation.** The tool does not simulate a transaction before signing it. The decoded review says what the calls are, not what they will do on chain.
+- **Audiences.** Only the Google audience of `initialize` is pinned. Other audiences are shown decoded and checked against nothing.
 - **Automatic fee estimation.** The validation-enabled estimate in step 4 is done by hand. The tooling signs the query, and its RPC transport does not call `starknet_estimateFee` itself.
 - **A KMS-signed `DEPLOY_ACCOUNT`** for the admin. The signer supports it on mainnet (pinned class, key and address), but `prepare` does not build it. The runbook deploys the admin through the UDC in step A instead, which needs no KMS signature.
 - **The Sepolia live-budget journal and paid submitter** (`live-budget.ts`, `submit.ts`) stay Sepolia-only on purpose.

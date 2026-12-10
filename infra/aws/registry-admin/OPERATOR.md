@@ -1,6 +1,6 @@
 # Manual KMS admin operator
 
-`operator.ts` reads a private transaction plan, checks an accepted snapshot of the network named by `--network` (Sepolia or mainnet) and requests an explicitly confirmed KMS signature. It **does not broadcast**, deploy, fund an account, change registry roles, alter AWS settings, or estimate fees. The `check` command performs RPC reads only and does not contact AWS. The `sign` command contacts KMS only after local checks and interactive confirmation.
+`operator.ts` reads a private transaction plan, checks an accepted snapshot of the network named by `--network` (Sepolia or mainnet) and requests an explicitly confirmed KMS signature. It **does not broadcast**, deploy, fund an account, change registry roles, alter AWS settings, or estimate fees. The `check` command performs RPC reads only and does not contact AWS. On mainnet, a transaction that sets an issuer key also makes the tool fetch that issuer's published keys; see [Mainnet: decoded review and issuer check](#mainnet-decoded-review-and-issuer-check). The `sign` command contacts KMS only after local checks and interactive confirmation.
 
 Copy [operator-input.example.json](operator-input.example.json) outside Git, in an operator-owned directory with mode `0700`, and give the input mode `0600`. Every `FILL_...` value is deliberately invalid. Do not paste the completed file into chat or Git. KMS references and authenticated RPC URLs stay private; no private signing key, AWS credential, JWT, proof, cookie or pepper field is accepted by this schema.
 
@@ -22,7 +22,43 @@ The only success messages are `OPERATOR_PREFLIGHT_OK`, `OPERATOR_PREPARED_NOT_SI
 
 `--network` is required on every command and has no default. It must be `sepolia` or `mainnet` and must match the input (`OPERATOR_NETWORK_MISMATCH`). A `kamui.kms-operator.v1` input is Sepolia and cannot name another chain. A `kamui.kms-operator.v2` input carries an explicit `"network"`. On mainnet it must use `"provider": "gcp"`, and the signer applies the pins and call allowlist in `networks.ts`: the pinned Cloud KMS key ring, key version 1's public key, the admin account and class, registry admin calls only, and a 5 STRK ceiling. On mainnet the confirmation phrase is `SIGN SN_MAIN <hash>` (`SIGN SN_MAIN ESTIMATE <hash>` for a query-version signature, whose `unsentRequest` is a validation-enabled `starknet_estimateFee` request, never a submission), and the output is a `kamui.kms-signed.v2` artifact with `network` and `unsentRequest`, the exact JSON-RPC body to submit by hand. This tool never sends it, and `submit.ts` refuses mainnet.
 
-`prepare --network mainnet --step C1|C2 --plan <planner json> --base <private base> --output <input>` builds a v2 input from the read-only planner's output (`services/backend/src/scripts/plan-mainnet-registry.ts --json`) and [operator-base.mainnet.example.json](operator-base.mainnet.example.json). It checks that the hash equals the planner's `kmsSignsHash` and that the live nonce still matches. The full mainnet flow, and what to check before submitting, is in [the runbook](../../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms).
+`prepare --network mainnet --step C1|C2 --plan <planner json> --base <private base> --output <input>` builds a v2 input from the read-only planner's output (`services/backend/src/scripts/plan-mainnet-registry.ts --json`) and [operator-base.mainnet.example.json](operator-base.mainnet.example.json). It checks that the hash equals the planner's `kmsSignsHash` and that the live nonce still matches, decodes every call, and compares each `set_key` with the issuer's published key (next section). The full mainnet flow, and what to check before submitting, is in [the runbook](../../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms).
+
+## Mainnet: decoded review and issuer check
+
+A list of felts cannot be reviewed by eye, and `prepare` comparing a plan's hash with the `kmsSignsHash` in the same plan file only shows that the file agrees with itself. So on mainnet every call is decoded strictly, and anything that does not decode exactly is refused with `KMS_OPERATION_FORBIDDEN` before the review is shown and before Cloud KMS is contacted:
+
+- `initialize(Array<(Issuer, ByteArray)>)` becomes a list of issuer names and audience strings. A Google audience must equal the one pinned in `networks.ts` (`googleRecoveryAud`, the planner's `GOOGLE_RECOVERY_AUD`); any other is `KMS_AUDIENCE_MISMATCH`.
+- `set_key(Issuer, kid, 24 limbs)` becomes the issuer name, the kid and the modulus. Each limb must be below 2^96 and the modulus must be odd and exactly 2048 bits. The limbs are least significant first, as `modulusLimbs` in `services/backend/src/jwk/modulus.ts` builds them and as the registry stores them.
+- `add_whitelisted(Issuer, ByteArray)` becomes the issuer name and the audience.
+- `grant_role` and `renounce_role` become the role name (`REVOKER_ROLE` or `DEFAULT_ADMIN_ROLE`; the admin role can only be renounced after the same transaction has granted it to another account) and the holder, with the same restrictions as before.
+
+The issuer index must be 0 (Google) or 1 (Apple), as in `contracts/src/jwt/types.cairo`. A kid or audience must be a well-formed ByteArray of printable ASCII without spaces, and not empty. No felt may be missing or left over. The decoders are one table in `networks.ts` (`MAINNET_ENTRYPOINTS`): an entrypoint without an entry cannot be signed.
+
+For every `set_key`, the tool then fetches the issuer's published keys itself, from `https://www.googleapis.com/oauth2/v3/certs` for Google and `https://appleid.apple.com/auth/keys` for Apple, and from nowhere else (HTTPS GET, no redirect, 256 KiB limit). The issuer must publish that kid exactly once, as an RS256 signing key (`kty` `RSA`, `alg` `RS256`, `use` `sig`, `e` `AQAB`) whose modulus equals the one in the call. Otherwise the tool stops with `OPERATOR_JWK_MISMATCH`; if the keys cannot be fetched it stops with `OPERATOR_JWK_UNAVAILABLE`. This runs in `prepare`, in `check`, and three times in `sign`: in the first preflight, again just before the prompt, and again after the confirmation, immediately before Cloud KMS is called. An input prepared before the issuer rotated its keys is therefore refused at `sign`: run the planner again. These two URLs are the only network destinations besides the RPC endpoint and Cloud KMS. A transaction without `set_key` fetches nothing from an issuer.
+
+`sign` prints the raw review as before (the calls as felts), then the decoded calls, then one line per key the issuer check matched, and only then asks for the confirmation phrase:
+
+```text
+Decoded calls (what this signature authorizes on the registry):
+1. initialize: 1 recovery audience(s)
+     Google audience "900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com"
+2. set_key: Google kid "943a3a5d7d919625a454e489b75c29adab57acba"
+     modulus 2048 bits, sha256 ef3c9e33a6cdfb4021b6043ff45b5e87e877196596b54a9feb3183032b23157b
+     n pIpnzA2ezyEERJSx…u-Fg6cGxwk7V16uQ
+     KeySet modulus_hash 0x3f2391b684125930c3b17aafa4bd9768547af43d6a703ad55abc97a3f3e3129
+Issuer check: Google kid "943a3a5d7d919625a454e489b75c29adab57acba": modulus equals the RS256 key published at https://www.googleapis.com/oauth2/v3/certs
+```
+
+`sha256` is over the modulus's 256 big-endian bytes. `n` is the first and last 16 characters of the base64url value in the issuer's JWKS; the tool compares the whole value. `KeySet modulus_hash` is the value the registry will emit in its `KeySet` event. Read the audiences and kids; the tool cannot know which audience you meant to add.
+
+What this does not cover:
+
+- **A principal that calls Cloud KMS directly.** The allowlist, the decoding, the audience pin and the issuer check are all in this tool. They constrain signatures made through it. Anyone who holds `cloudkms.signerVerifier` on the key can ask Cloud KMS to sign any 32-byte digest without running this tool, and none of these checks apply. IAM on the key, and the Cloud KMS audit log, are the controls there (see [GCP.md](GCP.md)).
+- **`KmsK1Signer` used without `operator.ts`.** The signer decodes the calls and applies the audience pin, but it makes no network request, so it does not run the issuer check.
+- **Audiences other than the Google one in `initialize`.** No issuer publishes a list of audiences. An Apple audience, and any audience passed to `add_whitelisted`, is shown decoded and is not compared with anything.
+- **Simulation and fee estimation.** The tool does not simulate the transaction or estimate its fee. The validation-enabled estimate is still made by hand, as the runbook describes.
+- **The issuer's endpoint itself.** The check trusts TLS to the two URLs above at the moment it runs.
 
 ## Input schema
 
@@ -42,7 +78,7 @@ For a deploy, replace the transaction with `kind: "deploy"` and `details` only. 
 
 All class/key/nonce reads within one preflight use the same accepted block hash returned by the selected RPC. Invoke preflight checks the exact full `get_public_key` coordinates, not an x-only or Ethereum-address approximation. The second preflight after confirmation can use a newer accepted block. A trusted RPC is still an assumption; this does not prove consensus, absence of pending transactions, continuing custody or freedom from a later governance/class change. Another operator/process must not write the account's nonce concurrently.
 
-The result schema is `kamui.kms-signed.v1`: `kind`, `transactionHash`, four-limb `signature`, public `account`, `classHash`, `chainId`, complete original `transaction`, and `observation` with `blockHash`, `chainId`, `account`, `classHash`, `nonce`. It omits KMS references, AWS identity/profile, Region and RPC URL. Exported helpers are `parseOperatorInput`, `preflight`, `reviewAndSign`, `readPrivateInput`, `reservePrivateOutput`, `safeStatus`, `HttpReadRpc`, and `OperatorRpcError`; transports accept only hardcoded read methods. No invoke/deploy/broadcast RPC method is implemented.
+The result schema is `kamui.kms-signed.v1`: `kind`, `transactionHash`, four-limb `signature`, public `account`, `classHash`, `chainId`, complete original `transaction`, and `observation` with `blockHash`, `chainId`, `account`, `classHash`, `nonce`. It omits KMS references, AWS identity/profile, Region and RPC URL. Exported helpers are `parseOperatorInput`, `preflight`, `reviewAndSign`, `readPrivateInput`, `reservePrivateOutput`, `safeStatus`, `HttpReadRpc`, `HttpIssuerKeys`, `assertIssuerKeys`, `reviewText`, and `OperatorRpcError`; the RPC transport accepts only hardcoded read methods, and the issuer transport only its two fixed URLs. No invoke/deploy/broadcast RPC method is implemented.
 
 Local tests use mocked RPC and KMS plus ephemeral synthetic keys. They are not live KMS or Sepolia acceptance and do not authorize registry role handoff.
 

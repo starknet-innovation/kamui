@@ -6,7 +6,8 @@ import { dirname, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { KmsK1Signer, awsKmsPort, type K1Provider, type KmsPort, type Review } from './signer';
 import { GCP_KEY_VERSION, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
-import { CHAIN_ID, MAINNET_PINS, assertMainnetCalls, parseNetwork, type MainnetPins, type Network } from './networks';
+import { CHAIN_ID, MAINNET_PINS, decodeMainnetCalls, describeMainnetCalls, parseNetwork,
+  type DecodedCall, type IssuerName, type MainnetPins, type Network } from './networks';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 /** v1: Sepolia only, no `network` field (kept so existing private inputs still parse). */
@@ -164,6 +165,22 @@ export function parseOperatorInput(raw: unknown): OperatorInput {
   }
   return { ...structuredClone(data), network } as unknown as OperatorInput;
 }
+/** A response body as strict UTF-8, refused past `limit` bytes whatever `content-length` says. */
+async function boundedText(response: Response, limit: number): Promise<string> {
+  if (!response.ok || Number(response.headers.get('content-length') || 0) > limit || !response.body) throw new Error();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel(); throw new Error(); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+}
 export class HttpReadRpc implements ReadRpc {
   private id = 0;
   constructor(private readonly url: string, private readonly send: typeof fetch = fetch) {}
@@ -177,22 +194,7 @@ export class HttpReadRpc implements ReadRpc {
       const response = await this.send(this.url, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id, method, params }), redirect: 'error',
         signal: AbortSignal.timeout(15_000) });
-      if (!response.ok || Number(response.headers.get('content-length') || 0) > 4 * 1024 * 1024)
-        throw new Error();
-      if (!response.body) throw new Error();
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = []; let size = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > 4 * 1024 * 1024) { await reader.cancel(); throw new Error(); }
-          chunks.push(value);
-        }
-      } finally { reader.releaseLock(); }
-      const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-      const data = object(JSON.parse(body));
+      const data = object(JSON.parse(await boundedText(response, 4 * 1024 * 1024)));
       if (data.id !== id || data.jsonrpc !== '2.0') throw new Error();
       if (data.error) {
         const error = object(data.error);
@@ -206,6 +208,51 @@ export class HttpReadRpc implements ReadRpc {
     }
   }
 }
+/** Where each issuer publishes its signing keys. The operator tool fetches nothing else over plain HTTPS GET. */
+export const ISSUER_JWKS_URL: Readonly<Record<IssuerName, string>> = {
+  Google: 'https://www.googleapis.com/oauth2/v3/certs', Apple: 'https://appleid.apple.com/auth/keys',
+};
+/** An issuer's published JWKS document, parsed. Injectable so tests use fixtures. */
+export interface IssuerKeys { jwks(issuer: IssuerName): Promise<unknown>; }
+export class HttpIssuerKeys implements IssuerKeys {
+  constructor(private readonly send: typeof fetch = fetch) {}
+  async jwks(issuer: IssuerName): Promise<unknown> {
+    // Runtime guard as well as TypeScript: only the two fixed URLs, no redirect, no request body.
+    if (!Object.hasOwn(ISSUER_JWKS_URL, issuer)) throw new Error('OPERATOR_JWK_UNAVAILABLE');
+    try {
+      const response = await this.send(ISSUER_JWKS_URL[issuer], { method: 'GET', headers: { accept: 'application/json' },
+        redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      return JSON.parse(await boundedText(response, 256 * 1024));
+    } catch { throw new Error('OPERATOR_JWK_UNAVAILABLE'); }
+  }
+}
+/**
+ * Every decoded `set_key` must carry the modulus its issuer publishes now under that kid, as an
+ * RS256 signing key with e = 65537 (the same eligibility as the planner and the rotator). The
+ * documents are fetched once per issuer per call. Without a source, or when one cannot be read:
+ * `OPERATOR_JWK_UNAVAILABLE`. A kid the issuer does not publish exactly once, or any other
+ * modulus: `OPERATOR_JWK_MISMATCH`. Returns one line per key for the review.
+ */
+export async function assertIssuerKeys(decoded: DecodedCall[], issuers?: IssuerKeys): Promise<string[]> {
+  const published = new Map<IssuerName, unknown[]>(), lines: string[] = [];
+  for (const call of decoded) {
+    if (call.entrypoint !== 'set_key') continue;
+    if (!published.has(call.issuer)) {
+      let keys: unknown;
+      try { keys = object(await issuers!.jwks(call.issuer)).keys; } catch { throw new Error('OPERATOR_JWK_UNAVAILABLE'); }
+      if (!Array.isArray(keys)) throw new Error('OPERATOR_JWK_UNAVAILABLE');
+      published.set(call.issuer, keys);
+    }
+    const matches = published.get(call.issuer)!.filter(key => !!key && typeof key === 'object'
+      && (key as { kid?: unknown }).kid === call.kid) as Record<string, unknown>[];
+    const key = matches[0];
+    if (matches.length !== 1 || key.kty !== 'RSA' || key.e !== 'AQAB' || key.alg !== 'RS256' || key.use !== 'sig'
+      || typeof key.n !== 'string' || !/^[A-Za-z0-9_-]+$/.test(key.n)
+      || Buffer.from(key.n, 'base64url').toString('base64url') !== call.modulus.n) throw new Error('OPERATOR_JWK_MISMATCH');
+    lines.push(`${call.issuer} kid ${JSON.stringify(call.kid)}: modulus equals the RS256 key published at ${ISSUER_JWKS_URL[call.issuer]}`);
+  }
+  return lines;
+}
 function equalNumber(actual: unknown, expected: string): boolean {
   try { return BigInt(numberString(actual)) === BigInt(expected); } catch { return false; }
 }
@@ -215,15 +262,18 @@ export function canonicalClassHash(raw: any): string {
   if (!Array.isArray(abi)) throw new Error('OPERATOR_CLASS_MISMATCH');
   return hash.computeContractClassHash({ ...raw, abi });
 }
-export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins: MainnetPins = MAINNET_PINS): Promise<Observation> {
+export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins: MainnetPins = MAINNET_PINS,
+  issuers?: IssuerKeys): Promise<Observation> {
   // Offline pin check only: the GCP provider is lazy and this one can never obtain a token.
   const offline = input.provider === 'gcp'
     ? gcpKmsProvider(input.keyId, { tokenSource: async () => { throw new Error('KMS_TOKEN_UNAVAILABLE'); } })
     : {} as KmsPort;
   const pinned = new KmsK1Signer(offline, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false },
     { mainnetPins });
-  // The mainnet call allowlist is checked here too, so `check` fails before anyone reviews a hash.
-  if (input.network === 'mainnet' && input.transaction.kind === 'invoke') assertMainnetCalls(input.transaction.calls, mainnetPins);
+  // The mainnet call allowlist and decoding are checked here too, so `check` fails before anyone
+  // reviews a hash; then every `set_key` is compared with what its issuer publishes right now.
+  if (input.network === 'mainnet' && input.transaction.kind === 'invoke')
+    await assertIssuerKeys(decodeMainnetCalls(input.transaction.calls, mainnetPins), issuers);
   const expected = pinned.constructorCalldata();
   if (input.transaction.kind === 'invoke' && !equalNumber(input.transaction.details.walletAddress, input.accountAddress))
     throw new Error('OPERATOR_ACCOUNT_MISMATCH');
@@ -268,18 +318,23 @@ export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins:
 }
 export async function reviewAndSign(raw: OperatorInput, dependencies: {
   rpc: ReadRpc; kms: KmsPort | K1Provider; confirm: (review: Review) => Promise<boolean>;
+  /** Required for a mainnet `set_key`: the issuers' published keys (`HttpIssuerKeys` in production). */
+  issuers?: IssuerKeys;
   /** Tests only. */
   mainnetPins?: MainnetPins;
 }): Promise<SignedArtifact | MainnetSignedArtifact> {
   const input = parseOperatorInput(raw);
   const pins = dependencies.mainnetPins ?? MAINNET_PINS;
-  let observation = await preflight(input, dependencies.rpc, pins);
+  let observation = await preflight(input, dependencies.rpc, pins, dependencies.issuers);
   let signedReview: Review | undefined;
   const signer = new KmsK1Signer(dependencies.kms, { ...input, maxFeeFri: BigInt(input.maxFeeFri),
     approve: async review => {
-      if (await dependencies.confirm(structuredClone(review)) !== true) return false;
+      // Compare every `set_key` with its issuer once more right before the prompt, and say so in the review.
+      const issuerCheck = (review.decoded ?? []).some(call => call.entrypoint === 'set_key')
+        ? await assertIssuerKeys(review.decoded!, dependencies.issuers) : undefined;
+      if (await dependencies.confirm({ ...structuredClone(review), ...(issuerCheck ? { issuerCheck } : {}) }) !== true) return false;
       // The operator may have left the prompt open: check again immediately before KMS access.
-      observation = await preflight(input, dependencies.rpc, pins);
+      observation = await preflight(input, dependencies.rpc, pins, dependencies.issuers);
       signedReview = structuredClone(review);
       return true;
     } }, { mainnetPins: pins });
@@ -354,10 +409,12 @@ export interface MainnetBase {
  * it from the chain, and preflight re-reads it: a mismatch means the plan is stale
  * (`OPERATOR_NONCE_MISMATCH`, re-run the planner). The hash this input will sign must equal the
  * planner's `kmsSignsHash`, so the planner and the signer agree on the digest before KMS is involved.
+ * That comparison only shows the plan is self-consistent (both values come from the same file), so
+ * the calls are also decoded strictly and every `set_key` is compared with its issuer's published key.
  * Reads only; no KMS access, nothing signed or sent.
  */
 export async function prepareMainnetInput(rawPlan: unknown, rawBase: unknown, step: 'C1' | 'C2', rpc: ReadRpc,
-  mainnetPins: MainnetPins = MAINNET_PINS): Promise<OperatorInput> {
+  mainnetPins: MainnetPins = MAINNET_PINS, issuers?: IssuerKeys): Promise<OperatorInput> {
   const base = object(rawBase);
   keys(base, ['schema', 'network', 'provider', 'keyId', 'maxFeeFri', 'rpcUrl']);
   if (base.schema !== 'kamui.kms-operator-base.v1' || base.network !== 'mainnet' || base.provider !== 'gcp')
@@ -397,7 +454,7 @@ export async function prepareMainnetInput(rawPlan: unknown, rawBase: unknown, st
     resourceBounds: Object.fromEntries(Object.entries(rb).map(([k, v]) => [k, { max_amount: BigInt(v.max_amount), max_price_per_unit: BigInt(v.max_price_per_unit) }])) as never,
     nonceDataAvailabilityMode: stark.intDAM(d.nonceDataAvailabilityMode), feeDataAvailabilityMode: stark.intDAM(d.feeDataAvailabilityMode) });
   if (BigInt(digest) !== BigInt(planned.kmsSignsHash)) throw new Error('OPERATOR_PLAN_HASH_MISMATCH');
-  await preflight(input, rpc, mainnetPins);
+  await preflight(input, rpc, mainnetPins, issuers);
   return input;
 }
 /** An operator-owned regular file (no symlink); `private` also requires no group/other permissions. */
@@ -438,7 +495,8 @@ const SAFE_CODES = new Set([
   'OPERATOR_PRIVATE_FILE_INVALID', 'OPERATOR_OUTPUT_INVALID', 'OPERATOR_SIGNATURE_INVALID',
   'OPERATOR_ACCOUNT_MISMATCH', 'OPERATOR_USAGE', 'OPERATOR_TTY_REQUIRED',
   'OPERATOR_NETWORK_REQUIRED', 'OPERATOR_NETWORK_MISMATCH', 'OPERATOR_PLAN_INVALID', 'OPERATOR_PLAN_NOT_READY',
-  'OPERATOR_PLAN_HASH_MISMATCH', 'KMS_NETWORK_REQUIRED', 'KMS_NETWORK_KEY_MISMATCH', 'KMS_OPERATION_FORBIDDEN',
+  'OPERATOR_PLAN_HASH_MISMATCH', 'OPERATOR_JWK_UNAVAILABLE', 'OPERATOR_JWK_MISMATCH', 'KMS_AUDIENCE_MISMATCH',
+  'KMS_NETWORK_REQUIRED', 'KMS_NETWORK_KEY_MISMATCH', 'KMS_OPERATION_FORBIDDEN',
   'KMS_CONFIG_INVALID', 'KMS_FEE_INVALID', 'KMS_FEE_LIMIT', 'KMS_TRANSACTION_DOMAIN_INVALID',
   'KMS_ACCOUNT_MISMATCH', 'KMS_DEPLOYMENT_MISMATCH', 'KMS_NOT_APPROVED',
   'KMS_PUBLIC_KEY_UNAVAILABLE', 'KMS_KEY_METADATA_INVALID', 'KMS_PUBLIC_KEY_INVALID',
@@ -479,6 +537,16 @@ export function confirmationPhrase(review: Review): string {
   if (review.network !== 'mainnet') return `SIGN ${review.hash}`;
   return isQueryVersion(review.details.version) ? `SIGN SN_MAIN ESTIMATE ${review.hash}` : `SIGN SN_MAIN ${review.hash}`;
 }
+/**
+ * What `sign` shows before the confirmation phrase: the raw review as JSON, then on mainnet every
+ * call decoded (issuer, kid, audience, modulus fingerprint, role) and the issuer comparison made.
+ */
+export function reviewText(review: Review): string {
+  if (!review.decoded) return json(review);
+  const { decoded, issuerCheck, ...raw } = review;
+  return `${json(raw)}\nDecoded calls (what this signature authorizes on the registry):\n${describeMainnetCalls(decoded).join('\n')}\n`
+    + `${(issuerCheck ?? []).map(line => `Issuer check: ${line}\n`).join('')}\n`;
+}
 const json = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item, 2) + '\n';
 async function main() {
   const { mode, network, values } = parseArgs(process.argv.slice(2));
@@ -488,7 +556,7 @@ async function main() {
     const rpcUrl = typeof (base as { rpcUrl?: unknown })?.rpcUrl === 'string' ? (base as { rpcUrl: string }).rpcUrl : '';
     // Unlike `sign`, nothing is authorized here: validate first and reserve the output only on success,
     // so a stale plan does not leave an empty file that blocks the retry.
-    const input = await prepareMainnetInput(plan, base, values.step as 'C1' | 'C2', new HttpReadRpc(rpcUrl));
+    const input = await prepareMainnetInput(plan, base, values.step as 'C1' | 'C2', new HttpReadRpc(rpcUrl), MAINNET_PINS, new HttpIssuerKeys());
     const output = await reservePrivateOutput(values.output);
     try {
       await output.writeFile(json(input)); await output.sync();
@@ -500,13 +568,14 @@ async function main() {
   const input = await readPrivateInput(values.input);
   assertNetwork(input, network);
   const rpc = new HttpReadRpc(input.rpcUrl);
-  if (mode === 'check') { await preflight(input, rpc); console.log('OPERATOR_PREFLIGHT_OK'); return; }
+  const issuers = new HttpIssuerKeys();
+  if (mode === 'check') { await preflight(input, rpc, MAINNET_PINS, issuers); console.log('OPERATOR_PREFLIGHT_OK'); return; }
   // Reserve the destination before signing. On error keep an empty file: never silently retry/overwrite.
   const output = await reservePrivateOutput(values.output);
   try {
-    const artifact = await reviewAndSign(input, { rpc, kms: operatorKms(input), confirm: async review => {
+    const artifact = await reviewAndSign(input, { rpc, issuers, kms: operatorKms(input), confirm: async review => {
       if (review.network === 'mainnet') process.stderr.write('*** STARKNET MAINNET (SN_MAIN): this signature is valid on mainnet ***\n');
-      process.stderr.write(json(review));
+      process.stderr.write(reviewText(review));
       const phrase = confirmationPhrase(review);
       const terminal = createInterface({ input: process.stdin, output: process.stderr });
       try { return (await terminal.question(`Type ${phrase} to approve this exact signature: `)) === phrase; }

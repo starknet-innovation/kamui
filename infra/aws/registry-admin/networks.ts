@@ -6,6 +6,7 @@
  * services/backend/src/scripts/mainnet-registry-plan.ts (kamui#71). They are public: the key and
  * addresses go on chain. The full Cloud KMS key-version name (project, location) stays private.
  */
+import { createHash } from 'node:crypto';
 import { CallData, constants, hash, type Call } from 'starknet';
 
 export type Network = 'sepolia' | 'mainnet';
@@ -29,6 +30,8 @@ export interface MainnetPins {
   /** Cloud KMS key ring and key; the version is implied by `publicKey`. */
   keyRing: string; cryptoKey: string;
   publicKey: string; account: string; classHash: string; registry: string;
+  /** The only Google audience `initialize` may whitelist (the planner's `GOOGLE_RECOVERY_AUD`). */
+  googleRecoveryAud: string;
   /** Hard per-transaction ceiling, whatever the operator input says. */
   maxFeeFri: bigint;
 }
@@ -40,6 +43,8 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   account: '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
   registry: '0x792a27e0124c74c54f941df23fa9f602dbcd0009f7dcd01e1a1b2e82441167a',
+  // OAuth client kamui-keychain-mainnet (runbook step C1).
+  googleRecoveryAud: '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com',
   maxFeeFri: 5n * STRK,
 });
 
@@ -64,10 +69,105 @@ export function assertKeyBinding(network: Network, key: KeyBinding, pins: Mainne
     || same(key.accountAddress, pins.account)) throw new Error('KMS_NETWORK_KEY_MISMATCH');
 }
 
+export type IssuerName = 'Google' | 'Apple';
+/** `Issuer` in contracts/src/jwt/types.cairo, by variant index: Google = 0, Apple = 1. */
+const ISSUERS: readonly IssuerName[] = ['Google', 'Apple'];
+/**
+ * An RSA modulus as a person can recognise it: `sha256` of its 256 big-endian bytes, `n` as the
+ * issuer's JWKS spells it (base64url), and `modulusHash`, the value the registry emits in `KeySet`
+ * (poseidon over the 24 limbs; `modulus_hash` in contracts/src/jwt/registry.cairo).
+ */
+export interface DecodedModulus { bits: 2048; sha256: string; n: string; modulusHash: string; }
+export type DecodedCall =
+  | { entrypoint: 'initialize'; audiences: { issuer: IssuerName; audience: string }[] }
+  | { entrypoint: 'add_whitelisted'; issuer: IssuerName; audience: string }
+  | { entrypoint: 'set_key'; issuer: IssuerName; kid: string; modulus: DecodedModulus }
+  | { entrypoint: 'grant_role' | 'renounce_role'; role: RoleName; holder: string };
+
+function forbidden(): never { throw new Error('KMS_OPERATION_FORBIDDEN'); }
+/** Hands out a call's felts one at a time; running out is an error, and so is any felt left over. */
+type Felts = () => bigint;
+function issuer(next: Felts): IssuerName {
+  const index = next();
+  return index < BigInt(ISSUERS.length) ? ISSUERS[Number(index)] : forbidden();
+}
+/**
+ * A Cairo ByteArray `[full words, ...31-byte words, pending word, pending length]`, decoded only if
+ * every word fits its length and the result is non-empty printable ASCII without spaces, so what
+ * the operator reads is exactly what the contract receives.
+ */
+function ascii(next: Felts): string {
+  const words = next(), bytes: number[] = [];
+  if (words > 16n) forbidden();
+  const push = (word: bigint, size: number) => {
+    if (word >> BigInt(8 * size) !== 0n) forbidden();
+    for (let i = size - 1; i >= 0; i--) bytes.push(Number((word >> BigInt(8 * i)) & 0xffn));
+  };
+  for (let i = 0n; i < words; i++) push(next(), 31);
+  const pending = next(), size = next();
+  if (size >= 31n) forbidden();
+  push(pending, Number(size));
+  if (bytes.length === 0 || bytes.some(byte => byte < 0x21 || byte > 0x7e)) forbidden();
+  return String.fromCharCode(...bytes);
+}
+/**
+ * garaga `RSA2048PublicKey`: 24 u96 limbs, least significant first (six u384 chunks w0..w5 of four
+ * limbs each), the inverse of `modulusLimbs` in services/backend/src/jwk/modulus.ts. Only an odd
+ * modulus of exactly 2048 bits is accepted.
+ */
+function modulus(next: Felts): DecodedModulus {
+  const limbs: bigint[] = []; let n = 0n;
+  for (let i = 0; i < 24; i++) {
+    const limb = next();
+    if (limb >> 96n !== 0n) forbidden();
+    limbs.push(limb); n |= limb << (96n * BigInt(i));
+  }
+  if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
+  const bytes = Buffer.from(n.toString(16), 'hex');
+  return { bits: 2048, sha256: createHash('sha256').update(bytes).digest('hex'), n: bytes.toString('base64url'),
+    modulusHash: hash.computePoseidonHashOnElements(limbs) };
+}
+export type RoleName = 'REVOKER_ROLE' | 'DEFAULT_ADMIN_ROLE';
+/** The two roles the KMS admin hands over in C2. KEY_WRITER_ROLE, its own, is never named. */
+function role(next: Felts): RoleName {
+  const value = next();
+  return value === BigInt(REVOKER_ROLE) ? 'REVOKER_ROLE' : value === BigInt(DEFAULT_ADMIN_ROLE) ? 'DEFAULT_ADMIN_ROLE' : forbidden();
+}
+const address = (value: bigint) => `0x${value.toString(16)}`;
+/**
+ * One strict decoder per entrypoint the KMS admin may sign on mainnet. An entrypoint without an
+ * entry here cannot be signed; to allow or withdraw one, add or remove its entry.
+ */
+const MAINNET_ENTRYPOINTS: Readonly<Record<string, (next: Felts, pins: MainnetPins) => DecodedCall>> = {
+  initialize(next, pins) {
+    const count = next();
+    if (count < 1n || count > 16n) forbidden();
+    const audiences = Array.from({ length: Number(count) }, () => ({ issuer: issuer(next), audience: ascii(next) }));
+    // There is no issuer endpoint to check an audience against, so Google's is pinned.
+    if (audiences.some(item => item.issuer === 'Google' && item.audience !== pins.googleRecoveryAud))
+      throw new Error('KMS_AUDIENCE_MISMATCH');
+    return { entrypoint: 'initialize', audiences };
+  },
+  add_whitelisted: next => ({ entrypoint: 'add_whitelisted', issuer: issuer(next), audience: ascii(next) }),
+  set_key: next => ({ entrypoint: 'set_key', issuer: issuer(next), kid: ascii(next), modulus: modulus(next) }),
+  grant_role(next, pins) {
+    const granted = role(next), holder = next();
+    if (holder === 0n || holder === BigInt(pins.account)) forbidden();
+    return { entrypoint: 'grant_role', role: granted, holder: address(holder) };
+  },
+  renounce_role(next, pins) {
+    const renounced = role(next), holder = next();
+    if (holder !== BigInt(pins.account)) forbidden();
+    return { entrypoint: 'renounce_role', role: renounced, holder: address(holder) };
+  },
+};
+
 /**
  * The only mainnet calls the KMS admin may sign (runbook steps C1, C2 and later key additions),
- * all on the pinned registry:
- * - `initialize`, `set_key`, `add_whitelisted` (any arguments; reviewed by the operator);
+ * all on the pinned registry, each decoded exactly or refused:
+ * - `initialize(Array<(Issuer, ByteArray)>)`, where a Google audience must be the pinned one
+ *   (`KMS_AUDIENCE_MISMATCH` otherwise);
+ * - `set_key(Issuer, kid, 24 limbs)` with an odd 2048-bit modulus, and `add_whitelisted(Issuer, aud)`;
  * - `grant_role(REVOKER_ROLE | DEFAULT_ADMIN_ROLE, holder)` with a holder that is neither zero
  *   nor the admin;
  * - `renounce_role(REVOKER_ROLE, admin)`;
@@ -75,30 +175,46 @@ export function assertKeyBinding(network: Network, key: KeyBinding, pins: Mainne
  *   earlier in the same transaction: the handoff to the governance account (C2) is atomic, so the
  *   registry is never left without an admin.
  * No `propose_upgrade`, `cancel_upgrade` or `upgrade`, no `KEY_WRITER_ROLE` grant, revoke or
- * renounce, no other target. Anything else:
+ * renounce, no other target, no calldata that is short, long or malformed. Anything else:
  * `KMS_OPERATION_FORBIDDEN`. After C2 the admin holds KEY_WRITER_ROLE only, and the registry itself
- * refuses everything here except `initialize` and `set_key`. Sepolia keeps the existing
- * review-only behaviour.
+ * refuses everything here except `initialize` and `set_key`. Whether a `set_key` modulus is the key
+ * its issuer publishes is checked by the operator tool (operator.ts `assertIssuerKeys`), not here:
+ * this file makes no network request. Sepolia keeps the existing review-only behaviour.
  */
-export function assertMainnetCalls(calls: Call[], pins: MainnetPins = MAINNET_PINS): void {
-  if (!Array.isArray(calls) || calls.length === 0) throw new Error('KMS_OPERATION_FORBIDDEN');
+export function decodeMainnetCalls(calls: Call[], pins: MainnetPins = MAINNET_PINS): DecodedCall[] {
+  if (!Array.isArray(calls) || calls.length === 0) forbidden();
+  // The admin role may only be renounced once this transaction has granted it to someone else.
   let adminHandedOver = false;
-  for (const call of calls) {
-    let data: string[];
-    try { data = CallData.toCalldata(call.calldata ?? []); } catch { throw new Error('KMS_OPERATION_FORBIDDEN'); }
-    if (!same(call.contractAddress, pins.registry)) throw new Error('KMS_OPERATION_FORBIDDEN');
-    const role = data.length === 2 ? (same(data[0], REVOKER_ROLE) ? 'revoker' : same(data[0], DEFAULT_ADMIN_ROLE) ? 'admin' : null) : null;
+  return calls.map(call => {
+    let data: bigint[];
+    try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
+    if (!same(call.contractAddress, pins.registry) || !Object.hasOwn(MAINNET_ENTRYPOINTS, call.entrypoint)
+      || data.some(value => value < 0n)) forbidden();
+    let used = 0;
+    const decoded = MAINNET_ENTRYPOINTS[call.entrypoint](() => used < data.length ? data[used++] : forbidden(), pins);
+    if (used !== data.length) forbidden();
+    if (decoded.entrypoint === 'grant_role' && decoded.role === 'DEFAULT_ADMIN_ROLE') adminHandedOver = true;
+    if (decoded.entrypoint === 'renounce_role' && decoded.role === 'DEFAULT_ADMIN_ROLE' && !adminHandedOver) forbidden();
+    return decoded;
+  });
+}
+export function assertMainnetCalls(calls: Call[], pins: MainnetPins = MAINNET_PINS): void {
+  decodeMainnetCalls(calls, pins);
+}
+const short = (value: string) => value.length > 40 ? `${value.slice(0, 16)}…${value.slice(-16)}` : value;
+/** The decoded calls as numbered text for the signing prompt. Strings are JSON-quoted. */
+export function describeMainnetCalls(decoded: DecodedCall[]): string[] {
+  return decoded.flatMap((call, index) => {
+    const head = `${index + 1}. ${call.entrypoint}`;
     switch (call.entrypoint) {
-      case 'initialize': case 'set_key': case 'add_whitelisted': break;
-      case 'grant_role':
-        if (!role || BigInt(data[1]) === 0n || same(data[1], pins.account)) throw new Error('KMS_OPERATION_FORBIDDEN');
-        if (role === 'admin') adminHandedOver = true;
-        break;
-      case 'renounce_role':
-        if (!role || !same(data[1], pins.account) || (role === 'admin' && !adminHandedOver))
-          throw new Error('KMS_OPERATION_FORBIDDEN');
-        break;
-      default: throw new Error('KMS_OPERATION_FORBIDDEN');
+      case 'initialize': return [`${head}: ${call.audiences.length} recovery audience(s)`,
+        ...call.audiences.map(item => `     ${item.issuer} audience ${JSON.stringify(item.audience)}`)];
+      case 'add_whitelisted': return [`${head}: ${call.issuer} audience ${JSON.stringify(call.audience)}`];
+      case 'set_key': return [`${head}: ${call.issuer} kid ${JSON.stringify(call.kid)}`,
+        `     modulus ${call.modulus.bits} bits, sha256 ${call.modulus.sha256}`,
+        `     n ${short(call.modulus.n)}`,
+        `     KeySet modulus_hash ${call.modulus.modulusHash}`];
+      default: return [`${head}: ${call.role} ${call.entrypoint === 'grant_role' ? 'to' : 'by'} ${call.holder}`];
     }
-  }
+  });
 }
