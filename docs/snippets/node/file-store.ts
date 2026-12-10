@@ -2,7 +2,7 @@
 // key: keep the file out of version control and readable only by you.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { KeyValueStore } from '@kamui/sdk';
+import type { KeyValueStore } from '@starknetfoundation/kamui-sdk';
 
 export function fileStore(path: string): KeyValueStore {
   const read = (): Record<string, string> => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {});

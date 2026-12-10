@@ -8,7 +8,7 @@ import {
   registerPasskey,
   signNewOwnerWith,
   type OwnerSigner,
-} from '@kamui/sdk';
+} from '@starknetfoundation/kamui-sdk';
 
 // A device that already signs for `account` registers a passkey and prepares the call that adds it.
 export async function addPasskeyOwner(provider: RpcProvider, account: string) {

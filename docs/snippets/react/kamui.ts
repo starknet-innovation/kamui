@@ -1,6 +1,6 @@
 // Kamui settings for this app. Defined once, outside any component.
 import { RpcProvider } from 'starknet';
-import type { ConnectOptions } from '@kamui/sdk';
+import type { ConnectOptions } from '@starknetfoundation/kamui-sdk';
 
 /** The hosted Sepolia keychain. */
 export const KEYCHAIN_URL = 'https://sepolia.kamui.page';

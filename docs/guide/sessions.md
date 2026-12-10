@@ -65,7 +65,7 @@ When the range is used up, `sessionCall` returns `null`.
 `beginExtend` asks the user to renew the session your app already holds: more calls, a later deadline, the same key. It works like `beginConnect`, and the answer is read by `finishConnect`:
 
 ```ts
-import { beginExtend, finishConnect } from '@kamui/sdk';
+import { beginExtend, finishConnect } from '@starknetfoundation/kamui-sdk';
 
 location.assign(
   beginExtend(
@@ -108,7 +108,7 @@ A session stops working when:
 Check before you rely on a stored session, and offer to reconnect when it is gone:
 
 ```ts
-import { forgetConnection, isConnectionAlive } from '@kamui/sdk';
+import { forgetConnection, isConnectionAlive } from '@starknetfoundation/kamui-sdk';
 
 if (!(await isConnectionAlive(connection, provider))) {
   forgetConnection(localStorage);
@@ -121,7 +121,7 @@ if (!(await isConnectionAlive(connection, provider))) {
 You do not need to ask the account before every call. `watchSession` calls you once, when the session ends, and says why:
 
 ```ts
-import { forgetConnection, watchSession } from '@kamui/sdk';
+import { forgetConnection, watchSession } from '@starknetfoundation/kamui-sdk';
 
 const stop = watchSession(connection, provider, (end) => {
   // end.reason: 'expired' | 'revoked' | 'all-revoked' | 'owners-changed' | 'replaced' | 'gone'
@@ -172,7 +172,7 @@ A renewal registers the same key again with a new deadline, which is exactly wha
 - **Another tab, or a long-running process, still holding the connection from before the renewal.** Its watcher reports `replaced`, correctly: signatures made with the old deadline are refused. Do not forget the stored session there. `renewedConnection` returns what the renewal stored; carry on with it:
 
 ```ts
-import { forgetConnection, renewedConnection, watchSession } from '@kamui/sdk';
+import { forgetConnection, renewedConnection, watchSession } from '@starknetfoundation/kamui-sdk';
 
 function watch(connection) {
   return watchSession(connection, provider, (end) => {
@@ -196,7 +196,7 @@ A renewal that keeps the same `validUntil` is not reported at all: the old conne
 A failed call does not say whether the session is over. Ask once, after the failure:
 
 ```ts
-import { checkSessionEnded, isSessionRefusal } from '@kamui/sdk';
+import { checkSessionEnded, isSessionRefusal } from '@starknetfoundation/kamui-sdk';
 
 try {
   await sponsor(SPONSOR_URL, prepared.call);
@@ -245,7 +245,7 @@ An indexer or a backend can watch the same events without the SDK. They are emit
 A session can sign a domain-separated SNIP-12 message, for example to prove to your server who is playing. `sessionSignTypedData` returns the signature in the format the account accepts, with no prompt:
 
 ```ts
-import { sessionSignTypedData, verifySessionMessageSignature } from '@kamui/sdk';
+import { sessionSignTypedData, verifySessionMessageSignature } from '@starknetfoundation/kamui-sdk';
 
 const signature = sessionSignTypedData(connection, typedData); // [session_pubkey, r, s, valid_until]
 
@@ -258,7 +258,7 @@ These signatures prove that a live session key signed the message. Transaction s
 Without a session, or when the user themself must sign (a sign-in), send them to the keychain with `beginSignMessage`. They see your origin, the domain and every value of the message, and sign with their account's owner key:
 
 ```ts
-import { beginSignMessage, finishSignMessage, pendingRequestKind } from '@kamui/sdk';
+import { beginSignMessage, finishSignMessage, pendingRequestKind } from '@starknetfoundation/kamui-sdk';
 
 location.assign(beginSignMessage({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', typedData }, localStorage));
 
@@ -275,7 +275,7 @@ The typed data must be SNIP-12 revision 1 with the account's `chainId` in its do
 For a call the session does not cover, send the user to the keychain with `beginExecute`. They see every call, with token transfers and approvals described in plain words, and approve it with their account's full authority. They come back with the transaction hash, read by `finishExecute`.
 
 ```ts
-import { beginExecute, finishExecute, pendingRequestKind } from '@kamui/sdk';
+import { beginExecute, finishExecute, pendingRequestKind } from '@starknetfoundation/kamui-sdk';
 
 location.assign(beginExecute({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', calls }, localStorage));
 
@@ -296,7 +296,7 @@ The keychain currently sends one-off transactions to the sponsor endpoint withou
 A session with `maxFeePerTx` above zero can also pay its own fees from the account's STRK balance, with a regular starknet.js `Account`:
 
 ```ts
-import { createSessionAccount } from '@kamui/sdk';
+import { createSessionAccount } from '@starknetfoundation/kamui-sdk';
 
 const account = createSessionAccount({
   provider,

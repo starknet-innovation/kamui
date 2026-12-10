@@ -27,7 +27,7 @@ Kamui is an embedded wallet for Starknet apps. Your users sign in with Google on
 
 | You need | Use |
 |---|---|
-| Connect, send session calls, one-off approvals in a browser app | [`@kamui/sdk`](/reference/sdk) app-side helpers. See [React](/examples/react) or [Svelte](/examples/svelte). |
+| Connect, send session calls, one-off approvals in a browser app | [`@starknetfoundation/kamui-sdk`](/reference/sdk) app-side helpers. See [React](/examples/react) or [Svelte](/examples/svelte). |
 | A bot, script or game server acting for a user | The same helpers plus a localhost round trip. See [Node.js](/examples/node). |
 | A mobile app | Not supported yet. See [Native](/native/overview). |
 | Fees paid for your users | An approved app key and a small server route. See [Sponsorship](/guide/sponsorship). |

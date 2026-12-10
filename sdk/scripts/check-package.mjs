@@ -5,10 +5,10 @@
 //
 // Checks, in order:
 //   - the tarball's file list, and that every relative import in dist/ names its ".js" file;
-//   - `import '@kamui/sdk'` under plain Node (and Bun, if on PATH) with only `starknet` installed,
+//   - `import '@starknetfoundation/kamui-sdk'` under plain Node (and Bun, if on PATH) with only `starknet` installed,
 //     so the main entry point cannot come to need React, Starknet Start or get-starknet;
 //   - its type declarations under NodeNext and Bundler resolution;
-//   - `import '@kamui/sdk/starknet-start'` under Node and Bun once the optional peers are
+//   - `import '@starknetfoundation/kamui-sdk/starknet-start'` under Node and Bun once the optional peers are
 //     installed, and its declarations under both resolutions.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,10 +34,10 @@ try {
   const [packed] = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', work], sdk));
   const files = packed.files.map((f) => f.path).sort();
   const entryPoints = Object.values(manifest.exports).flatMap((entry) => typeof entry === 'string' ? [] : Object.values(entry));
-  for (const needed of ['package.json', 'README.md', 'LICENSE', ...entryPoints.map((file) => file.replace(/^\.\//, ''))]) {
+  for (const needed of ['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', ...entryPoints.map((file) => file.replace(/^\.\//, ''))]) {
     if (!files.includes(needed)) throw new Error(`the tarball is missing ${needed}`);
   }
-  const stray = files.filter((f) => !f.startsWith('dist/') && !['package.json', 'README.md', 'LICENSE'].includes(f));
+  const stray = files.filter((f) => (!f.startsWith('dist/') || f.endsWith('.map')) && !['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md'].includes(f));
   if (stray.length) throw new Error(`the tarball has files it should not: ${stray.join(', ')}`);
   console.log(`packed ${packed.filename}: ${files.length} files, ${packed.size} bytes`);
 
@@ -92,8 +92,8 @@ try {
     throw new Error(`${peer} is installed in the scratch project, so the check without optional peers proves nothing`);
   }
   writeFileSync(join(app, 'smoke.mjs'), `
-import * as sdk from '@kamui/sdk';
-import { beginConnect, checkSessionEnded, finishConnect, keyPairFromPrivateKey, sessionCall, sessionSignTypedData, sponsor, connectWithPopup, KamuiReader } from '@kamui/sdk';
+import * as sdk from '@starknetfoundation/kamui-sdk';
+import { beginConnect, checkSessionEnded, finishConnect, keyPairFromPrivateKey, sessionCall, sessionSignTypedData, sponsor, connectWithPopup, KamuiReader } from '@starknetfoundation/kamui-sdk';
 for (const [name, value] of Object.entries({ beginConnect, checkSessionEnded, finishConnect, sessionCall, sessionSignTypedData, sponsor, connectWithPopup, KamuiReader })) {
   if (typeof value !== 'function') throw new Error(name + ' is not exported as a function');
 }
@@ -112,7 +112,7 @@ console.log(Object.keys(sdk).length + ' exports, key derivation works');
   // declaration of ours that failed to resolve would still fail here: each name below comes
   // through index.d.ts from a different module, and a broken re-export loses the name.
   writeFileSync(join(app, 'types.ts'), `
-import { beginConnect, newKeyPair, type ConnectOptions, type KeyPair, type KeyValueStore, type SessionEnd, type TypedDataField } from '@kamui/sdk';
+import { beginConnect, newKeyPair, type ConnectOptions, type KeyPair, type KeyValueStore, type SessionEnd, type TypedDataField } from '@starknetfoundation/kamui-sdk';
 const pair: KeyPair = newKeyPair();
 const publicKey: string = pair.publicKey;
 export type { ConnectOptions, KeyValueStore, SessionEnd, TypedDataField };
@@ -125,20 +125,20 @@ export { beginConnect, publicKey };
   const peers = Object.keys(manifest.peerDependenciesMeta ?? {}).map((peer) => `${peer}@${manifest.devDependencies[peer]}`);
   run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...peers], app);
   writeFileSync(join(app, 'smoke-start.mjs'), `
-import { KamuiStandardWallet, KamuiWallet, useKamuiReconnect } from '@kamui/sdk/starknet-start';
-import { KamuiWallet as fromRoot } from '@kamui/sdk';
+import { KamuiStandardWallet, KamuiWallet, useKamuiReconnect } from '@starknetfoundation/kamui-sdk/starknet-start';
+import { KamuiWallet as fromRoot } from '@starknetfoundation/kamui-sdk';
 if (KamuiWallet !== fromRoot) throw new Error('the two entry points load separate copies of the wallet');
 for (const [name, value] of Object.entries({ KamuiStandardWallet, useKamuiReconnect })) {
   if (typeof value !== 'function') throw new Error(name + ' is not exported as a function');
 }
-console.log('@kamui/sdk/starknet-start loads and shares KamuiWallet with the main entry point');
+console.log('@starknetfoundation/kamui-sdk/starknet-start loads and shares KamuiWallet with the main entry point');
 `);
   for (const [runtime, version] of runtimes) {
     console.log(`${runtime} ${version}: ${run(runtime, ['smoke-start.mjs'], app).trim()}`);
   }
   writeFileSync(join(app, 'types-start.ts'), `
 import type { WalletWithStarknetFeatures } from '@starknet-io/get-starknet-core';
-import { KamuiStandardWallet, useKamuiReconnect, type KamuiReconnect, type KamuiWalletOptions } from '@kamui/sdk/starknet-start';
+import { KamuiStandardWallet, useKamuiReconnect, type KamuiReconnect, type KamuiWalletOptions } from '@starknetfoundation/kamui-sdk/starknet-start';
 export function make(options: KamuiWalletOptions): WalletWithStarknetFeatures {
   return new KamuiStandardWallet(options, { watch: false });
 }

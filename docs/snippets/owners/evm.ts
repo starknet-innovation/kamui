@@ -1,5 +1,5 @@
 import type { RpcProvider } from 'starknet';
-import { KamuiReader, OWNER_KINDS, addOwnerOfKindCall, evmOwnerSigner, signNewOwnerWith, type Eip1193Provider } from '@kamui/sdk';
+import { KamuiReader, OWNER_KINDS, addOwnerOfKindCall, evmOwnerSigner, signNewOwnerWith, type Eip1193Provider } from '@starknetfoundation/kamui-sdk';
 
 // MetaMask, Rabby or Coinbase Wallet becomes an owner of `account` through `personal_sign`.
 // The wallet's public key is not known up front: the acceptance signature reveals it.
