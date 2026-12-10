@@ -13,6 +13,9 @@
 // What is checked:
 // - Every currently published Google signing key is compared with registry storage, even
 //   before a KeySet event exists. Missing keys or wrong moduli are availability alerts.
+//   Apple's published keys are compared the same way while the registry holds an Apple key
+//   (the last event for some Apple kid is a KeySet), so a registry that never had Apple keys
+//   does not alert for ever. WATCHER_APPLE_KEYS=on always compares them, =off never does.
 // - A write still in effect (the last event for its kid) is always checked. A mismatch, or a
 //   kid the issuer does not publish, is an alert.
 // - A write seen while watching (in a block after the watcher started) is checked the same way
@@ -28,12 +31,30 @@
 // - If an issuer's keys cannot be fetched, nothing about that issuer is verified, and that is
 //   reported as a failure (exit code 2 with --once), never as "ok".
 //
-// An alert is: a log line at error level (`event: "registry_key_alert"`), a POST of the alerts
-// as JSON to WATCHER_WEBHOOK_URL when set, and with --once exit code 1.
+// The registry's administration is watched too (governance.ts has the event layouts):
+// - Every other event of the registry seen while watching is an alert: a role granted or
+//   revoked, a role's admin changed, an upgrade, `Initialized`, an audience added to or removed
+//   from the recovery whitelist, and any event this code does not know. These are rare and
+//   deliberate, so a person confirms each one. "While watching" means the same as for keys: in
+//   a block after the continuous watcher started, or after the boundary in WATCHER_STATE_FILE.
+//   Events from before that (the deployment's own grants and whitelist) are logged at info
+//   level (`registry_governance_history`) and are not alerts. A `--once` run without a state
+//   file therefore lists governance events but never alerts on them.
+// - Each pass reads the registry's class hash. It must equal <CHAIN>_REGISTRY_CLASS_HASH when
+//   that is set. When it is not set, the first hash observed is remembered (in the state file,
+//   or in memory by the continuous watcher) and any later change is an alert. A `--once` run
+//   with neither has nothing to compare with and only logs the hash.
+//
+// An alert is: a log line at error level (`event: "registry_key_alert"` for keys,
+// `"registry_governance_alert"` for administration), a POST of the alerts as JSON to
+// WATCHER_WEBHOOK_URL when set, and with --once exit code 1.
 //
 // Run: bun run service:watcher (keeps watching), bun run watch:once (one pass, for cron and CI).
 // Env: RPC_URL, <CHAIN>_REGISTRY_ADDRESS, <CHAIN>_REGISTRY_BLOCK, WATCHER_WEBHOOK_URL (optional),
-//   WATCHER_POLL_SECONDS (60), WATCHER_STATE_FILE (optional, --once only).
+//   WATCHER_POLL_SECONDS (60), WATCHER_STATE_FILE (optional, --once only),
+//   <CHAIN>_REGISTRY_CLASS_HASH (optional), WATCHER_APPLE_KEYS (auto, on or off; default auto),
+//   AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID and AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional,
+//   comma-separated: audiences whose hashes a whitelist alert can then name).
 //
 // A scheduled `--once` run without WATCHER_STATE_FILE knows nothing about earlier runs, so every
 // removed or replaced write is history to it: a bad key added and removed between two runs is
@@ -43,6 +64,9 @@
 // raised an alert or could not check something leaves the boundary where it was, so the next
 // run checks the same writes again. A missing file is a first run; a malformed file, or one
 // written for another chain or registry, stops the job with exit code 1.
+//
+// The state file also holds the registry's class hash as of the boundary (version 3 of the file;
+// versions 1 and 2 are still read and are rewritten by the next successful run).
 //
 // The boundary also records the hash of its block. The next run first checks that the node still
 // has that block at that height; if not, the chain was reorganized under the boundary (writes the
@@ -57,6 +81,7 @@ import { filterEligibleKeys, modulusHash, registryEvents, storedKey, type Regist
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
 import { log } from '../../log';
 import { fetchWithTimeout, type Fetch } from '../../net';
+import { checkClassHash, governanceAlertIdentity, governanceEvents, type ClassHashProvider, type GovernanceAlert, type KnownAudience } from './governance';
 
 export type AlertReason = 'MODULUS_MISMATCH' | 'KID_NOT_PUBLISHED' | 'UNKNOWN_ISSUER' | 'NO_MODULUS_HASH' | 'REGISTRY_KEY_MISSING';
 export type Alert = {
@@ -74,6 +99,15 @@ export type Alert = {
   inEffect: boolean;
 };
 export type CheckResult = { alerts: Alert[]; unverifiable: RegistryEvent[]; verified: number; issuersUnavailable: string[] };
+/** A whole pass: the key checks, plus the registry's administration (governance.ts). */
+export type PassResult = CheckResult & {
+  /** Governance events seen while watching, and a class hash that is not the expected one. All are alerts. */
+  governance: GovernanceAlert[];
+  /** Governance events from before the watcher's boundary: logged, not alerts. */
+  governanceHistory: GovernanceAlert[];
+  /** The registry's class hash as read in this pass. */
+  classHash: string;
+};
 
 const hex = (value: bigint) => '0x' + value.toString(16);
 
@@ -130,7 +164,7 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
 }
 
 export type WatcherDeps = {
-  provider: Parameters<typeof registryEvents>[0] & Parameters<typeof storedKey>[0]['provider'] & {
+  provider: Parameters<typeof registryEvents>[0] & Parameters<typeof storedKey>[0]['provider'] & ClassHashProvider & {
     getBlockNumber(): Promise<number>;
     /** Used by `--once` with a state file to pin the boundary to a block hash. */
     getBlock(blockNumber: number): Promise<{ block_hash?: string }>;
@@ -139,6 +173,12 @@ export type WatcherDeps = {
   fromBlock: number;
   /** Independently check every currently published key, even with no KeySet history. */
   publishedIssuers?: string[];
+  /** Issuers checked the same way, but only while the registry holds one of their keys in effect. */
+  publishedIssuersWhenInRegistry?: string[];
+  /** `<CHAIN>_REGISTRY_CLASS_HASH`: the class the registry must have. Unset: the first one observed is remembered. */
+  expectedClassHash?: string;
+  /** Audiences the operator expects, so a whitelist event's hashes can be named. */
+  knownAudiences?: KnownAudience[];
   /** One issuer's published keys. Throws when they cannot be fetched. */
   fetchKeys?: (iss: string) => Promise<Jwk[]>;
   webhookUrl?: string;
@@ -202,17 +242,38 @@ export async function checkPublishedKeys(deps: WatcherDeps, jwks: Map<string, Jw
   return result;
 }
 
+/**
+ * The issuers whose published keys are compared with storage in this pass: `publishedIssuers`,
+ * plus each of `publishedIssuersWhenInRegistry` for which the registry's events show a key still
+ * set. A registry that never held (or no longer holds) such an issuer's keys is not checked for
+ * them, otherwise every key that issuer publishes would be reported missing for ever.
+ */
+export function baselineIssuers(deps: Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry'>, events: RegistryEvent[]): string[] {
+  const last = new Map<string, RegistryEvent>();
+  for (const event of events) last.set(`${event.iss}\n${event.kid}`, event);
+  const held = new Set([...last.values()].filter((event) => event.kind === 'set').map((event) => event.iss));
+  return [...new Set([...(deps.publishedIssuers ?? []), ...(deps.publishedIssuersWhenInRegistry ?? []).filter((iss) => held.has(iss))])];
+}
+
 /** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
-async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number): Promise<CheckResult> {
+async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string): Promise<PassResult> {
   const events = await history(deps, toBlock);
-  const wanted = new Set([...events.map(event => event.iss), ...(deps.publishedIssuers ?? [])]);
+  const publishedIssuers = baselineIssuers(deps, events);
+  const wanted = new Set([...events.map(event => event.iss), ...publishedIssuers]);
   const jwks = await issuerKeys(deps, wanted);
   const result = checkEvents(events, jwks, liveAfterBlock);
-  const current = await checkPublishedKeys(deps, jwks);
+  const current = await checkPublishedKeys({ ...deps, publishedIssuers }, jwks);
   result.alerts.push(...current.alerts);
   result.verified += current.verified;
   result.issuersUnavailable = [...new Set([...result.issuersUnavailable, ...current.issuersUnavailable])];
-  return result;
+  const administration = await governanceEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest', deps.knownAudiences);
+  const classHash = await checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock);
+  return {
+    ...result,
+    governance: [...administration.filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash.alert ? [classHash.alert] : [])],
+    governanceHistory: administration.filter((event) => !(event.blockNumber! > liveAfterBlock)),
+    classHash: classHash.observed,
+  };
 }
 
 /** Include source and comparison material so a changed issuer key is a new incident. */
@@ -227,17 +288,25 @@ async function history(deps: WatcherDeps, toBlock?: number): Promise<RegistryEve
 }
 
 /** Tells the outside world. The log line is the alert of record; the webhook is best effort and its failure is logged. */
-export async function raise(alerts: Alert[], deps: Pick<WatcherDeps, 'webhookUrl' | 'send'>): Promise<void> {
+export async function raise(alerts: Alert[], deps: Pick<WatcherDeps, 'webhookUrl' | 'send'>, governance: GovernanceAlert[] = []): Promise<void> {
   for (const alert of alerts) {
     log('error', 'registry_key_alert', { source: alert.source, reason: alert.reason, iss: alert.iss, kid: alert.kid, on_chain_hash: alert.onChainHash, issuer_hash: alert.issuerHash, block: alert.blockNumber, tx: alert.transactionHash, in_effect: alert.inEffect });
   }
-  if (!alerts.length || !deps.webhookUrl) return;
+  for (const alert of governance) {
+    log('error', 'registry_governance_alert', { ...alert.detail, source: alert.source, reason: alert.reason, block: alert.blockNumber, tx: alert.transactionHash, in_effect: alert.inEffect });
+  }
+  const count = alerts.length + governance.length;
+  if (!count || !deps.webhookUrl) return;
   try {
-    const text = `Kamui key registry: ${alerts.length} alert(s). ${alerts.map((a) => `${a.reason} ${a.source} ${a.iss} kid ${a.kid}${a.transactionHash ? ` tx ${a.transactionHash}` : ''}`).join('; ')}`;
-    const res = await fetchWithTimeout(deps.webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, alerts }) }, 10_000, deps.send);
+    const lines = [
+      ...alerts.map((a) => `${a.reason} ${a.source} ${a.iss} kid ${a.kid}${a.transactionHash ? ` tx ${a.transactionHash}` : ''}`),
+      ...governance.map((a) => `${a.reason} ${a.source} ${Object.entries(a.detail).map(([k, v]) => `${k} ${v}`).join(' ')}${a.transactionHash ? ` tx ${a.transactionHash}` : ''}`),
+    ];
+    const text = `Kamui key registry: ${count} alert(s). ${lines.join('; ')}`;
+    const res = await fetchWithTimeout(deps.webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, alerts: [...alerts, ...governance] }) }, 10_000, deps.send);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch {
-    log('error', 'watcher_webhook_failed', { alerts: alerts.length });
+    log('error', 'watcher_webhook_failed', { alerts: count });
   }
 }
 
@@ -246,16 +315,20 @@ export async function raise(alerts: Alert[], deps: Pick<WatcherDeps, 'webhookUrl
  * is verified, 1 at least one alert, 2 something could not be checked. Writes in blocks after
  * `liveAfterBlock` are held to the live rule; events are read up to `toBlock` (default latest).
  */
-export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number): Promise<{ code: 0 | 1 | 2; result: CheckResult }> {
-  const result = await checkPass(deps, liveAfterBlock, toBlock);
+export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string): Promise<{ code: 0 | 1 | 2; result: PassResult }> {
+  const result = await checkPass(deps, liveAfterBlock, toBlock, rememberedClassHash);
   report(result);
-  await raise(result.alerts, deps);
-  return { code: result.alerts.length ? 1 : result.issuersUnavailable.length ? 2 : 0, result };
+  await raise(result.alerts, deps, result.governance);
+  return { code: result.alerts.length || result.governance.length ? 1 : result.issuersUnavailable.length ? 2 : 0, result };
 }
 
-/** What `--once` remembers between runs: the last block a successful run fully checked, and its hash.
- * Version 1 (no hash) is still read; it is accepted once without a reorg check and rewritten as version 2. */
-export type WatcherState = { version: 2; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string };
+/** What `--once` remembers between runs: the last block a successful run fully checked, its hash, and
+ * the registry's class hash as of that block. Version 2 (no class hash) and version 1 (no block hash
+ * either) are still read; the next successful run rewrites either as version 3. A version 1 file is
+ * accepted once without a reorg check, and a file without a class hash once without a class comparison
+ * (unless <CHAIN>_REGISTRY_CLASS_HASH is set). */
+export type WatcherState = { version: 3; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string; registry_class_hash: string };
+export type WatcherStateV2 = { version: 2; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string };
 export type WatcherStateV1 = { version: 1; chain: string; registry_address: string; last_checked_block: number };
 export type WatcherBinding = { chain: string; registryAddress: string };
 
@@ -268,7 +341,7 @@ const normalizeAddress = (address: string) => {
 
 /** Null when the file does not exist (first run). Throws WATCHER_STATE_INVALID on anything malformed
  * and WATCHER_STATE_MISMATCH on a file written for another chain or registry. */
-export async function readWatcherState(path: string, binding: WatcherBinding): Promise<WatcherState | WatcherStateV1 | null> {
+export async function readWatcherState(path: string, binding: WatcherBinding): Promise<WatcherState | WatcherStateV2 | WatcherStateV1 | null> {
   let text: string;
   try { text = await readFile(path, 'utf8'); }
   catch (e) {
@@ -277,19 +350,20 @@ export async function readWatcherState(path: string, binding: WatcherBinding): P
   }
   let state: unknown;
   try { state = JSON.parse(text); } catch { throw new Error('WATCHER_STATE_INVALID'); }
-  const s = state as Partial<WatcherState> | Partial<WatcherStateV1> | null;
+  const s = state as Partial<WatcherState> | Partial<WatcherStateV2> | Partial<WatcherStateV1> | null;
   if (!s || typeof s !== 'object' || Array.isArray(s) || typeof s.chain !== 'string' || typeof s.registry_address !== 'string'
     || !Number.isSafeInteger(s.last_checked_block) || s.last_checked_block! < 0) throw new Error('WATCHER_STATE_INVALID');
   if (s.version === 1) {
     if (Object.keys(s).length !== 4) throw new Error('WATCHER_STATE_INVALID');
-  } else if (s.version === 2) {
-    const hash = (s as Partial<WatcherState>).last_checked_block_hash;
-    if (typeof hash !== 'string' || !FELT.test(hash) || Object.keys(s).length !== 5) throw new Error('WATCHER_STATE_INVALID');
+  } else if (s.version === 2 || s.version === 3) {
+    const hash = s.last_checked_block_hash;
+    if (typeof hash !== 'string' || !FELT.test(hash) || Object.keys(s).length !== (s.version === 3 ? 6 : 5)) throw new Error('WATCHER_STATE_INVALID');
+    if (s.version === 3 && (typeof s.registry_class_hash !== 'string' || !FELT.test(s.registry_class_hash))) throw new Error('WATCHER_STATE_INVALID');
   } else throw new Error('WATCHER_STATE_INVALID');
   let address: string;
   try { address = normalizeAddress(s.registry_address); } catch { throw new Error('WATCHER_STATE_INVALID'); }
   if (s.chain !== binding.chain || address !== normalizeAddress(binding.registryAddress)) throw new Error('WATCHER_STATE_MISMATCH');
-  return s as WatcherState | WatcherStateV1;
+  return s as WatcherState | WatcherStateV2 | WatcherStateV1;
 }
 
 /** Write to a temporary file unique to this write (`<path>.<pid>.<uuid>.tmp`, same directory),
@@ -297,11 +371,12 @@ export async function readWatcherState(path: string, binding: WatcherBinding): P
  * and two overlapping runs never write into the same temporary file. The temporary file is removed
  * if anything fails before the rename. On Cloud Storage FUSE the temporary object is uploaded on
  * close and the rename replaces the target object, which is likewise all-or-nothing. */
-export function writeWatcherState(path: string, binding: WatcherBinding, lastCheckedBlock: number, lastCheckedBlockHash: string): void {
-  if (!FELT.test(lastCheckedBlockHash)) throw new Error('WATCHER_STATE_HASH_INVALID');
+export function writeWatcherState(path: string, binding: WatcherBinding, lastCheckedBlock: number, lastCheckedBlockHash: string, registryClassHash: string): void {
+  if (!FELT.test(lastCheckedBlockHash) || !FELT.test(registryClassHash)) throw new Error('WATCHER_STATE_HASH_INVALID');
   const state: WatcherState = {
-    version: 2, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress),
+    version: 3, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress),
     last_checked_block: lastCheckedBlock, last_checked_block_hash: normalizeFelt(lastCheckedBlockHash),
+    registry_class_hash: normalizeFelt(registryClassHash),
   };
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
@@ -332,7 +407,7 @@ async function blockHash(deps: WatcherDeps, blockNumber: number): Promise<string
  * a configured start block after the boundary exits 1; a node behind the stored boundary exits 2;
  * a stored boundary whose block hash is no longer the node's (reorg) or cannot be read exits 1.
  */
-export async function watchOnceWithState(deps: WatcherDeps, statePath: string, binding: WatcherBinding): Promise<{ code: 0 | 1 | 2; result?: CheckResult; boundary?: number }> {
+export async function watchOnceWithState(deps: WatcherDeps, statePath: string, binding: WatcherBinding): Promise<{ code: 0 | 1 | 2; result?: PassResult; boundary?: number }> {
   const previous = await readWatcherState(statePath, binding);
   if (previous && deps.fromBlock > previous.last_checked_block + 1) {
     // Blocks between the boundary and the start block would be skipped, yet the boundary would advance past them.
@@ -345,7 +420,7 @@ export async function watchOnceWithState(deps: WatcherDeps, statePath: string, b
     log('error', 'watcher_node_behind_state', { head, last_checked_block: previous.last_checked_block });
     return { code: 2 };
   }
-  if (previous?.version === 2) {
+  if (previous && previous.version !== 1) {
     const current = await blockHash(deps, previous.last_checked_block);
     const expected = normalizeFelt(previous.last_checked_block_hash);
     if (current !== expected) {
@@ -359,17 +434,19 @@ export async function watchOnceWithState(deps: WatcherDeps, statePath: string, b
   if (!headHash) throw new Error('WATCHER_HEAD_INVALID');
   const liveAfterBlock = previous ? previous.last_checked_block : Infinity;
   log('info', 'watcher_once_started', { from_block: deps.fromBlock, live_after_block: previous ? previous.last_checked_block : null, to_block: head });
-  const { code, result } = await watchOnce(deps, liveAfterBlock, head);
+  // The class hash an earlier run recorded is what this run's reading is compared with, unless one is configured.
+  const { code, result } = await watchOnce(deps, liveAfterBlock, head, previous?.version === 3 ? normalizeFelt(previous.registry_class_hash) : undefined);
   if (code !== 0) return { code, result };
-  writeWatcherState(statePath, binding, head, headHash);
-  log('info', 'watcher_state_written', { last_checked_block: head, last_checked_block_hash: headHash });
+  writeWatcherState(statePath, binding, head, headHash, result.classHash);
+  log('info', 'watcher_state_written', { last_checked_block: head, last_checked_block_hash: headHash, registry_class_hash: result.classHash });
   return { code, result, boundary: head };
 }
 
-function report(result: CheckResult): void {
+function report(result: PassResult): void {
   for (const event of result.unverifiable) log('warn', 'registry_key_unverifiable', { iss: event.iss, kid: event.kid, block: event.blockNumber, tx: event.transactionHash });
+  for (const event of result.governanceHistory) log('info', 'registry_governance_history', { ...event.detail, reason: event.reason, block: event.blockNumber, tx: event.transactionHash });
   for (const iss of result.issuersUnavailable) log('error', 'watcher_issuer_unavailable', { iss });
-  log(result.alerts.length || result.issuersUnavailable.length ? 'error' : 'info', 'registry_keys_checked', { verified: result.verified, alerts: result.alerts.length, unverifiable: result.unverifiable.length, issuers_unavailable: result.issuersUnavailable.length });
+  log(result.alerts.length || result.governance.length || result.issuersUnavailable.length ? 'error' : 'info', 'registry_keys_checked', { verified: result.verified, alerts: result.alerts.length, governance_alerts: result.governance.length, unverifiable: result.unverifiable.length, issuers_unavailable: result.issuersUnavailable.length, class_hash: result.classHash });
 }
 
 /**
@@ -381,24 +458,32 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
   const startBlock = await deps.provider.getBlockNumber();
   const raised = new Map<string, number>();
   const reported = new Set<string>();
+  // Without a configured class hash, the first one read is what later polls are compared with.
+  let firstClassHash: string | undefined;
   log('info', 'watcher_started', { from_block: deps.fromBlock, live_after_block: startBlock });
   while (true) {
     try {
-      const result = await checkPass(deps, startBlock);
+      const result = await checkPass(deps, startBlock, undefined, firstClassHash);
+      firstClassHash ??= result.classHash;
       const now = Date.now();
-      const fresh = result.alerts.filter((alert) => {
-        const id = alertIdentity(alert);
+      const isFresh = (id: string, inEffect: boolean) => {
         const last = raised.get(id);
-        if (last !== undefined && (!alert.inEffect || now - last < repeatMs)) return false;
+        if (last !== undefined && (!inEffect || now - last < repeatMs)) return false;
         raised.set(id, now);
         return true;
-      });
+      };
+      const fresh = result.alerts.filter((alert) => isFresh(alertIdentity(alert), alert.inEffect));
+      const freshGovernance = result.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect));
       result.unverifiable = result.unverifiable.filter((event) => {
         const id = `${event.transactionHash}:${event.iss}:${event.kid}`;
         return !reported.has(id) && Boolean(reported.add(id));
       });
-      report({ ...result, alerts: fresh });
-      await raise(fresh, deps);
+      result.governanceHistory = result.governanceHistory.filter((event) => {
+        const id = governanceAlertIdentity(event);
+        return !reported.has(id) && Boolean(reported.add(id));
+      });
+      report({ ...result, alerts: fresh, governance: freshGovernance });
+      await raise(fresh, deps, freshGovernance);
     } catch (e) {
       log('error', 'watcher_poll_failed', { error: e instanceof Error ? e.constructor.name : 'UNKNOWN' });
     }
@@ -408,6 +493,24 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
 
 /** How long `--once` waits for the node to confirm CHAIN_ID before giving up. */
 export const ONCE_CHAIN_CONFIRM_MS = 30_000;
+
+const GOOGLE_ISS = 'https://accounts.google.com';
+const APPLE_ISS = 'https://appleid.apple.com';
+
+/** The watcher's optional settings, read from `vars`. Throws WATCHER_CONFIG_INVALID on a value it cannot use. */
+export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHash' | 'knownAudiences'> {
+  const apple = vars.WATCHER_APPLE_KEYS || 'auto';
+  if (!['auto', 'on', 'off'].includes(apple)) throw new Error('WATCHER_CONFIG_INVALID');
+  const classHash = vars[`${chain}_REGISTRY_CLASS_HASH`] || undefined;
+  if (classHash !== undefined && !FELT.test(classHash)) throw new Error('WATCHER_CONFIG_INVALID');
+  const audiences = (iss: string, value: string | undefined) => (value ?? '').split(',').map((aud) => aud.trim()).filter(Boolean).map((aud) => ({ iss, aud }));
+  return {
+    publishedIssuers: apple === 'on' ? [GOOGLE_ISS, APPLE_ISS] : [GOOGLE_ISS],
+    publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS] : [],
+    expectedClassHash: classHash === undefined ? undefined : normalizeFelt(classHash),
+    knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID)],
+  };
+}
 
 async function main(): Promise<void> {
   const once = process.argv.includes('--once');
@@ -426,7 +529,7 @@ async function main(): Promise<void> {
     provider,
     registryAddress: env(`${chain}_REGISTRY_ADDRESS`),
     fromBlock: Number(env(`${chain}_REGISTRY_BLOCK`)),
-    publishedIssuers: ['https://accounts.google.com'],
+    ...watcherConfig(chain),
     webhookUrl: process.env.WATCHER_WEBHOOK_URL || undefined,
   };
   if (once) {

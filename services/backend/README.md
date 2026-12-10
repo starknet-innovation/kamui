@@ -21,7 +21,7 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 | `GET /metrics` | Prometheus text, on its own port (9464). |
 | Prover | Runs only in the keychain browser. The old Docker service is an opt-in historical Compose profile, not an API dependency. |
 | Rotator | Copies the issuers' current signing keys into the on-chain registry. |
-| Watcher | Checks every key written to the registry against the issuer's published keys, and alerts. |
+| Watcher | Checks every key written to the registry against the issuer's published keys, and alerts. Also alerts on every change to the registry's administration: roles, upgrades, recovery audiences. |
 
 Request errors are a non-2xx status with `{ "error": "CODE" }`. Once a recovery job is accepted, its error is returned by the status route as described below.
 
@@ -112,7 +112,25 @@ Every request, including a read, is signed by an owner key over `poseidon('kamui
 
 **Watcher** (plan decision D8). `bun run service:watcher` keeps watching; `bun run watch:once` makes one pass and exits 0 (all keys in effect verified), 1 (an alert) or 2 (something could not be checked). For each `KeySet` event it fetches the issuer's keys itself, recomputes the modulus hash as `registry.cairo` does, and alerts when the hash differs, the issuer does not publish the key id, or the issuer is unknown. An alert is an error-level log line (`registry_key_alert`) and, when `WATCHER_WEBHOOK_URL` is set, a JSON POST. The rules for historical writes are at the top of `src/services/watcher/key-watcher.ts`.
 
-The watcher holds no key and shares no cache/state with signing tooling, only arithmetic in `src/jwk/modulus.ts`. Its production process also checks every currently published eligible Google key directly against registry storage, including absent keys with no event history; missing/mismatched keys alert, and fetch/RPC failures never report healthy. Run it apart from the rotator, under another identity. The registry on Sepolia today is an older class whose `KeySet` carries no hash; for those writes the watcher hashes the key it reads from the registry's storage.
+The watcher holds no key and shares no cache/state with signing tooling, only arithmetic in `src/jwk/modulus.ts`. Its production process also checks every currently published eligible Google key directly against registry storage, including absent keys with no event history; missing/mismatched keys alert, and fetch/RPC failures never report healthy. Apple's published keys are checked the same way while the registry holds an Apple key (the last event for some Apple key id is a `KeySet`); a registry that never had Apple keys is not checked for them, because every Apple key would be reported missing for ever. `WATCHER_APPLE_KEYS=on` checks Apple regardless (use it when Apple sign-in is meant to work and an empty Apple key set should alert), and `WATCHER_APPLE_KEYS=off` never does. Run it apart from the rotator, under another identity. The registry on Sepolia today is an older class whose `KeySet` carries no hash; for those writes the watcher hashes the key it reads from the registry's storage.
+
+**What the watcher covers besides keys.** The registry's admin can also grant and revoke roles, replace the contract's code and change which audiences may recover an account. The watcher reports each of these (`src/services/watcher/governance.ts`):
+
+| Change | How it is seen | Alert `reason` |
+|---|---|---|
+| A role granted or revoked, or a role's admin role changed | `RoleGranted`, `RoleGrantedWithDelay`, `RoleRevoked`, `RoleAdminChanged` events | `ROLE_GRANTED`, `ROLE_GRANTED_WITH_DELAY`, `ROLE_REVOKED`, `ROLE_ADMIN_CHANGED` |
+| An upgrade | `Upgraded` event, and the class hash read on every pass (`starknet_getClassHashAt`) | `UPGRADED`, `CLASS_HASH_MISMATCH` |
+| `initialize` | `Initialized` event | `INITIALIZED` |
+| A recovery audience added or removed | `WhitelistAdded`, `WhitelistRemoved` events | `WHITELIST_ADDED`, `WHITELIST_REMOVED` |
+| Any other event from the registry, or one of the above with an unexpected shape | read without a key filter | `UNKNOWN_EVENT`, `MALFORMED_EVENT` (raw keys and data are reported) |
+
+Each is an error-level log line (`registry_governance_alert`) with the decoded fields (role and its name, account, sender, class hash, transaction hash, block), goes to `WATCHER_WEBHOOK_URL` with the key alerts, and makes `watch:once` exit 1. They are treated like key alerts, not as notices, because on a production registry every one is a rare, deliberate act that a person should confirm; with a state file the alert repeats on each run until an operator moves the boundary past it (`infra/gcp/README.md`, "Re-baselining"). Roles are named from a small table (`DEFAULT_ADMIN_ROLE`, `REVOKER_ROLE`, `KEY_WRITER_ROLE`); any other role is reported as `UNKNOWN_ROLE` with its value.
+
+- **Whitelist events carry hashes, not strings.** The alert gives both hashes and names the issuer. It names the audience (`audience_known: true`) only when its hash matches one listed in `AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID` or `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` (comma-separated, optional for the watcher); otherwise `audience_known` is false and the audience has to be identified from the transaction's calldata.
+- **Class hash.** Set `<CHAIN>_REGISTRY_CLASS_HASH` to the class the registry must have; any other class is an alert on every pass. When it is unset, the first class hash the watcher reads is remembered (in `WATCHER_STATE_FILE`, or in memory for the continuous watcher, so until it restarts) and a later change is the alert.
+- **Only events seen while watching are alerts**, as for keys: after the continuous watcher started, or after the boundary in `WATCHER_STATE_FILE`. Older ones, such as the deployment's own role grants and `initialize`, are logged at info level (`registry_governance_history`).
+
+What is still not watched: a `watch:once` run with no state file lists governance events but cannot alert on them, and with no state file and no `<CHAIN>_REGISTRY_CLASS_HASH` it has no class hash to compare with. The watcher does not read who currently holds each role or which audiences are currently whitelisted (the registry has no view that lists them); it relies on the events. It does not decide whether a change was authorized, only that it happened. A recovery audience is never compared with an expected list: an unexpected one is flagged, not refused.
 
 ## Logs and metrics
 

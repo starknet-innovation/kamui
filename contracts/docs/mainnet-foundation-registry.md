@@ -151,7 +151,9 @@ Checks after C1:
 - `get_key(iss, kid)` returns the limbs, for each kid.
 - The `KeySet` events carry the modulus hashes above.
 - `revocation_count()` and `last_revocation_block()` return 0.
-- `bun run watch:once` (the key watcher), pointed at the registry, reports no mismatch.
+- `bun run watch:once` (the key watcher), pointed at the registry, reports no mismatch. Run this way, with no state file, it also lists the registry's administration events so far as `registry_governance_history` log lines (the constructor's two `RoleGranted`, then `WhitelistAdded` and `Initialized`) and logs the class hash it read; check them against this plan.
+
+What the watcher covers once it runs on a schedule with a state file, or continuously (`services/backend/README.md`, "Rotator and watcher"): every `KeySet` against the issuer's published keys; every published Google key, and Apple's while the registry holds an Apple key, against storage; and an alert for every later `RoleGranted`, `RoleRevoked`, `RoleAdminChanged`, `Upgraded`, `Initialized`, `WhitelistAdded` and `WhitelistRemoved`, for any event it does not know, and for a class hash other than `SN_MAIN_REGISTRY_CLASS_HASH`. Set that variable for the mainnet watcher to the JwkRegistry class hash in the table at the top of this document. It does not read the current role holders or the current audience list, and it does not judge whether a change was authorized: each alert is for a person to confirm against the planned change.
 
 The Google audience `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com` is the mainnet OAuth client `kamui-keychain-mainnet` (GCP project `kamui`, origin `https://keychain.kamui.page`, redirect `/callback`), created 10 December 2026. It is the same `google_client_id` as in kamui-offchain's mainnet tfvars.
 

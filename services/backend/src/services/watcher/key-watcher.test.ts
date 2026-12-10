@@ -7,7 +7,8 @@ import { TEST_JWK, cairoFixture } from '../../test-fixtures';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { alertIdentity, checkEvents, readWatcherState, watchOnce, watchOnceWithState, writeWatcherState, type WatcherDeps } from './key-watcher';
+import { alertIdentity, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
+import { slot } from './governance';
 
 const GOOGLE = 'https://accounts.google.com';
 const APPLE = 'https://appleid.apple.com';
@@ -18,6 +19,9 @@ const jwk = (kid: string, n = TEST_JWK.n) => ({ kid, kty: 'RSA', alg: 'RS256', u
 const hashOf = (n: string) => '0x' + modulusHash(modulusLimbs(n)).toString(16);
 const names = (iss: string, kid: string) => CallData.compile([byteArray.byteArrayFromString(iss), byteArray.byteArrayFromString(kid)]) as string[];
 
+/** The fake registry's class hash; a test changes it to simulate an upgrade. */
+const CLASS = '0x105b5dc6709f9afbb8cd0b3b99fdc9a518c938c17badfd317c9076d189577c7';
+let classHash = CLASS;
 let block = 100;
 /** The fake chain's hash for a block number; a test swaps it to simulate a reorg. */
 let blockHashOf = (n: number) => '0x' + (n * 7 + 3).toString(16);
@@ -27,7 +31,7 @@ const keyRemoved = (kid: string, iss = GOOGLE) => ({ keys: [KEY_REMOVED], data: 
 function watcher(events: any[], published: Record<string, ReturnType<typeof jwk>[] | Error>, webhookUrl?: string, stored: () => string[] = () => { throw new Error("'UNKNOWN_KID'"); }) {
   const posts: { url: string; body: any }[] = [];
   const deps: WatcherDeps = {
-    provider: { getEvents: async () => ({ events }), getBlockNumber: async () => block, getBlock: async (n: number) => ({ block_hash: blockHashOf(n) }), callContract: async () => stored() },
+    provider: { getEvents: async () => ({ events }), getBlockNumber: async () => block, getBlock: async (n: number) => ({ block_hash: blockHashOf(n) }), callContract: async () => stored(), getClassHashAt: async () => classHash },
     registryAddress: '0x1',
     fromBlock: 0,
     fetchKeys: async (iss) => {
@@ -217,7 +221,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(first.code).toBe(0);
     expect(first.result!.unverifiable.map((e) => e.kid)).toEqual(['old']);
     const boundary = block;
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary) });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
     // Between two scheduled runs an attacker sets a key and removes it again.
     events.push(keySet('attacker-kid', OTHER_N), keyRemoved('attacker-kid'));
     const second = await stateful(deps, path);
@@ -247,7 +251,8 @@ describe('--once with WATCHER_STATE_FILE', () => {
     deps.provider.getEvents = async (filter: any) => { toBlocks.push(filter.to_block); return getEvents(filter); };
     const run = await stateful(deps, path);
     expect(run).toMatchObject({ code: 0, boundary: head });
-    expect(toBlocks).toEqual([{ block_number: head }]);
+    // Two reads, both pinned to the captured head: the key events, then every other event.
+    expect(toBlocks).toEqual([{ block_number: head }, { block_number: head }]);
   });
 
   test('a node behind the stored boundary cannot be checked: exit 2, state untouched', async () => {
@@ -271,7 +276,10 @@ describe('--once with WATCHER_STATE_FILE', () => {
       JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1' }),
       JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: 'nope' }),
       JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: 5 }),
-      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1' })]) {
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1' }),
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: 'nope' }),
+      JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' }),
+      JSON.stringify({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' })]) {
       writeFileSync(path, text);
       await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
       const { deps } = watcher([], {});
@@ -342,7 +350,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     const run = await stateful(deps, path);
     expect(run.code).toBe(0);
     expect(run.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(true);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary) });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
     const next = await stateful(deps, path);
     expect(next.code).toBe(0);
     expect(next.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(false);
@@ -371,16 +379,17 @@ describe('--once with WATCHER_STATE_FILE', () => {
     const path = join(dir, 'watcher-state.json');
     // A leftover from the old fixed name is not reused.
     writeFileSync(`${path}.tmp`, 'stale');
-    writeWatcherState(path, binding, 7, '0xabc');
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc' });
+    writeWatcherState(path, binding, 7, '0xabc', '0x0def');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef' });
     expect(readFileSync(`${path}.tmp`, 'utf8')).toBe('stale');
     expect(readdirSync(dir).sort()).toEqual(['watcher-state.json', 'watcher-state.json.tmp']);
     // The rename fails (the target is a directory): the error surfaces and no temporary file is left.
     const blocked = join(dir, 'blocked');
     mkdirSync(join(blocked, 'inside'), { recursive: true });
-    expect(() => writeWatcherState(blocked, binding, 8, '0xabc')).toThrow();
+    expect(() => writeWatcherState(blocked, binding, 8, '0xabc', '0xdef')).toThrow();
     expect(readdirSync(dir).filter((f) => f.startsWith('blocked.'))).toEqual([]);
-    expect(() => writeWatcherState(path, binding, 9, 'not-a-hash')).toThrow('WATCHER_STATE_HASH_INVALID');
+    expect(() => writeWatcherState(path, binding, 9, 'not-a-hash', '0xdef')).toThrow('WATCHER_STATE_HASH_INVALID');
+    expect(() => writeWatcherState(path, binding, 9, '0xabc', 'not-a-hash')).toThrow('WATCHER_STATE_HASH_INVALID');
   });
 
   test('overlapping writers never publish an empty or partial checkpoint', async () => {
@@ -389,7 +398,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     const module = join(import.meta.dir, 'key-watcher.ts');
     const writer = (offset: number) => Bun.spawn([process.execPath, '-e',
       `const { writeWatcherState } = await import(${JSON.stringify(module)});
-       for (let i = 0; i < 300; i++) writeWatcherState(${JSON.stringify(path)}, { chain: 'SN_SEPOLIA', registryAddress: '0x1' }, ${offset} + i, '0x' + (${offset} + i).toString(16));`],
+       for (let i = 0; i < 300; i++) writeWatcherState(${JSON.stringify(path)}, { chain: 'SN_SEPOLIA', registryAddress: '0x1' }, ${offset} + i, '0x' + (${offset} + i).toString(16), '0xdef');`],
       { stdout: 'ignore', stderr: 'inherit' });
     const writers = [writer(1_000), writer(2_000)];
     let reads = 0;
@@ -399,7 +408,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     while (!finished) {
       if (existsSync(path)) {
         const state = await readWatcherState(path, binding);
-        expect(state).toMatchObject({ version: 2 });
+        expect(state).toMatchObject({ version: 3 });
         reads++;
       }
       await Bun.sleep(1);
@@ -410,4 +419,253 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect([1_299, 2_299]).toContain(final.last_checked_block);
     expect(readdirSync(dir)).toEqual(['watcher-state.json']);
   }, 30_000);
+});
+
+// The registry's administration. The event fixtures are the Sepolia registry's own events
+// (0x4bc2b2af…9808, blocks 18030487 to 18070565), read with starknet_getEvents and no key filter.
+describe('registry administration', () => {
+  const sel = (name: string) => hash.getSelectorFromName(name);
+  const REVOKER = '0x23f34913921da558f105cefb578d87278debbbd073a8d552b5de0d168deee30';
+  const DEPLOYER = '0x5bf22a824e3d20dfe018fab5de043a9cab41c45361f4ded0f2e2fc51776118e';
+  const UDC = '0x2ceed65a4bd731034c01113685c831b01c15d7d432f71afb1cf1634b53a2125';
+  const ADMIN = '0x67141ab3d3b99425c5ecb32cabc9b718b36ec8a5f933fc79e9601d9e23bc09';
+  const GOOGLE_HASH = '0x34f71e9c7a8f389f15a3ebf94ac54d84b88308a8830e34d13df1444cc46bcbb';
+  const APPLE_HASH = '0x3dfe8b0819b709bb0eac17dcdf99bbcaf57cae8668a4c7440e93cff88164b95';
+  const at = (name: string, data: string[], n: number) => ({ keys: [sel(name)], data, block_number: n, transaction_hash: `0x${n.toString(16)}` });
+  const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
+  const stateFile = () => join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
+  async function run(deps: WatcherDeps, liveAfterBlock = Infinity, remembered?: string) {
+    const lines: any[] = [];
+    const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+    try { return { ...(await watchOnce(deps, liveAfterBlock, undefined, remembered)), lines }; }
+    finally { setLogSink(previous); }
+  }
+  async function stateful(deps: WatcherDeps, path: string) {
+    const lines: any[] = [];
+    const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+    try { return { ...(await watchOnceWithState(deps, path, binding)), lines }; }
+    finally { setLogSink(previous); }
+  }
+
+  test('the role selectors and the string hash are the ones the Sepolia registry emitted', () => {
+    expect(BigInt(sel('REVOKER_ROLE'))).toBe(BigInt(REVOKER));
+    expect(slot(GOOGLE)).toBe(GOOGLE_HASH);
+    expect(slot(APPLE)).toBe(APPLE_HASH);
+  });
+
+  test('every administration event seen while watching is an alert, decoded: error log, webhook, exit code 1', async () => {
+    const aud = '123-abc.apps.googleusercontent.com';
+    const events = [
+      at('RoleGranted', ['0x0', ADMIN, DEPLOYER], 201),
+      at('RoleGranted', [REVOKER, ADMIN, DEPLOYER], 201),
+      at('RoleRevoked', ['0x0', DEPLOYER, DEPLOYER], 202),
+      at('RoleAdminChanged', [REVOKER, '0x0', sel('KEY_WRITER_ROLE')], 203),
+      at('RoleGrantedWithDelay', ['0x99', ADMIN, DEPLOYER, '0xe10'], 204),
+      at('Upgraded', ['0xc1a55'], 205),
+      at('Initialized', [], 206),
+      at('WhitelistAdded', [GOOGLE_HASH, slot(aud)], 207),
+      at('WhitelistAdded', [APPLE_HASH, '0x10cbd27f96a6fabf345050cf42c3b8809a2611cc75ab9bddee3e49de30336eb'], 207),
+      at('WhitelistRemoved', ['0xbad', slot(aud)], 208),
+    ];
+    const { deps, posts } = watcher(events, {}, 'https://hooks.test/x');
+    deps.knownAudiences = [{ iss: GOOGLE, aud }];
+    const { code, result, lines } = await run(deps, 200);
+    expect(code).toBe(1);
+    expect(result.alerts).toEqual([]);
+    expect(result.governanceHistory).toEqual([]);
+    const tx = (n: number) => ({ blockNumber: n, transactionHash: `0x${n.toString(16)}`, source: 'governance', inEffect: false });
+    expect(result.governance).toEqual([
+      { reason: 'ROLE_GRANTED', detail: { role: '0x0', role_name: 'DEFAULT_ADMIN_ROLE', account: ADMIN, sender: DEPLOYER }, ...tx(201) },
+      { reason: 'ROLE_GRANTED', detail: { role: REVOKER, role_name: 'REVOKER_ROLE', account: ADMIN, sender: DEPLOYER }, ...tx(201) },
+      { reason: 'ROLE_REVOKED', detail: { role: '0x0', role_name: 'DEFAULT_ADMIN_ROLE', account: DEPLOYER, sender: DEPLOYER }, ...tx(202) },
+      { reason: 'ROLE_ADMIN_CHANGED', detail: { role: REVOKER, role_name: 'REVOKER_ROLE', previous_admin_role: '0x0', previous_admin_role_name: 'DEFAULT_ADMIN_ROLE', new_admin_role: '0x' + BigInt(sel('KEY_WRITER_ROLE')).toString(16), new_admin_role_name: 'KEY_WRITER_ROLE' }, ...tx(203) },
+      { reason: 'ROLE_GRANTED_WITH_DELAY', detail: { role: '0x99', role_name: 'UNKNOWN_ROLE', account: ADMIN, sender: DEPLOYER, delay: '0xe10' }, ...tx(204) },
+      { reason: 'UPGRADED', detail: { class_hash: '0xc1a55' }, ...tx(205) },
+      { reason: 'INITIALIZED', detail: {}, ...tx(206) },
+      { reason: 'WHITELIST_ADDED', detail: { iss_hash: GOOGLE_HASH, aud_hash: slot(aud), issuer: GOOGLE, audience_known: true, audience: aud }, ...tx(207) },
+      { reason: 'WHITELIST_ADDED', detail: { iss_hash: APPLE_HASH, aud_hash: '0x10cbd27f96a6fabf345050cf42c3b8809a2611cc75ab9bddee3e49de30336eb', issuer: APPLE, audience_known: false }, ...tx(207) },
+      { reason: 'WHITELIST_REMOVED', detail: { iss_hash: '0xbad', aud_hash: slot(aud), issuer: 'UNKNOWN_ISSUER', audience_known: false }, ...tx(208) },
+    ] as typeof result.governance);
+    const logged = lines.filter((l) => l.event === 'registry_governance_alert');
+    expect(logged).toHaveLength(10);
+    expect(logged[0]).toMatchObject({ level: 'error', reason: 'ROLE_GRANTED', role_name: 'DEFAULT_ADMIN_ROLE', account: ADMIN, sender: DEPLOYER, block: 201, tx: '0xc9' });
+    expect(logged[5]).toMatchObject({ reason: 'UPGRADED', class_hash: '0xc1a55', block: 205 });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.alerts).toHaveLength(10);
+    expect(posts[0]!.body.text).toContain('10 alert(s)');
+    expect(posts[0]!.body.text).toContain(`ROLE_GRANTED governance role 0x0 role_name DEFAULT_ADMIN_ROLE account ${ADMIN} sender ${DEPLOYER} tx 0xc9`);
+  });
+
+  test('events from before the boundary (the deployment\'s own) are logged as history, not alerts', async () => {
+    // The Sepolia registry's first two blocks: the constructor's grants, then initialize.
+    const events = [
+      at('RoleGranted', ['0x0', DEPLOYER, UDC], 18030487),
+      at('RoleGranted', [REVOKER, DEPLOYER, UDC], 18030487),
+      at('WhitelistAdded', [GOOGLE_HASH, '0x2d5910376c0ef3bd13163acc968882077fb470cf6103b07bac3d86b27382f2c'], 18030495),
+      at('WhitelistAdded', [APPLE_HASH, '0x10cbd27f96a6fabf345050cf42c3b8809a2611cc75ab9bddee3e49de30336eb'], 18030495),
+      at('Initialized', [], 18030495),
+    ];
+    const { deps, posts } = watcher(events, {}, 'https://hooks.test/x');
+    // No boundary at all (--once without a state file): everything is history.
+    const stateless = await run(deps);
+    expect(stateless.code).toBe(0);
+    expect(stateless.result.governance).toEqual([]);
+    expect(stateless.lines.filter((l) => l.event === 'registry_governance_history').map((l) => [l.level, l.reason, l.issuer ?? l.role_name])).toEqual([
+      ['info', 'ROLE_GRANTED', 'DEFAULT_ADMIN_ROLE'], ['info', 'ROLE_GRANTED', 'REVOKER_ROLE'], ['info', 'WHITELIST_ADDED', GOOGLE], ['info', 'WHITELIST_ADDED', APPLE], ['info', 'INITIALIZED', undefined],
+    ]);
+    // A boundary between the two blocks: only what came after it is an alert.
+    const partial = await run(deps, 18030487);
+    expect(partial.code).toBe(1);
+    expect(partial.result.governance.map((a) => a.reason)).toEqual(['WHITELIST_ADDED', 'WHITELIST_ADDED', 'INITIALIZED']);
+    expect(partial.result.governanceHistory.map((a) => a.reason)).toEqual(['ROLE_GRANTED', 'ROLE_GRANTED']);
+    expect(posts).toHaveLength(1);
+  });
+
+  test('an event the watcher does not know, or one with an unexpected shape, is reported with its raw felts and stops nothing', async () => {
+    const proposed = { keys: [sel('UpgradeProposed'), '0xabc'], data: ['0x1', '0x2'], block_number: 301, transaction_hash: '0x12d' };
+    const oddGrant = { keys: [sel('RoleGranted'), '0x0'], data: [ADMIN, DEPLOYER], block_number: 302, transaction_hash: '0x12e' };
+    const noSelector = { keys: [], data: [], block_number: 303, transaction_hash: '0x12f' };
+    const good = keySet('kid-1', TEST_JWK.n);
+    good.block_number = 304;
+    const { deps } = watcher([proposed, oddGrant, noSelector, good], { [GOOGLE]: [jwk('kid-1')] });
+    const { code, result } = await run(deps, 300);
+    expect(code).toBe(1);
+    expect(result.verified).toBe(1);
+    expect(result.governance.map((a) => [a.reason, a.detail])).toEqual([
+      ['UNKNOWN_EVENT', { selector: '0x' + BigInt(sel('UpgradeProposed')).toString(16), keys: `${sel('UpgradeProposed')},0xabc`, data: '0x1,0x2' }],
+      ['MALFORMED_EVENT', { event_name: 'RoleGranted', keys: `${sel('RoleGranted')},0x0`, data: `${ADMIN},${DEPLOYER}` }],
+      ['MALFORMED_EVENT', { keys: '', data: '' }],
+    ]);
+  });
+
+  test('with a state file, an event after the boundary alerts on every run until the boundary is moved past it', async () => {
+    const path = stateFile();
+    const events: any[] = [at('RoleGranted', ['0x0', DEPLOYER, UDC], 50), keySet('kid-1', TEST_JWK.n)];
+    const { deps } = watcher(events, { [GOOGLE]: [jwk('kid-1')] });
+    expect((await stateful(deps, path)).code).toBe(0);
+    const boundary = JSON.parse(readFileSync(path, 'utf8')).last_checked_block;
+    events.push(at('RoleGranted', ['0x0', ADMIN, DEPLOYER], ++block));
+    for (let i = 0; i < 2; i++) {
+      const next = await stateful(deps, path);
+      expect(next.code).toBe(1);
+      expect(next.result!.governance.map((a) => [a.reason, a.detail.account])).toEqual([['ROLE_GRANTED', ADMIN]]);
+      expect(JSON.parse(readFileSync(path, 'utf8')).last_checked_block).toBe(boundary);
+    }
+  });
+
+  test('class hash: a configured value must match; without one the first observed is remembered and a change is an alert', async () => {
+    const UPGRADED = '0xbeef';
+    try {
+      // Configured (<CHAIN>_REGISTRY_CLASS_HASH): compared on every pass, state file or not.
+      const configured = watcher([], {}, 'https://hooks.test/x');
+      configured.deps.expectedClassHash = CLASS;
+      expect(await run(configured.deps)).toMatchObject({ code: 0, result: { classHash: CLASS } });
+      classHash = UPGRADED;
+      const mismatch = await run(configured.deps);
+      expect(mismatch.code).toBe(1);
+      expect(mismatch.result.governance).toEqual([{ source: 'governance', reason: 'CLASS_HASH_MISMATCH', inEffect: true, detail: { class_hash: UPGRADED, expected_class_hash: CLASS, expected_from: 'configuration' } }]);
+      expect(mismatch.lines.find((l) => l.event === 'registry_governance_alert')).toMatchObject({ level: 'error', reason: 'CLASS_HASH_MISMATCH', class_hash: UPGRADED, expected_class_hash: CLASS, in_effect: true });
+      expect(configured.posts).toHaveLength(1);
+      expect(configured.posts[0]!.body.text).not.toContain('undefined');
+
+      // Not configured, no state: nothing to compare with, the hash is only logged.
+      const { deps } = watcher([], {});
+      const alone = await run(deps);
+      expect(alone.code).toBe(0);
+      expect(alone.lines.find((l) => l.event === 'registry_keys_checked')).toMatchObject({ class_hash: UPGRADED });
+
+      // Not configured, with a state file: the first run records it, a later change is an alert
+      // that leaves the file alone, so it is raised again until an operator acknowledges it.
+      classHash = CLASS;
+      const path = stateFile();
+      expect((await stateful(deps, path)).code).toBe(0);
+      expect(JSON.parse(readFileSync(path, 'utf8')).registry_class_hash).toBe(CLASS);
+      expect((await stateful(deps, path)).code).toBe(0);
+      classHash = UPGRADED;
+      const before = readFileSync(path, 'utf8');
+      for (let i = 0; i < 2; i++) {
+        const changed = await stateful(deps, path);
+        expect(changed.code).toBe(1);
+        expect(changed.result!.governance).toEqual([{ source: 'governance', reason: 'CLASS_HASH_MISMATCH', inEffect: true, detail: { class_hash: UPGRADED, expected_class_hash: CLASS, expected_from: 'first_observed' } }]);
+        expect(readFileSync(path, 'utf8')).toBe(before);
+      }
+      // Acknowledged by configuring the new class: the configured value wins over the remembered one.
+      deps.expectedClassHash = UPGRADED;
+      expect((await stateful(deps, path)).code).toBe(0);
+      expect(JSON.parse(readFileSync(path, 'utf8')).registry_class_hash).toBe(UPGRADED);
+    } finally { classHash = CLASS; }
+  });
+
+  test('class hash: a version 2 state file has none, so the next successful run records it; the read is pinned to the captured head', async () => {
+    const path = stateFile();
+    const { deps } = watcher([], {});
+    writeFileSync(path, JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block) }));
+    const reads: unknown[] = [];
+    deps.provider.getClassHashAt = async (_address, blockId) => { reads.push(blockId); return '0x0' + CLASS.slice(2); };
+    expect((await stateful(deps, path)).code).toBe(0);
+    expect(reads).toEqual([block]);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+  });
+
+  test('class hash: a read that fails or is not a felt fails the pass, never reports unchanged', async () => {
+    for (const read of [async () => { throw new Error('RPC_SOCKET_UNAVAILABLE'); }, async () => 'nope', async () => undefined as unknown as string]) {
+      const { deps } = watcher([], {});
+      deps.expectedClassHash = CLASS;
+      deps.provider.getClassHashAt = read;
+      await expect(run(deps)).rejects.toThrow();
+    }
+  });
+});
+
+describe('Apple in the published-key baseline', () => {
+  const none = () => { throw new Error("'UNKNOWN_KID'"); };
+  const limbs = modulusLimbs(TEST_JWK.n).map((limb) => '0x' + limb.toString(16));
+  /** Storage that holds exactly `kids`. */
+  const holding = (deps: WatcherDeps, kids: string[]) => { deps.provider.callContract = async (call) => (kids.includes(byteArraysFromFelts(call.calldata)[1]!) ? limbs : none()); };
+
+  test('a registry that holds an Apple key is checked against everything Apple publishes: a new Apple key missing from it is an alert', async () => {
+    const { deps } = watcher([keySet('a-1', TEST_JWK.n, APPLE)], { [GOOGLE]: [jwk('g-1')], [APPLE]: [jwk('a-1'), jwk('a-2')] });
+    Object.assign(deps, watcherConfig('SN_SEPOLIA', {}));
+    holding(deps, ['g-1', 'a-1']);
+    const { code, result } = await watchOnce(deps);
+    expect(code).toBe(1);
+    expect(result.alerts).toEqual([{ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss: APPLE, kid: 'a-2', issuerHash: hashOf(TEST_JWK.n), inEffect: true }]);
+    // Before this check existed (Google only), the same registry was reported healthy.
+    deps.publishedIssuersWhenInRegistry = [];
+    expect((await watchOnce(deps)).code).toBe(0);
+  });
+
+  test('a registry with no Apple key in effect is not checked for Apple, so it does not alert for ever', async () => {
+    const never = watcher([keySet('g-1', TEST_JWK.n)], { [GOOGLE]: [jwk('g-1')], [APPLE]: [jwk('a-1')] });
+    Object.assign(never.deps, watcherConfig('SN_SEPOLIA', {}));
+    holding(never.deps, ['g-1']);
+    let appleFetched = false;
+    const fetchKeys = never.deps.fetchKeys!;
+    never.deps.fetchKeys = async (iss) => { appleFetched ||= iss === APPLE; return fetchKeys(iss); };
+    expect((await watchOnce(never.deps)).code).toBe(0);
+    expect(appleFetched).toBe(false);
+    // Every Apple key was removed again: same.
+    const removed = [keySet('a-1', TEST_JWK.n, APPLE), keyRemoved('a-1', APPLE)].map((e) => parseRegistryEvent(e)!);
+    expect(baselineIssuers(watcherConfig('SN_SEPOLIA', {}), removed)).toEqual([GOOGLE]);
+    expect(baselineIssuers(watcherConfig('SN_SEPOLIA', {}), removed.slice(0, 1))).toEqual([GOOGLE, APPLE]);
+  });
+
+  test('WATCHER_APPLE_KEYS=on checks Apple even with no Apple key in the registry; =off never does', async () => {
+    const on = watcher([], { [GOOGLE]: [jwk('g-1')], [APPLE]: [jwk('a-1')] });
+    Object.assign(on.deps, watcherConfig('SN_SEPOLIA', { WATCHER_APPLE_KEYS: 'on' }));
+    holding(on.deps, ['g-1']);
+    expect((await watchOnce(on.deps)).result.alerts.map((a) => [a.reason, a.iss, a.kid])).toEqual([['REGISTRY_KEY_MISSING', APPLE, 'a-1']]);
+    const off = watcher([keySet('a-1', TEST_JWK.n, APPLE)], { [GOOGLE]: [jwk('g-1')], [APPLE]: [jwk('a-1'), jwk('a-2')] });
+    Object.assign(off.deps, watcherConfig('SN_SEPOLIA', { WATCHER_APPLE_KEYS: 'off' }));
+    holding(off.deps, ['g-1', 'a-1']);
+    expect((await watchOnce(off.deps)).code).toBe(0);
+  });
+
+  test('configuration: defaults, the per-chain class hash, known audiences, and refused values', () => {
+    expect(watcherConfig('SN_MAIN', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE], expectedClassHash: undefined, knownAudiences: [] });
+    expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '0x00Ab', SN_SEPOLIA_REGISTRY_CLASS_HASH: '0x1', AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g-1, g-2', AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a-1' }))
+      .toMatchObject({ expectedClassHash: '0xab', knownAudiences: [{ iss: GOOGLE, aud: 'g-1' }, { iss: GOOGLE, aud: 'g-2' }, { iss: APPLE, aud: 'a-1' }] });
+    expect(() => watcherConfig('SN_MAIN', { WATCHER_APPLE_KEYS: 'yes' })).toThrow('WATCHER_CONFIG_INVALID');
+    expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: 'abc' })).toThrow('WATCHER_CONFIG_INVALID');
+  });
 });
