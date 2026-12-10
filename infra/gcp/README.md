@@ -1,6 +1,6 @@
 # Kamui on Google Cloud
 
-The GCP hosting is defined in **starknet-innovation/kamui-offchain** (Terraform): Cloud Run, Cloud SQL, Secret Manager, Artifact Registry, Cloud KMS, a global external HTTPS load balancer with Cloud Armor, and Cloudflare DNS records. Nothing here creates infrastructure. This page is the contract between this repository's code and that Terraform: the images it deploys and the environment each service reads. Region `europe-west1`; one Terraform root per network (sepolia, mainnet), resource names carry the network suffix. **The API and keychain start on mainnet with reduced scope**: sign-in with an existing passkey works, and a signed-in device can add wallet co-owners; Google and Apple sign-in (browser proving) do not. See "Mainnet: what works and what is missing" before applying a mainnet root with services enabled.
+The GCP hosting is defined in **starknet-innovation/kamui-offchain** (Terraform): Cloud Run, Cloud SQL, Secret Manager, Artifact Registry, Cloud KMS, a global external HTTPS load balancer with Cloud Armor, and Cloudflare DNS records. Nothing here creates infrastructure. This page is the contract between this repository's code and that Terraform: the images it deploys and the environment each service reads. Region `europe-west1`; one Terraform root per network (sepolia, mainnet), resource names carry the network suffix. **The API and keychain start on mainnet with reduced scope**: sign-in with an existing passkey or with a Starknet wallet that owns the account works, and a signed-in device can add wallet co-owners; Google and Apple sign-in (browser proving) do not. See "Mainnet: what works and what is missing" before applying a mainnet root with services enabled.
 
 The AWS lean hosting (`infra/aws/`) is unchanged and keeps working with the same images.
 
@@ -95,7 +95,7 @@ Exit codes: `0` every key in effect verified, `1` at least one alert or a startu
 
 ## Keychain: Cloud Run service `kamui-keychain-<net>` (project `kamui-offchain`)
 
-Public only through the load balancer (ingress `internal-and-cloud-load-balancing`), Direct VPC egress to reach the internal API. On mainnet the keychain offers sign-in with an existing passkey only (a signed-in device can still add wallet co-owners): browser recovery proving is pinned to Sepolia (see "Mainnet: what works and what is missing").
+Public only through the load balancer (ingress `internal-and-cloud-load-balancing`), Direct VPC egress to reach the internal API. On mainnet the keychain offers sign-in with an existing passkey or with a Starknet wallet that already owns the account (a signed-in device can add wallet co-owners): browser recovery proving is pinned to Sepolia (see "Mainnet: what works and what is missing").
 
 | Variable | Value |
 |---|---|
@@ -125,7 +125,7 @@ Steps 2 to 4 assume Cloud Run adds no entry behind a serverless NEG and exactly 
 
 ## Mainnet: what works and what is missing
 
-With `CHAIN_ID=SN_MAIN` the API and keychain start and serve passkey owners (sign-in with an existing passkey owner; once signed in, adding owners including Starknet and Ethereum wallet co-owners, sessions, guardians and guardian recovery). The keychain has no sign-in path for a wallet owner itself: `StoredOwner` and `signingFor` cover device keys and passkeys only. Google and Apple sign-in, and so browser recovery and Google sign-up, are off on mainnet.
+With `CHAIN_ID=SN_MAIN` the API and keychain start and serve passkey and Starknet-wallet owners (sign-in with an existing passkey owner, sign-in with a Starknet wallet that owns the account, which adds a device key for the browser; once signed in, adding owners including Starknet and Ethereum wallet co-owners, sessions, guardians and guardian recovery). Google and Apple sign-in, and so browser recovery and Google sign-up, are off on mainnet.
 
 **The hosted mainnet keychain cannot create accounts yet; it can only add a device to an existing one.** Google and Apple sign-in need browser proving, which is Sepolia only. An existing account gets a key for a new browser in one of three ways: *Sign in with a Starknet wallet* (a Starknet wallet already listed as a STARK_SNIP12 owner of the account signs one sponsored `add_owner_of_kind` through `/wallet/sponsor`; the keychain checks ownership on chain before asking for a signature, and every session ends), a passkey already registered for this keychain's origin (`keychain.kamui.page`), or guardian recovery (seven days). Only accounts of the configured `KAMUI_ACCOUNT_CLASS_HASH` are served, and a KamuiAccount on mainnet cannot get its first owner without the proving profile, so in practice the first accounts reach the keychain only if they were given a wallet owner out of band. The page says so where Google and Apple sign-in would be.
 

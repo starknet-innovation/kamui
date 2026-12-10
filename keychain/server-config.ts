@@ -107,8 +107,8 @@ export type ChainProfile = {
 
 /**
  * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, which behaves as before once
- * CHAIN_ID is set; SN_MAIN serves existing passkey owners (who can then add wallet co-owners) and
- * turns browser proving off (no prover executor, no mainnet proving profile). In production
+ * CHAIN_ID is set; SN_MAIN serves existing passkey owners and Starknet-wallet owners (wallet sign-in adds a device
+ * key) and turns browser proving off (no prover executor, no mainnet proving profile). In production
  * CHAIN_ID is required: a mainnet container that lost it must not start as a Sepolia keychain, so
  * a production Sepolia deployment must set CHAIN_ID=SN_SEPOLIA before it runs this image (see
  * infra/gcp/README.md). Unset means SN_SEPOLIA only in local development and the browser tests.
