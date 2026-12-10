@@ -89,6 +89,8 @@ async function main(): Promise<void> {
 
   const ctx: RecoverContext = {
     provider,
+    // A definitive proof rejection only settles the intent when no other endpoint got the send.
+    proofBroadcast: makeProvider({ singleAttempt: true }),
     assertPaidAvailable: () => assertRestoreReady(process.env),
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: accountClassHash(chain),

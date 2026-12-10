@@ -1,4 +1,4 @@
-// Durable paid-attempt accounting. No automatic refunds: a failed response may hide a send.
+// Durable paid-attempt accounting. An ambiguous response never releases a debit.
 import type { SQL } from 'bun';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -44,6 +44,8 @@ export type GuardianRelayAttempt = { base: string; attempt: number; transactionH
 export interface FundingController {
   authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void;
   debit(request: FundingDebit): Promise<void>;
+  /** Only the single-attempt proof relay can release a definitively refused send. */
+  releaseRejectedRecovery?(account: string, transactionHash: string): Promise<void>;
   /** The latest recorded attempt of a guardian relay step, or null. */
   lastGuardianRelayAttempt?(base: string): Promise<GuardianRelayAttempt | null>;
   /** Debits `request` and records `attempt` in one transaction; refuses an attempt that is not the next one of its step. */
@@ -153,6 +155,17 @@ export class PostgresFunding implements FundingController {
     await this.sql.begin(async tx => {
       await accountingLock(tx);
       await this.debitWithin(tx, request, id, account, app, now);
+    });
+  }
+
+  async releaseRejectedRecovery(account: string, transactionHash: string): Promise<void> {
+    const normalized = '0x' + BigInt(account).toString(16);
+    const id = 'tx:' + BigInt(transactionHash).toString(16);
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      await tx`DELETE FROM funding_debits WHERE id = ${id} AND account = ${normalized}
+        AND kind = 'recovery' AND external = false
+        AND NOT EXISTS (SELECT 1 FROM guardian_relay_attempts WHERE debit_id = ${id})`;
     });
   }
 

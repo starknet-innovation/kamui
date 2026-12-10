@@ -54,3 +54,15 @@ test('does not retry JSON-RPC errors or fall back without a configured fallback'
   await expect(makeProvider().getChainId()).rejects.toThrow();
   expect(calls).toEqual([PRIMARY]);
 });
+
+test('single-attempt transport disables fallback and redirects', async () => {
+  process.env.RPC_URL = PRIMARY; process.env.RPC_FALLBACK_URL = FALLBACK;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push(String(input));
+    expect(init?.redirect).toBe('error');
+    return new Response('bad gateway', { status: 502 });
+  }) as typeof fetch;
+  await expect(makeProvider({ singleAttempt: true }).getChainId()).rejects.toThrow();
+  expect(calls).toEqual([PRIMARY]);
+});

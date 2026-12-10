@@ -3,7 +3,7 @@
 import type { RpcProvider } from 'starknet';
 import { metrics } from '../../metrics';
 import { errorCode, log } from '../../log';
-import { ConfirmedTransactionReverted } from './transaction';
+import { ConfirmedInvalidProof, ConfirmedTransactionReverted } from './transaction';
 import type { RecoverResult } from './recover';
 import type { RecoveryJournal, RecoveryStatus, TransactionIntent } from './jobs';
 
@@ -49,8 +49,10 @@ export class RecoveryJobRunner {
         const row = await this.store.row(key);
         if (!row || row.finished_at !== null) return;
         const intent = row.intent;
-        if (intent && error instanceof ConfirmedTransactionReverted && BigInt(error.transactionHash) === BigInt((JSON.parse(intent) as TransactionIntent).transaction_hash)) {
-          if (await this.store.finish(key, { status: 'failed', error: 'RECOVERY_REVERTED', httpStatus: 400, transaction_hash: error.transactionHash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
+        if (intent && (error instanceof ConfirmedTransactionReverted || error instanceof ConfirmedInvalidProof)
+          && BigInt(error.transactionHash) === BigInt((JSON.parse(intent) as TransactionIntent).transaction_hash)) {
+          const code = error instanceof ConfirmedInvalidProof ? 'RECOVERY_INVALID_PROOF' : 'RECOVERY_REVERTED';
+          if (await this.store.finishExpected(row, { status: 'failed', error: code, httpStatus: 400, transaction_hash: error.transactionHash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
         } else if (intent) {
           // Missing/timeout/rejection does not prove that this hash was never accepted. Log why the
           // send failed (code only, never upstream text), or a rejected send is invisible.

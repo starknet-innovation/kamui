@@ -41,11 +41,15 @@ export function rpcUnavailable(status: number) {
 // request the primary node cannot serve (network error, timeout, 429 or 5xx) is sent once to the
 // fallback. Answers are never mixed within one request, and JSON-RPC errors are not retried.
 // Resending a signed transaction is safe: it has the same hash on either node.
-export function makeProvider() {
+export function makeProvider({ singleAttempt = false } = {}) {
   const timeoutMs = Number(process.env.RPC_TIMEOUT_MS ?? 30_000);
   const primary = env('RPC_URL');
-  const fallback = process.env.RPC_FALLBACK_URL || undefined;
-  const send = (url: RequestInfo | URL, init?: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  const fallback = singleAttempt ? undefined : process.env.RPC_FALLBACK_URL || undefined;
+  const send = (url: RequestInfo | URL, init?: RequestInit) => fetch(url, {
+    ...init,
+    ...(singleAttempt ? { redirect: 'error' as const } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   return new RpcProvider({
     nodeUrl: primary,
     baseFetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
