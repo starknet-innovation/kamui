@@ -12,6 +12,8 @@ on:
     paths:
       - 'keychain/**'
       - 'sdk/**'
+      # The keychain's class-registry.ts must stay identical to the API's copy (server-config.test.ts).
+      - 'services/backend/src/class-registry.ts'
       - '.github/workflows/keychain-tests.yml'
   workflow_dispatch:
 

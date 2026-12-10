@@ -61,8 +61,8 @@ function context() {
   } as unknown as RecoverContext;
   return { ctx, seen };
 }
-function app(ctx: RecoverContext, jobs: RecoveryJobs) {
-  const built = buildApp({ chain: 'SN_SEPOLIA', ctx, limiter: ctx.limiter, recoveryJobs: jobs } as any);
+function app(ctx: RecoverContext, jobs: RecoveryJobs, chain = 'SN_SEPOLIA') {
+  const built = buildApp({ chain, ctx, limiter: ctx.limiter, recoveryJobs: jobs } as any);
   return (path: string, body: unknown) => built.handle(new Request(`http://api.test${path}`, { method: 'POST', body: JSON.stringify(body) }), '192.0.2.1');
 }
 
@@ -114,6 +114,28 @@ describe('client proof validation', () => {
     for (const classHash of ['0xc2', '0xc3']) expect(() => assertProofProfileAvailable('SN_MAIN', classHash, table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
     expect(() => assertProofProfileAvailable('SN_GOERLI', '0xc1', table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
   });
+});
+
+test('on SN_MAIN, /relay and /deploy/authenticated refuse a class that is not production before any job, chain read or spending', async () => {
+  const PROOF_CLASS = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
+  const deployment = { jwt: 'a.b.c', account: ACCOUNT, newPubkey: '0x5', blinding: '0x6', pepper: '0x7' };
+  for (const classHash of [undefined, PROOF_CLASS]) {
+    const t = temp(); const jobs = new RecoveryJobs({ path: t.path });
+    const { ctx, seen } = context();
+    const post = app(classHash ? { ...ctx, chain: 'SN_MAIN', classHash } : { ...ctx, chain: 'SN_MAIN' }, jobs, 'SN_MAIN');
+    try {
+      const relayBody = { ...relay(MAINNET_CONFIG), jobId: id(1) };
+      const refused = await post('/relay', relayBody);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: 'PROOF_PROFILE_UNAVAILABLE' });
+      const deploy = await post('/deploy/authenticated', { ...deployment, jobId: id(2) });
+      expect(deploy.status).toBe(400);
+      expect(await deploy.json()).toMatchObject({ error: 'PROOF_PROFILE_UNAVAILABLE' });
+      // No job was recorded, nothing was read from the chain, nothing was signed or sent.
+      expect(jobs.hasSubmission(relayBody.jobId, { account: ACCOUNT, operation: 'relay', payload: [relayBody.newPubkey, relayBody.signature, relayBody.proof, relayBody.proofFacts, false] })).toBe(false);
+      expect(seen.reads).toBe(0); expect(seen.signed).toBe(0); expect(seen.broadcasts).toBe(0);
+    } finally { jobs.close(); t.cleanup(); }
+  }
 });
 
 test('lost relay response is retried and reconciled after reopen without signing or broadcasting twice; no proof/capability reaches disk', async () => {

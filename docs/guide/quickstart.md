@@ -29,8 +29,8 @@ No alias or bundler setting is needed. The package works with Vite, Next.js, Sve
 
 ```sh
 git clone https://github.com/starknet-innovation/kamui
-(cd kamui/sdk && bun install && npm pack)   # writes kamui-sdk-0.1.0.tgz
-npm install ./kamui/sdk/kamui-sdk-0.1.0.tgz starknet@11.12.0
+(cd kamui/sdk && bun install && npm pack)   # writes kamui-sdk-0.2.0.tgz
+npm install ./kamui/sdk/kamui-sdk-0.2.0.tgz starknet@11.12.0
 ```
 
 Everything else on this site is the same either way.
