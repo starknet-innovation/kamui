@@ -47,7 +47,8 @@ test.beforeAll(async () => {
   });
   await new Promise<void>((resolve) => appServer.listen(APP_PORT, '127.0.0.1', resolve));
 });
-test.afterAll(() => new Promise<void>((resolve) => appServer.close(() => resolve())));
+// On the browsers the suite skips, beforeAll never ran and there is no server to close.
+test.afterAll(() => new Promise<void>((resolve) => (appServer ? appServer.close(() => resolve()) : resolve())));
 
 /** A platform authenticator with resident keys, for the whole tab, frames included. */
 async function authenticator(page: Page): Promise<void> {
@@ -316,8 +317,9 @@ test.describe('frame mode', () => {
     const approve = frame.getByRole('button', { name: 'Approve', exact: true });
     await consent(page, 'Approve');
     await reached;
-    // The guard looks at the button while its approval runs, and holds it.
-    await page.setViewportSize({ width: 1200, height: 700 });
+    // The guard looks at the button while its approval runs, and holds it. Tall enough that the button
+    // stays fully in view afterwards on every platform's fonts (at 700 it is cut off on macOS).
+    await page.setViewportSize({ width: 1200, height: 900 });
     await page.waitForTimeout(300);
     await expect(approve).toBeDisabled();
     fail();

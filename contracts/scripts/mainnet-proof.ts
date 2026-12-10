@@ -46,8 +46,12 @@ if (!phase || !RPC || (!READ_ONLY && (!DEPLOYER || !DEPLOYER_KEY))) {
 }
 
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
-const STATE = `${import.meta.dir}/mainnet-proof.state.json`;
-const DOC = `${import.meta.dir}/../docs/mainnet-proof.md`;
+// A second account's evidence (for instance on a redeclared class while the first account's
+// recovery is still maturing) keeps its own state file: MAINNET_PROOF_STATE names it.
+const STATE = process.env.MAINNET_PROOF_STATE ?? `${import.meta.dir}/mainnet-proof.state.json`;
+const SECOND = Boolean(process.env.MAINNET_PROOF_STATE);
+// A second state writes its own document next to the first one.
+const DOC = SECOND ? `${import.meta.dir}/../docs/mainnet-proof-final-class.md` : `${import.meta.dir}/../docs/mainnet-proof.md`;
 const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ANY_CALLER = '0x414e595f43414c4c4552';
 const TAG = shortStringFelt('KAMUI_SIGNER_V1');
@@ -415,9 +419,11 @@ switch (phase) {
 
 // Rewrite the evidence document from the state.
 const lines = [
-  '# Milestone 1 on Starknet mainnet',
+  SECOND ? '# The final M1 class on Starknet mainnet' : '# Milestone 1 on Starknet mainnet',
   '',
-  'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid.',
+  SECOND
+    ? 'The KamuiAccount and DevAccount classes were redeclared on 10 December 2026 with the fixes from the review of PR #50 (the hashes in `mainnet-proof.md`). This is a second account, of the redeclared DevAccount class, taken through the owner and session phases again; the first account keeps its guardian recovery running in `mainnet-proof.md`. Same script, same amounts.'
+    : 'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid. The account below is of the DevAccount class declared on 1 December; the class redeclared on 10 December with the review fixes is exercised by a second account in `mainnet-proof-final-class.md`.',
   '',
   state.classes ? '## Classes\n\n| Class | Hash |\n|---|---|\n' + Object.entries(state.classes).map(([k, v]) => `| ${k} | \`${v}\` |`).join('\n') : '',
   '',
