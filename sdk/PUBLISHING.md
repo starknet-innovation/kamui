@@ -8,7 +8,7 @@ These are done once, by a person, outside this repository.
 
 1. **Use the `starknetfoundation` npm org.** It already exists ([its packages](https://www.npmjs.com/settings/starknetfoundation/packages)). Whoever does step 3 needs publish rights in it; every member should have two-factor authentication on.
 2. **Create the `npm` environment in GitHub.** In starknet-innovation/kamui: Settings, Environments, New environment, name `npm`.
-   - Required reviewers: add the people who approve a release. Tick "Prevent self-review".
+   - Required reviewers: the people who approve a release. With "Prevent self-review" off (the current setting, one reviewer), the person who pushes the tag can approve it.
    - Deployment branches and tags: "Selected branches and tags", add the tag rule `sdk-v*`.
    - Add no secrets: the workflow does not use any.
 3. **Publish a placeholder once, then link the trusted publisher.** npm only lets you configure a trusted publisher on a package that already exists. So that every real version still comes from the workflow with provenance, publish a throwaway `0.0.0` by hand with your own npm login and 2FA, from a clean checkout of `main`:
@@ -18,8 +18,10 @@ These are done once, by a person, outside this repository.
    npm version 0.0.0 --no-git-tag-version
    npm publish --access public --no-provenance
    git checkout package.json
-   npm deprecate @starknetfoundation/kamui-sdk@0.0.0 "placeholder, use a later version"
+   npm deprecate @starknetfoundation/kamui-sdk@0.0.0 "placeholder, use 0.2.0 or later"
    ```
+
+   A new package can take several minutes to appear on the public registry; until then `npm view` and `npm deprecate` answer 404, though the package already shows in `npm access list packages @starknetfoundation`.
 
    Then on npmjs.com, open `@starknetfoundation/kamui-sdk`, Settings, Trusted Publisher, GitHub Actions:
    - Organization or user: `starknet-innovation`
