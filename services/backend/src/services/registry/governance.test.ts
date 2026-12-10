@@ -23,6 +23,7 @@ test('only the pinned Sepolia registry and the configured relayer are queried, r
   expect(seen).toEqual([
     {contractAddress:PINNED_SEPOLIA_REGISTRY,entrypoint:'has_role',calldata:['0x0','0x123']},
     {contractAddress:PINNED_SEPOLIA_REGISTRY,entrypoint:'has_role',calldata:[hash.getSelectorFromName('REVOKER_ROLE'),'0x123']},
+    {contractAddress:PINNED_SEPOLIA_REGISTRY,entrypoint:'has_role',calldata:[hash.getSelectorFromName('KEY_WRITER_ROLE'),'0x123']},
   ]);
 });
 
@@ -44,7 +45,7 @@ test('RPC chain mismatch or malformed chain output refuses before role reads', a
 });
 
 test('either admin or revoker authority on the online relayer refuses startup', async () => {
-  for(const role of ['0x0',hash.getSelectorFromName('REVOKER_ROLE')]) {
+  for(const role of ['0x0',hash.getSelectorFromName('REVOKER_ROLE'),hash.getSelectorFromName('KEY_WRITER_ROLE')]) {
     const {ctx} = fixture();
     ctx.provider.callContract = async call => BigInt((call.calldata as string[])[0]!) === BigInt(role) ? ['0x1'] : ['0x0'];
     await expect(assertRegistryAdminOffHost(ctx)).rejects.toThrow('REGISTRY_ADMIN_STILL_ONLINE');
@@ -105,7 +106,7 @@ test('other chains are refused', () => {
 test('mainnet passes with the pinned registry and checks the same roles on it', async () => {
   const { ctx, seen } = mainnetFixture();
   await assertRegistryAdminOffHost(ctx);
-  expect(seen.map(call => call.contractAddress)).toEqual(['0xabc', '0xabc']);
+  expect(seen.map(call => call.contractAddress)).toEqual(['0xabc', '0xabc', '0xabc']);
 });
 
 test('mainnet refuses a registry other than its pin, before any RPC', async () => {

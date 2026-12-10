@@ -37,7 +37,7 @@ const noKms: K1Provider = { kind: 'gcp', keyId: MAINNET_RING,
   async publicKey() { throw new Error('must not contact KMS'); }, async signDigest() { throw new Error('must not contact KMS'); } };
 
 // ---- The planner's known-answer vector (services/backend/src/scripts/mainnet-registry-plan.test.ts) ----
-const KAT_INVOKE_HASH = '0x7fd0bb81059f95644f674d3c1a96c4d4868cd2e81da3688290f0d6d4ecb030a';
+const KAT_INVOKE_HASH = '0x7d128e63e2bd72d4729d5d9a5df7dced2e72b6b0e65b46000d795926530986c';
 const KAT_CALLS: Call[] = [{ contractAddress: MAINNET_PINS.registry, entrypoint: 'initialize',
   calldata: CallData.compile([1, 0, byteArray.byteArrayFromString('aud.apps.googleusercontent.com')]) }];
 const KAT_BOUNDS = {
@@ -172,6 +172,12 @@ describe('a Sepolia key or chain cannot produce a mainnet signature, and the oth
 
 describe('mainnet call allowlist', () => {
   const R = MAINNET_PINS.registry, A = MAINNET_PINS.account, holder = '0xabc';
+  const KEY_WRITER_ROLE = hash.getSelectorFromName('KEY_WRITER_ROLE');
+  const handoff: Call[] = [
+    { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', '0xdef'] },
+    { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, holder] },
+    { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] },
+    { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }];
   test('runbook C1 and C2 calls pass', () => {
     expect(() => assertMainnetCalls([...KAT_CALLS,
       { contractAddress: R, entrypoint: 'set_key', calldata: ['0', '1', '2'] },
@@ -179,11 +185,20 @@ describe('mainnet call allowlist', () => {
     expect(() => assertMainnetCalls([
       { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, holder] },
       { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }])).not.toThrow();
+    // C2: governance gets the admin role and the admin gives it up, in one transaction.
+    expect(() => assertMainnetCalls(handoff)).not.toThrow();
+  });
+  test('the admin role is renounced only after it was granted in the same transaction', () => {
+    expect(() => assertMainnetCalls([handoff[3]!, handoff[0]!])).toThrow('KMS_OPERATION_FORBIDDEN');
+    expect(() => assertMainnetCalls([handoff[1]!, handoff[2]!, handoff[3]!])).toThrow('KMS_OPERATION_FORBIDDEN');
   });
   for (const [name, call] of [
     ['upgrade', { contractAddress: R, entrypoint: 'upgrade', calldata: ['0x1'] }],
-    ['DEFAULT_ADMIN_ROLE grant', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', holder] }],
-    ['DEFAULT_ADMIN_ROLE renounce', { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }],
+    ['DEFAULT_ADMIN_ROLE grant to the admin', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', A] }],
+    ['DEFAULT_ADMIN_ROLE grant to zero', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', '0x0'] }],
+    ['DEFAULT_ADMIN_ROLE renounce without a grant', { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }],
+    ['KEY_WRITER_ROLE grant', { contractAddress: R, entrypoint: 'grant_role', calldata: [KEY_WRITER_ROLE, holder] }],
+    ['KEY_WRITER_ROLE renounce', { contractAddress: R, entrypoint: 'renounce_role', calldata: [KEY_WRITER_ROLE, A] }],
     ['revoke_role', { contractAddress: R, entrypoint: 'revoke_role', calldata: [REVOKER_ROLE, holder] }],
     ['REVOKER grant to the admin', { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, A] }],
     ['REVOKER grant to zero', { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0x0'] }],

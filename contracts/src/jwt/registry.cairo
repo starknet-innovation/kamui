@@ -9,17 +9,24 @@ use garaga::signatures::rsa::RSA2048PublicKey;
 use starknet::storage_access::StorePacking;
 use crate::jwt::types::Issuer;
 
+/// May add or replace issuer keys (`set_key`) and seed the registry once (`initialize`). Nothing
+/// else: no role administration, no upgrade, no audience policy after `initialize`, no removal.
+/// Kamui: split from `DEFAULT_ADMIN_ROLE` so the key that follows the issuers' rotations (an
+/// operational, single-signer key) is not the key that governs the registry. `DEFAULT_ADMIN_ROLE`
+/// administers this role, so governance can replace a lost or compromised key writer.
+pub const KEY_WRITER_ROLE: felt252 = selector!("KEY_WRITER_ROLE");
+
 #[starknet::interface]
 pub trait IJwkRegistry<T> {
-    /// Seed the recovery (issuer, aud) pairs. Admin only, once. Panics with 'ALREADY_INITIALIZED'
-    /// and with 'NO_AUDIENCES' on an empty list.
+    /// Seed the recovery (issuer, aud) pairs. Key writer only, once. Panics with
+    /// 'ALREADY_INITIALIZED' and with 'NO_AUDIENCES' on an empty list.
     /// Kept out of the constructor so the address depends only on the owner.
     fn initialize(ref self: T, audiences: Array<(Issuer, ByteArray)>);
     fn is_initialized(self: @T) -> bool;
     /// The garaga public key for `kid`. `iss` is the raw claim from the token, so the prover
     /// looks up without mapping it to an `Issuer`. Panics with 'UNKNOWN_KID'.
     fn get_key(self: @T, iss: ByteArray, kid: ByteArray) -> RSA2048PublicKey;
-    /// Insert or replace the key for `kid`. Admin only.
+    /// Insert or replace the key for `kid`. Key writer only.
     /// Kamui: replacing a key with different material counts as a revocation of the old one.
     fn set_key(ref self: T, issuer: Issuer, kid: ByteArray, key: RSA2048PublicKey);
     /// Stop accepting `kid`. Revoker only, so a compromised key can go without a delay.
@@ -75,6 +82,7 @@ impl RSA2048PublicKeyPacking of StorePacking<RSA2048PublicKey, PackedKey> {
 pub mod JwkRegistry {
     use AccessControlComponent::InternalTrait;
     use RecoveryAudienceComponent::RecoveryAudienceInternalTrait;
+    use core::num::traits::Zero;
     use core::poseidon::poseidon_hash_span;
     use garaga::signatures::rsa::RSA2048PublicKey;
     use openzeppelin_access::accesscontrol::{AccessControlComponent, DEFAULT_ADMIN_ROLE};
@@ -88,7 +96,7 @@ pub mod JwkRegistry {
     use starknet::{ClassHash, ContractAddress};
     use crate::jwt::rec_aud_component::{REVOKER_ROLE, RecoveryAudienceComponent};
     use crate::jwt::types::{Issuer, IssuerTrait, slot};
-    use super::IJwkRegistry;
+    use super::{IJwkRegistry, KEY_WRITER_ROLE};
 
     component!(path: AccessControlComponent, storage: accesscontrol, event: AccessControlEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);
@@ -162,18 +170,24 @@ pub mod JwkRegistry {
     }
 
     #[constructor]
-    /// `owner` starts with both roles. Hand DEFAULT_ADMIN_ROLE to a timelock and REVOKER_ROLE
-    /// to the multisig or a hot key through `grant_role` / `renounce_role` after deploy.
+    /// `owner` starts with all three roles, so the address depends only on the owner. Before
+    /// anything relies on the registry, the owner hands DEFAULT_ADMIN_ROLE (role administration,
+    /// audience additions, upgrade) to the governance account and REVOKER_ROLE to its holder
+    /// through `grant_role` / `renounce_role`, and keeps KEY_WRITER_ROLE only. From then on the
+    /// loss of the key writer's key is repaired by governance (`grant_role(KEY_WRITER_ROLE, new)`),
+    /// and the key writer cannot upgrade the registry or change who holds a role.
     fn constructor(ref self: ContractState, owner: ContractAddress) {
+        assert(owner.is_non_zero(), 'ZERO_OWNER');
         self.accesscontrol.initializer();
         self.accesscontrol._grant_role(DEFAULT_ADMIN_ROLE, owner);
         self.accesscontrol._grant_role(REVOKER_ROLE, owner);
+        self.accesscontrol._grant_role(KEY_WRITER_ROLE, owner);
     }
 
     #[abi(embed_v0)]
     impl JwkRegistryImpl of IJwkRegistry<ContractState> {
         fn initialize(ref self: ContractState, audiences: Array<(Issuer, ByteArray)>) {
-            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            self.accesscontrol.assert_only_role(KEY_WRITER_ROLE);
             assert(!self.initialized.read(), 'ALREADY_INITIALIZED');
             assert(audiences.len() > 0, 'NO_AUDIENCES');
             self.initialized.write(true);
@@ -193,7 +207,7 @@ pub mod JwkRegistry {
         }
 
         fn set_key(ref self: ContractState, issuer: Issuer, kid: ByteArray, key: RSA2048PublicKey) {
-            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            self.accesscontrol.assert_only_role(KEY_WRITER_ROLE);
             let iss = issuer.iss();
             let map_key = (slot(@iss), slot(@kid));
             // Kamui: writing different material over an existing key withdraws trust from the
@@ -248,8 +262,13 @@ pub mod JwkRegistry {
 #[cfg(test)]
 mod tests {
     use garaga::signatures::rsa::RSA2048PublicKey;
+    use openzeppelin_access::accesscontrol::DEFAULT_ADMIN_ROLE;
     use openzeppelin_interfaces::accesscontrol::{
-        IAccessControlDispatcher, IAccessControlDispatcherTrait,
+        IAccessControlDispatcher, IAccessControlDispatcherTrait, IAccessControlSafeDispatcher,
+        IAccessControlSafeDispatcherTrait,
+    };
+    use openzeppelin_interfaces::upgrades::{
+        IUpgradeableSafeDispatcher, IUpgradeableSafeDispatcherTrait,
     };
     use snforge_std::{
         ContractClassTrait, DeclareResultTrait, EventSpyAssertionsTrait, declare, spy_events,
@@ -257,11 +276,14 @@ mod tests {
     };
     use starknet::syscalls::call_contract_syscall;
     use starknet::{ContractAddress, SyscallResultTrait};
-    use crate::jwt::rec_aud_component::REVOKER_ROLE;
+    use crate::jwt::rec_aud_component::{
+        IWhitelistedAudienceRecoverableSafeDispatcher,
+        IWhitelistedAudienceRecoverableSafeDispatcherTrait, REVOKER_ROLE,
+    };
     use crate::jwt::types::Issuer;
     use super::{
         IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait, IJwkRegistrySafeDispatcher,
-        IJwkRegistrySafeDispatcherTrait, JwkRegistry,
+        IJwkRegistrySafeDispatcherTrait, JwkRegistry, KEY_WRITER_ROLE,
     };
 
     fn owner() -> ContractAddress {
@@ -400,6 +422,131 @@ mod tests {
         }
         registry.remove_key(Issuer::Google, "kid-1");
         assert!(registry.revocation_count() == 1);
+    }
+
+    fn governance() -> ContractAddress {
+        'governance'.try_into().unwrap()
+    }
+
+    /// The handoff the runbook asks for: governance gets the admin and revoker roles, the owner
+    /// renounces both and stays key writer only. Leaves the caller cheated to the owner.
+    fn deploy_handed_off() -> ContractAddress {
+        let address = deploy();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        roles.grant_role(DEFAULT_ADMIN_ROLE, governance());
+        roles.grant_role(REVOKER_ROLE, governance());
+        roles.renounce_role(REVOKER_ROLE, owner());
+        roles.renounce_role(DEFAULT_ADMIN_ROLE, owner());
+        address
+    }
+
+    #[test]
+    fn owner_starts_with_the_three_roles() {
+        let address = deploy_uninitialized();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        assert!(roles.has_role(DEFAULT_ADMIN_ROLE, owner()));
+        assert!(roles.has_role(REVOKER_ROLE, owner()));
+        assert!(roles.has_role(KEY_WRITER_ROLE, owner()));
+        assert!(roles.get_role_admin(KEY_WRITER_ROLE) == DEFAULT_ADMIN_ROLE);
+    }
+
+    #[test]
+    fn zero_owner_rejected() {
+        let class = declare("JwkRegistry").unwrap_syscall().contract_class();
+        assert!(class.deploy(@array![0]).is_err(), "zero owner accepted");
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn key_writer_writes_keys_and_nothing_else_after_handoff() {
+        let address = deploy_handed_off();
+        let registry = IJwkRegistryDispatcher { contract_address: address };
+        let roles = IAccessControlSafeDispatcher { contract_address: address };
+        assert!(!roles.has_role(DEFAULT_ADMIN_ROLE, owner()).unwrap());
+        assert!(!roles.has_role(REVOKER_ROLE, owner()).unwrap());
+
+        registry.set_key(Issuer::Google, "kid-1", key());
+        assert!(registry.get_key("https://accounts.google.com", "kid-1") == key());
+
+        let class = declare("JwkRegistry").unwrap_syscall().contract_class();
+        match (IUpgradeableSafeDispatcher { contract_address: address })
+            .upgrade(*class.class_hash) {
+            Ok(_) => panic!("key writer upgraded the registry"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        match roles.grant_role(DEFAULT_ADMIN_ROLE, owner()) {
+            Ok(_) => panic!("key writer granted itself the admin role"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        match roles.grant_role(KEY_WRITER_ROLE, 'other'.try_into().unwrap()) {
+            Ok(_) => panic!("key writer named another key writer"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        match roles.grant_role(REVOKER_ROLE, owner()) {
+            Ok(_) => panic!("key writer granted itself the revoker role"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        let auds = IWhitelistedAudienceRecoverableSafeDispatcher { contract_address: address };
+        match auds.add_whitelisted(Issuer::Google, "aud2") {
+            Ok(_) => panic!("key writer added a recovery audience"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        match (IJwkRegistrySafeDispatcher { contract_address: address })
+            .remove_key(Issuer::Google, "kid-1") {
+            Ok(_) => panic!("key writer removed a key"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn admin_role_alone_cannot_write_keys() {
+        let address = deploy_handed_off();
+        start_cheat_caller_address(address, governance());
+        match (IJwkRegistrySafeDispatcher { contract_address: address })
+            .set_key(Issuer::Google, "kid-1", key()) {
+            Ok(_) => panic!("admin without the key writer role wrote a key"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+    }
+
+    /// The key writer's key is lost or compromised: governance names a new key writer and
+    /// withdraws the old one, without the old key's cooperation.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn governance_replaces_the_key_writer() {
+        let address = deploy_handed_off();
+        let registry = IJwkRegistryDispatcher { contract_address: address };
+        let safe = IJwkRegistrySafeDispatcher { contract_address: address };
+        let roles = IAccessControlDispatcher { contract_address: address };
+        let replacement: ContractAddress = 'replacement'.try_into().unwrap();
+
+        start_cheat_caller_address(address, governance());
+        roles.grant_role(KEY_WRITER_ROLE, replacement);
+        roles.revoke_role(KEY_WRITER_ROLE, owner());
+
+        start_cheat_caller_address(address, owner());
+        match safe.set_key(Issuer::Google, "kid-1", key()) {
+            Ok(_) => panic!("withdrawn key writer wrote a key"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, replacement);
+        registry.set_key(Issuer::Google, "kid-1", key());
+        assert!(registry.get_key("https://accounts.google.com", "kid-1") == key());
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn initialize_needs_the_key_writer_role() {
+        let address = deploy_uninitialized();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        roles.grant_role(DEFAULT_ADMIN_ROLE, governance());
+        start_cheat_caller_address(address, governance());
+        match (IJwkRegistrySafeDispatcher { contract_address: address })
+            .initialize(array![(Issuer::Google, "aud")]) {
+            Ok(_) => panic!("admin without the key writer role initialized"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
     }
 
     #[test]

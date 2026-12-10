@@ -22,6 +22,7 @@ export function parseNetwork(value: unknown): Network {
 
 export const STRK = 10n ** 18n;
 export const REVOKER_ROLE = hash.getSelectorFromName('REVOKER_ROLE');
+export const DEFAULT_ADMIN_ROLE = '0x0';
 
 /** What a mainnet signature is bound to. Injectable only by tests (see KmsK1Signer's options). */
 export interface MainnetPins {
@@ -38,7 +39,7 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   publicKey: '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d',
   account: '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
-  registry: '0x4d0bad702a94dd00043c67105bee5a70cde80f46d2e6a9f25857a5a1afb0f2a',
+  registry: '0x34042ea74ac34113f03dfe09983e973a4e4989627c50993332b0372e9408153',
   maxFeeFri: 5n * STRK,
 });
 
@@ -64,28 +65,36 @@ export function assertKeyBinding(network: Network, key: KeyBinding, pins: Mainne
 }
 
 /**
- * The only mainnet calls the KMS admin may sign (runbook steps C1, C2 and later key/audience
- * additions), all on the pinned registry:
+ * The only mainnet calls the KMS admin may sign (runbook steps C1, C2 and later key additions),
+ * all on the pinned registry:
  * - `initialize`, `set_key`, `add_whitelisted` (any arguments; reviewed by the operator);
- * - `grant_role(REVOKER_ROLE, holder)` with a holder that is neither zero nor the admin;
- * - `renounce_role(REVOKER_ROLE, admin)`.
- * No `upgrade`, no `DEFAULT_ADMIN_ROLE` grant or renounce, no other target. Anything else:
- * `KMS_OPERATION_FORBIDDEN`. Sepolia keeps the existing review-only behaviour.
+ * - `grant_role(REVOKER_ROLE | DEFAULT_ADMIN_ROLE, holder)` with a holder that is neither zero
+ *   nor the admin;
+ * - `renounce_role(REVOKER_ROLE, admin)`;
+ * - `renounce_role(DEFAULT_ADMIN_ROLE, admin)`, only after a `grant_role(DEFAULT_ADMIN_ROLE, holder)`
+ *   earlier in the same transaction: the handoff to the governance account (C2) is atomic, so the
+ *   registry is never left without an admin.
+ * No `upgrade`, no `KEY_WRITER_ROLE` grant, revoke or renounce, no other target. Anything else:
+ * `KMS_OPERATION_FORBIDDEN`. After C2 the admin holds KEY_WRITER_ROLE only, and the registry itself
+ * refuses everything here except `initialize` and `set_key`. Sepolia keeps the existing
+ * review-only behaviour.
  */
 export function assertMainnetCalls(calls: Call[], pins: MainnetPins = MAINNET_PINS): void {
   if (!Array.isArray(calls) || calls.length === 0) throw new Error('KMS_OPERATION_FORBIDDEN');
+  let adminHandedOver = false;
   for (const call of calls) {
     let data: string[];
     try { data = CallData.toCalldata(call.calldata ?? []); } catch { throw new Error('KMS_OPERATION_FORBIDDEN'); }
     if (!same(call.contractAddress, pins.registry)) throw new Error('KMS_OPERATION_FORBIDDEN');
+    const role = data.length === 2 ? (same(data[0], REVOKER_ROLE) ? 'revoker' : same(data[0], DEFAULT_ADMIN_ROLE) ? 'admin' : null) : null;
     switch (call.entrypoint) {
       case 'initialize': case 'set_key': case 'add_whitelisted': break;
       case 'grant_role':
-        if (data.length !== 2 || !same(data[0], REVOKER_ROLE) || BigInt(data[1]) === 0n
-          || same(data[1], pins.account)) throw new Error('KMS_OPERATION_FORBIDDEN');
+        if (!role || BigInt(data[1]) === 0n || same(data[1], pins.account)) throw new Error('KMS_OPERATION_FORBIDDEN');
+        if (role === 'admin') adminHandedOver = true;
         break;
       case 'renounce_role':
-        if (data.length !== 2 || !same(data[0], REVOKER_ROLE) || !same(data[1], pins.account))
+        if (!role || !same(data[1], pins.account) || (role === 'admin' && !adminHandedOver))
           throw new Error('KMS_OPERATION_FORBIDDEN');
         break;
       default: throw new Error('KMS_OPERATION_FORBIDDEN');

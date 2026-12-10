@@ -1,5 +1,5 @@
 // Startup gate for the selected offline registry-administration model. This only
-// checks the configured API relayer's roles on the registry pinned for the configured
+// checks that the configured API relayer holds none of the registry's three roles on the registry pinned for the configured
 // chain; it does not prove custody of other keys, a timelock, or general host isolation.
 import { hash, type RpcProvider } from 'starknet';
 
@@ -18,6 +18,8 @@ const SUPPORTED_CHAINS = new Set([BigInt(SEPOLIA_CHAIN_ID), BigInt(MAINNET_CHAIN
 const HEX = /^0x[0-9a-fA-F]{1,64}$/;
 const ADDRESS_BOUND = 1n << 251n;
 const REVOKER_ROLE = hash.getSelectorFromName('REVOKER_ROLE');
+/** Writes issuer keys. A registry deployed before this role existed answers false for it. */
+const KEY_WRITER_ROLE = hash.getSelectorFromName('KEY_WRITER_ROLE');
 
 export type RegistryGovernanceContext = {
   provider: Pick<RpcProvider, 'getChainId' | 'callContract'>;
@@ -58,7 +60,7 @@ export async function assertRegistryAdminOffHost(ctx: RegistryGovernanceContext)
 
   let roles: string[][];
   try {
-    roles = await Promise.all(['0x0', REVOKER_ROLE].map(role => ctx.provider.callContract({
+    roles = await Promise.all(['0x0', REVOKER_ROLE, KEY_WRITER_ROLE].map(role => ctx.provider.callContract({
       contractAddress: pinned,
       entrypoint: 'has_role',
       calldata: [role, '0x' + BigInt(ctx.relayerAddress).toString(16)],

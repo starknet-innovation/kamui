@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { byteArray, constants, defaultDeployer, hash } from 'starknet';
 import {
-  ADMIN_SALT, EXECUTOR_SALT, JWK_REGISTRY_CLASS, KMS_K1_ADMIN_CLASS, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
-  assertReadOnlyMethod, boundsFromEstimate, initializeCall, kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri,
+  ADMIN_SALT, EXECUTOR_SALT, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, KMS_K1_ADMIN_CLASS, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
+  assertReadOnlyMethod, boundsFromEstimate, governanceHandoffCalls, initializeCall, kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri,
   invokeV3Hash, renounceRoleCall, setKeyCall, shortStringHex, strk, strkTransferCall, udcDeploy,
 } from './mainnet-registry-plan';
 
@@ -95,7 +95,7 @@ test('the planner can only call read-only JSON-RPC methods', () => {
 
 describe('invokeV3Hash, the digest the KMS admin signs', () => {
   const sender = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
-  const registry = '0x4d0bad702a94dd00043c67105bee5a70cde80f46d2e6a9f25857a5a1afb0f2a';
+  const registry = '0x34042ea74ac34113f03dfe09983e973a4e4989627c50993332b0372e9408153';
   const calls = [initializeCall(registry, [{ issuer: 0, aud: 'aud.apps.googleusercontent.com' }])];
   const bounds = {
     l1_gas: { max_amount: 0n, max_price_per_unit: 70_000_000_000_000n },
@@ -131,7 +131,26 @@ describe('invokeV3Hash, the digest the KMS admin signs', () => {
   });
 });
 // Computed once from the inputs above; a change in nonce, bounds, DA mode or calldata encoding breaks it.
-const KAT_INVOKE_HASH = '0x7fd0bb81059f95644f674d3c1a96c4d4868cd2e81da3688290f0d6d4ecb030a';
+const KAT_INVOKE_HASH = '0x7d128e63e2bd72d4729d5d9a5df7dced2e72b6b0e65b46000d795926530986c';
+
+test('C2 hands both roles to governance and renounces the admin role last', () => {
+  const registry = '0x34042ea74ac34113f03dfe09983e973a4e4989627c50993332b0372e9408153';
+  const owner = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
+  const calls = governanceHandoffCalls(registry, owner, '0xa11', '0xb22');
+  expect(calls.map((c) => [c.entrypoint, ...(c.calldata as string[])])).toEqual([
+    ['grant_role', '0x0', '0xa11'],
+    ['grant_role', REVOKER_ROLE, '0xb22'],
+    ['renounce_role', REVOKER_ROLE, owner],
+    ['renounce_role', '0x0', owner],
+  ]);
+  expect(calls.every((c) => c.contractAddress === registry)).toBe(true);
+  // KEY_WRITER_ROLE is never granted, renounced or revoked: the owner keeps it.
+  expect(calls.some((c) => (c.calldata as string[])[0] === KEY_WRITER_ROLE)).toBe(false);
+  // Governance may hold REVOKER_ROLE itself; neither holder may be the owner or zero.
+  expect(() => governanceHandoffCalls(registry, owner, '0xa11', '0xa11')).not.toThrow();
+  for (const [g, r] of [[owner, '0xb22'], ['0xa11', owner], ['0x0', '0xb22'], ['0xa11', '0x0']] as const)
+    expect(() => governanceHandoffCalls(registry, owner, g, r)).toThrow('HANDOFF_INVALID');
+});
 
 test('kmsAdminConstructorCalldata refuses an off-curve public key', () => {
   // Same length and prefix as a real key, y changed by one: not on secp256k1.

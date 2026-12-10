@@ -15,9 +15,19 @@ export const UDC_ENTRYPOINT = 'deploy_contract';
 /** STRK on mainnet (fee token). */
 export const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 
-/** Classes already declared on mainnet (contracts/docs/mainnet-proof.md). */
+/** Already declared on mainnet (contracts/docs/mainnet-proof.md). */
 export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0';
-export const JWK_REGISTRY_CLASS = '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506';
+/**
+ * The JwkRegistry with KEY_WRITER_ROLE (contracts/src/jwt/registry.cairo), as `scarb build`
+ * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
+ */
+export const JWK_REGISTRY_CLASS = '0xc453d7452f6ef70cd3896878b8790d5a8b970be159b75aea79da640747d314';
+/**
+ * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
+ * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,
+ * except that `initialize` and `set_key` check DEFAULT_ADMIN_ROLE instead of KEY_WRITER_ROLE.
+ */
+export const PREVIOUS_JWK_REGISTRY_CLASS = '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506';
 
 /** Text as the felt of a Cairo short string (at most 31 ASCII bytes). */
 export function shortStringHex(text: string): string {
@@ -40,6 +50,8 @@ export type IssuerVariant = 0 | 1;
 
 export const DEFAULT_ADMIN_ROLE = '0x0';
 export const REVOKER_ROLE = hash.getSelectorFromName('REVOKER_ROLE');
+/** May `initialize` and `set_key`, nothing else. The KMS admin keeps only this role after C2. */
+export const KEY_WRITER_ROLE = hash.getSelectorFromName('KEY_WRITER_ROLE');
 
 const hex = (value: bigint | string | number) => '0x' + BigInt(value).toString(16);
 
@@ -103,6 +115,24 @@ export function grantRoleCall(registry: string, role: string, account: string): 
 /** OpenZeppelin AccessControl: `account` must be the caller. */
 export function renounceRoleCall(registry: string, role: string, account: string): Call {
   return { contractAddress: registry, entrypoint: 'renounce_role', calldata: [hex(role), hex(account)] };
+}
+
+/**
+ * C2, one atomic transaction from the registry's owner (the KMS admin): the governance account gets
+ * DEFAULT_ADMIN_ROLE (role administration, audience additions, upgrade), `revoker` gets
+ * REVOKER_ROLE, and the owner renounces both. It keeps KEY_WRITER_ROLE. The admin role is
+ * renounced last: until then the owner needs it to grant.
+ */
+export function governanceHandoffCalls(registry: string, owner: string, governance: string, revoker: string): Call[] {
+  for (const [name, holder] of [['governance', governance], ['revoker', revoker]] as const) {
+    if (BigInt(holder) === 0n || BigInt(holder) === BigInt(owner)) throw new Error(`HANDOFF_INVALID: ${name} must be a separate, non-zero account`);
+  }
+  return [
+    grantRoleCall(registry, DEFAULT_ADMIN_ROLE, governance),
+    grantRoleCall(registry, REVOKER_ROLE, revoker),
+    renounceRoleCall(registry, REVOKER_ROLE, owner),
+    renounceRoleCall(registry, DEFAULT_ADMIN_ROLE, owner),
+  ];
 }
 
 export function strkTransferCall(to: string, amountFri: bigint): Call {
