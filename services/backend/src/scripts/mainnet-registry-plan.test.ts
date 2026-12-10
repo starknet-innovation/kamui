@@ -3,7 +3,7 @@ import { byteArray, constants, defaultDeployer, hash } from 'starknet';
 import {
   ADMIN_SALT, EXECUTOR_SALT, JWK_REGISTRY_CLASS, KMS_K1_ADMIN_CLASS, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
   assertReadOnlyMethod, boundsFromEstimate, initializeCall, kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri,
-  renounceRoleCall, setKeyCall, shortStringHex, strk, strkTransferCall, udcDeploy,
+  invokeV3Hash, renounceRoleCall, setKeyCall, shortStringHex, strk, strkTransferCall, udcDeploy,
 } from './mainnet-registry-plan';
 
 // The mainnet registry-admin Cloud KMS key, version 1 (public), and what
@@ -92,3 +92,43 @@ test('the planner can only call read-only JSON-RPC methods', () => {
   for (const m of ['starknet_addInvokeTransaction', 'starknet_addDeclareTransaction', 'starknet_addDeployAccountTransaction', 'starknet_simulateTransactions', 'starknet_traceTransaction'])
     expect(() => assertReadOnlyMethod(m)).toThrow('PLANNER_METHOD_FORBIDDEN');
 });
+
+describe('invokeV3Hash, the digest the KMS admin signs', () => {
+  const sender = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
+  const registry = '0x4d0bad702a94dd00043c67105bee5a70cde80f46d2e6a9f25857a5a1afb0f2a';
+  const calls = [initializeCall(registry, [{ issuer: 0, aud: 'aud.apps.googleusercontent.com' }])];
+  const bounds = {
+    l1_gas: { max_amount: 0n, max_price_per_unit: 70_000_000_000_000n },
+    l2_gas: { max_amount: 80_000_000n, max_price_per_unit: 44_000_000_000n },
+    l1_data_gas: { max_amount: 1_500n, max_price_per_unit: 2_000n },
+  };
+
+  test('matches the hash starknet.js signs for an account (the path the operator signer uses)', async () => {
+    // The operator's KMS signer signs calculateInvokeTransactionHash of the same details
+    // (infra/aws/registry-admin/gcp-kms.test.ts); a Stark signer over those details must verify
+    // against this digest.
+    const { Signer, ec } = await import('starknet');
+    const key = '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcd';
+    const signature = await new Signer(key).signTransaction(calls, {
+      walletAddress: sender, chainId: constants.StarknetChainId.SN_MAIN, cairoVersion: '1', nonce: 3n, version: '0x3',
+      resourceBounds: bounds, tip: 0n, paymasterData: [], accountDeploymentData: [],
+      nonceDataAvailabilityMode: 'L1', feeDataAvailabilityMode: 'L1',
+    } as any) as unknown;
+    const digest = invokeV3Hash(sender, calls, 3n, bounds);
+    const [r, sValue] = Array.isArray(signature) ? signature : [(signature as { r: bigint }).r, (signature as { s: bigint }).s];
+    const sig = new ec.starkCurve.Signature(BigInt(r), BigInt(sValue));
+    expect(ec.starkCurve.verify(sig, digest.replace(/^0x/, '').padStart(64, '0'), ec.starkCurve.getPublicKey(key))).toBe(true);
+  });
+
+  test('a fixed vector, and every signed field changes it', () => {
+    const digest = invokeV3Hash(sender, calls, 3n, bounds);
+    expect(digest).toBe(KAT_INVOKE_HASH);
+    expect(invokeV3Hash(sender, calls, 4n, bounds)).not.toBe(digest);
+    expect(invokeV3Hash(sender, calls, 3n, { ...bounds, l2_gas: { ...bounds.l2_gas, max_amount: 80_000_001n } })).not.toBe(digest);
+    expect(invokeV3Hash(sender, calls, 3n, bounds, 1n)).not.toBe(digest);
+    expect(invokeV3Hash(sender, calls, 3n, bounds, 0n, '0x534e5f5345504f4c4941')).not.toBe(digest);
+    expect(invokeV3Hash(sender, [...calls, calls[0]!], 3n, bounds)).not.toBe(digest);
+  });
+});
+// Computed once from the inputs above; a change in nonce, bounds, DA mode or calldata encoding breaks it.
+const KAT_INVOKE_HASH = '0x7fd0bb81059f95644f674d3c1a96c4d4868cd2e81da3688290f0d6d4ecb030a';

@@ -50,8 +50,10 @@ const PROXY_REGISTRY_ADMIN = '0x22f9d7d5a5d1d49c726dc5a9d4605d01901f92f320027fc1
 
 /**
  * L2 gas added to the admin transactions' bounds for KmsK1Admin.__validate__ (one secp256k1 ECDSA
- * verification), which SKIP_VALIDATE leaves out. An unmeasured allowance, not a measurement: the
- * operator tooling sets the final bounds from its own estimate at signing time.
+ * verification), which SKIP_VALIDATE leaves out. An unmeasured allowance, not a measurement. The
+ * operator tooling does not estimate fees (infra/aws/registry-admin/OPERATOR.md), so these bounds
+ * are for review only: the bounds in the operator input for C1 and C2 must come from a
+ * validation-enabled estimate against the deployed admin, reviewed independently before signing.
  */
 const KMS_VALIDATE_L2_GAS_ALLOWANCE = 40_000_000n;
 
@@ -203,6 +205,18 @@ const proxyUsable = (await call(PROXY_REGISTRY, 'has_role', [DEFAULT_ADMIN_ROLE,
 
 const google = await fetchJwks(GOOGLE_ISS);
 const googleKeys = filterEligibleKeys(google.keys);
+// C1 without a usable Google key would initialize a registry every Google proof fails against.
+const c1Blocked = googleKeys.size === 0 ? 'blocked: no eligible Google RS256 key was fetched; C1 is not planned' : undefined;
+
+// ---------- admin sequence ----------
+
+// The admin's next nonce, and whether C1 already ran (the registry is initialized). A re-run after
+// the admin has sent anything (a reverted C1, an add_whitelisted) uses the live nonce, so a review
+// hash matches what the operator's nonce preflight expects.
+const adminNonce = state.adminDeployed ? await nonceOf(admin) : 0n;
+const registryInitialized = state.registryDeployed ? (await call(registry, 'is_initialized'))[0] === '0x1' : false;
+const c1Nonce = adminNonce;
+const c2Nonce = registryInitialized ? adminNonce : adminNonce + 1n;
 
 // ---------- transactions ----------
 
@@ -213,6 +227,16 @@ type Planned = {
 const dev = devWallet ?? PLACEHOLDER_DEV_SENDER;
 const devNote = devWallet ? 'sender = the named dev wallet' : `sender = placeholder ${PLACEHOLDER_DEV_SENDER} (dev wallet not named yet); __validate__ skipped`;
 const plan: Planned[] = [];
+
+// The REVOKER holder must be a separate party: never the KMS admin (C2 would grant it a role it
+// holds and then renounce it, leaving no revoker), the dev wallet or the API relayer.
+if (revoker) {
+  const clash = [['the KMS admin', admin], ['the dev wallet', devWallet], ['the API relayer', relayer]].find(([, a]) => a && BigInt(a) === BigInt(revoker));
+  if (clash) {
+    console.error(`REVOKER_INVALID: --revoker is ${clash[0]}. Keeping REVOKER_ROLE with the KMS admin means skipping C2, not planning it.`);
+    process.exit(1);
+  }
+}
 
 const adminCalls1: Call[] = [
   initializeCall(registry, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]),
@@ -235,16 +259,24 @@ const withBounds = (p: Planned, extraL2 = 0n): Planned => {
   return { ...p, bounds, maxFee: maxFeeFri(bounds) };
 };
 
-const a1 = withBounds({ id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key for each current Google RS256 key', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: '0', calls: adminCalls1, estimate: a1Estimate, estimateNote: adminEstimateNote }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
-if (a1.bounds) a1.kmsHash = invokeV3Hash(admin, adminCalls1, 0n, a1.bounds);
-const a2 = withBounds({ id: 'C2', title: `grant_role(REVOKER_ROLE, ${revoker ?? '<REVOKER holder: decision pending>'}) + renounce_role(REVOKER_ROLE, admin)`, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: '1', calls: adminCalls2, estimate: a2Estimate, estimateNote: adminEstimateNote + (revoker ? '' : `; estimated with ${revokerHolder} as a stand-in holder`) }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
-if (a2.bounds && revoker) a2.kmsHash = invokeV3Hash(admin, adminCalls2, 1n, a2.bounds);
+const a1 = registryInitialized
+  ? { id: 'C1', title: 'initialize + set_key: done (the registry is initialized)', signer: 'KMS admin', sender: admin, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned
+  : c1Blocked
+    ? { id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key: BLOCKED', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: [], estimate: c1Blocked, estimateNote: 'retry once Google publishes an eligible key' } as Planned
+    : withBounds({ id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key for each current Google RS256 key', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: adminCalls1, estimate: a1Estimate, estimateNote: adminEstimateNote }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
+if (a1.bounds && a1.calls.length) a1.kmsHash = invokeV3Hash(admin, adminCalls1, c1Nonce, a1.bounds);
+const a2 = withBounds({ id: 'C2', title: `grant_role(REVOKER_ROLE, ${revoker ?? '<REVOKER holder: decision pending>'}) + renounce_role(REVOKER_ROLE, admin)`, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c2Nonce), calls: revoker ? adminCalls2 : [], estimate: a2Estimate, estimateNote: adminEstimateNote + (revoker ? '' : `; estimated with ${revokerHolder} as a stand-in holder, whose calls are not exported`) }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
+if (a2.bounds && revoker) a2.kmsHash = invokeV3Hash(admin, adminCalls2, c2Nonce, a2.bounds);
 
-const fundFri = (a1.maxFee ?? 0n) + (a2.maxFee ?? 0n);
-const fundRounded = ((fundFri + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n; // whole STRK, +2 STRK buffer
+// Fund only from known maxima: an unavailable admin estimate must not count as zero. A C1 already
+// done needs no funding.
+const c1Max = registryInitialized ? 0n : a1.maxFee;
+const fundRounded = c1Max !== undefined && a2.maxFee !== undefined
+  ? (((c1Max + a2.maxFee) + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n // whole STRK, +2 STRK buffer
+  : undefined;
 
 plan.push(withBounds({ id: 'A', title: 'deploy KmsK1Admin through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [adminDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [adminDeploy.call])), estimateNote: devNote }));
-plan.push(withBounds({ id: 'A2', title: `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
+plan.push(withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
 plan.push(withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])), estimateNote: devNote }));
 plan.push(a1);
 plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
@@ -276,7 +308,7 @@ const out = {
     estimateNote: p.estimateNote,
     bounds: p.bounds && Object.fromEntries(Object.entries(p.bounds).map(([k, v]) => [k, { max_amount: String(v.max_amount), max_price_per_unit: String(v.max_price_per_unit) }])),
     maxFeeStrk: p.maxFee === undefined ? undefined : strk(p.maxFee),
-    kmsSignsHash: p.kmsHash ?? (p.sender === admin ? 'not derivable yet (decision or estimate missing)' : undefined),
+    kmsSignsHash: p.kmsHash ?? (p.sender === admin && p.estimate !== 'done' ? 'not derivable yet (decision, keys or estimate missing)' : undefined),
   })),
 };
 
