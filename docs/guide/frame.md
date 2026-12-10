@@ -1,8 +1,8 @@
 # Frame mode
 
-Frame mode runs the keychain in an iframe over your page. Nothing is reloaded and no window opens: your page posts the request into the frame, the keychain shows it over your page, and the answer comes back as a promise. It is the mode for apps that cannot afford a reload and whose users are on browsers that block popups, such as in-app browsers.
+Frame mode runs the keychain in an iframe over your page. Your app posts the request into the frame, the keychain shows it, and the answer comes back as a promise. Embedded approval requires a browser that can confirm the visibility of both the request details and the consent button.
 
-It is opt-in, and it does not fall back to anything: when the frame does not answer, you get a `KeychainFrameError`.
+Frame mode is opt-in. If the browser cannot verify visibility, the user can decline the embedded request and start a fresh request through your app's [popup flow](/guide/popup) or redirect flow. The app starts that new request. If the frame does not answer, the SDK returns a `KeychainFrameError`.
 
 <<< @/snippets/frame/connect.ts
 
@@ -33,9 +33,9 @@ The pending request, with the session's private key, stays in your page's memory
 
 A browser gives a third-party iframe storage of its own, so the keychain in your frame does not see the device key the user made when they visited Kamui as a page. When no key is there, the frame shows a sign-in with three ways in, and no Google or Apple button: issuers do not allow their pages inside frames.
 
-- **A passkey.** Passkeys are not partitioned: a passkey the user added to their account signs them in here directly, and signs for the account from then on. This is the way that works everywhere, and the one to steer users to.
-- **The browser's own Kamui key.** Where the browser has the Storage Access API, the keychain asks it for access to the storage of its own pages. The browser asks the user, then: Chromium hands the frame the keychain's IndexedDB, and the device key is used in place; Safari grants cookies only, so the frame finds no key and says so.
-- **A new window.** Signing in with Google or Apple, and recovering with a guardian, happen in Kamui's own window. The user comes back to the frame afterwards; on a browser that partitions without storage access, the frame still has no key, and the passkey is the way in.
+- **A passkey.** A passkey the user added to their account can sign them in on browsers that support passkeys in cross-origin frames. Embedded consent still requires browser visibility checks.
+- **The browser's own Kamui key.** The keychain can ask the browser for access to the keychain's IndexedDB through the Storage Access API. A browser that only grants cookie access leaves the device key in the top-level keychain.
+- **A new window.** Google and Apple sign-in and guardian recovery run in Kamui's own window. To finish a request on a browser without embedded approval support, restart it using your app's popup or redirect flow.
 
 Once signed in, the keychain in the frame stays signed in for as long as the frame does; `prepareFrame` keeps one frame per keychain per page.
 
@@ -43,9 +43,10 @@ Once signed in, the keychain in the frame stays signed in for as long as the fra
 
 A page that embeds the keychain could cover the frame, show the user something else, and lead a click onto the approval button. The frame is served only to the one origin its address names, so only your app can do this to its own users; the keychain still guards the consent buttons while framed:
 
-- a consent button does nothing for 600 ms after it appears, and until the whole button is in view;
-- it stays disabled while the frame is smaller than 320 by 400 pixels, with a line telling the user to make room;
-- where the browser can tell (`IntersectionObserver` with `trackVisibility`, Chromium), it stays disabled while the button is covered, transparent or otherwise not actually visible, and says so.
+- The whole consent button and request card must be in view.
+- The frame must be at least 320 by 400 pixels.
+- The browser must report `isVisible: true` for both the button and the card through `IntersectionObserver` with `trackVisibility`. If visibility checks are unavailable, the frame tells the user to continue in a separate window.
+- Once all these checks pass, the button stays disabled for another 600 ms. The delay restarts if any check fails.
 
 The frame is mounted full-viewport, above everything (`z-index` at the maximum), with a translucent backdrop drawn by the keychain, so the request reads as a dialog over your page.
 
@@ -64,7 +65,7 @@ A `redirectUri` on another origin than your page is refused before anything is p
 ## Limits
 
 - **Tested in Chrome only**, with a fake issuer. Playwright's Chrome runs without storage partitioning, so the partitioned sign-in paths are exercised on a device that has forgotten its key, not on a partitioned one. Firefox, Safari, mobile browsers and the real Google sign-in have not been exercised in frame mode.
-- **Safari gives no key.** Its Storage Access API grants cookies, not IndexedDB, so a Safari user signs in to the frame with a passkey or not at all.
+- **Browsers without visibility checks need a top-level flow.** Offer a popup or redirect on Safari versions without `trackVisibility`. A passkey can sign a user in, but it does not satisfy the visibility requirement for consent.
 - **Google and Apple sign-in happen in a new window**, never in the frame.
 - **One request at a time per frame.** A second request waits for the first to end.
 - **A frame that reloads forgets its request.** The app's promise then settles on the timeout or on a cancel; ask again.

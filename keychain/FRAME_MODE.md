@@ -34,7 +34,7 @@ The frame is served only to the one origin its address names, so only the app ca
 - disabled until the whole button is in the viewport (`IntersectionObserver`, thresholds 0, 0.5, 1), with a line asking the user to scroll when part of it shows;
 - disabled until the whole request card is in the viewport: the page's `main`, which holds the request's origin, calls, amounts and limits together with the button. Framed, the card has a height of at most the window's and scrolls inside, so it can always be wholly in view in a frame of the minimum size; when the app moves or clips the frame so that part of the card is outside the top-level viewport, the consent is held with a line saying the whole request is not in view;
 - disabled while the frame is under `MIN_FRAME_WIDTH` x `MIN_FRAME_HEIGHT` (320 x 400), with a line asking for room;
-- where the browser implements `IntersectionObserver` v2 (`trackVisibility`, Chromium), disabled while `isVisible` is false for the button or for the card: something covers any part of either (the app cannot paint its own text over the origin, the calls or the amounts while leaving Approve clear), or either has a transform or filter, or is translucent. A held button is styled by colour, not by opacity, because opacity itself makes `isVisible` false. A covered card holds the consent with a line saying so.
+- disabled until `IntersectionObserver` with `trackVisibility` reports `isVisible: true` for both the button and the card. The browser can withhold that signal when either is covered, translucent, filtered or transformed. The guard styles a held button by colour because opacity can affect the visibility check.
 
 `button()` in `src/ui.ts` keeps a held button disabled through its own enable/disable cycle (`data-consent`). Embedded approval requires positive visibility for both the button and the request card. On browsers without `trackVisibility`, the user can deny the request and retry through the app's popup or redirect flow.
 
@@ -55,5 +55,5 @@ The request and answer formats, every refusal in `parseConnectRequest`, `parseEx
 ## Known gaps
 
 - Chrome only, with Playwright's Chrome, which runs without storage partitioning (`ThirdPartyStoragePartitioning` is disabled by Playwright and cannot be re-enabled from the test). The partitioned sign-in paths were exercised on a device that had forgotten its key. Firefox, Safari and mobile browsers were not run.
-- `isVisible` is advisory and Chromium-only; the other guards are timing and geometry, which a determined overlay page can still work around with patience (a 600 ms wait) if the user is willing to click where told.
+- Embedded consent depends on compositor visibility reports. Use a popup or redirect on browsers that cannot provide those reports.
 - The frame is full-viewport and modal only by its `z-index`; the app's page can remove or restyle the iframe element it owns. That is the app harming its own users, and no different from the app not using Kamui.

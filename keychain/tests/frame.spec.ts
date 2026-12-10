@@ -445,9 +445,10 @@ test.describe('frame mode', () => {
     await start(page, 'connect');
     const frame = page.frameLocator(FRAME);
     await expect(frame.getByText('This browser cannot verify that an embedded Kamui request is visible.', { exact: false })).toBeVisible();
+    await afterFrameAppears(page);
     await expect(frame.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
     await frame.getByRole('button', { name: 'Deny', exact: true }).click();
-    expect((await outcome(page)).ok).toBe(false);
+    expect(await outcome(page)).toMatchObject({ ok: false, message: 'keychain: denied by the user' });
   });
 
   test('the consent button stays held while the frame is too small to show the request', async ({ page, context }) => {
