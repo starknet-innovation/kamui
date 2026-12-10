@@ -24,7 +24,8 @@ import {
   type PendingGuardianRecovery,
   type PendingOp,
 } from '../../sdk/src';
-import { hash, shortString, type Call, type TypedData } from 'starknet';
+import { hash, type Call, type TypedData } from 'starknet';
+import { shortStringFelt } from '../../sdk/src/utils';
 import { provider } from './context';
 import { sameFelt } from './ui';
 import { eip191Status, ethereumProvider, inWords, starknetWallets, type InjectedStarknetWallet } from './wallets';
@@ -83,7 +84,7 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
  * What a wallet signs before it is proposed as a guardian: a hash no transaction, ownership
  * acceptance or recovery can have, bound to the account it would guard.
  */
-export const guardianProbeHash = (account: string) => hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui-guardian-probe'), account]);
+export const guardianProbeHash = (account: string) => hash.computePoseidonHashOnElements([shortStringFelt('kamui-guardian-probe'), account]);
 
 /**
  * A wallet extension as a guardian candidate: its kind and key, read from its account, and a
