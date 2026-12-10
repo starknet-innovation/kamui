@@ -1,5 +1,5 @@
 import type { RpcProvider, TypedData } from 'starknet';
-import { KamuiReader, ownerSignTypedDataWith, walletOwnerSigner, type OwnerSigner } from '@kamui/sdk';
+import { KamuiReader, ownerSignTypedDataWith, walletOwnerSigner, type OwnerSigner } from '@starknetfoundation/kamui-sdk';
 
 // The injected wallet object (get-starknet), reduced to what the signer needs.
 type InjectedWallet = { request: (call: { type: string; params?: unknown }) => Promise<unknown> };

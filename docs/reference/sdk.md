@@ -1,6 +1,6 @@
 # SDK reference (app side)
 
-The functions an app uses, from `@kamui/sdk` ([`sdk/src/keychain.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/keychain.ts) and neighbours). The SDK also holds the keychain's own helpers (login, registry, pepper); apps don't need those. [Owners and signers](#owners-and-signers) sit in between: an app that lets a user act as an owner, with a passkey or a Starknet wallet, uses them.
+The functions an app uses, from `@starknetfoundation/kamui-sdk` ([`sdk/src/keychain.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/keychain.ts) and neighbours). The SDK also holds the keychain's own helpers (login, registry, pepper); apps don't need those. [Owners and signers](#owners-and-signers) sit in between: an app that lets a user act as an owner, with a passkey or a Starknet wallet, uses them.
 
 ## Connecting
 
@@ -191,7 +191,7 @@ The calls the session's stored scope does not cover. Empty when the connection h
 
 Sets `target.starknet_kamui`, dispatches `starknet:announceWallet` with the wallet, and answers `starknet:requestWallets` with it, while `target` has events. Returns how to undo it; the undo leaves a newer wallet under the same key alone.
 
-### `@kamui/sdk/starknet-start`
+### `@starknetfoundation/kamui-sdk/starknet-start`
 
 `new KamuiStandardWallet(options | wallet, { watch? })` is a wallet-standard wallet (`WalletWithStarknetFeatures`) over a `KamuiWallet` (`.wallet`), for Starknet Start's `extraWallets` and for starknet.js's `WalletAccountV6`.
 

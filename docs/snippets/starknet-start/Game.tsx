@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAccount, useConnect, useDisconnect, useSendTransaction } from '@starknetfoundation/starknet-start-react';
 import { uint256, type TypedData } from 'starknet';
-import { KamuiWalletError } from '@kamui/sdk/starknet-start';
+import { KamuiWalletError } from '@starknetfoundation/kamui-sdk/starknet-start';
 import { GAME, STRK, kamui } from './kamui';
 
 /** A u256 amount as two felts: low, then high. */
