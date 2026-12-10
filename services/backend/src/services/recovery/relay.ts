@@ -2,6 +2,7 @@
 // per account at a time, the account's class and keys, and that the facts bind exactly the
 // recovery requested (account, identity, new key, owners anchor, override flag). What slips past
 // still reverts at the free fee estimate in relayRecover.
+import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '../../class-registry';
 import { RpcError } from 'starknet';
 import { accountAddress, recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
@@ -46,6 +47,16 @@ const MAINNET_V2_CONFIG = BigInt('0x5b3bc83b3a47231aa5f15e73309ef7e09e087bd4ace7
 const V2_CONFIG_BY_CHAIN: Record<string, bigint> = { SN_SEPOLIA: SEPOLIA_V2_CONFIG, SN_MAIN: MAINNET_V2_CONFIG };
 const tag = (s: string) => BigInt(shortStringFelt(s));
 const MARKERS: [number, bigint][] = [[0, tag('PROOF2')], [1, tag('VIRTUAL_SNOS')], [3, tag('VIRTUAL_SNOS0')], [7, 1n]];
+
+/**
+ * Whether this API may relay and pay for proofs. On mainnet only for a class marked production in
+ * class-registry.ts: a non-production class (Carlos's proof class) trusts a test registry whose
+ * owner can load any key, so its recoveries are refused here, as the keychain refuses to prove them.
+ */
+export function assertProofProfileAvailable(chain: string, classHash: string, table: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): void {
+  if (V2_CONFIG_BY_CHAIN[chain] === undefined) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
+  if (chain === 'SN_MAIN' && !mainnetClassRegistry(classHash, table)?.production) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
+}
 
 export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };
 
@@ -119,6 +130,7 @@ const inFlight = new Set<string>();
 
 export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext): Promise<RelayResult> {
   // Validate the request
+  assertProofProfileAvailable(ctx.chain, ctx.classHash);
   const req = parseRelayRequest(body, ctx.chain);
   if (!ctx.journal) await ctx.assertRecoveryAvailable?.(req.account);
   const head = await ctx.provider.getBlockNumber();

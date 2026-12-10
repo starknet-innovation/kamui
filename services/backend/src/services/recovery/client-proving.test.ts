@@ -11,7 +11,7 @@ import { buildApp } from '../api/app';
 import { ProofQueue } from '../prover/queue';
 import { prepareDeployment } from './authenticated-deploy';
 import { RecoveryJobs } from './jobs';
-import { parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
+import { assertProofProfileAvailable, parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
 import { signedTransactionHash } from './transaction';
 import type { RecoverContext, RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
@@ -96,12 +96,23 @@ describe('client proof validation', () => {
     expect(() => parseRelayRequest(relay(MAINNET_CONFIG), 'SN_SEPOLIA')).toThrow('BAD_PROOF_FACTS');
     expect(() => parseRelayRequest(relay(), 'SN_GOERLI')).toThrow('PROOF_PROFILE_UNAVAILABLE');
   });
-  test('relayProof on an SN_MAIN context refuses a Sepolia proof before any read or signature', async () => {
+  test('relayProof on SN_MAIN relays only for a production class, refusing before any read or signature', async () => {
     const { ctx, seen } = context();
-    await expect(relayProof(relay(), '192.0.2.1', { ...ctx, chain: 'SN_MAIN' })).rejects.toThrow('BAD_PROOF_FACTS');
+    // The test class is not in the table; Carlos's proof class is, but not as production.
+    for (const classHash of [ctx.classHash, '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0']) {
+      await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    }
     expect(seen.reads).toBe(0);
     expect(seen.signed).toBe(0);
     expect(seen.broadcasts).toBe(0);
+  });
+
+  test('the proof profile is available on Sepolia, and on SN_MAIN only for a production class', () => {
+    const table = { '0xc1': { registry: '0xabc', production: true, executor: '0xe1', note: 'test' }, '0xc2': { registry: '0xdef', production: false, note: 'test' } };
+    expect(() => assertProofProfileAvailable('SN_SEPOLIA', '0x123', table)).not.toThrow();
+    expect(() => assertProofProfileAvailable('SN_MAIN', '0xc1', table)).not.toThrow();
+    for (const classHash of ['0xc2', '0xc3']) expect(() => assertProofProfileAvailable('SN_MAIN', classHash, table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(() => assertProofProfileAvailable('SN_GOERLI', '0xc1', table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
   });
 });
 

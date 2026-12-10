@@ -30,7 +30,7 @@ import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
-import { assertMainnetRegistryMatchesClass } from '../../class-registry';
+import { mainnetStartupRefusal } from '../../class-registry';
 import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { MemoryLedger, loadBudgets, type Budgets } from '../sponsor/budgets';
@@ -70,19 +70,17 @@ async function main(): Promise<void> {
   const { chain, chainId, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
   // On mainnet the class decides the registry (class-registry.ts): a registry setting that names
-  // another one would have the gate and the watcher check a registry the accounts do not trust.
+  // another one would have the gate and the watcher check a registry the accounts do not trust, and
+  // a class the table does not know (say, newly declared but not yet added) cannot be checked.
   if (chain === 'SN_MAIN') {
+    let refusal: ReturnType<typeof mainnetStartupRefusal>;
     try {
-      assertMainnetRegistryMatchesClass(accountClassHash(chain), {
+      refusal = mainnetStartupRefusal(accountClassHash(chain), {
         SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
         SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '';
-      const setting = /^CLASS_REGISTRY_MISMATCH (SN_MAIN_REGISTRY_ADDRESS|SN_MAIN_PINNED_REGISTRY_ADDRESS)$/.exec(message)?.[1];
-      log('error', setting ? 'class_registry_mismatch' : 'account_class_unset', setting ? { setting, chain } : { chain });
-      process.exit(1);
-    }
+    } catch { log('error', 'account_class_unset', { chain }); process.exit(1); }
+    if (refusal) { log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain }); process.exit(1); }
   }
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');

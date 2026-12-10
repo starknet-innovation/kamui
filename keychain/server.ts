@@ -55,7 +55,7 @@ const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
 const chain = chainProfile(process.env, deployments, production);
-if (chain.ignored.length) console.warn(`${chain.chain}: browser proving needs both PROVER_EXECUTOR_ADDRESS and JWK_REGISTRY_ADDRESS as non-zero addresses; ignoring ${chain.ignored.join(', ')}`);
+if (chain.ignored.length) console.warn(`${chain.chain}: browser proving needs a class marked production in class-registry.ts, which pins its registry and PROVER_EXECUTOR_ADDRESS; ignoring ${chain.ignored.join(', ')}`);
 if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
 // Public values only. The environment wins over the backend's files, which is how the browser
 // tests point the keychain at their own fakes.

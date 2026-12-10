@@ -14,7 +14,7 @@ import { metrics, renderMetrics } from '../../metrics';
 import { clientAddress } from '../../net';
 import { ProverError } from '../prover/errors';
 import { prepareRecovery, type RecoverContext, type RecoverRequest } from '../recovery/recover';
-import { relayProof, parseRelayRequest, type RelayRequest } from '../recovery/relay';
+import { relayProof, assertProofProfileAvailable, parseRelayRequest, type RelayRequest } from '../recovery/relay';
 import { sponsorOutsideExecution, type SponsorContext, type SponsorRequest } from '../recovery/sponsor';
 import { listSessions, putSession, removeSession, type RegistryContext } from '../registry/registry';
 import { type RecoveryJobsService, RecoveryJobs } from '../recovery/jobs';
@@ -123,6 +123,8 @@ export function buildApp(deps: AppDeps) {
     '/recover/status': { limit: 'poll', fields: ['jobId'], handler: async (b) => { await jobs.reconcile(ctx.provider, b.jobId); return jobs.status(b.jobId); } },
     '/deploy': { limit: 'deploy', fields: ['aud', 'identity'], handler: async () => { throw new HttpError(410, 'AUTHENTICATED_DEPLOYMENT_REQUIRED'); } },
     '/deploy/authenticated': { limit: 'deploy', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], status: 202, handler: async (b: RecoverRequest & { jobId: string }, client) => {
+      // A first deployment only makes sense where a proof can then be relayed.
+      assertProofProfileAvailable(deps.chain, ctx.classHash);
       if (!jobs.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
       const request = { account: b.account, operation: 'deployment' as const, payload: [b.jwt, b.newPubkey, b.blinding, b.pepper, b.signature, b.keyProof, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) {
@@ -132,6 +134,7 @@ export function buildApp(deps: AppDeps) {
       return { jobId: b.jobId };
     } },
     '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }, client) => {
+      assertProofProfileAvailable(deps.chain, ctx.classHash);
       parseRelayRequest(b, deps.chain);
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);

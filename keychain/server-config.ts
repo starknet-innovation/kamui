@@ -1,4 +1,4 @@
-import { assertMainnetRegistryMatchesClass, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from './class-registry';
+import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from './class-registry';
 /** Public OAuth origin is configured by the operator, never inferred from request headers. */
 export function keychainOrigin(settings: { port: number; publicOrigin?: string }): { origin: string; redirectUri: string } {
   if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) throw new Error('PORT must be an integer from 1 to 65535');
@@ -96,7 +96,7 @@ const nonzeroFelt = (value: string | undefined): value is string => !!value && /
 /** The chain-dependent part of the keychain's public settings. */
 export type ChainProfile = {
   chain: 'SN_SEPOLIA' | 'SN_MAIN';
-  /** Google and Apple sign-in need browser proving. On mainnet it is on only once the operator names an executor and a registry. */
+  /** Google and Apple sign-in need browser proving. On mainnet it is on only for a class marked production in class-registry.ts, which pins its registry and executor. */
   browserProving: boolean;
   /** Empty when browserProving is false: the page then connects to no prover node. */
   proverRpcUrl: string;
@@ -113,11 +113,11 @@ export type ChainProfile = {
 
 /**
  * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, which behaves as before once
- * CHAIN_ID is set. SN_MAIN proves in
- * the browser (Google and Apple sign-in) only when the configured class has a production entry in
- * class-registry.ts (which names its registry) and PROVER_EXECUTOR_ADDRESS is a non-zero address;
- * JWK_REGISTRY_ADDRESS, if set, must name that same registry or startup fails. Otherwise it
- * serves existing passkey owners (who can then add wallet co-owners) only. In production CHAIN_ID is required:
+ * CHAIN_ID is set. SN_MAIN proves in the browser (Google and Apple sign-in) only when the
+ * configured class has a production entry in class-registry.ts, which names its registry and its
+ * executor; JWK_REGISTRY_ADDRESS and PROVER_EXECUTOR_ADDRESS may be left unset, and if set must
+ * name those or startup fails. Otherwise it offers passkey sign-in and guardian recovery only.
+ * In production CHAIN_ID is required:
  * a mainnet container that lost it must not start as a Sepolia keychain, so a production Sepolia
  * deployment must set CHAIN_ID=SN_SEPOLIA before it runs this image (see infra/gcp/README.md).
  * Unset means SN_SEPOLIA only in local development and the browser tests. Each value is read from
@@ -147,14 +147,16 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
     // The class decides the registry (class-registry.ts). A JWK_REGISTRY_ADDRESS that names
     // another one refuses startup: proofs against it would fail at submission, after minutes of proving.
     const entry = assertMainnetRegistryMatchesClass(classHash, { JWK_REGISTRY_ADDRESS: env.JWK_REGISTRY_ADDRESS }, registries);
-    const executor = env.PROVER_EXECUTOR_ADDRESS;
+    // A production class also pins its executor: PROVER_EXECUTOR_ADDRESS may be left unset, and
+    // if set must be that executor or startup fails.
+    const executor = entry?.production ? mainnetClassExecutor(entry, env.PROVER_EXECUTOR_ADDRESS) : undefined;
     const proving = !!entry?.production && nonzeroFelt(executor);
     return {
       chain,
       browserProving: proving,
       proverRpcUrl: proving ? MAINNET_PROVER_RPC : '',
       proverRpcFallbackUrl: proving ? MAINNET_PROVER_RPC_FALLBACK : '',
-      proverExecutor: proving ? executor : '',
+      proverExecutor: proving ? executor! : '',
       jwkRegistry: proving ? entry!.registry : '',
       classHash,
       defaultRpcUrl: undefined,
