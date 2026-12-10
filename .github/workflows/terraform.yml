@@ -15,7 +15,10 @@ name: terraform
 
 on:
   pull_request:
-    paths: ['infra/aws/terraform/**', '.github/workflows/terraform.yml']
+    paths:
+      - 'infra/aws/terraform/**'
+      - '!**/*.md'
+      - '.github/workflows/terraform.yml'
   workflow_dispatch:
 
 permissions:

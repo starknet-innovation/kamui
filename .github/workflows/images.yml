@@ -41,6 +41,9 @@ on:
       - 'presets/**'
       - 'services/pepper/**'
       - 'infra/aws/lean/backup/**'
+      - '!**/*.md'
+      # The keychain image checks this file against the prover manifest.
+      - 'keychain/prover/THIRD_PARTY_NOTICES.md'
       - '.github/workflows/images.yml'
   workflow_dispatch:
     inputs:

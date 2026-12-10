@@ -12,6 +12,9 @@ on:
     paths:
       - 'keychain/**'
       - 'sdk/**'
+      - '!**/*.md'
+      # The prover asset check validates the checksum of this file.
+      - 'keychain/prover/THIRD_PARTY_NOTICES.md'
       # The keychain's class-registry.ts must stay identical to the API's copy (server-config.test.ts).
       - 'services/backend/src/class-registry.ts'
       - '.github/workflows/keychain-tests.yml'

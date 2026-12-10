@@ -21,6 +21,8 @@ on:
       # A preset-only pull request is checked too: the keychain drops the whole registry if one
       # preset is invalid (keychain/src/context.ts), and the backend trusts CI for the full check.
       - 'presets/**'
+      # The release-tag job still verifies that README.md and CHANGELOG.md are in the tarball.
+      - '!**/*.md'
       - '.github/workflows/sdk-package.yml'
   push:
     tags:

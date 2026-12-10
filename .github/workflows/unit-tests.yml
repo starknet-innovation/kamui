@@ -22,6 +22,7 @@ on:
       - 'contracts/**'
       - 'presets/**'
       - 'infra/aws/registry-admin/**'
+      - '!**/*.md'
       - '.github/workflows/unit-tests.yml'
   push:
     branches:
