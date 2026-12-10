@@ -5,11 +5,13 @@
 // itself).
 import { describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
-import { ec, shortString } from 'starknet';
-import { registryContentHash, signRegistryRequest, type RegistryAction } from '../../../../../sdk/src/registry';
+import { ec } from 'starknet';
+import { registryContentHash, signRegistryRequest, signRegistryRequestWith, type RegistryAction } from '../../../../../sdk/src/registry';
+import { OWNER_ENVELOPE_TAG, starkOwnerSigner } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
 import { listSessions, putSession, registryMessageHash, removeSession, sessionContentHash, type RegistryContext } from './registry';
 import { RegistryStore } from './store';
+import { shortStringFelt } from '../../short-string';
 
 const CHAIN_ID = '0x534e5f5345504f4c4941';
 const CLASS = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
@@ -17,7 +19,7 @@ const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d1
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OWNER = '0x1234567890abcdef1234567890abcdef';
 const STRANGER = '0xfedcba0987654321';
-const VALID = shortString.encodeShortString('VALID');
+const VALID = shortStringFelt('VALID');
 const NOW = 1_800_000_000;
 
 function context(over: { classHash?: string; maxPerAccount?: number } = {}) {
@@ -34,7 +36,13 @@ function context(over: { classHash?: string; maxPerAccount?: number } = {}) {
         state.calls += 1;
         if (entrypoint !== 'is_valid_signature') throw new Error('unexpected call');
         const [hash, length, ...signature] = calldata;
+        if (Number(length) !== signature.length) throw new Error('length prefix does not match the signature');
         if (Number(length) === 4) return [VALID];
+        // An envelope: the fake account has a device key in slot 0, so the payload is `[r, s]`.
+        if (signature.length >= 5 && BigInt(signature[0]!) === BigInt(OWNER_ENVELOPE_TAG)) {
+          if (BigInt(signature[1]!) !== 0n || signature.length !== 5) return ['0x0'];
+          signature.splice(0, 3);
+        }
         const [r, s] = signature.map(BigInt);
         const ok = ec.starkCurve.verify(new ec.starkCurve.Signature(r!, s!), BigInt(hash!).toString(16).padStart(64, '0'), owner);
         return [ok ? VALID : '0x0'];
@@ -159,6 +167,32 @@ describe('authorisation', () => {
     const { ctx } = context();
     expect(await status(put(ctx, session(), { key: STRANGER }))).toBe('401 BAD_SIGNATURE');
     expect(await status(list(ctx, { key: STRANGER }))).toBe('401 BAD_SIGNATURE');
+  });
+
+  test('an owner envelope is forwarded with its real length and accepted; a wrong slot is refused by the account', async () => {
+    const { ctx, state } = context();
+    const base = signed('list', undefined);
+    const request = { chainId: CHAIN_ID, account: ACCOUNT, action: 'list' as const, timestamp: base.timestamp, nonce: base.nonce };
+    const envelope = await signRegistryRequestWith(request, starkOwnerSigner(OWNER), 0);
+    expect(envelope).toHaveLength(5);
+    expect(await status(listSessions({ ...base, signature: envelope }, ctx))).toBe('ok');
+    expect(state.calls).toBe(1);
+    // The same owner naming a slot it does not occupy: the account says no.
+    const fresh = { ...request, nonce: '0x' + (++nonces).toString(16) };
+    const otherSlot = await signRegistryRequestWith(fresh, starkOwnerSigner(OWNER), 1);
+    expect(await status(listSessions({ ...base, nonce: fresh.nonce, signature: otherSlot }, ctx))).toBe('401 BAD_SIGNATURE');
+  });
+
+  test('tagged or not, a signature of the wrong length is refused without asking the account', async () => {
+    const { ctx, state } = context();
+    const request = signed('list', undefined);
+    const tag = OWNER_ENVELOPE_TAG;
+    for (const signature of [[tag, '0x0', '0x1', '0x2'], ['0x9', '0x0', '0x1', '0x2', '0x3'], [tag, '0x0', '0x1'], Array(129).fill(tag)]) {
+      expect(await status(listSessions({ ...request, signature }, ctx))).toBe('400 BAD_SIGNATURE_FORMAT');
+    }
+    const longest = [tag, ...Array(127).fill('0x1')];
+    expect(await status(listSessions({ ...request, signature: longest }, ctx))).not.toBe('400 BAD_SIGNATURE_FORMAT');
+    expect(state.calls).toBe(1);
   });
 
   test('a four-element signature is refused without asking the account', async () => {

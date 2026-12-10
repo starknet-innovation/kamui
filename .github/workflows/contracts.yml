@@ -36,11 +36,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
 
-      - uses: software-mansion/setup-scarb@v1.5.0
+      - uses: software-mansion/setup-scarb@22f50f68eb6ffacfc173786dab19aa7d49b43441 # v1.5.0
         with:
           tool-versions: contracts/.tool-versions
 
-      - uses: foundry-rs/setup-snfoundry@v4
+      - uses: foundry-rs/setup-snfoundry@ee00ea3f026379008ca40a54448d4059233d06cc # v4.0.0
         with:
           tool-versions: contracts/.tool-versions
 

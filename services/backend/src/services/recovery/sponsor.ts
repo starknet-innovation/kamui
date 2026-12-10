@@ -19,15 +19,36 @@ import { RpcError } from 'starknet';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
-import type { SponsoredPaymaster } from '../sponsor/paymaster';
-import { budgetFor, type Budgets, type SponsorLedger } from '../sponsor/budgets';
+import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
+import { budgetFor, type Budget, type Budgets, type SponsorLedger } from '../sponsor/budgets';
+import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
 import { type RecoverContext } from './recover';
 import { withRelayerLock } from './transaction';
 import type { FundingController } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
 export type SponsorResult = { transaction_hash: string };
-export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash'> & { budgets: Budgets; ledger: SponsorLedger; paymaster?: SponsoredPaymaster; funding?: FundingController; assertPaidAvailable?: () => void | Promise<void> };
+export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash'> & {
+  budgets: Budgets; ledger: SponsorLedger; paymaster?: SponsoredPaymaster; funding?: FundingController; assertPaidAvailable?: () => void | Promise<void>;
+  /** The reviewed presets and the chain, for budgets that name a preset. Required when any does. */
+  presets?: SponsoredPresets; chainId?: string;
+};
+
+/**
+ * A budget that names a preset pays only for calls the preset marks as sponsored on this chain
+ * (presets/README.md). The outside execution is decoded here the way `/wallet/sponsor` decodes
+ * it, so what is checked is exactly what the relayer would send.
+ */
+export function assertSponsoredCalls(budget: Budget, calldata: string[], ctx: Pick<SponsorContext, 'presets' | 'chainId'>): void {
+  if (!budget.preset) return;
+  if (!ctx.presets || !ctx.chainId) throw new HttpError(503, 'PRESETS_UNAVAILABLE');
+  // Only the calls are read here. A caller bound to the local relayer is valid on that path; the
+  // external paymaster refuses one when it decodes the same payload (paymaster.ts).
+  const message = decodeOutsideExecution(calldata, ctx.chainId, { anyCaller: false }).typedData.message as { Calls: { To: string; Selector: string }[] };
+  for (const call of message.Calls) {
+    if (!isSponsoredCall(ctx.presets, budget.preset, ctx.chainId, call.To, call.Selector)) throw new HttpError(403, 'CALL_NOT_SPONSORED');
+  }
+}
 
 const HEX = /^0x[0-9a-fA-F]{1,64}$/;
 /** Generous for a multicall, small enough to bound what one request can cost. */
@@ -89,6 +110,12 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
   if (budget.txPerPeriod === 0) {
     decide('disabled');
     throw new HttpError(403, 'SPONSOR_DISABLED');
+  }
+  try {
+    assertSponsoredCalls(budget, req.calldata, ctx);
+  } catch (e) {
+    decide(e instanceof HttpError && e.message === 'CALL_NOT_SPONSORED' ? 'refused_not_sponsored' : 'failed');
+    throw e;
   }
 
   let classHash: string;

@@ -11,15 +11,15 @@ Install the SDK and `starknet`. Before the first npm release, install the SDK fr
 ::: code-group
 
 ```sh [npm]
-npm install @kamui/sdk starknet@10.8.0
+npm install @kamui/sdk starknet@11.12.0
 ```
 
 ```sh [pnpm]
-pnpm add @kamui/sdk starknet@10.8.0
+pnpm add @kamui/sdk starknet@11.12.0
 ```
 
 ```sh [bun]
-bun add @kamui/sdk starknet@10.8.0
+bun add @kamui/sdk starknet@11.12.0
 ```
 
 :::
@@ -87,4 +87,4 @@ With Vite only, run any small server for it, or use Vite's `server.proxy` during
 
 ## Starknet Start
 
-If your app uses [Starknet Start](https://github.com/starknet-innovation/starknet-start) (`@starknetfoundation/starknet-start-react`), skip the provider above and pass Kamui as a wallet: `useAccount`, `useConnect`, `useSendTransaction` and `useSignTypedData` then see the Kamui session. See [Starknet Start](/examples/starknet-start).
+If your app uses [Starknet Start](https://github.com/starknet-innovation/starknet-start) (`@starknetfoundation/starknet-start-react`), skip the provider above and pass Kamui as a wallet: `useAccount`, `useConnect` and `useSendTransaction` then see the Kamui session. See [Starknet Start](/examples/starknet-start).

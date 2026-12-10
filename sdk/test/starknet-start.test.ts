@@ -20,7 +20,7 @@ import {
   useSwitchChain,
 } from '@starknetfoundation/starknet-start-react';
 import { sessionSignTypedData } from '../src';
-import { KamuiStandardWallet, KamuiWallet, KamuiWalletError, useKamuiReconnect, type KamuiReconnect } from '../src/starknet-start';
+import { KamuiStandardWallet, KamuiWallet, KamuiWalletError, registerKamuiStandardWallet, useKamuiReconnect, type KamuiReconnect } from '../src/starknet-start';
 import { ACCOUNT, GAME, KEYCHAIN, SEPOLIA, TOKEN, TX, keychainAnswers, signInMessage, world } from './wallet-helpers';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -165,7 +165,7 @@ describe('wallet-standard wallet', () => {
       transaction_hash: TX,
     });
     expect(w.relayed).toHaveLength(1);
-    expect(await request({ type: 'wallet_signTypedData', params: signInMessage() })).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
+    expect(wallet.wallet.signTypedData(signInMessage())).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
   });
 
   test('what a session cannot do is refused with a typed error', async () => {
@@ -189,7 +189,7 @@ describe('wallet-standard wallet', () => {
     expect((await refusal(() => request({ type: 'wallet_switchStarknetChain', params: { chainId: '0x534e5f4d41494e' } }))).code).toBe('UNSUPPORTED');
     const outside = await refusal(() => request({ type: 'wallet_addInvokeTransaction', params: { calls: [{ contract_address: TOKEN, entry_point: 'transfer' }] } }));
     expect(outside.code).toBe('OUT_OF_SCOPE');
-    expect((await refusal(() => request({ type: 'wallet_signTypedData', params: signInMessage('SN_MAIN') }))).code).toBe('UNSUPPORTED');
+    expect((await refusal(() => request({ type: 'wallet_signTypedData', params: signInMessage() }))).code).toBe('UNSUPPORTED');
     expect(w.relayed).toHaveLength(0);
   });
 
@@ -199,7 +199,7 @@ describe('wallet-standard wallet', () => {
     await connectOf(wallet)();
     const account = new WalletAccountV6({ address: ACCOUNT, provider: w.node.provider, walletProvider: wallet });
     expect(await account.execute(move)).toEqual({ transaction_hash: TX });
-    expect(await account.signMessage(signInMessage())).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
+    await expect(account.signMessage(signInMessage())).rejects.toMatchObject({ code: 'UNSUPPORTED' });
     expect(account.execute(transfer)).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
   });
 });
@@ -233,7 +233,9 @@ describe('under <StarknetConfig>', () => {
     }
     const app = createElement(StarknetConfig, {
       chains: [sepolia],
-      provider: () => w.node.provider,
+      // starknet-start-providers 1.1.4, the latest, still depends on starknet ^10.8.0, so the
+      // provider type it wants is starknet 10's. The node is a starknet 11 RpcProvider.
+      provider: () => w.node.provider as any,
       extraWallets: [wallet],
       queryClient: new QueryClient({ defaultOptions: { mutations: { retry: false } } }),
       children: createElement(Probe),
@@ -346,20 +348,14 @@ describe('under <StarknetConfig>', () => {
     await unmount();
   });
 
-  test('useSignTypedData signs with the session key, and refuses a message for another chain', async () => {
+  test('useSignTypedData surfaces that owner approval is required', async () => {
     const w = await backFromKeychain();
-    const { seen, wallet, unmount } = await mount(w);
-    let signature: unknown;
-    await act(async () => {
-      signature = await seen.sign.signTypedDataAsync(signInMessage());
-    });
-    expect(signature).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
-
+    const { seen, unmount } = await mount(w);
     let error: unknown;
     await act(async () => {
-      error = await seen.sign.signTypedDataAsync(signInMessage('SN_MAIN')).catch((e) => e);
+      error = await seen.sign.signTypedDataAsync(signInMessage()).catch((e) => e);
     });
-    expect((error as KamuiWalletError).code).toBe('UNSUPPORTED');
+    expect(error).toMatchObject({ code: 'UNSUPPORTED', message: expect.stringContaining('owner approval') });
     await unmount();
   });
 
@@ -402,5 +398,37 @@ describe('under <StarknetConfig>', () => {
     expect(seen.account.address).toBeUndefined();
     expect(wallet.lastEnd?.reason).toBe('revoked');
     await unmount();
+  });
+});
+
+describe('wallet-standard discovery', () => {
+  /** A wallet-standard app as `@wallet-standard/app` behaves: listens for wallets, then says it is ready. */
+  function app(page: EventTarget) {
+    const listed: unknown[] = [];
+    const api = { register: (...wallets: unknown[]) => { listed.push(...wallets); return () => { for (const w of wallets) listed.splice(listed.indexOf(w), 1); }; } };
+    page.addEventListener('wallet-standard:register-wallet', (event) => ((event as CustomEvent<(api: unknown) => void>).detail)(api));
+    page.dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: api }));
+    return listed;
+  }
+
+  test('registerKamuiStandardWallet lists the wallet with the apps already on the page and with the ones that start later', () => {
+    const page = new EventTarget();
+    const early = app(page);
+    const kamui = new KamuiStandardWallet(world().options, { watch: false });
+    const unregister = registerKamuiStandardWallet(kamui, page);
+    expect(early).toEqual([kamui]);
+    const late = app(page);
+    expect(late).toEqual([kamui]);
+    expect(isStarknetWallet(kamui)).toBe(true);
+    unregister();
+    expect(early).toEqual([]);
+    expect(late).toEqual([]);
+    // Unlisted: an app that starts now is not given it.
+    expect(app(page)).toEqual([]);
+  });
+
+  test('without a window it does nothing', () => {
+    const kamui = new KamuiStandardWallet(world().options, { watch: false });
+    expect(registerKamuiStandardWallet(kamui, undefined)).toBeFunction();
   });
 });

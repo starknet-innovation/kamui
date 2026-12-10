@@ -279,6 +279,8 @@ class Release:
                 if temp.exists():shutil.rmtree(temp)
         contexts={'keychain':(stage,stage/'keychain/Dockerfile'), 'backend':(stage/'services/backend',stage/'services/backend/src/services/api/Dockerfile'),
                   'pepper':(stage/'services/pepper',stage/'services/pepper/Dockerfile'),'postgres':(stage/'infra/aws/lean/backup',stage/'infra/aws/lean/backup/Dockerfile')}
+        # The API's Dockerfile copies the preset registry of the same revision from `presets`.
+        build_contexts={'backend':{'presets':stage/'presets'}}
         images={};tag='release-'+plan['sourceRevision'][:12]+'-'+plan['runId'][:12]
         main_sha=None
         with tempfile.TemporaryDirectory(prefix='.docker-auth-',dir=self.directory) as auth:
@@ -300,7 +302,8 @@ class Release:
                         self.run(['docker','tag',plan['baseImages']['caddy:2-alpine'],target])
                     else:
                         context,dockerfile=contexts[name]
-                        self.run(['docker','build','--platform','linux/amd64','--file',str(dockerfile),'--tag',target,str(context)])
+                        extra=[arg for key,path in build_contexts.get(name,{}).items() for arg in ('--build-context',key+'='+str(path))]
+                        self.run(['docker','build','--platform','linux/amd64','--file',str(dockerfile),*extra,'--tag',target,str(context)])
                     raw=self.run(['docker','image','inspect','--format','{{.Id}}',target]).decode().strip()
                     if not SHA.fullmatch(raw):raise ValueError('RELEASE_LOCAL_IMAGE_INVALID')
                     local={'image':target,'imageId':raw}

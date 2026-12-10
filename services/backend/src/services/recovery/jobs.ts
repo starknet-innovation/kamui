@@ -15,7 +15,13 @@ export type RecoveryStatus =
   | { status: 'running'; phase?: 'reconciling'; transaction_hash?: string }
   | { status: 'succeeded'; result: RecoverResult }
   | { status: 'failed'; error: string; httpStatus: number; transaction_hash?: string };
-export type TransactionIntent = RecoverResult & { kind: 'deploy' | 'recover' | 'prepare'; sender_address?: string; nonce?: string };
+export type TransactionIntent = RecoverResult & {
+  kind: 'deploy' | 'recover' | 'prepare';
+  sender_address?: string;
+  nonce?: string;
+  /** A definitive refusal of this exact hash, recorded before settlement. */
+  verdict?: 'invalid_proof';
+};
 export type RecoveryJournal = { beforeSend(intent: TransactionIntent): Awaitable<void>; deploymentConfirmed(): Awaitable<void> };
 export type RecoveryJobOptions = { binding?: string; maxActive?: number; maxRetained?: number; retentionMs?: number; now?: () => number };
 export interface RecoveryJobsService {
@@ -63,6 +69,9 @@ export class RecoveryJobs {
       this.db.query("INSERT OR IGNORE INTO recovery_meta (key, value) VALUES ('binding', ?)").run(options.binding);
     }
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS recovery_active_account ON recovery_jobs(account) WHERE finished_at IS NULL');
+    const finishExpected: RecoveryPersistence['finishExpected'] = (row, state, now) =>
+      this.db.query('UPDATE recovery_jobs SET state = ?, finished_at = ?, intent = NULL WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?')
+        .run(JSON.stringify(state), now, row.id, row.fingerprint, row.account, row.intent).changes === 1;
     const persistence: RecoveryPersistence = {
       row: (key) => this.row(key),
       unfinished: () => this.db.query('SELECT * FROM recovery_jobs WHERE finished_at IS NULL').all() as Row[],
@@ -74,7 +83,10 @@ export class RecoveryJobs {
         if (this.db.query('UPDATE recovery_jobs SET intent = NULL WHERE id = ? AND finished_at IS NULL AND intent IS NOT NULL').run(key).changes !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
       },
       markReconciling: (row, hash) => this.db.query('UPDATE recovery_jobs SET state = ? WHERE id = ? AND finished_at IS NULL AND intent = ?').run(JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash }), row.id, row.intent).changes === 1,
-      finishExpected: (row, state, now) => this.db.query('UPDATE recovery_jobs SET state = ?, finished_at = ?, intent = NULL WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?').run(JSON.stringify(state), now, row.id, row.fingerprint, row.account, row.intent).changes === 1,
+      recordProofRejection: (row, intent) => this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?')
+        .run(intent, row.id, row.fingerprint, row.account, row.intent).changes === 1,
+      finishInvalidProof: finishExpected, // SQLite has no funding ledger.
+      finishExpected,
     };
     this.runner = new RecoveryJobRunner(persistence, this.durable, () => this.now());
   }

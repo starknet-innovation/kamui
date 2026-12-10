@@ -184,7 +184,7 @@ Status 2026-11-12, hosting decisions continued: the user selected the existing t
 - Google and Apple can recover any account tied to their users.
 - Target D9: proofs are computed in the browser. The pepper service still sees the JWT during ordinary lookup, and first-deployment authentication may send it to the API. The prepared keychain runs proofs locally; prior live runs used backend proving and sent the JWT to the backend. Existing-account Google V2 recovery passed in run 11; other browser and deployment/recovery-file flows remain pending. Do not claim the JWT never leaves the browser (`keychain/CLIENT_PROVING.md`).
 - A session is only limited on tokens it was given a spending policy for. Under SNIP-41 Part H, kept as written (decided 2026-11-12), a token with no policy is unrestricted, so the keychain must set a policy for every token a session may call and must show the limits on the approval screen.
-- A live session key can sign off-chain messages as the account. `is_valid_signature` accepts session signatures, as SNIP-41 requires, and no whitelist or limit applies there (decided 2026-11-11: keep per spec). The keychain's session approval screen must say so, and apps should not treat `is_valid_signature` as proof of owner consent.
+- A live session key can sign domain-separated messages for app authentication. The account verifies them through `is_valid_session_message`. SRC-6 `is_valid_signature` is reserved for owner signatures so that generic authorization methods such as token permits retain their owner-consent boundary.
 
 ## 8. Not verified
 

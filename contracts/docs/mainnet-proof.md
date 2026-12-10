@@ -1,6 +1,6 @@
 # Milestone 1 on Starknet mainnet
 
-Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid.
+Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid. The account below is of the DevAccount class declared on 1 December; the class redeclared on 10 December with the review fixes is exercised by a second account in `mainnet-proof-final-class.md`.
 
 ## Classes
 
@@ -11,8 +11,8 @@ Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.t
 | StarkVerifier | `0x465100beb51ced9b80df4cb25b3a23daeaa2e216c842e69cae5aa5dd6f74f1` |
 | WebAuthnP256Verifier | `0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b` |
 | StarkSnip12Verifier | `0x24c6fbe6587a7bfef536884fe85df4f0b7fc58f2eb2bf163ca817820034d624` |
-| DevAccount | `0x4060536105847336e0393ef03970993048a9a16b858bbbe24bffbb0fcad95c1` |
-| KamuiAccount | `0xfb13343f87c1046ee600e76c346736fdae63b23ed3645b1d0c5208312b3eb9` |
+| DevAccount | `0x12c59107b7a3e42524a0c034a5d500a28c31bcdc512c1d8b3dfb76ecb20f649` |
+| KamuiAccount | `0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0` |
 | Target | `0x3580497313b50346c501b3c172e1e33c4b5cff85cc89c5a3fc11c90ac071a35` |
 | Secp256k1Verifier | `0x4dd2895c35c1b83a7188cabe5be4cdce21e0a4a4d9c8803ca4de0092585b2bf` |
 | EIP191Secp256k1Verifier | `0x74cd43934f9bf7380ee7ad40a2693fe48926fd06c4f94cb3f810d7ac9556c04` |
@@ -73,3 +73,5 @@ Account writes are the storage entries of the account under test changed by the 
 | declare-verifiers | declare JwtES256AppleVerifier (class 0x4f73cf7b0e095542d4fa3ba9bd1358faa2662eb6df8232bca190101c8f6c755) | [0x71d444ce...](https://voyager.online/tx/0x71d444cea98a5cb449b9a4a25cbf80730c478a5fe6677a5f075c3bc5f014367) |  | 1166321280 | 20.853906 |
 | declare-verifiers | declare JwtES256AppleSubVerifier (class 0x5b902f45bfea4d6811afdbbf2762d3172899a35295d58535054a6f82a9f19d4) | [0x7aa43956...](https://voyager.online/tx/0x7aa4395603cb7928c7a0c8a44480d3cf72136ebd7f2a250593702427ba6d635) |  | 1224624000 | 21.911597 |
 | declare-verifiers | declare KmsK1Admin (class 0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0) | [0x53b3e0e6...](https://voyager.online/tx/0x53b3e0e68be900a292efbe4b9112e6919704f46ccced0ea7eaee9ef9eb924c6) |  | 229866880 | 4.112906 |
+| declare | declare DevAccount (class 0x12c59107b7a3e42524a0c034a5d500a28c31bcdc512c1d8b3dfb76ecb20f649) | [0x193e1eff...](https://voyager.online/tx/0x193e1eff828ce3e9d0b320f8236026b6504b06985fd5b49f95ce1b5a8ce7eca) |  | 2732350080 | 56.157490 |
+| declare | declare KamuiAccount (class 0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0) | [0x45040f4a...](https://voyager.online/tx/0x45040f4ae6017df37cda8dfc23304c1e986b222668ca2060013987c67c277fa) |  | 4226570880 | 87.007844 |

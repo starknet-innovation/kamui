@@ -25,5 +25,5 @@ Upstream states that this code is a proof of concept and not audited for product
 
 ## Dependencies
 
-- `@scure/starknet` 1.1.0 (MIT): Poseidon and Stark-curve signature verification, at run time.
-- `starknet` 10.8.0 (MIT): tests only, for upstream's `extractIdentity`.
+- `@scure/starknet` 2.4.0 (MIT): Poseidon and Stark-curve signature verification, at run time.
+- `starknet` 11.12.0 (MIT): tests only, for upstream's `extractIdentity`.

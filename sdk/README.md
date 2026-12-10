@@ -1,6 +1,6 @@
 # Kamui SDK
 
-TypeScript helpers for Kamui accounts, on starknet.js 10: where an account lives, its owner keys, sessions with scopes and spending limits, and sponsored calls.
+TypeScript helpers for Kamui accounts, on starknet.js 11: where an account lives, its owner keys, sessions with scopes and spending limits, and sponsored calls.
 
 It covers the login (from a Google or Apple sign-in to a device key that owns the account) and what happens once a user has an account. Storing the login attempt across the redirect, and the redirect itself, are left to the caller (the keychain).
 
@@ -18,7 +18,9 @@ Not audited, like the contracts. It builds as the npm package `@kamui/sdk` (ESM 
 | `address` | `identity`, `accountAddress`, `accountAddressFromLogin`, `deployAccountCall`: the account a login maps to. |
 | `registry` | The session registry's client: `registryMessageHash`, `registryContentHash`, `signRegistryRequest`, `registryClient` (`put`, `list`, `remove`, with an injectable `fetch`) and `parseRegistryList`. The registry lets the keychain list an account's sessions; it is not an authority on them. |
 | `reader` | `KamuiReader`: owners, anchor, session epoch, session data and scope, spending policies, nonces. |
-| `owners` | `signNewOwner`, `addOwnerCall`, `removeOwnerCall`. |
+| `owners` | `signNewOwner`, `addOwnerCall`, `removeOwnerCall` for Stark keys; `signNewOwnerWith`, `addOwnerOfKindCall`, `removeOwnerOfKindCall` for owners of any kind. |
+| `signers` | Owners of several kinds (contracts/src/owners.cairo): the envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]` and the `OwnerSigner`s that fill it. `starkOwnerSigner` (a device key), `passkeyOwnerSigner` (WebAuthn, P-256, with `registerPasskey` and `discoverPasskey` for the authenticator and `findPasskeyOwner` to tell which owner a passkey is), `walletOwnerSigner` (a Starknet wallet signing the `Approval` typed data through `wallet_signTypedData`). Every check the verifier class makes is made here first, plus the ones it leaves to the client (relying party, origin, a local verification). |
+| `ownerAccount` | `createOwnerAccount`: a starknet.js `Account` driven by an owner of any kind, whose fee estimate does not ask the authenticator (a placeholder signature with validation skipped, plus the kind's `__validate__` gas), so a passkey is prompted once per transaction. |
 | `pepper` | `exportPepper`, `parsePepperFile`, `pepperFileMatchesLogin`: a recovery file holding the user's pepper. |
 | `sessions` | `createSessionCalls`, `addSessionCall`, `setSpendingPolicyCall`, `revokeSessionCall`, `revokeAllSessionsCall`, `sessionSignature`, and the checks `assertValidSession` and `unlimitedTokenCalls`. |
 | `tokens` | `readTokenInfo`, `formatTokenAmount`, `describeAmount`: a token's symbol and exact amounts for approval screens, read from the token contract. Only STRK is built in; there is no token list. |
@@ -107,6 +109,32 @@ const login = await completeLogin({
 - Pepper 0 is refused on mainnet.
 - The recover request carries the key proof, so the backend can confirm the pepper with the pepper service before it pays for a deployment or a proof.
 
+## Owners of several kinds
+
+An owner is `(kind, pubkey)`. A Stark key (`STARK`) keeps signing `[r, s]`, and everything above still works unchanged. A passkey (`WEBAUTHN_P256`) or a Starknet wallet (`STARK_SNIP12`) signs the envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]`, where `slot` is the owner's position in the account's set, read with `reader.ownerSlot(kind, pubkey)` right before signing and never cached across owner changes.
+
+```ts
+import { KamuiReader, addOwnerOfKindCall, createOwnerAccount, ownerOutsideExecutionWith, passkeyOwnerSigner, registerPasskey, signNewOwnerWith } from '@kamui/sdk';
+
+// A signed-in device registers a passkey on this device's authenticator and adds it as an owner.
+const passkey = await registerPasskey({ rpId: location.hostname, rpName: 'Kamui', account, label: 'Kamui' });
+const signer = passkeyOwnerSigner({ credentialId: passkey.credentialId, publicKey: passkey.publicKey, rpId: location.hostname, origin: location.origin });
+const acceptance = await signNewOwnerWith(signer, account, await reader.ownersAnchor());
+// sent by the account itself, signed by an existing owner (ownerOutsideExecution, or ownerOutsideExecutionWith for another kind)
+const add = addOwnerOfKindCall(account, signer.kind, signer.pubkey, acceptance);
+
+// The passkey then acts as an owner: a sponsored call, or a self-paid one.
+const slot = (await reader.ownerSlot(signer.kind, signer.pubkey))!;
+const sponsored = await ownerOutsideExecutionWith({ chainId, account, calls, signer, slot, window: { executeBefore } });
+const owned = createOwnerAccount({ provider, address: account, owner: signer, slot });
+await owned.execute(calls);
+```
+
+- `registerPasskey` asks for ES256 only, a resident (discoverable) credential and user verification, with the account address as the credential's user handle. `discoverPasskey` then finds the account from any passkey the authenticator holds for the relying party; `findPasskeyOwner` verifies that assertion against the account's passkey owners to learn the slot and the key, because an assertion does not reveal its public key.
+- `passkeyOwnerSigner.sign` refuses, before anything is sent, what the verifier would refuse (no user verification, a reordered `clientDataJSON`, a signature out of range or with high `s`) and what the verifier does not check (another relying party, another origin, a cross-origin frame, an assertion that does not verify under the registered key).
+- `walletOwnerSigner` wraps `wallet_signTypedData`: the wallet sees `Approval { Wallet, Hash }` under the domain `{ Kamui, 1, chainId, 1 }` and approves an opaque hash. Its answer is normalised to one `[r, s]` from the registered Stark key, or refused: a wallet with a guardian or a second signer is not supported.
+- The backend's `/wallet/sponsor` and the session registry accept the envelope where they accepted `[r, s]`; `finishSignMessage` accepts it in a sign-message answer.
+
 ## Rules the SDK enforces for you
 
 - **Spending limits.** Under SNIP-41 a token with no spending policy is unrestricted for a session. `createSessionCalls` therefore refuses a scope that includes `transfer`, `approve` or an allowance increase on a token with no limit, unless you pass `allowUnlimitedSpending`. The contract does not enforce this; the SDK does.
@@ -142,6 +170,7 @@ The package is not on npm yet, and `"private": true` stays in `package.json` unt
 ```sh
 bun install
 bun test test/unit.test.ts            # 19 tests, no network
+bun test test/signers.test.ts         # 25 tests, no network; the contract's WebAuthn and SNIP-12 fixtures, a software passkey
 bun test test/login.test.ts           # 24 tests, no network; runs the pepper service in process
 bun test test/keychain.test.ts        # 33 tests, no network
 bun test test/tokens.test.ts          # 9 tests, no network

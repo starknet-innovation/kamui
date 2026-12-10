@@ -1,0 +1,8 @@
+{
+  "schema": "kamui.kms-operator-base.v1",
+  "network": "mainnet",
+  "provider": "gcp",
+  "keyId": "FILL_PRIVATE_projects/PROJECT/locations/LOCATION/keyRings/kamui-registry-admin-mainnet/cryptoKeys/registry-admin/cryptoKeyVersions/1",
+  "maxFeeFri": "FILL_APPROVED_PER_TRANSACTION_FRI_LIMIT_AT_MOST_5000000000000000000",
+  "rpcUrl": "https://mainnet.nodes.starknet.org/rpc/v0_10"
+}

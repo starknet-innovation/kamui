@@ -1,6 +1,6 @@
 // Offline operator command. Reads no signing key and submits no chain transaction.
 import '../env'; // Public deployment defaults only; no RPC or signing-key access.
-import { shortString } from 'starknet';
+import { shortStringFelt } from '../short-string';
 import { migrateSqliteToPostgres } from '../storage/migrate-sqlite';
 
 import { loadRuntimeSecretFiles } from '../secrets';
@@ -14,10 +14,10 @@ try {
   await loadRuntimeSecretFiles(process.env, ['DATABASE_URL']);
   const url = process.env.DATABASE_URL;
   const chain = process.env.CHAIN_ID;
-  const classHash = process.env.KAMUI_ACCOUNT_CLASS_HASH;
+  const classHash = chain ? process.env.KAMUI_ACCOUNT_CLASS_HASH || process.env[`${chain}_KAMUI_ACCOUNT_CLASS_HASH`] : undefined;
   if (!url || !chain || !/^[A-Z0-9_]{1,31}$/.test(chain) || !classHash || !/^0x[0-9a-fA-F]{1,64}$/.test(classHash)) throw new Error('SQLITE_MIGRATION_CONFIG_REQUIRED');
   const counts = await migrateSqliteToPostgres(url, {
-    registryPath, recoveryPath, binding: `${shortString.encodeShortString(chain)}:${classHash}`, apiStopped: true,
+    registryPath, recoveryPath, binding: `${shortStringFelt(chain)}:${classHash}`, apiStopped: true,
   });
   console.log(JSON.stringify({ status: 'migrated', ...counts }));
 } catch (error) {

@@ -90,7 +90,7 @@ pub fn ${v.name}_auth_data() -> Array<u8> {
 }
 
 pub fn ${v.name}_client_data() -> ByteArray {
-    "${v.clientDataStr.replace(/"/g, '\\"')}"
+    "${v.clientDataStr.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"
 }
 
 pub fn ${v.name}_r() -> (felt252, felt252) {

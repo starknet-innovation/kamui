@@ -12,6 +12,7 @@ import {
 import { ANY_CALLER } from './constants.js';
 import type { KamuiReader } from './reader.js';
 import { sessionSignature } from './sessions.js';
+import { ownerEnvelope, type OwnerSigner } from './signers.js';
 import { randomFelt, signHash, toHex } from './utils.js';
 
 export type OutsideWindow = {
@@ -89,6 +90,25 @@ export function ownerOutsideExecution(args: {
   const nonce = args.nonce ?? randomFelt();
   const messageHash = outsideExecutionHash(args.chainId, args.account, args.calls, nonce, args.window);
   return outsideExecutionCall(args.account, args.calls, nonce, args.window, signHash(messageHash, args.ownerPrivateKey));
+}
+
+/**
+ * A sponsored call signed by an owner of any kind, as the envelope `[tag, slot, kind, payload...]`.
+ * `slot` is the owner's slot on the account (`KamuiReader.ownerSlot`). Any unused nonce works.
+ */
+export async function ownerOutsideExecutionWith(args: {
+  chainId: string;
+  account: string;
+  calls: Call[];
+  signer: OwnerSigner;
+  slot: number;
+  window: OutsideWindow;
+  nonce?: BigNumberish;
+}): Promise<Call> {
+  const nonce = args.nonce ?? randomFelt();
+  const messageHash = outsideExecutionHash(args.chainId, args.account, args.calls, nonce, args.window);
+  const payload = await args.signer.sign(messageHash);
+  return outsideExecutionCall(args.account, args.calls, nonce, args.window, ownerEnvelope(args.slot, args.signer.kind, payload));
 }
 
 /**

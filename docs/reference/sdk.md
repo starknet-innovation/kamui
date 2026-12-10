@@ -1,12 +1,12 @@
 # SDK reference (app side)
 
-The functions an app uses, from `@kamui/sdk` ([`sdk/src/keychain.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/keychain.ts) and neighbours). The SDK also holds the keychain's own helpers (login, owners, registry, pepper); apps don't need those.
+The functions an app uses, from `@kamui/sdk` ([`sdk/src/keychain.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/keychain.ts) and neighbours). The SDK also holds the keychain's own helpers (login, registry, pepper); apps don't need those. [Owners and signers](#owners-and-signers) sit in between: an app that lets a user act as an owner, with a passkey or a Starknet wallet, uses them.
 
 ## Connecting
 
 ### `beginConnect(options, store): string`
 
-Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for).
+Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for). With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
 
 ### `finishConnect(fragment, store): Connection | null`
 
@@ -22,7 +22,7 @@ type Connection = {
     publicKey: string;
     validUntil: number;
     maxCalls: number;
-    /** The scope that was asked for. Absent on a connection stored by an older SDK. */
+    /** The scope the session covers: what was asked for, or the preset's scope when one applied. Absent on a connection stored by an older SDK. */
     calls?: { to: string; entrypoint: string }[];
     nonces?: { base: string; next: number; exhausted?: boolean }; // kept by sessionCall
   };
@@ -131,7 +131,7 @@ Reads the answer. Throws if the user denied or the keychain reported an error.
 
 ### `sessionSignTypedData(connection, typedData): string[]`
 
-Signs SNIP-12 typed data with the session key, as the connected account: `[session_pubkey, r, s, valid_until]`. No prompt and no transaction. The account's `is_valid_signature` accepts it while the session exists and has not expired; the session's scope and limits do not apply to messages.
+Signs SNIP-12 typed data with the session key, as the connected account: `[session_pubkey, r, s, valid_until]`. No prompt and no transaction. The account's `is_valid_session_message` accepts it while the session exists and has not expired.
 
 ### `beginSignMessage({ keychainUrl, redirectUri, appName?, typedData }, store): string`
 
@@ -139,11 +139,15 @@ Stores the pending request (`kamui.pending.sign`) and returns the keychain URL t
 
 ### `finishSignMessage(fragment, store): { account, chainId, signature } | null`
 
-Reads the answer. `signature` is the owner's `[r, s]`. Throws if the user denied or the keychain reported an error.
+Reads the answer. `signature` is `[r, s]` from a device key, or an owner envelope of 5 to 128 felts from a passkey or a Starknet wallet (see [Owners](/guide/owners#the-envelope)). Treat it as opaque and verify it with `verifyMessageSignature`. Throws if the user denied or the keychain reported an error.
 
 ### `verifyMessageSignature(provider, account, typedData, signature): Promise<boolean>`
 
-Asks the account whether it accepts the signature for that message (`is_valid_signature`). Works for owner and session signatures. Run it on your server before trusting a sign-in.
+Verifies owner signatures through SRC-6 `is_valid_signature`.
+
+### `verifySessionMessageSignature(provider, account, typedData, signature): Promise<boolean>`
+
+Verifies app authentication through `is_valid_session_message`. This requires an account class with the dedicated entry point. Check the app domain and challenge on your server. Verification confirms the signature of a live session key. A session key can sign challenges for any app domain, so use owner approval to establish app-specific user consent.
 
 ### `typedDataHash(typedData, account): string`
 
@@ -153,25 +157,27 @@ The SNIP-12 message hash the account signs. It commits to the account address.
 
 The helpers above, behind the interface wallet libraries expect. Walkthrough: [Starknet Start](/examples/starknet-start).
 
-### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, store?, page? })`
+### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, store?, page?, mode?, popup?, frame? })`
 
 A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session.
 
 | Member | |
 |---|---|
 | `resume(): Promise<Connection \| null>` | Once per page load: reads the keychain's answer, loads the stored connection, checks it on chain. Never redirects, never throws. |
-| `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise navigates to the keychain and never settles. |
-| `renew(): Promise<never>` | Navigates to the keychain to renew the session under the same key, with the `session` option's terms. `resume()` picks up the renewed session. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
+| `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise, in redirect mode, navigates to the keychain and never settles; in popup or frame mode, settles with the keychain's answer. |
+| `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup or frame mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
 | `disconnect(): void` | Forgets the session key and emits `accountsChanged` with `[]`. |
 | `execute(calls): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. |
-| `signTypedData(typedData): string[]` | Signs a SNIP-12 message with the session key (`sessionSignTypedData`), no prompt. Refuses a message whose domain names another chain. |
+| `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
-| `approveInKeychain(calls, appName?): Promise<never>` | Navigates to the keychain's `/execute` page. |
+| `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then fills `lastApproved`. In popup or frame mode it settles with the hash. |
 | `account(provider?)` | A starknet.js account whose `execute` is the wallet's. |
-| `request({ type, params })` | The wallet API. See the walkthrough for what is answered. |
+| `request({ type, params })` | The wallet API. `wallet_signTypedData` returns `UNSUPPORTED` because it requires owner approval. |
 | `connection`, `error`, `lastApproved`, `lastEnd` | The live session, why the last trip to the keychain failed, the hash of a one-off transaction just approved, and how a watched session ended. |
 
 `page` replaces how the wallet reads the URL fragment and navigates (`fragment`, `clearFragment`, `redirectUri`, `navigate`); the default uses `window`. Tests pass their own.
+
+`mode` is `'redirect'` (default), `'popup'` or `'frame'`: how the keychain is shown for `connect`, `renew` and `approveInKeychain`. `popup` and `frame` carry the [`PopupOptions`](#popupoptions) or [`FrameOptions`](#frameoptions) for it. In frame mode `resume()` also mounts the keychain's frame, hidden, so the first request finds it loaded. A blocked popup falls back to the redirect as `connectWithPopup` does.
 
 ### `KamuiWalletError`
 
@@ -181,9 +187,9 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 
 The calls the session's stored scope does not cover. Empty when the connection has no stored scope.
 
-### `injectKamuiWallet(wallet, target = globalThis)`
+### `injectKamuiWallet(wallet, target = globalThis): () => void`
 
-Sets `target.starknet_kamui`.
+Sets `target.starknet_kamui`, dispatches `starknet:announceWallet` with the wallet, and answers `starknet:requestWallets` with it, while `target` has events. Returns how to undo it; the undo leaves a newer wallet under the same key alone.
 
 ### `@kamui/sdk/starknet-start`
 
@@ -200,6 +206,8 @@ Sets `target.starknet_kamui`.
 
 `watch` is on by default (`watchSession` every 30 seconds while connected); pass its options, or `false`.
 
+`registerKamuiStandardWallet(wallet, target = window): () => void` lists the wallet with every wallet-standard app on the page: it dispatches `wallet-standard:register-wallet` and answers `wallet-standard:app-ready`, as `@wallet-standard/wallet`'s `registerWallet` does, without the dependency. Returns how to unlist it everywhere. Does nothing without a window.
+
 `useKamuiReconnect(wallet)` completes the connection after a page load and returns `{ isResuming, error, lastApproved }`. This entry point needs `@starknetfoundation/starknet-start-react` 2, `@starknet-io/get-starknet-core` 6 and React 19, which the rest of the SDK does not.
 
 ## Popup mode
@@ -209,6 +217,10 @@ The keychain's requests, in a popup, without leaving the page. See [Popup mode](
 ### `connectWithPopup(options, store, popup?): Promise<Connection>`
 
 Opens the keychain's `/connect` page in a popup and resolves with the connection, which is also stored (`kamui.connection`). `options` are those of `beginConnect`. The pending request stays in memory. Must be called synchronously from a user action.
+
+### `extendWithPopup(connection, options, store, popup?): Promise<Connection>`
+
+`beginExtend` in a popup: renews `connection`'s session under its key, and resolves with the renewed connection, also stored.
 
 ### `executeWithPopup({ keychainUrl, redirectUri, appName?, calls }, store, popup?): Promise<{ transactionHash }>`
 
@@ -236,6 +248,159 @@ Call first on the page `redirectUri` names. Returns `true` when the page is the 
 
 Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'closed'`, `'timeout'` or `'aborted'`.
 
+## Frame mode
+
+The keychain's requests, in an iframe over the page, without leaving it and without a window. See [Frame mode](/guide/frame).
+
+### `prepareFrame(keychainUrl, frame?): void`
+
+Mounts the keychain's frame for `keychainUrl`, hidden, if the page has none yet. Call it at page load so that the first request finds the keychain loaded. One frame per keychain per page.
+
+### `connectWithFrame(options, store, frame?): Promise<Connection>`
+
+Posts a `beginConnect` request into the frame, shows it, and resolves with the connection, which is also stored (`kamui.connection`). The pending request stays in memory. `options.redirectUri` must be on the page's origin.
+
+### `extendWithFrame(connection, options, store, frame?): Promise<Connection>`
+
+`beginExtend` in the frame.
+
+### `executeWithFrame({ keychainUrl, redirectUri, appName?, calls }, frame?): Promise<{ transactionHash }>`
+
+One approved transaction in the frame.
+
+### `signMessageWithFrame({ keychainUrl, redirectUri, appName?, typedData }, frame?): Promise<{ account, chainId, signature }>`
+
+One owner-signed message in the frame. Verify the signature as after `finishSignMessage`.
+
+### `frameUrl(keychainUrl, appOrigin): string`
+
+The address of the framed keychain for an app: `<keychain>/frame?app=<origin>`.
+
+### `FrameOptions`
+
+| Option | Default | Meaning |
+|---|---|---|
+| `timeoutMs` | 10 minutes | How long to wait for the answer |
+| `readyTimeoutMs` | 20 seconds | How long to wait for the keychain to load in the frame |
+| `signal` | none | An `AbortSignal`; aborting hides the frame, withdraws the request and rejects with `aborted` |
+| `environment` | the page | What frame mode needs from the browser (`origin`, `mount`, `onWindowMessage`). Tests pass their own |
+
+### `KeychainFrameError`
+
+Thrown when a framed request ends without an answer. `code` is `'unavailable'`, `'timeout'` or `'aborted'`.
+
+### `FRAME_PATH`, `FRAME_READY`, `FRAME_REQUEST`, `FRAME_RESULT`, `FRAME_CANCEL`, `FRAME_ALLOW`
+
+The frame page's path, the `kamui` field of the four messages between page and frame, and the permissions the iframe delegates (`publickey-credentials-get; publickey-credentials-create`).
+
+## Owners and signers
+
+Owners of several kinds, from [`sdk/src/signers.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/signers.ts) and [`sdk/src/ownerAccount.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/ownerAccount.ts). The concepts are in [Owners](/guide/owners).
+
+### `OwnerSigner`
+
+`{ kind, pubkey: string[], sign(messageHash): Promise<string[]> }`. `sign` returns the kind's bare payload; `ownerEnvelope` wraps it.
+
+### `starkOwnerSigner(privateKey): OwnerSigner`
+
+A device key. Payload `[r, s]`, the same signature the account accepts untagged.
+
+### `passkeyOwnerSigner({ credentialId, publicKey, rpId, origin?, timeoutMs?, onSignCount? }): OwnerSigner`
+
+A passkey. `sign` asks the authenticator for an assertion over the hash and returns the verifier's payload after checking it locally: for `rpId` and `origin`, by the named credential, user-verified, within the verifier's size bounds, strict DER, low-s, and verifying under `publicKey`. `onSignCount` receives the authenticator's counter after each signature.
+
+### `walletOwnerSigner({ account, chainId, starkPublicKey, walletAddress, signTypedData, selectedAddress? }): OwnerSigner`
+
+A Starknet wallet. Pubkey `[starkPublicKey, walletAddress]`; payload `[r, s]` over `approvalTypedData`, obtained through `signTypedData` (the app's `wallet_signTypedData`) and normalised with `normalizeWalletSignature`. With `selectedAddress`, the wallet's selected account is checked against `walletAddress` before and after signing.
+
+### `evmOwnerSigner({ provider, address, publicKey?, envelope?, chainId?, account? }): OwnerSigner & { publicKey() }`
+
+An Ethereum wallet through EIP-1193 (`window.ethereum`). `envelope` is `personal_sign` (default, kind `EIP191_SECP256K1`) or `typed_data` (`eth_signTypedData_v4`, kind `EIP712_SECP256K1`, needs `chainId` and `account`). Payload `[r_low, r_high, s_low, s_high, y_parity]`, `s` in low form. `pubkey` throws until the wallet has signed once or `publicKey` was given; `publicKey()` returns the point or `undefined`. A signature from another address or another key is refused.
+
+### `parseEvmSignature(hex): EvmSignature`, `evmSignatureFelts(sig): string[]`, `recoverEvmPublicKey(digest, sig): EvmPublicKey | null`, `verifyEvmSignature(digest, sig, key): boolean`
+
+The 65 bytes a wallet returns, folded to low `s` (`v` 27, 28, 0 or 1 accepted), and secp256k1 recovery over a 32-byte digest.
+
+### `eip191Digest(messageHash): Uint8Array`, `eip712Digest(chainId, account, messageHash): Uint8Array`, `evmTypedData(chainId, account, messageHash)`, `evmDigest(kind, messageHash, context?)`
+
+What each secp256k1 kind's verifier recomputes from the hash: the `personal_sign` digest, the EIP-712 digest under the Kamui domain (and the typed data object `eth_signTypedData_v4` takes), or the hash itself for `SECP256K1`.
+
+### `evmAddressOf(key): string`, `evmPubkeyFelts(key): string[]`, `evmPublicKeyFromFelts(pubkey): EvmPublicKey`
+
+The 20-byte address of a point, and the `[x_low, x_high, y_low, y_high]` form the account stores.
+
+### `proposeVerifierClassCall(account, kind, classHash): Call`, `executeVerifierClassCall(account, opId, kind, classHash): Call`, `cancelRegistryOpCall(account, opId): Call`, `proposedOps(account, receipt): ProposedOp[]`
+
+The timelocked registry a kind enters an account through: propose as the account, wait `VERIFIER_TIMELOCK_SECONDS` (48 hours), execute, again as the account (the contract refuses anyone else, so a proposed class never runs on a stranger's call), with the op id read from the proposal receipt's `OpProposed` event.
+
+### `createOwnerAccount({ provider, address, owner, slot, validateGas? }): OwnerAccount`
+
+A starknet.js `Account` that signs the envelope for `owner` in `slot`. Its fee estimate uses a placeholder signature with validation skipped and adds `validateGas` (default `OWNER_VALIDATE_GAS[kind]`) to the L2 gas bounds, so the owner is asked to sign once, at `execute`.
+
+### `registerPasskey({ rpId, rpName, account, label, excludeCredentialIds?, timeoutMs? }): Promise<PasskeyRecord>`
+
+Registers a passkey for `account`: ES256 only, resident, user-verified, no attestation, the account address as user handle. Returns `{ credentialId, publicKey, discoverable, transports }`. Nothing is sent to the chain.
+
+### `discoverPasskey({ rpId, timeoutMs? }): Promise<DiscoveredPasskey>`
+
+Asks the authenticator for any passkey it holds for `rpId`. Returns `{ credentialId, account, assertion, challengeHash }`; `account` comes from the user handle and is `null` when the handle is not an address.
+
+### `findPasskeyOwner(candidates, assertion): Promise<{ slot, pubkey, publicKey } | null>`
+
+Which of the account's passkey owners (`{ slot, pubkey }` from `ownersDetailed`) produced `assertion`: the first it verifies against, or `null`.
+
+### `passkeysAvailable(): Promise<boolean>`
+
+Whether this device has a user-verifying platform authenticator (`isUserVerifyingPlatformAuthenticatorAvailable`). It says nothing of security keys, phones or password managers, so do not gate signing in with a passkey, or registering one, on it.
+
+### `webAuthnAvailable(): boolean`
+
+Whether this browser has WebAuthn at all. A passkey on a security key, a phone or a password manager signs in through `discoverPasskey` where `passkeysAvailable` is false, and `registerPasskey` can create one there too, so the keychain's "Use a passkey" and "Add a passkey" buttons are gated on this.
+
+### `approvalTypedData(chainId, account, messageHash): TypedData`
+
+What a wallet signs to act for `account`: `Approval { Wallet, Hash }` under the domain `{ Kamui, 1, chainId, 1 }`.
+
+### `normalizeWalletSignature(signature, messageHash, publicKey): [r, s]`
+
+`[r, s]` out of a wallet's answer, verified against `publicKey`: a bare `[r, s]` or the `[1, 0, pubkey, r, s]` of a single-signer Argent or Ready account. Anything else is refused.
+
+### `ownerEnvelope(slot, kind, payload): string[]`, `isOwnerEnvelope(signature): boolean`
+
+The envelope `['KAMUI_SIGNER_V1', slot, kind, ...payload]`, 5 to 128 felts, slot 0 to 4; and whether an array is one, by its tag.
+
+### `ownerCommitment(kind, pubkey): string`, `ownerKey(kind, pubkey): string`
+
+`poseidon(kind, ...pubkey)`; and the felt the account lists an owner under: the key itself for a device key, the commitment otherwise.
+
+### `ownerKindName(kind): string`
+
+"device key", "passkey", "Starknet wallet" or "unknown signer".
+
+### `signNewOwnerWith(signer, account, anchor): Promise<string[]>`
+
+The new owner's acceptance for `add_owner_of_kind`: the bare payload over `newOwnerMessageHash(account, anchor)`.
+
+### `addOwnerOfKindCall(account, kind, pubkey, acceptance): Call`, `removeOwnerOfKindCall(account, kind, pubkey): Call`
+
+Add an owner of any kind, or remove one by its `ownerKey`. Both must be sent by the account itself, signed by an existing owner; both revoke every session. The last owner cannot be removed.
+
+### `ownerOutsideExecutionWith({ chainId, account, calls, signer, slot, window, nonce? }): Promise<Call>`
+
+A sponsored call signed by an owner of any kind, as the envelope. Any unused nonce works; `window` is `{ caller?, executeAfter?, executeBefore }`.
+
+### `ownerSignTypedDataWith(typedData, account, signer, slot): Promise<string[]>`
+
+Typed data signed by an owner of any kind, as the envelope. `is_valid_signature` accepts it like an owner's `[r, s]`.
+
+### `signRegistryRequestWith(request, signer, slot): Promise<string[]>`
+
+An owner's envelope signature for a session registry request; `registryClient` takes it through its `sign` option.
+
+### Lower-level helpers
+
+The WebAuthn and P-256 pieces the signers are built from are exported for tests and other clients: `webauthnChallenge`, `parseAuthenticatorData`, `checkClientData`, `webauthnPayload`, `verifyWebauthnAssertion`, `assertionIsForRpId`, `parseDerSignature`, `parseRawP256Signature`, `normalizeP256Signature`, `p256SignatureFelts`, `checkP256PublicKey`, `p256PubkeyFelts`, `p256PublicKeyFromFelts`, `passkeyPublicKeyFromSpki`, `passkeyPublicKeyFromAttestation`, `placeholderPayload`, and the byte helpers `be32`, `u256Felts`, `byteArrayFelts`, `toBase64Url`, `fromBase64Url`, `sha256`. `WEBAUTHN_LIMITS` holds the verifier's size bounds.
+
 ## Reading an account
 
 ### `new KamuiReader(provider, account)`
@@ -245,7 +410,12 @@ Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'clo
 | `session(publicKey)` | `{ exists, validUntil, maxCalls, maxFeePerTx, … }` |
 | `isSessionCallAllowed(publicKey, to, entrypoint)` | Whether the scope allows that call |
 | `spendingPolicy(publicKey, token)` | The limit and what has been spent in the current window |
-| `owners()` | The device keys that own the account |
+| `owners()` | The keys the account lists its owners under (`ownerKey`), oldest first |
+| `ownersDetailed()` | Every owner as `{ slot, kind, pubkey }` |
+| `ownerAt(slot)` | The owner in that slot, or `null` |
+| `ownerSlot(kind, pubkey)` | The slot an owner occupies, or `null`; read it right before signing an envelope |
+| `ownersAnchor()` | Changes with every change of owners; new-owner acceptances bind to it |
+| `verifierClass(kind)` | The verifier class for a kind, `0` when the account does not accept it |
 
 ## Tokens
 
@@ -262,3 +432,11 @@ Symbol and exact amounts for display. The symbol and decimals are read from the 
 | `MAX_EXECUTE_CALLDATA` | `100` |
 | `MAX_SESSION_SCOPE_ENTRIES` | `64` |
 | `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance` |
+| `MAX_OWNERS` | `5` |
+| `OWNER_KINDS` | `STARK`, `WEBAUTHN_P256`, `STARK_SNIP12` (seeded), `P256`, `SECP256K1`, `EIP191_SECP256K1`, `EIP712_SECP256K1`, `ED25519`, `JWT_ES256`, `JWT_ES256_APPLE_SUB` (through the registry), as short strings |
+| `EVM_KINDS` | the three secp256k1 kinds |
+| `VERIFIER_TIMELOCK_SECONDS` | `172800` |
+| `SECP256K1_ORDER`, `SECP256K1_HALF_ORDER` | the secp256k1 group order and the largest low `s` |
+| `OWNER_ENVELOPE_TAG` | `KAMUI_SIGNER_V1` as a short string |
+| `OWNER_ENVELOPE_MIN_LEN`, `OWNER_ENVELOPE_MAX_LEN` | `5`, `128` |
+| `OWNER_VALIDATE_GAS` | L2 gas added to an estimate per kind: `2000000` for a device key, `100000000` for a passkey, `3000000` for a Starknet wallet, and provisional values for the registry kinds until the devnet test measures them |

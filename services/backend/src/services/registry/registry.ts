@@ -8,9 +8,10 @@
 //
 //   hash = poseidon('kamui.registry.v2', chainId, account, action, timestamp, nonce, subject, content)
 //
-// checked with the account's `is_valid_signature`. Exactly two signature elements are
-// accepted: a session key signs with four and must never authorise a registry request, or any
-// connected app could read where else the user is connected.
+// checked with the account's `is_valid_signature`. Two shapes are accepted: an owner key's
+// `[r, s]`, and the owner envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]` of an owner of
+// any kind (5 to 128 felts). A session key signs with four and must never authorise a registry
+// request, or any connected app could read where else the user is connected.
 //
 // `content` is a hash of the whole record for a `put` (0 otherwise), so the signature covers
 // what is stored and not only which session it is about. `nonce` is a random felt, and each
@@ -18,11 +19,13 @@
 //
 // Nothing here logs an account, an origin or a session key. Metrics count requests by action
 // and result only.
-import { RpcError, hash, shortString, uint256 } from 'starknet';
+import { RpcError, hash, uint256 } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
+import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import type { RecoverContext } from '../recovery/recover';
 import type { ListedSession, RegistryStorage, StoredSession } from './store';
+import { shortStringFelt } from '../../short-string';
 
 export type RegistryAction = 'put' | 'list' | 'remove';
 export type RegistryContext = Pick<RecoverContext, 'provider' | 'classHash'> & {
@@ -39,8 +42,8 @@ export const MAX_LIMITS = 32;
 export const MAX_APP_NAME_LENGTH = 60;
 export const MAX_ORIGIN_LENGTH = 200;
 
-const DOMAIN = shortString.encodeShortString('kamui.registry.v2');
-const VALID = BigInt(shortString.encodeShortString('VALID'));
+const DOMAIN = shortStringFelt('kamui.registry.v2');
+const VALID = BigInt(shortStringFelt('VALID'));
 const HEX = /^0x[0-9a-fA-F]{1,64}$/;
 const ENTRYPOINT = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
@@ -77,7 +80,7 @@ export function sessionContentHash(session: Omit<StoredSession, 'publicKey'>): s
 
 /** The hash an owner key signs. Same as `registryMessageHash` in the SDK. `content` is 0 unless the action is `put`. */
 export function registryMessageHash(chainId: string, account: string, action: RegistryAction, timestamp: number, nonce: string, subject: string, content = '0x0'): string {
-  return hash.computePoseidonHashOnElements([DOMAIN, chainId, account, shortString.encodeShortString(action), hex(timestamp), nonce, subject, content]);
+  return hash.computePoseidonHashOnElements([DOMAIN, chainId, account, shortStringFelt(action), hex(timestamp), nonce, subject, content]);
 }
 
 /** A real web origin: https, or http on localhost, and nothing after the host and port. */
@@ -140,8 +143,8 @@ export async function authorise(body: Envelope, action: RegistryAction, subject:
   if (!isFelt(body.account)) throw bad('BAD_ACCOUNT');
   if (!isPositiveInt(body.timestamp)) throw bad('BAD_TIMESTAMP');
   if (!isFelt(body.nonce)) throw bad('BAD_NONCE');
-  // Exactly two: a session signature has four elements and `is_valid_signature` would accept it.
-  if (!Array.isArray(body.signature) || body.signature.length !== 2 || !body.signature.every(isHex)) throw bad('BAD_SIGNATURE_FORMAT');
+  // `[r, s]` or an owner envelope: a session signature has four elements and `is_valid_signature` would accept it.
+  if (!isOwnerSignature(body.signature)) throw bad('BAD_SIGNATURE_FORMAT');
   if (Math.abs(now - body.timestamp) > MAX_CLOCK_SKEW_SECONDS) throw new HttpError(401, 'STALE_TIMESTAMP');
 
   let classHash: string;
@@ -156,7 +159,7 @@ export async function authorise(body: Envelope, action: RegistryAction, subject:
   const message = registryMessageHash(ctx.chainId, body.account, action, body.timestamp, body.nonce, subject, content);
   let answer: string[];
   try {
-    answer = await ctx.provider.callContract({ contractAddress: body.account, entrypoint: 'is_valid_signature', calldata: [message, '0x2', ...(body.signature as string[])] });
+    answer = await ctx.provider.callContract({ contractAddress: body.account, entrypoint: 'is_valid_signature', calldata: ownerSignatureCalldata(message, body.signature) });
   } catch (e) {
     // The account panics on some malformed signatures; that is a refusal, not an outage.
     if (e instanceof RpcError && e.isType('CONTRACT_ERROR')) throw new HttpError(401, 'BAD_SIGNATURE');

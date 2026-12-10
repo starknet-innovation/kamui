@@ -13,6 +13,9 @@ pub trait IKamuiAccount<TContractState> {
     fn is_valid_signature(
         self: @TContractState, hash: felt252, signature: Array<felt252>,
     ) -> felt252;
+    fn is_valid_session_message(
+        self: @TContractState, hash: felt252, signature: Array<felt252>,
+    ) -> felt252;
 }
 
 /// SNIP-12 domain of SNIP-9 v2 outside execution.
@@ -122,9 +125,7 @@ pub mod KamuiCoreComponent {
             }
         }
 
-        /// Read-only. A session signature is accepted here if the session exists and is not
-        /// expired; whitelists and limits cannot apply because there are no calls to check
-        /// (SNIP-41; plan section 7).
+        /// SRC-6 authorizes external actions such as token permits. Only an owner can grant it.
         fn is_valid_signature(
             self: @ComponentState<TContractState>, hash: felt252, signature: Array<felt252>,
         ) -> felt252 {
@@ -137,13 +138,22 @@ pub mod KamuiCoreComponent {
             } else if signature.len() == 2 {
                 let owners = get_dep_component!(self, Owners);
                 owners.is_valid_owner_signature(hash, signature)
-            } else if signature.len() == 4 {
-                let session = get_dep_component!(self, Session);
-                session.is_valid_session_signature(hash, signature)
             } else {
                 false
             };
             if valid {
+                starknet::VALIDATED
+            } else {
+                0
+            }
+        }
+
+        /// App authentication uses a separate domain and never grants SRC-6 authority.
+        fn is_valid_session_message(
+            self: @ComponentState<TContractState>, hash: felt252, signature: Array<felt252>,
+        ) -> felt252 {
+            let session = get_dep_component!(self, Session);
+            if session.is_valid_session_message(hash, signature.span()) {
                 starknet::VALIDATED
             } else {
                 0

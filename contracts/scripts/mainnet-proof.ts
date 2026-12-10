@@ -12,6 +12,7 @@
 //                     its roles are handed to the Foundation's admin later). Pin its address in
 //                     src/social/component.cairo and rebuild before `declare`.
 //   declare           declare the three verifier classes, DevAccount and KamuiAccount
+//   declare-verifiers declare the seven registry verifier classes (M2) and KmsK1Admin
 //   deploy            deploy a DevAccount with a fresh STARK owner key, fund it with 1 STRK
 //   owners            STARK tx; add a passkey owner, passkey self-paid and sponsored tx; add a
 //                     Starknet wallet owner, wallet tx; passkey approves a session; session txs
@@ -30,7 +31,8 @@
 // it with more. Uses the same signing helpers as devnet-profile.ts.
 import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { Account, OutsideExecutionVersion, RpcProvider, Signer, ec, hash, json, num, outsideExecution, shortString, typedData, type Call, type Signature } from 'starknet';
+import { Account, OutsideExecutionVersion, RpcProvider, Signer, ec, hash, json, num, outsideExecution, typedData, type Call, type Signature } from 'starknet';
+import { shortStringFelt, shortStringText } from './short-string';
 
 const phase = process.argv[2];
 const RPC = process.env.STARKNET_RPC_URL;
@@ -44,14 +46,18 @@ if (!phase || !RPC || (!READ_ONLY && (!DEPLOYER || !DEPLOYER_KEY))) {
 }
 
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
-const STATE = `${import.meta.dir}/mainnet-proof.state.json`;
-const DOC = `${import.meta.dir}/../docs/mainnet-proof.md`;
+// A second account's evidence (for instance on a redeclared class while the first account's
+// recovery is still maturing) keeps its own state file: MAINNET_PROOF_STATE names it.
+const STATE = process.env.MAINNET_PROOF_STATE ?? `${import.meta.dir}/mainnet-proof.state.json`;
+const SECOND = Boolean(process.env.MAINNET_PROOF_STATE);
+// A second state writes its own document next to the first one.
+const DOC = SECOND ? `${import.meta.dir}/../docs/mainnet-proof-final-class.md` : `${import.meta.dir}/../docs/mainnet-proof.md`;
 const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ANY_CALLER = '0x414e595f43414c4c4552';
-const TAG = shortString.encodeShortString('KAMUI_SIGNER_V1');
-const KIND_STARK = shortString.encodeShortString('STARK');
-const KIND_WEBAUTHN = shortString.encodeShortString('WEBAUTHN_P256');
-const KIND_WALLET = shortString.encodeShortString('STARK_SNIP12');
+const TAG = shortStringFelt('KAMUI_SIGNER_V1');
+const KIND_STARK = shortStringFelt('STARK');
+const KIND_WEBAUTHN = shortStringFelt('WEBAUTHN_P256');
+const KIND_WALLET = shortStringFelt('STARK_SNIP12');
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const STRK = 10n ** 18n;
 
@@ -59,7 +65,7 @@ const STRK = 10n ** 18n;
 const headers = process.env.STARKSCAN_API_KEY ? { 'X-Starkscan-Api-Key': process.env.STARKSCAN_API_KEY } : undefined;
 const provider = new RpcProvider({ nodeUrl: RPC, headers });
 const chainId = await provider.getChainId();
-if (shortString.decodeShortString(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet; use devnet-profile.ts elsewhere');
+if (shortStringText(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet; use devnet-profile.ts elsewhere');
 const chainName = 'SN_MAIN';
 const deployer = new Account({ provider, address: DEPLOYER ?? '0x1', signer: DEPLOYER_KEY ?? '0x1' });
 // Public RPCs that accept declares refuse to estimate them, and the one that estimates them does
@@ -87,12 +93,12 @@ type State = {
 const state: State = (await Bun.file(STATE).exists()) ? json.parse(await Bun.file(STATE).text()) : { rows: [] };
 if (!state.seed) state.seed = num.toHex(BigInt('0x' + Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString('hex')));
 const save = () => Bun.write(STATE, JSON.stringify(state, null, 2));
-const derive = (label: string) => poseidon([state.seed!, shortString.encodeShortString(label)]);
-const OWNER_KEY = num.toHex(BigInt(derive('owner')) % ec.starkCurve.CURVE.n);
-const SESSION_KEY = num.toHex(BigInt(derive('session')) % ec.starkCurve.CURVE.n);
-const WALLET_KEY = num.toHex(BigInt(derive('wallet')) % ec.starkCurve.CURVE.n);
-const GUARDIAN_KEY = num.toHex(BigInt(derive('guardian')) % ec.starkCurve.CURVE.n);
-const NEW_DEVICE_KEY = num.toHex(BigInt(derive('new-device')) % ec.starkCurve.CURVE.n);
+const derive = (label: string) => poseidon([state.seed!, shortStringFelt(label)]);
+const OWNER_KEY = num.toHex(BigInt(derive('owner')) % ec.starkCurve.Point.Fn.ORDER);
+const SESSION_KEY = num.toHex(BigInt(derive('session')) % ec.starkCurve.Point.Fn.ORDER);
+const WALLET_KEY = num.toHex(BigInt(derive('wallet')) % ec.starkCurve.Point.Fn.ORDER);
+const GUARDIAN_KEY = num.toHex(BigInt(derive('guardian')) % ec.starkCurve.Point.Fn.ORDER);
+const NEW_DEVICE_KEY = num.toHex(BigInt(derive('new-device')) % ec.starkCurve.Point.Fn.ORDER);
 const WALLET_ADDRESS = '0x' + BigInt(derive('wallet-address')).toString(16).slice(0, 60);
 const p256Key = (label: string) => {
   const h = BigInt(derive(label)) % (P256_N - 1n) + 1n;
@@ -232,7 +238,7 @@ const owner = () => new Account({ provider, address: account(), signer: OWNER_KE
 const passkeyOwner = () => new Account({ provider, address: account(), signer: new EnvelopeSigner((h) => envelope(1, KIND_WEBAUTHN, webauthnPayload(h, ownerPasskeyPriv))) });
 const walletOwner = () => new Account({ provider, address: account(), signer: new EnvelopeSigner((h) => envelope(2, KIND_WALLET, walletPayload(account(), h))) });
 const view = async (entrypoint: string, calldata: string[] = []) => provider.callContract({ contractAddress: account(), entrypoint, calldata });
-const acceptanceHash = async () => { const [anchor] = await view('get_owners_anchor'); return poseidon([shortString.encodeShortString('StarkNet Message'), shortString.encodeShortString('accept_ownership'), account(), anchor]); };
+const acceptanceHash = async () => { const [anchor] = await view('get_owners_anchor'); return poseidon([shortStringFelt('StarkNet Message'), shortStringFelt('accept_ownership'), account(), anchor]); };
 const ping = () => call(state.target!, 'ping');
 /// One hundredth of a cent of STRK, so the evidence moves value and not only state.
 const tinyTransfer = (to: string) => call(STRK_TOKEN, 'transfer', [to, felt(10n ** 13n), '0x0']);
@@ -254,6 +260,12 @@ switch (phase) {
   }
   case 'declare': {
     for (const name of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier', 'DevAccount', 'KamuiAccount', 'Target']) await declareClass(name);
+    break;
+  }
+  case 'declare-verifiers': {
+    // The seven classes an account adopts through its registry (M2), and the registry
+    // administrator class for the Foundation's KMS key.
+    for (const name of ['Secp256k1Verifier', 'EIP191Secp256k1Verifier', 'EIP712Secp256k1Verifier', 'P256Verifier', 'Ed25519Verifier', 'JwtES256AppleVerifier', 'JwtES256AppleSubVerifier', 'KmsK1Admin']) await declareClass(name);
     break;
   }
   case 'deploy': {
@@ -320,7 +332,7 @@ switch (phase) {
   case 'wallet-session': {
     // The Starknet wallet co-owner approves a session itself (the M1 proof "Bramble approves a
     // session as co-owner"), for a second session key.
-    const key2 = num.toHex(BigInt(derive('session-2')) % ec.starkCurve.CURVE.n);
+    const key2 = num.toHex(BigInt(derive('session-2')) % ec.starkCurve.Point.Fn.ORDER);
     const validUntil = Math.floor(Date.now() / 1000) + 30 * 86400;
     const tx = await walletOwner().execute(call(account(), 'add_or_update_scoped_session_key', [ec.starkCurve.getStarkKey(key2), felt(validUntil), '10', felt(STRK), '1', state.target!, hash.getSelectorFromName('ping')]), details);
     await record('Starknet wallet co-owner approves a scoped session (wallet_signTypedData approval of the self-call)', tx.transaction_hash, account());
@@ -407,9 +419,11 @@ switch (phase) {
 
 // Rewrite the evidence document from the state.
 const lines = [
-  '# Milestone 1 on Starknet mainnet',
+  SECOND ? '# The final M1 class on Starknet mainnet' : '# Milestone 1 on Starknet mainnet',
   '',
-  'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid.',
+  SECOND
+    ? 'The KamuiAccount and DevAccount classes were redeclared on 10 December 2026 with the fixes from the review of PR #50 (the hashes in `mainnet-proof.md`). This is a second account, of the redeclared DevAccount class, taken through the owner and session phases again; the first account keeps its guardian recovery running in `mainnet-proof.md`. Same script, same amounts.'
+    : 'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid. The account below is of the DevAccount class declared on 1 December; the class redeclared on 10 December with the review fixes is exercised by a second account in `mainnet-proof-final-class.md`.',
   '',
   state.classes ? '## Classes\n\n| Class | Hash |\n|---|---|\n' + Object.entries(state.classes).map(([k, v]) => `| ${k} | \`${v}\` |`).join('\n') : '',
   '',

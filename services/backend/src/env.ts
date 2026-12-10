@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { RpcProvider, shortString } from 'starknet';
+import { RpcProvider } from 'starknet';
+import { shortStringFelt } from './short-string';
 
 // Kamui: public deployment addresses live in deployments.env, loaded here. Upstream keeps them
 // in a committed .env, which this repository's rules do not allow. Values already in the
@@ -10,6 +11,18 @@ if (existsSync(DEPLOYMENTS)) {
     const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
     if (match && process.env[match[1]!] === undefined) process.env[match[1]!] = match[2]!;
   }
+}
+
+/**
+ * The KamuiAccount class hash for `chain`. The class differs per network (each build pins that
+ * network's JwkRegistry), so deployments.env keeps one per chain, `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH`,
+ * written by scripts/declare-account.ts. An explicit KAMUI_ACCOUNT_CLASS_HASH in the environment
+ * (how deployed services are configured) wins.
+ */
+export function accountClassHash(chain: string, vars: Record<string, string | undefined> = process.env): string {
+  const value = vars.KAMUI_ACCOUNT_CLASS_HASH || vars[`${chain}_KAMUI_ACCOUNT_CLASS_HASH`];
+  if (!value) throw new Error(`KAMUI_ACCOUNT_CLASS_HASH is not set, nor ${chain}_KAMUI_ACCOUNT_CLASS_HASH`);
+  return value;
 }
 
 export function env(name: string): string {
@@ -28,11 +41,15 @@ export function rpcUnavailable(status: number) {
 // request the primary node cannot serve (network error, timeout, 429 or 5xx) is sent once to the
 // fallback. Answers are never mixed within one request, and JSON-RPC errors are not retried.
 // Resending a signed transaction is safe: it has the same hash on either node.
-export function makeProvider() {
+export function makeProvider({ singleAttempt = false } = {}) {
   const timeoutMs = Number(process.env.RPC_TIMEOUT_MS ?? 30_000);
   const primary = env('RPC_URL');
-  const fallback = process.env.RPC_FALLBACK_URL || undefined;
-  const send = (url: RequestInfo | URL, init?: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  const fallback = singleAttempt ? undefined : process.env.RPC_FALLBACK_URL || undefined;
+  const send = (url: RequestInfo | URL, init?: RequestInit) => fetch(url, {
+    ...init,
+    ...(singleAttempt ? { redirect: 'error' as const } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   return new RpcProvider({
     nodeUrl: primary,
     baseFetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -69,7 +86,7 @@ export async function resolveChain(provider: Pick<RpcProvider, 'getChainId'>, co
     return { chain: decodeChainId(chainId), chainId, confirmed: Promise.resolve() };
   }
   if (!/^[A-Z0-9_]{1,31}$/.test(configured)) throw new Error('CHAIN_ID must be a chain name such as SN_SEPOLIA');
-  const chainId = shortString.encodeShortString(configured);
+  const chainId = shortStringFelt(configured);
   const confirmed = (async () => {
     while (true) {
       let actual: string;

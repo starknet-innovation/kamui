@@ -11,9 +11,19 @@
 // things that wait here for a short time: a recovery file chosen for a sign-in, while the user
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
+import type { StoredOwner } from './owner';
 
 const DATABASE = 'kamui-keychain';
 const STORE = 'vault';
+
+/**
+ * Where the database is opened. The page's own IndexedDB, unless the keychain runs framed inside
+ * an app's page and the browser handed it the page's unpartitioned storage (src/frame.ts).
+ */
+let factory: IDBFactory = indexedDB;
+export function useIndexedDb(unpartitioned: IDBFactory): void {
+  factory = unpartitioned;
+}
 
 type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 
@@ -21,15 +31,31 @@ export type AccountRecord = {
   account: string;
   chainId: string;
   classHash: string;
-  pepper: string;
-  keyVersion: number;
+  /** The pepper and the recovery file come from a login. A device signed in with a passkey has neither. */
+  pepper?: string;
+  keyVersion?: number;
   /** Built at login, when the token's claims were at hand. Holds no user id. */
-  pepperFile: PepperFile;
+  pepperFile?: PepperFile;
 };
+
+/** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
+/**
+ * A guardian recovery this device started. `expiresAt` and `recoveryNonce` are what the guardians'
+ * approvals were bound to, and `transactionHash` is the relay's answer if one came: together they
+ * tell when the initiation can no longer land. Records saved before they existed lack them.
+ */
+export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number; expiresAt?: number; recoveryNonce?: number; transactionHash?: string };
+
+/**
+ * A passkey added to an account from this device, so a second registration for that account can
+ * exclude it. `account` is missing from records written before it was kept; those are matched to
+ * an account by the account's owner list instead.
+ */
+export type KnownPasskey = { account?: string; credentialId: string; publicKey: { x: string; y: string } };
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
+    const request = factory.open(DATABASE, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -75,6 +101,18 @@ async function unseal<T>(sealed: Sealed | undefined): Promise<T | null> {
 }
 
 /** A key waiting for its login to finish. It replaces any earlier pending key. */
+export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
+  await put('pending-guardian-recovery', await seal(record));
+}
+
+export async function loadPendingGuardianRecovery(): Promise<PendingGuardianRecoveryRecord | null> {
+  return unseal<PendingGuardianRecoveryRecord>(await get<Sealed>('pending-guardian-recovery'));
+}
+
+export async function clearPendingGuardianRecovery(): Promise<void> {
+  await remove('pending-guardian-recovery');
+}
+
 export async function savePendingDevice(device: KeyPair): Promise<void> {
   await put('pending-device', await seal(device));
 }
@@ -83,17 +121,46 @@ export async function loadPendingDevice(): Promise<KeyPair | null> {
   return unseal<KeyPair>(await get<Sealed>('pending-device'));
 }
 
-/** After a login: the pending key becomes this device's key, with its account. */
-export async function saveLogin(device: KeyPair, account: AccountRecord): Promise<void> {
-  await put('device', await seal(device));
+/**
+ * After a sign-in: the owner this device signs as (the pending key, or a passkey), with its
+ * account. A device key is stored under `device`, as every earlier version of the keychain
+ * stored it; a passkey under `owner`.
+ */
+export async function saveLogin(owner: StoredOwner, account: AccountRecord): Promise<void> {
+  if (owner.kind === 'STARK') {
+    await put('device', await seal({ privateKey: owner.privateKey, publicKey: owner.publicKey } satisfies KeyPair));
+    await remove('owner');
+  } else {
+    await put('owner', await seal(owner));
+    await remove('device');
+  }
   await put('account', await seal(account));
   await remove('pending-device');
 }
 
-export async function loadLogin(): Promise<{ device: KeyPair; account: AccountRecord } | null> {
-  const device = await unseal<KeyPair>(await get<Sealed>('device'));
+export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {
   const account = await unseal<AccountRecord>(await get<Sealed>('account'));
-  return device && account ? { device, account } : null;
+  if (!account) return null;
+  const device = await unseal<KeyPair>(await get<Sealed>('device'));
+  if (device) return { owner: { kind: 'STARK', ...device }, account };
+  const owner = await unseal<StoredOwner>(await get<Sealed>('owner'));
+  return owner ? { owner, account } : null;
+}
+
+/** The passkey's counter after each signature, kept for clone detection. */
+export async function saveSignCount(count: number): Promise<void> {
+  const owner = await unseal<StoredOwner>(await get<Sealed>('owner'));
+  if (owner?.kind === 'WEBAUTHN_P256') await put('owner', await seal({ ...owner, signCount: count }));
+}
+
+/** Passkeys added from this device, for every account it has configured. Kept by `forget`. */
+export async function loadKnownPasskeys(): Promise<KnownPasskey[]> {
+  return (await unseal<KnownPasskey[]>(await get<Sealed>('passkeys'))) ?? [];
+}
+
+export async function saveKnownPasskeys(passkeys: KnownPasskey[]): Promise<void> {
+  if (passkeys.length) await put('passkeys', await seal(passkeys));
+  else await remove('passkeys');
 }
 
 /**
@@ -125,11 +192,29 @@ export async function saveUnrecordedSessions(sessions: RegistrySession[]): Promi
   else await remove('unrecorded-sessions');
 }
 
+/**
+ * Guardians proposed from this device whose key is only known from a signature (an Ethereum
+ * wallet), so their proposal can be found and finished after a reload without asking again.
+ */
+export type GuardianCandidate = { kind: string; pubkey: string[]; label: string };
+
+export async function loadGuardianCandidates(): Promise<GuardianCandidate[]> {
+  return (await unseal<GuardianCandidate[]>(await get<Sealed>('guardian-candidates'))) ?? [];
+}
+
+export async function saveGuardianCandidates(candidates: GuardianCandidate[]): Promise<void> {
+  if (candidates.length) await put('guardian-candidates', await seal(candidates));
+  else await remove('guardian-candidates');
+}
+
 /** Forgets this device's key and account. The key stays an owner on chain until it is removed. */
 export async function forget(): Promise<void> {
   await remove('device');
+  await remove('owner');
   await remove('account');
   await remove('pending-device');
+  await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await remove('unrecorded-sessions');
+  await remove('guardian-candidates');
 }

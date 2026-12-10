@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../presets/schema.json",
+  "id": "paid-game",
+  "name": "Paid Game",
+  "origins": ["http://localhost:5195"],
+  "chains": {
+    "SN_SEPOLIA": {
+      "contracts": [
+        {
+          "address": "0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc",
+          "name": "Game board",
+          "methods": [
+            { "entrypoint": "move", "name": "Move", "description": "Moves your piece one square.", "sponsored": true }
+          ]
+        },
+        {
+          "address": "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+          "name": "STRK",
+          "methods": [
+            { "entrypoint": "transfer", "name": "Pay an entry fee", "description": "Sends STRK to the game." }
+          ]
+        }
+      ],
+      "limits": [
+        { "token": "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d", "maxPerCall": "0xde0b6b3a7640000", "maxPerWindow": "0x14d1120d7b160000", "windowSeconds": 3600 }
+      ]
+    }
+  }
+}

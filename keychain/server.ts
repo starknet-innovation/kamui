@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
-//   services/backend/deployments.env  KAMUI_ACCOUNT_CLASS_HASH
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting } from './server-config';
+//   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
+// CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
+import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -31,54 +32,112 @@ const need = (value: string | undefined, name: string) => {
   return value;
 };
 
+// The reviewed session presets (presets/README.md). Bundled with the keychain: a folder read
+// once at startup and served to the page in /config.json, never fetched from anywhere else.
+// PRESETS_DIR points elsewhere for a deployment that mounts its own copy, or for the tests.
+async function readPresets(dir: string): Promise<Record<string, unknown>> {
+  const { readdir } = await import('node:fs/promises');
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const files: Record<string, unknown> = {};
+  for (const name of names.sort()) {
+    if (!name.endsWith('.json') || name === 'schema.json') continue;
+    files[name.slice(0, -5)] = await Bun.file(`${dir}/${name}`).json();
+  }
+  return files;
+}
+const presetsDir = process.env.PRESETS_DIR ?? ((await Bun.file(`${import.meta.dir}/presets/README.md`).exists()) ? `${import.meta.dir}/presets` : `${ROOT}/presets`);
+const presets = await readPresets(presetsDir);
+if (production && Object.keys(presets).length === 0) console.warn(`no presets found in ${presetsDir}`);
+
 const PORT = Number(process.env.PORT ?? 5173);
 const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, production);
 const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
-// Must stay identical to PROVING_RPC_ENDPOINT/PROVING_RPC_FALLBACK_ENDPOINT in src/proving.ts.
-// The pinned transport fails over to the second endpoint itself, so both must be connectable.
-const PROVER_RPC = 'https://sepolia.nodes.starknet.org/rpc/v0_10';
-const PROVER_RPC_FALLBACK = 'https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
+const chain = chainProfile(process.env, deployments, production);
+if (chain.ignored.length) console.warn(`${chain.chain}: browser proving needs a class marked production in class-registry.ts, which pins its registry and PROVER_EXECUTOR_ADDRESS; ignoring ${chain.ignored.join(', ')}`);
+if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
 // Public values only. The environment wins over the backend's files, which is how the browser
 // tests point the keychain at their own fakes.
 const config = {
+  chain: chain.chain,
+  // False on a chain without a pinned proving profile: the page then offers no Google or Apple
+  // sign-in, and says why.
+  browserProving: chain.browserProving,
   proverReady: false,
-  proverExecutor: process.env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '',
-  jwkRegistry: process.env.JWK_REGISTRY_ADDRESS ?? deployments.SN_SEPOLIA_REGISTRY_ADDRESS ?? '',
-  googleClientId: need(process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
+  proverExecutor: chain.proverExecutor,
+  jwkRegistry: chain.jwkRegistry,
+  // Only browser proving uses it, so a chain without proving does not require it.
+  googleClientId: chain.browserProving
+    ? need(process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID')
+    : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId: process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '',
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
-  rpcUrl: (production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? 'https://sepolia.nodes.starknet.org/rpc/v0_10',
+  rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
   rpcFallbackUrl: production
     ? (process.env.PUBLIC_RPC_FALLBACK_URL ? publicHttpsUrl(process.env.PUBLIC_RPC_FALLBACK_URL, 'PUBLIC_RPC_FALLBACK_URL') : '')
     : process.env.PUBLIC_RPC_FALLBACK_URL ?? '',
   // Pinned upstream state acquisition deliberately supports only this public endpoint.
-  proverRpcUrl: PROVER_RPC,
-  classHash: need(process.env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.KAMUI_ACCOUNT_CLASS_HASH, 'KAMUI_ACCOUNT_CLASS_HASH'),
+  proverRpcUrl: chain.proverRpcUrl,
+  classHash: need(chain.classHash, 'KAMUI_ACCOUNT_CLASS_HASH'),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,
   // How often the page asks the chain whether a transaction has landed. starknet.js waits 5 s
   // before its first look by default, which is felt on every approval.
   pollMs: Number(process.env.POLL_MS ?? 2000),
+  // The verifier classes declared on this network that an account may adopt through its registry.
+  verifierClasses: {
+    EIP191_SECP256K1: chain.eip191VerifierClass,
+  },
+  // Raw files; the page checks them with the SDK's rules (sdk/src/presets.ts).
+  presets,
 };
 
-const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
+// In production, confirm in the background that every RPC the page may use (PUBLIC_RPC_URL and,
+// if set, PUBLIC_RPC_FALLBACK_URL, which the page switches to when the first fails) is on
+// CHAIN_ID, as the API does for its own node. The keychain starts and serves at once, retries
+// while a node is unreachable (a deployment whose egress cannot reach the public nodes never
+// confirms, and must keep serving: the browser, not the server, talks to them), and stops if
+// either node is on another chain (a Sepolia keychain against a mainnet node, or the other way
+// round, would show accounts and classes from the wrong network).
+if (production) void (async () => {
+  const urls = ([['PUBLIC_RPC_URL', config.rpcUrl], ['PUBLIC_RPC_FALLBACK_URL', config.rpcFallbackUrl]] as const).filter(([, url]) => url);
+  const pending = new Set<string>(urls.map(([name]) => name));
+  while (true) {
+    for (const [name, url] of urls) {
+      if (!pending.has(name)) continue;
+      const result = await rpcChainCheck(url, chain.chain);
+      if (result === 'match') pending.delete(name);
+      if (result === 'mismatch') {
+        console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', event: 'wrong_chain', detail: `CHAIN_ID is ${chain.chain} but ${name} is on another chain` }));
+        process.exit(1);
+      }
+    }
+    if (pending.size === 0) return;
+    await Bun.sleep(15_000);
+  }
+})();
+
 const proverFiles = new Map<string, Uint8Array>();
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
-// only proving requests, so an existing owner can still use the wallet.
-let proverReady = true;
-for (const [path, pin] of Object.entries(manifest.files) as [string, { bytes: number; sha256: string }][]) {
-  const file = Bun.file(`${import.meta.dir}/prover/${path}`);
-  const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
-  if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
-  proverFiles.set(`/prover/v1.0.1/${path}`, new Uint8Array(data));
+// only proving requests, so an existing owner can still use the wallet. Without browser proving
+// the assets are never served, so neither the manifest nor any asset is read (no ~108 MiB held,
+// and a missing manifest does not block startup).
+let proverReady = chain.browserProving;
+if (chain.browserProving) {
+  const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
+  for (const [path, pin] of Object.entries(manifest.files) as [string, { bytes: number; sha256: string }][]) {
+    const file = Bun.file(`${import.meta.dir}/prover/${path}`);
+    const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
+    if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
+    proverFiles.set(`/prover/v1.0.1/${path}`, new Uint8Array(data));
+  }
 }
 config.proverReady = proverReady;
-if (production && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
+if (production && chain.browserProving && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
 let script: string;
 if (production) script = await Bun.file(`${import.meta.dir}/dist/main.js`).text();
 else {
@@ -90,18 +149,20 @@ const page = await Bun.file(`${import.meta.dir}/index.html`).text();
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
-// pepper service, and nothing may put it in a frame.
+// pepper service, and nothing may put it in a frame, except /frame, which the one app its address
+// names may (frameAncestor).
+const csp = (frameAncestors: string) => [
+  "default-src 'none'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self'",
+  "style-src 'self'",
+  `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
+  "base-uri 'none'",
+  "form-action 'none'",
+  `frame-ancestors ${frameAncestors}`,
+].join('; ');
 const security = {
-  'content-security-policy': [
-    "default-src 'none'",
-    "script-src 'self' 'wasm-unsafe-eval'",
-    "worker-src 'self'",
-    "style-src 'self'",
-    `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, config.proverRpcUrl, PROVER_RPC_FALLBACK].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join('; '),
+  'content-security-policy': csp("'none'"),
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
@@ -135,6 +196,7 @@ Bun.serve({
   idleTimeout: 255, // a proof takes tens of seconds
   async fetch(request, server) {
     const url = new URL(request.url);
+    if (url.pathname === '/live' && request.method === 'GET') return respond('{"ok":true}', 'application/json');
     if (url.pathname.startsWith('/prover/v1.0.1/')) {
       if (!proverReady) return new Response('Pinned prover assets unavailable', { status: 503, headers: security });
       // Exact manifest allow-list; no path traversal or directory listing.
@@ -145,7 +207,6 @@ Bun.serve({
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
-    if (url.pathname === '/live' && request.method === 'GET') return respond('{"ok":true}', 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);
       if (!apiProxyAllowed(target, request.method)) return new Response('not found', { status: 404, headers: security });
@@ -160,6 +221,12 @@ Bun.serve({
         // Do not expose backend cookies, cache directives or arbitrary upstream headers.
         return new Response(response.body, { status: response.status, headers: { ...security, 'content-type': 'application/json' } });
       } catch { return new Response('{"error":"API_UNAVAILABLE"}', { status: 502, headers: { ...security, 'content-type': 'application/json' } }); }
+    }
+    if (url.pathname === '/frame') {
+      // The frame page: embeddable by the one origin its address names, and by no one else.
+      const app = frameAncestor(url.searchParams.get('app'));
+      if (!app) return new Response('frame: app must be a bare https origin, or http on localhost', { status: 400, headers: security });
+      return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8', ...security, 'content-security-policy': csp(app) } });
     }
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
       return respond(page, 'text/html; charset=utf-8');

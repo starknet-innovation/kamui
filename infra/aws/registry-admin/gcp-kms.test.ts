@@ -62,7 +62,7 @@ function limbs(felts: string[]) {
   return { r: BigInt(felts[0]) + (BigInt(felts[1]) << 128n), s: BigInt(felts[2]) + (BigInt(felts[3]) << 128n) };
 }
 function signerFor(f: ReturnType<typeof fakeKms>, approve: Config['approve'] = async () => true) {
-  return new KmsK1Signer(f.provider, { keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
+  return new KmsK1Signer(f.provider, { network: 'sepolia', keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
     classHash: '0x456', maxFeeFri: 1000n, approve });
 }
 const details: InvocationsSignerDetails = {
@@ -147,14 +147,14 @@ describe('GCP Cloud KMS k1 provider', () => {
   test('a provider returning the pinned point in uppercase hex still matches', async () => {
     const f = fakeKms();
     const upper = { ...f.provider, keyId: f.provider.keyId, publicKey: async () => `0x${(await f.provider.publicKey()).slice(2).toUpperCase()}` };
-    const signer = new KmsK1Signer(upper, { keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
+    const signer = new KmsK1Signer(upper, { network: 'sepolia', keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
       classHash: '0x456', maxFeeFri: 1000n, approve: async () => true });
     expect(await signer.getPubKey()).toBe(`0x${f.publicKey.toLowerCase().slice(4)}`);
   });
 
   test('public key that differs from the pinned key is refused before signing', async () => {
     const f = fakeKms(), other = fakeKms('02'.repeat(32));
-    const signer = new KmsK1Signer(f.provider, { keyId: VERSION, publicKey: other.publicKey, accountAddress: '0x123',
+    const signer = new KmsK1Signer(f.provider, { network: 'sepolia', keyId: VERSION, publicKey: other.publicKey, accountAddress: '0x123',
       classHash: '0x456', maxFeeFri: 1000n, approve: async () => true });
     await expect(signer.signTransaction(calls, details)).rejects.toThrow('KMS_PUBLIC_KEY_MISMATCH');
     expect(f.requests.some(r => r.url.endsWith(':asymmetricSign'))).toBe(false);
@@ -163,7 +163,7 @@ describe('GCP Cloud KMS k1 provider', () => {
   test('signature from another key fails recovery/verification', async () => {
     const f = fakeKms(), other = fakeKms('02'.repeat(32));
     const provider = { ...f.provider, signDigest: other.provider.signDigest };
-    const signer = new KmsK1Signer(provider, { keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
+    const signer = new KmsK1Signer(provider, { network: 'sepolia', keyId: VERSION, publicKey: f.publicKey, accountAddress: '0x123',
       classHash: '0x456', maxFeeFri: 1000n, approve: async () => true });
     await expect(signer.signTransaction(calls, details)).rejects.toThrow('KMS_SIGNATURE_INVALID');
   });
@@ -172,7 +172,7 @@ describe('GCP Cloud KMS k1 provider', () => {
     let tokens = 0;
     const provider = gcpKmsProvider(VERSION, { fetch: (() => { throw new Error('must not fetch'); }) as any,
       tokenSource: async () => { tokens++; return TOKEN; } });
-    const signer = new KmsK1Signer(provider, { keyId: VERSION, publicKey: fakeKms().publicKey,
+    const signer = new KmsK1Signer(provider, { network: 'sepolia', keyId: VERSION, publicKey: fakeKms().publicKey,
       accountAddress: '0x123', classHash: '0x456', maxFeeFri: 1000n, approve: async () => false });
     await expect(signer.signTransaction(calls, details)).rejects.toThrow('KMS_NOT_APPROVED');
     expect(tokens).toBe(0);
@@ -235,7 +235,7 @@ describe('GCP Cloud KMS k1 provider', () => {
       expect(GCP_KEY_VERSION.test(bad)).toBe(false);
       expect(() => gcpKmsProvider(bad, { tokenSource: async () => TOKEN })).toThrow('KMS_CONFIG_INVALID');
     }
-    expect(() => new KmsK1Signer(fakeKms().provider, { keyId: VERSION.replace(/1$/, '2'), publicKey: fakeKms().publicKey,
+    expect(() => new KmsK1Signer(fakeKms().provider, { network: 'sepolia', keyId: VERSION.replace(/1$/, '2'), publicKey: fakeKms().publicKey,
       accountAddress: '0x123', classHash: '0x456', maxFeeFri: 1n, approve: async () => true })).toThrow('KMS_CONFIG_INVALID');
     expect(tokenModeFromEnv({})).toBe('gcloud');
     expect(tokenModeFromEnv({ KAMUI_GCP_TOKEN_SOURCE: 'adc' })).toBe('adc');

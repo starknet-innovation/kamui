@@ -14,6 +14,12 @@ import {
   sponsor,
   type Connection,
 } from '../../sdk/src';
+import pingDemo from '../../presets/ping-demo.json';
+
+/** The contract the reviewed preset covers on Sepolia. A `TARGET` elsewhere asks for its own scope. */
+const PRESET_TARGET = pingDemo.chains.SN_SEPOLIA.contracts[0]!.address;
+/** The origins the preset lists; the keychain refuses it from any other. */
+const PRESET_ORIGINS: string[] = pingDemo.origins;
 
 /** A u256 as calldata: low half, then high half. */
 const amount = (value: bigint) => {
@@ -60,6 +66,12 @@ function connect() {
         appName: 'Ping demo',
         validUntil: Math.floor(Date.now() / 1000) + 2 * 3600,
         maxCalls: 20,
+        // The reviewed preset presets/ping-demo.json names this scope for its listed origins and its
+        // own contract only: the keychain refuses a preset from another origin (another PORT, or
+        // 127.0.0.1), and with another TARGET the preset's scope would replace this one and every
+        // ping would be out of scope. The calls are sent too, for a keychain that does not
+        // know presets yet.
+        ...(BigInt(config.target) === BigInt(PRESET_TARGET) && PRESET_ORIGINS.includes(location.origin) ? { preset: 'ping-demo' } : {}),
         calls: [{ to: config.target, entrypoint: 'ping' }],
       },
       sessionStorage,

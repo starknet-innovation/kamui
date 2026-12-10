@@ -30,7 +30,7 @@ Build on the workstation/CI for the target architecture, outside either small ho
 
 ```sh
 docker build --platform linux/amd64 -f keychain/Dockerfile -t kamui-keychain:review .
-docker build --platform linux/amd64 -f services/backend/src/services/api/Dockerfile -t kamui-backend:review services/backend
+docker build --platform linux/amd64 -f services/backend/src/services/api/Dockerfile --build-context presets=presets -t kamui-backend:review services/backend
 docker build --platform linux/amd64 -f services/pepper/Dockerfile -t kamui-pepper:review services/pepper
 docker build --platform linux/amd64 -f infra/aws/lean/backup/Dockerfile -t kamui-postgres:review infra/aws/lean/backup
 ```

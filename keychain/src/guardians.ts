@@ -1,0 +1,152 @@
+// Guardians, from the account page: who can recover the account together, the threshold, the
+// proposals in flight and the recovery in flight. Guardians never sign transactions; a change to
+// the set is a 48-hour proposal (24 to remove) and a recovery is a 7-day delay any owner cancels.
+// The device signed in here sends every change through wallet sponsorship.
+import {
+  GUARDIAN_RECOVERY_DELAY_SECONDS,
+  KamuiReader,
+  MAX_GUARDIANS,
+  OWNER_KINDS,
+  cancelGuardianRecoveryCall,
+  evmOwnerSigner,
+  executeAddGuardianCall,
+  executeGuardianThresholdCall,
+  executeRemoveGuardianCall,
+  guardianOpPayload,
+  guardianRecoveryExpired,
+  ownerKindName,
+  proposeAddGuardianCall,
+  proposeGuardianThresholdCall,
+  proposeRemoveGuardianCall,
+  readStarkPublicKey,
+  walletOwnerSigner,
+  type GuardianRecord,
+  type PendingGuardianRecovery,
+  type PendingOp,
+} from '../../sdk/src';
+import { hash, type Call, type TypedData } from 'starknet';
+import { shortStringFelt } from '../../sdk/src/utils';
+import { provider } from './context';
+import { sameFelt } from './ui';
+import { eip191Status, ethereumProvider, inWords, starknetWallets, type InjectedStarknetWallet } from './wallets';
+
+export type GuardianState = {
+  guardians: GuardianRecord[];
+  threshold: number;
+  recovery: PendingGuardianRecovery;
+  /** Proposals in flight for this page's actions, with whether their timelock has passed. */
+  pending: { kind: 'add' | 'remove' | 'threshold'; label: string; opId: string; op: PendingOp; ready: boolean; execute: Call }[];
+};
+
+const now = () => Math.floor(Date.now() / 1000);
+
+/** The summed weight of the guardians: the most the threshold can be. */
+export const totalWeight = (guardians: GuardianRecord[]) => guardians.reduce((sum, g) => sum + g.weight, 0);
+
+/**
+ * Whether every guardian has weight 1, as every guardian this page adds does. Only then is the
+ * threshold (a summed weight on chain) the number of guardians who must approve.
+ */
+export const everyWeightOne = (guardians: GuardianRecord[]) => guardians.every((g) => g.weight === 1);
+
+/**
+ * Everything the Guardians section shows, in four reads plus the live proposals for the obvious
+ * changes. Each proposal is found through the account's own pointer to the live op for that
+ * change (`liveOpFor`), so it is found whatever the account's proposal count has reached.
+ */
+export async function readGuardians(reader: KamuiReader, account: string, candidates: { kind: string; pubkey: string[]; label: string }[]): Promise<GuardianState> {
+  const [guardians, threshold, recovery] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);
+  const pending: GuardianState['pending'] = [];
+  for (const c of candidates) {
+    const op = guardianOpPayload({ add: { kind: c.kind, pubkey: c.pubkey, weight: 1 } });
+    const found = await reader.liveOpFor(op.kind, op.payload);
+    if (found) pending.push({ kind: 'add', label: c.label, ...found, ready: found.op.validAfter <= now(), execute: executeAddGuardianCall(account, found.opId, c.kind, c.pubkey, 1) });
+  }
+  for (const g of guardians) {
+    const op = guardianOpPayload({ remove: { guardianId: g.id, kind: g.kind, pubkey: g.pubkey } });
+    const found = await reader.liveOpFor(op.kind, op.payload);
+    if (found) pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, ready: found.op.validAfter <= now(), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
+  }
+  // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
+  // summed weight; with every guardian at weight 1 that is the number who must approve.
+  const total = totalWeight(guardians);
+  const counted = everyWeightOne(guardians);
+  for (let t = 1; t <= Math.max(1, guardians.length); t++) {
+    const op = guardianOpPayload({ threshold: t });
+    const found = await reader.liveOpFor(op.kind, op.payload);
+    const label = counted ? `${t} of ${guardians.length} to recover` : `a total weight of ${t} of ${total} to recover`;
+    if (found) pending.push({ kind: 'threshold', label, ...found, ready: found.op.validAfter <= now(), execute: executeGuardianThresholdCall(account, found.opId, t) });
+  }
+  return { guardians, threshold, recovery, pending };
+}
+
+/**
+ * What a wallet signs before it is proposed as a guardian: a hash no transaction, ownership
+ * acceptance or recovery can have, bound to the account it would guard.
+ */
+export const guardianProbeHash = (account: string) => hash.computePoseidonHashOnElements([shortStringFelt('kamui-guardian-probe'), account]);
+
+/**
+ * A wallet extension as a guardian candidate: its kind and key, read from its account, and a
+ * probe signature that shows it can approve a recovery. At recovery its approval goes through
+ * `walletOwnerSigner`, which accepts exactly one Stark signature from that key; a wallet that signs
+ * with several (a guardian such as Argent Shield, a hardware signer) would be a guardian whose
+ * approval is always refused, so it is refused here, with the same check, before it is proposed.
+ */
+export async function starknetWalletGuardian(wallet: InjectedStarknetWallet, chainId: string, account: string): Promise<{ kind: string; pubkey: string[]; label: string }> {
+  const [address] = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
+  if (!address) throw new Error(`${wallet.name} gave no account.`);
+  if (!sameFelt((await wallet.request({ type: 'wallet_requestChainId' })) as string, chainId)) throw new Error(`${wallet.name} is on another network.`);
+  const starkPublicKey = await readStarkPublicKey(provider, address);
+  if (!starkPublicKey) throw new Error(`${wallet.name}'s account does not expose a single signing key, so it cannot be a guardian.`);
+  const signer = walletOwnerSigner({
+    account,
+    chainId,
+    starkPublicKey,
+    walletAddress: address,
+    signTypedData: (data: TypedData) => wallet.request({ type: 'wallet_signTypedData', params: data }) as Promise<string[]>,
+    selectedAddress: async () => ((await wallet.request({ type: 'wallet_requestAccounts' })) as string[])[0]!,
+  });
+  try {
+    await signer.sign(guardianProbeHash(account));
+  } catch (error) {
+    const message = (error as Error).message ?? '';
+    if (/not supported|does not verify|out of range/.test(message)) {
+      throw new Error(`${wallet.name} did not sign with its account's one signing key, so it could not approve a recovery and cannot be a guardian. A wallet with a guardian (such as Argent Shield), a hardware signer or several signers is not supported.`);
+    }
+    throw error;
+  }
+  return { kind: OWNER_KINDS.STARK_SNIP12, pubkey: [starkPublicKey, address], label: `${wallet.name} (Starknet wallet)` };
+}
+
+/**
+ * An Ethereum wallet as a guardian candidate. Its public key is only known from a signature, so
+ * it signs a fixed statement once (`personal_sign` of a hash of the account address); the
+ * signature is not sent anywhere, only the recovered key is used.
+ */
+export async function ethereumWalletGuardian(account: string): Promise<{ kind: string; pubkey: string[]; label: string } | null> {
+  const ethereum = ethereumProvider();
+  if (!ethereum) return null;
+  const [address] = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
+  if (!address) throw new Error('The Ethereum wallet gave no account.');
+  const signer = evmOwnerSigner({ provider: ethereum, address });
+  await signer.sign(account);
+  return { kind: OWNER_KINDS.EIP191_SECP256K1, pubkey: signer.pubkey, label: 'Ethereum wallet' };
+}
+
+export const guardianCalls = {
+  proposeAdd: (account: string, c: { kind: string; pubkey: string[] }) => proposeAddGuardianCall(account, c.kind, c.pubkey, 1),
+  proposeRemove: (account: string, id: number) => proposeRemoveGuardianCall(account, id),
+  proposeThreshold: (account: string, t: number) => proposeGuardianThresholdCall(account, t),
+  veto: (account: string) => cancelGuardianRecoveryCall(account),
+};
+
+export const recoveryWords = (recovery: PendingGuardianRecovery) =>
+  guardianRecoveryExpired(recovery)
+    ? 'was never completed and can no longer be'
+    : recovery.readyAt <= now()
+      ? 'can be completed now'
+      : `can be completed ${inWords(recovery.readyAt)}`;
+
+export const RECOVERY_DAYS = GUARDIAN_RECOVERY_DELAY_SECONDS / 86_400;
+export { MAX_GUARDIANS, eip191Status, starknetWallets };

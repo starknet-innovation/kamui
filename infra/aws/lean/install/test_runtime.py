@@ -27,6 +27,15 @@ class RuntimeTests(unittest.TestCase):
         root = Path(d.name).resolve();root.chmod(0o700)
         return root
 
+    def test_metadata_reads_the_sepolia_class_hash_from_the_repository_deployments_file(self):
+        root = self.fixture()
+        backend = root/'backend.env'; backend.write_text('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID=123-test.apps.googleusercontent.com\nRELAYER_ADDRESS=0x123\n'); backend.chmod(0o600)
+        pepper = root/'pepper.env'; pepper.write_text('KMS_KEY_ID=k\nPEPPER_KEY_CHECK=c\nGOOGLE_AUDIENCES=a\n'); pepper.chmod(0o600)
+        (root/'aws-input.json').write_text(json.dumps({'pepper': {'pepper_key_id': 'k'}, 'backend': {'backup_bucket': 'b'}})); (root/'aws-input.json').chmod(0o600)
+        data = runtime.load_metadata(root, {'backend_env': backend, 'pepper_env': pepper})
+        self.assertEqual(data['classHash'], runtime.CLASS)
+        self.assertEqual(data['registryAddress'], runtime.REGISTRY)
+
     def test_prepare_is_private_idempotent_and_never_startup_ready(self):
         root = self.fixture()
         first = runtime.prepare(root, metadata())
@@ -260,6 +269,13 @@ class FundingDecisionsTests(DecisionsTests):
         runtime.prepare(root, metadata())
         self.assertEqual(json.loads((backend/'funding-policy.json').read_text())['apps'], policy['apps'])
 
+    def test_an_approved_app_may_name_its_preset(self):
+        root, backend = self.fixture()
+        policy = open_policy(apps={'app-key-0123456789ab': approved_app(preset='ping-demo')})
+        self.decide(root, {'version': 1, 'funding': {'deploysPerHour': 10, 'policy': policy}})
+        runtime.prepare(root, metadata())
+        self.assertEqual(json.loads((backend/'funding-policy.json').read_text())['apps'], policy['apps'])
+
     def test_apps_external_paymasters_and_inconsistent_caps_are_refused(self):
         cases = [
             (open_policy(apps={'app-key-0123456789ab': {}}), 'RUNTIME_FUNDING_APP_INVALID'),
@@ -267,6 +283,8 @@ class FundingDecisionsTests(DecisionsTests):
             (open_policy(apps={'app-key-0123456789ab': approved_app(credentialHash='A'*64)}), 'RUNTIME_FUNDING_APP_INVALID'),
             (open_policy(apps={'app-key-0123456789ab': approved_app(credentialHash=runtime.EMPTY_SHA256)}), 'RUNTIME_FUNDING_APP_INVALID'),
             (open_policy(apps={'app-key-0123456789ab': approved_app(token='never-here')}), 'RUNTIME_FUNDING_APP_INVALID'),
+            (open_policy(apps={'app-key-0123456789ab': approved_app(preset='Ping Demo')}), 'RUNTIME_FUNDING_APP_INVALID'),
+            (open_policy(apps={'app-key-0123456789ab': approved_app(preset=7)}), 'RUNTIME_FUNDING_APP_INVALID'),
             (open_policy(apps={'app-key-0123456789ab': approved_app(maxFeePerTx='2000000000000000000000')}), 'RUNTIME_FUNDING_POLICY_INVALID'),
             (open_policy(external=True), 'RUNTIME_EXTERNAL_PAYMASTER_REQUIRES_REVIEW'),
             (open_policy(fee='2000000000000000000000'), 'RUNTIME_FUNDING_POLICY_INVALID'),

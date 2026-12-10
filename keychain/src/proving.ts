@@ -1,20 +1,25 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
 import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
+import { MAINNET_PROVER_RPC, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, type ClientProver } from '../../sdk/src';
 
 export const PROVER_ASSETS = '/prover/v1.0.1/';
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
-export const PROVING_RPC_ENDPOINT = 'https://sepolia.nodes.starknet.org/rpc/v0_10';
-export const PROVING_RPC_FALLBACK_ENDPOINT = 'https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
+// One definition, shared with server.ts's connect allow-list.
+export const PROVING_RPC_ENDPOINT = SEPOLIA_PROVER_RPC;
+export const PROVING_RPC_FALLBACK_ENDPOINT = SEPOLIA_PROVER_RPC_FALLBACK;
 const PROVING_TIMEOUT_MS = 20 * 60_000;
 const MEMORY64 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
 export function provingSupported(): boolean {
   return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && WebAssembly.validate(MEMORY64);
 }
-export function assertBrowserProvingSupported(endpoint = PROVING_RPC_ENDPOINT) {
-  if (endpoint !== PROVING_RPC_ENDPOINT) throw new Error('Browser proving requires the pinned public Sepolia RPC endpoint.');
+// The primary endpoint per network; the transport itself checks the chain id and falls back.
+const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };
+/** Accepts only the pinned endpoint of the keychain's own network. */
+export function assertBrowserProvingSupported(endpoint: string, chain: string) {
+  if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
   if (!provingSupported()) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
@@ -22,14 +27,33 @@ const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/
 const integer = (v: Uint8Array) => BigInt('0x' + Array.from(v, b => b.toString(16).padStart(2, '0')).join(''));
 const base64 = (v: Uint8Array) => { let s = ''; for (let i = 0; i < v.length; i += 8192) s += String.fromCharCode(...v.subarray(i, i + 8192)); return btoa(s); };
 
+/**
+ * The chain information the virtual transaction commits to, by chain id. The STRK token is the
+ * same contract on both networks; the OS config hash a proof carries is derived from the chain id
+ * and that token (sdk/src/client-proving.ts). Both mainnet addresses answer symbol() STRK and ETH.
+ */
+const PROVING_CHAINS: Record<string, { chain_id: string; eth_fee_token_address: string; strk_fee_token_address: string }> = {
+  [BigInt('0x534e5f5345504f4c4941').toString()]: {
+    chain_id: 'SN_SEPOLIA',
+    eth_fee_token_address: '0x216e06f4761eb833ec9fbc9d08ae554427a2e6f23539d669a26d7e9997222b3',
+    strk_fee_token_address: '0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d',
+  },
+  [BigInt('0x534e5f4d41494e').toString()]: {
+    chain_id: 'SN_MAIN',
+    eth_fee_token_address: '0x49d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7',
+    strk_fee_token_address: '0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d',
+  },
+};
+
 export function createVirtualTransaction(chain: string, executor: string, account: string, calldata: string[], nonce: string) {
-  if (BigInt(chain) !== BigInt('0x534e5f5345504f4c4941')) throw new Error('prover: only Sepolia is supported');
+  const profile = PROVING_CHAINS[BigInt(chain).toString()];
+  if (!profile) throw new Error('prover: browser proving has no pinned profile for this network');
   const zero = { max_amount: '0x0', max_price_per_unit: '0x0' };
   return {
     captured_chain_id: felt(chain),
-    chain_info: { chain_id: 'SN_SEPOLIA', is_l3: false, fee_token_addresses: {
-      eth_fee_token_address: '0x216e06f4761eb833ec9fbc9d08ae554427a2e6f23539d669a26d7e9997222b3',
-      strk_fee_token_address: '0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d',
+    chain_info: { chain_id: profile.chain_id, is_l3: false, fee_token_addresses: {
+      eth_fee_token_address: profile.eth_fee_token_address,
+      strk_fee_token_address: profile.strk_fee_token_address,
     } },
     transaction: { sender_address: felt(executor), calldata: ['0x1', felt(account), hash.getSelectorFromName('prove_jwt'), felt(calldata.length), ...calldata.map(felt)],
       signature: ['0x0', '0x0'], nonce: felt(nonce), resource_bounds: { l1_gas: zero, l1_data_gas: zero, l2_gas: { max_amount: '0x3b9aca00', max_price_per_unit: '0x0' } },
@@ -39,9 +63,9 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
 
 type Receipt = { kind: string; proof?: number[]; output_preimage?: string[] };
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
-export function browserProver(args: { rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal }): ClientProver {
+export function browserProver(args: { chain: string; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal }): ClientProver {
   return async (request, anchor) => {
-    assertBrowserProvingSupported(args.rpcUrl);
+    assertBrowserProvingSupported(args.rpcUrl, args.chain);
     const lifetime = new AbortController();
     const deadline = Date.now() + PROVING_TIMEOUT_MS;
     let controller: Controller | undefined;
@@ -122,7 +146,7 @@ export function browserProver(args: { rpcUrl: string; executor: string; registry
       const proof = Uint8Array.from(receipt.proof);
       const expectedHeader = Uint8Array.from(V2_HEADER.match(/../g)!, x => parseInt(x, 16));
       if (proof.length > 480_000 || proof.length <= expectedHeader.length || !expectedHeader.every((b, i) => proof[i] === b)) throw new Error('prover: incompatible proof profile');
-      const proofFacts = clientProofFacts(receipt.output_preimage, recoveryMessage(request.account, identity(claims, request.pepper), request.newPubkey, anchor));
+      const proofFacts = clientProofFacts(receipt.output_preimage, recoveryMessage(request.account, identity(claims, request.pepper), request.newPubkey, anchor), chain);
       return { proof: base64(proof), proofFacts };
     };
     try {

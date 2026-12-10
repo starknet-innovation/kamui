@@ -7,14 +7,44 @@
 //
 // Skipped when no devnet answers on DEVNET_URL (default http://127.0.0.1:5050).
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { Account, RpcProvider, json, num, type Call, type TypedData } from 'starknet';
+import { Account, RpcProvider, ec, json, num, typedData as snip12, type Call, type TypedData } from 'starknet';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 import {
   KamuiReader,
+  OWNER_KINDS,
+  OWNER_VALIDATE_GAS,
   SESSION_KEY_INTERFACE_ID,
   SRC6_ID,
   SRC9_V2_ID,
   accountAddress,
   addOwnerCall,
+  addOwnerOfKindCall,
+  createOwnerAccount,
+  ownerKey,
+  ownerOutsideExecutionWith,
+  ownerSignTypedDataWith,
+  passkeyOwnerSigner,
+  removeOwnerOfKindCall,
+  signNewOwnerWith,
+  walletOwnerSigner,
+  evmOwnerSigner,
+  evmPubkeyFelts,
+  executeVerifierClassCall,
+  proposeVerifierClassCall,
+  proposedOps,
+  verifierOpId,
+  VERIFIER_TIMELOCK_SECONDS,
+  eip191Digest,
+  GUARDIAN_ADD_TIMELOCK_SECONDS,
+  GUARDIAN_RECOVERY_DELAY_SECONDS,
+  cancelGuardianRecoveryCall,
+  executeAddGuardianCall,
+  finalizeGuardianRecoveryCall,
+  guardianOpId,
+  initiateGuardianRecoveryCall,
+  proposeAddGuardianCall,
+  signGuardianApprovalWith,
   createSessionAccount,
   createSessionCalls,
   deployAccountCall,
@@ -26,14 +56,17 @@ import {
   revokeSessionCall,
   sessionCall,
   sessionOutsideExecution,
+  sessionSignature,
   sessionSignTypedData,
   signNewOwner,
   type Connection,
   typedDataHash,
   verifyMessageSignature,
+  verifySessionMessageSignature,
   type KeyPair,
   type SessionParams,
 } from '../src';
+import { ORIGIN, RP_ID, SoftwarePasskeys } from './passkey-helpers';
 
 const RPC = process.env.DEVNET_URL ?? 'http://127.0.0.1:5050';
 const ARTIFACTS = `${import.meta.dir}/../../contracts/target/dev`;
@@ -94,6 +127,7 @@ describe.skipIf(!devnetUp)('devnet', () => {
   const asOwner = (calls: Call[], key = owner) =>
     relay(ownerOutsideExecution({ chainId, account, calls, ownerPrivateKey: key.privateKey, window: { executeBefore: session.validUntil } }));
   const count = async () => Number(BigInt((await provider.callContract({ contractAddress: target, entrypoint: 'count', calldata: [] }))[0]!));
+  const count2 = count;
   const ping = (): Call => ({ contractAddress: target, entrypoint: 'ping', calldata: [] });
   const spend = (amount: number): Call => ({ contractAddress: target, entrypoint: 'transfer', calldata: ['0x1', num.toHex(amount), '0x0'] });
   const sessionParams = (): SessionParams => ({
@@ -134,6 +168,8 @@ describe.skipIf(!devnetUp)('devnet', () => {
     chainId = await provider.getChainId();
     const [first] = await rpc<{ address: string; private_key: string }[]>('devnet_getPredeployedAccounts', {});
     relayer = new Account({ provider, address: first!.address, signer: first!.private_key });
+    // The verifier classes the account library-calls for owners that are not a device key.
+    for (const verifier of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier']) await declare(verifier);
     account = await deploy(await declare('DevAccount'), [owner.publicKey]);
     target = await deploy(await declare('Target'), []);
     await rpc('devnet_mint', { address: account, amount: Number(100n * STRK), unit: 'FRI' });
@@ -230,20 +266,26 @@ describe.skipIf(!devnetUp)('devnet', () => {
     await expect(sessionAccount.estimateInvokeFee(removeOwnerCall(account, owner.publicKey))).rejects.toThrow();
   }, TIMEOUT);
 
-  test('the account accepts typed data signed by a live session and by an owner (is_valid_signature)', async () => {
-    const accepts = (signature: string[], data = signIn()) => verifyMessageSignature(provider, account, data, signature);
+  test('the account verifies owner and session messages through separate methods', async () => {
+    const accepts = (signature: string[], data = signIn()) => verifySessionMessageSignature(provider, account, data, signature);
 
     // The session, in the format `sessionSignTypedData` produces.
     const bySession = sessionSignTypedData(connection(), signIn());
     expect(bySession).toHaveLength(4);
     expect(await accepts(bySession)).toBe(true);
-    // The raw entry point answers 'VALID', as SNIP-6 says.
+    const sessionAccount = createSessionAccount({ provider, address: account, sessionPrivateKey: session.privateKey, validUntil: session.validUntil });
+    expect(await sessionAccount.signMessage(signIn())).toEqual(bySession);
+
+    // Check the legacy shape over the actual message hash at the owner-only entry point.
+    const messageHash = typedDataHash(signIn(), account);
+    const rawSignature = sessionSignature(messageHash, session);
     const raw = await provider.callContract({
       contractAddress: account,
       entrypoint: 'is_valid_signature',
-      calldata: [typedDataHash(signIn(), account), '0x4', ...bySession],
+      calldata: [messageHash, '0x4', ...rawSignature],
     });
-    expect(BigInt(raw[0]!)).toBe(BigInt('0x56414c4944'));
+    expect(BigInt(raw[0]!)).toBe(0n);
+    expect(await accepts(rawSignature)).toBe(false);
 
     // Not for another message, not with another expiry, not from a key that is no session.
     expect(await accepts(bySession, signIn('0x9999'))).toBe(false);
@@ -254,8 +296,9 @@ describe.skipIf(!devnetUp)('devnet', () => {
     expect(await accepts(sessionSignTypedData({ account: target, session }, signIn()))).toBe(false);
 
     // An owner, as the keychain signs a sign-message request.
-    expect(await accepts(ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
-    expect(await accepts(ownerSignTypedData(signIn(), account, newKeyPair().privateKey))).toBe(false);
+    expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
+    expect(await verifyMessageSignature(provider, account, signIn(), bySession)).toBe(false);
+    expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, newKeyPair().privateKey))).toBe(false);
   }, TIMEOUT);
 
   test('nonces used out of order are never handed out again', async () => {
@@ -310,15 +353,235 @@ describe.skipIf(!devnetUp)('devnet', () => {
     // The session was renewed above: its signatures carry the renewed deadline, and one made
     // with the deadline from before the renewal is already refused.
     const renewed = { ...session, validUntil: session.validUntil + 3600 };
-    expect(await verifyMessageSignature(provider, account, signIn(), sessionSignTypedData(connection(), signIn()))).toBe(false);
+    expect(await verifySessionMessageSignature(provider, account, signIn(), sessionSignTypedData(connection(), signIn()))).toBe(false);
     const stillValid = sessionSignTypedData({ account, session: renewed }, signIn());
-    expect(await verifyMessageSignature(provider, account, signIn(), stillValid)).toBe(true);
+    expect(await verifySessionMessageSignature(provider, account, signIn(), stillValid)).toBe(true);
     const third = newKeyPair();
     await asOwner([addOwnerCall(account, third.publicKey, signNewOwner(account, await reader.ownersAnchor(), third.privateKey))]);
     expect((await reader.session(session.publicKey)).exists).toBe(false);
     expect(await refusal(await sponsored([ping()], 2))).toContain('Kamui: invalid session');
     // Its message signatures stop verifying too; the owner's still do.
-    expect(await verifyMessageSignature(provider, account, signIn(), stillValid)).toBe(false);
+    expect(await verifySessionMessageSignature(provider, account, signIn(), stillValid)).toBe(false);
     expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
+  }, TIMEOUT);
+
+  test('a passkey and a Starknet wallet become owners and sign self-paid, sponsored and message signatures', async () => {
+    const window = { executeBefore: Math.floor(Date.now() / 1000) + 3600 };
+    const authenticator = new SoftwarePasskeys();
+    const entry = await authenticator.enroll();
+    const passkey = passkeyOwnerSigner({ credentialId: entry.id, publicKey: entry.publicKey, rpId: RP_ID, origin: ORIGIN, credentials: authenticator });
+
+    // The device key adds the passkey; the passkey's acceptance is its own signature over the anchor.
+    const epoch = await reader.sessionEpoch();
+    const acceptance = await signNewOwnerWith(passkey, account, await reader.ownersAnchor());
+    await asOwner([addOwnerOfKindCall(account, passkey.kind, passkey.pubkey, acceptance)]);
+    const slot = await reader.ownerSlot(passkey.kind, passkey.pubkey);
+    expect(slot).not.toBeNull();
+    expect(await reader.ownerAt(slot!)).toEqual({ slot: slot!, kind: passkey.kind, pubkey: passkey.pubkey });
+    expect((await reader.owners()).map(BigInt)).toContain(BigInt(ownerKey(passkey.kind, passkey.pubkey)));
+    expect(await reader.sessionEpoch()).toBe(epoch + 1);
+    expect(BigInt(await reader.verifierClass(passkey.kind))).not.toBe(0n);
+    expect(entry.counter).toBe(1);
+
+    // Self-paid: the estimate runs with a placeholder (no prompt) and the validation gas added;
+    // the receipt stays under the bound and the passkey was asked exactly once.
+    const owned = createOwnerAccount({ provider, address: account, owner: passkey, slot: slot! });
+    const before = await count();
+    const estimate = await owned.estimateInvokeFee(ping());
+    expect(entry.counter).toBe(1);
+    const sent = await owned.execute(ping());
+    const receipt = (await provider.waitForTransaction(sent.transaction_hash)) as any;
+    expect(receipt.execution_status).toBe('SUCCEEDED');
+    expect(entry.counter).toBe(2);
+    expect(await count()).toBe(before + 1);
+    const used = BigInt(receipt.execution_resources.l2_gas);
+    expect(used).toBeLessThanOrEqual(estimate.resourceBounds.l2_gas.max_amount);
+    expect(used).toBeGreaterThan(OWNER_VALIDATE_GAS[OWNER_KINDS.STARK]);
+
+    // Sponsored, and typed data (bound to the slot: the same payload under another slot is refused).
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: passkey, slot: slot!, window }));
+    expect(await count()).toBe(before + 2);
+    const signature = await ownerSignTypedDataWith(signIn(), account, passkey, slot!);
+    expect(await verifyMessageSignature(provider, account, signIn(), signature)).toBe(true);
+    expect(await verifyMessageSignature(provider, account, signIn('0x9999'), signature)).toBe(false);
+    expect(await verifyMessageSignature(provider, account, signIn(), await ownerSignTypedDataWith(signIn(), account, passkey, 0))).toBe(false);
+
+    // A Starknet wallet (a Stark key behind wallet_signTypedData) becomes a co-owner and sends a sponsored call.
+    const walletKey = newKeyPair();
+    const walletAddress = '0x123abc';
+    const wallet = walletOwnerSigner({
+      account,
+      chainId,
+      starkPublicKey: walletKey.publicKey,
+      walletAddress,
+      signTypedData: async (data) => {
+        const { r, s } = ec.starkCurve.sign(snip12.getMessageHash(data, walletAddress), walletKey.privateKey);
+        return [num.toHex(r), num.toHex(s)];
+      },
+    });
+    await asOwner([addOwnerOfKindCall(account, wallet.kind, wallet.pubkey, await signNewOwnerWith(wallet, account, await reader.ownersAnchor()))]);
+    const walletSlot = await reader.ownerSlot(wallet.kind, wallet.pubkey);
+    expect(walletSlot).not.toBeNull();
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: wallet, slot: walletSlot!, window }));
+    expect(await count()).toBe(before + 3);
+
+    // The wallet removes the passkey, which then signs nothing.
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [removeOwnerOfKindCall(account, passkey.kind, passkey.pubkey)], signer: wallet, slot: walletSlot!, window }));
+    expect(await reader.ownerSlot(passkey.kind, passkey.pubkey)).toBeNull();
+    const dead = await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: passkey, slot: slot!, window });
+    expect(await refusal(dead)).toContain('invalid signature');
+  }, TIMEOUT);
+  test('the account adopts the EIP-191 class through its registry and an Ethereum key becomes an owner', async () => {
+    // Windows come from the chain's clock: this test moves it two days ahead, and a devnet kept
+    // between runs is already ahead of this machine.
+    const later = async () => ({ executeBefore: Number(((await provider.getBlock('latest')) as any).timestamp) + 3600 });
+    const asOwnerLater = async (calls: Call[]) => relay(ownerOutsideExecution({ chainId, account, calls, ownerPrivateKey: owner.privateKey, window: await later() }));
+    // Every registry class declares; the EIP-191 one is adopted below.
+    const classes: Record<string, string> = {};
+    for (const name of ['Secp256k1Verifier', 'EIP191Secp256k1Verifier', 'EIP712Secp256k1Verifier', 'P256Verifier', 'Ed25519Verifier', 'JwtES256AppleVerifier', 'JwtES256AppleSubVerifier']) classes[name] = await declare(name);
+    const kind = OWNER_KINDS.EIP191_SECP256K1;
+    const classHash = classes['EIP191Secp256k1Verifier']!;
+    expect(BigInt(await reader.verifierClass(kind))).toBe(0n);
+
+    // The owner proposes; the op id is in the receipt and is the one the SDK computes.
+    const proposal = ownerOutsideExecution({ chainId, account, calls: [proposeVerifierClassCall(account, kind, classHash)], ownerPrivateKey: owner.privateKey, window: await later() });
+    const { transaction_hash } = await relayer.execute(proposal);
+    const receipt = (await provider.waitForTransaction(transaction_hash)) as any;
+    expect(receipt.execution_status).toBe('SUCCEEDED');
+    const [op] = proposedOps(account, receipt);
+    expect(op).toBeDefined();
+    expect(op!.kind).toBe('ADD_VERIFIER');
+    const found = await reader.verifierProposal(kind, classHash);
+    expect(found).not.toBeNull();
+    expect(BigInt(found!.opId)).toBe(BigInt(op!.opId));
+    expect(BigInt(verifierOpId(kind, classHash, 0))).toBe(BigInt(op!.opId));
+    expect(found!.op.validAfter).toBe(op!.validAfter);
+    // Only the account executes it (a proposed class must never run on a stranger's call), and
+    // not before the timelock.
+    const execute = executeVerifierClassCall(account, op!.opId, kind, classHash);
+    expect(await refusal(execute)).toContain('Account: unauthorized');
+    expect(await refusal(ownerOutsideExecution({ chainId, account, calls: [execute], ownerPrivateKey: owner.privateKey, window: await later() }))).toContain('timelock not met');
+
+    await rpc('devnet_increaseTime', { time: VERIFIER_TIMELOCK_SECONDS + 1 });
+    await relay(ownerOutsideExecution({ chainId, account, calls: [execute], ownerPrivateKey: owner.privateKey, window: await later() }));
+    expect(BigInt(await reader.verifierClass(kind))).toBe(BigInt(classHash));
+    expect(await reader.verifierProposal(kind, classHash)).toBeNull();
+
+    // An Ethereum key behind personal_sign: the acceptance reveals its public key.
+    const priv = secp256k1.utils.randomSecretKey();
+    const pub = secp256k1.getPublicKey(priv, false);
+    const address = '0x' + Buffer.from(keccak_256(pub.subarray(1)).subarray(12)).toString('hex');
+    let prompts = 0;
+    const ethereum = {
+      async request({ method, params }: { method: string; params?: unknown[] }) {
+        if (method !== 'personal_sign') throw new Error(method);
+        prompts++;
+        // noble 2 hashes the message itself unless told not to: the digest is already keccak.
+        const sig = secp256k1.sign(eip191Digest(params![0] as string), priv, { prehash: false, lowS: true, format: 'recovered' });
+        const bytes = new Uint8Array(65);
+        bytes.set(sig.subarray(1), 0);
+        bytes[64] = 27 + sig[0]!;
+        return '0x' + Buffer.from(bytes).toString('hex');
+      },
+    };
+    const evm = evmOwnerSigner({ provider: ethereum, address });
+    const acceptance = await signNewOwnerWith(evm, account, await reader.ownersAnchor());
+    expect(evm.pubkey).toEqual(evmPubkeyFelts({ x: BigInt('0x' + Buffer.from(pub.subarray(1, 33)).toString('hex')), y: BigInt('0x' + Buffer.from(pub.subarray(33)).toString('hex')) }));
+    await asOwnerLater([addOwnerOfKindCall(account, evm.kind, evm.pubkey, acceptance)]);
+    const slot = await reader.ownerSlot(evm.kind, evm.pubkey);
+    expect(slot).not.toBeNull();
+
+    // Self-paid: one prompt for the transaction, none for the estimate; the receipt under the bound.
+    const owned = createOwnerAccount({ provider, address: account, owner: evm, slot: slot! });
+    const before = await count();
+    const promptsBefore = prompts;
+    const estimate = await owned.estimateInvokeFee(ping());
+    expect(prompts).toBe(promptsBefore);
+    const sent = await owned.execute(ping());
+    const paid = (await provider.waitForTransaction(sent.transaction_hash)) as any;
+    expect(paid.execution_status).toBe('SUCCEEDED');
+    expect(prompts).toBe(promptsBefore + 1);
+    expect(await count()).toBe(before + 1);
+    const used = BigInt(paid.execution_resources.l2_gas);
+    console.log(`EIP-191 owner transaction: ${used} L2 gas (OWNER_VALIDATE_GAS ${OWNER_VALIDATE_GAS[kind]})`);
+    expect(used).toBeLessThanOrEqual(estimate.resourceBounds.l2_gas.max_amount);
+    expect(used).toBeLessThan(OWNER_VALIDATE_GAS[kind]);
+
+    // Sponsored, and a message signature; the same payload under another slot is refused.
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: evm, slot: slot!, window: await later() }));
+    expect(await count()).toBe(before + 2);
+    const signature = await ownerSignTypedDataWith(signIn(), account, evm, slot!);
+    expect(await verifyMessageSignature(provider, account, signIn(), signature)).toBe(true);
+    expect(await verifyMessageSignature(provider, account, signIn('0x9999'), signature)).toBe(false);
+
+    // The device key removes the Ethereum owner, which then signs nothing.
+    await asOwnerLater([removeOwnerOfKindCall(account, evm.kind, evm.pubkey)]);
+    expect(await reader.ownerSlot(evm.kind, evm.pubkey)).toBeNull();
+    const dead = await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: evm, slot: slot!, window: await later() });
+    expect(await refusal(dead)).toContain('invalid signature');
+  }, TIMEOUT);
+  test('a Starknet wallet becomes a guardian through the registry, approves a recovery, the owner vetoes one and the next finalizes', async () => {
+    const later = async () => ({ executeBefore: Number(((await provider.getBlock('latest')) as any).timestamp) + 3600 });
+    const now = async () => Number(((await provider.getBlock('latest')) as any).timestamp);
+    const asOwnerLater = async (calls: Call[]) => relay(ownerOutsideExecution({ chainId, account, calls, ownerPrivateKey: owner.privateKey, window: await later() }));
+    const relayerCall = async (call: Call) => {
+      const { transaction_hash } = await relayer.execute(call);
+      return (await provider.waitForTransaction(transaction_hash)) as any;
+    };
+    // The guardian is a Starknet wallet (a Stark key behind wallet_signTypedData), weight 1.
+    const walletKey = newKeyPair();
+    const walletAddress = '0x9abc';
+    const guardian = walletOwnerSigner({
+      account, chainId, starkPublicKey: walletKey.publicKey, walletAddress,
+      signTypedData: async (data) => { const { r, s } = ec.starkCurve.sign(snip12.getMessageHash(data, walletAddress), walletKey.privateKey); return [num.toHex(r), num.toHex(s)]; },
+    });
+    expect(await reader.guardians()).toEqual([]);
+    const proposed = await relayerCall(ownerOutsideExecution({ chainId, account, calls: [proposeAddGuardianCall(account, guardian.kind, guardian.pubkey, 1)], ownerPrivateKey: owner.privateKey, window: await later() }));
+    expect(proposed.execution_status).toBe('SUCCEEDED');
+    const [op] = proposedOps(account, proposed);
+    expect(op!.kind).toBe('ADD_GUARDIAN');
+    const count = (await reader.pendingOp(guardianOpId({ add: { kind: guardian.kind, pubkey: guardian.pubkey, weight: 1 } }, 0))).kind ? 0 : 1;
+    expect(BigInt(guardianOpId({ add: { kind: guardian.kind, pubkey: guardian.pubkey, weight: 1 } }, count))).toBe(BigInt(op!.opId));
+    expect(await refusal(executeAddGuardianCall(account, op!.opId, guardian.kind, guardian.pubkey, 1))).toContain('timelock not met');
+    await rpc('devnet_increaseTime', { time: GUARDIAN_ADD_TIMELOCK_SECONDS + 1 });
+    await relay(executeAddGuardianCall(account, op!.opId, guardian.kind, guardian.pubkey, 1));
+    const guardians = await reader.guardians();
+    expect(guardians).toEqual([{ id: 0, kind: guardian.kind, pubkey: guardian.pubkey, weight: 1 }]);
+    expect(await reader.guardianThreshold()).toBe(1);
+
+    // The guardian approves a recovery onto a new device key; anyone (the relayer) initiates it.
+    const newDevice = newKeyPair();
+    const expiresAt = (await now()) + 3600;
+    const recoveryHash = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [newDevice.publicKey], expiresAt);
+    const approval = { guardianId: 0, signature: await signGuardianApprovalWith(guardian, recoveryHash) };
+    const started = await relayerCall(initiateGuardianRecoveryCall(account, OWNER_KINDS.STARK, [newDevice.publicKey], expiresAt, [approval]));
+    expect(started.execution_status).toBe('SUCCEEDED');
+    let pending = await reader.pendingGuardianRecovery();
+    expect(pending.active).toBe(true);
+    expect(pending.readyAt).toBeGreaterThan(await now());
+    // The owner vetoes it.
+    await asOwnerLater([cancelGuardianRecoveryCall(account)]);
+    expect((await reader.pendingGuardianRecovery()).active).toBe(false);
+    // The same approval is worthless now: the nonce moved.
+    expect(await refusal(initiateGuardianRecoveryCall(account, OWNER_KINDS.STARK, [newDevice.publicKey], expiresAt, [approval]))).not.toBeNull();
+
+    // Twelve hours later the guardian starts again; seven days later anyone finalizes; the new key is an owner.
+    await rpc('devnet_increaseTime', { time: 43_200 + 1 });
+    const expiresAt2 = (await now()) + 3600;
+    const hash2 = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [newDevice.publicKey], expiresAt2);
+    await relay(initiateGuardianRecoveryCall(account, OWNER_KINDS.STARK, [newDevice.publicKey], expiresAt2, [{ guardianId: 0, signature: await signGuardianApprovalWith(guardian, hash2) }]));
+    pending = await reader.pendingGuardianRecovery();
+    expect(pending.active).toBe(true);
+    expect(await refusal(finalizeGuardianRecoveryCall(account, OWNER_KINDS.STARK, [newDevice.publicKey]))).not.toBeNull();
+    await rpc('devnet_increaseTime', { time: GUARDIAN_RECOVERY_DELAY_SECONDS + 1 });
+    const epoch = await reader.sessionEpoch();
+    await relay(finalizeGuardianRecoveryCall(account, OWNER_KINDS.STARK, [newDevice.publicKey]));
+    expect(await reader.isOwner(newDevice.publicKey)).toBe(true);
+    expect(await reader.sessionEpoch()).toBe(epoch + 1);
+    expect((await reader.pendingGuardianRecovery()).active).toBe(false);
+    // The recovered key acts as an owner.
+    const before = await count2();
+    await relay(ownerOutsideExecution({ chainId, account, calls: [ping()], ownerPrivateKey: newDevice.privateKey, window: await later() }));
+    expect(await count2()).toBe(before + 1);
   }, TIMEOUT);
 });

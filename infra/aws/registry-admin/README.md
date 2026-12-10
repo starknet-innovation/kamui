@@ -2,6 +2,8 @@
 
 The administrator contract is not audited. Live Sepolia KMS signing, deployment and a harmless Ping passed on 12 November 2026; see [run 13](../../../spikes/s1/results/run-13-kms-admin.md). Role/profile/key setup was live-tested in the existing backend test account with explicit user authorization. The user selected KMS custody with a **k1 signer** on 12 November 2026. This replaces the hardware/offline-key recommendation with manual, off-server access to a KMS-held signing key. Three IAM roles/profiles and one dedicated native k1 KMS key were created and verified; the separate administrator account is deployed on Sepolia, but no registry role handoff has been performed.
 
+> **Mainnet:** the signer and operator CLI also sign on Starknet mainnet behind an explicit `--network mainnet`, pinned to the Foundation registry's Cloud KMS admin. They only sign; they send nothing. See [OPERATOR.md](OPERATOR.md#network) and [the mainnet runbook](../../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms). The Sepolia text below is unchanged.
+>
 > **Google Cloud KMS:** the same operator flow also works with a Cloud KMS `EC_SIGN_SECP256K1_SHA256` HSM key (`"provider": "gcp"`). See [GCP.md](GCP.md). AWS behaviour below is unchanged.
 
 ## Design

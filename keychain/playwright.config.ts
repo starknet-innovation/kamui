@@ -9,6 +9,7 @@
 //   playwright install firefox webkit
 // WebKit is the engine Safari is built on, not Safari itself.
 import { defineConfig, devices } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
 
 const BUN = process.env.BUN ?? 'bun';
 
@@ -36,6 +37,8 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       PORT: '5183',
+      // The test presets (tests/presets/*.json), in place of the repository's presets/.
+      PRESETS_DIR: fileURLToPath(new URL('./tests/presets', import.meta.url)),
       PROVER_EXECUTOR_ADDRESS: '0x123',
       JWK_REGISTRY_ADDRESS: '0x456',
       GOOGLE_CLIENT_ID: 'test-client',
@@ -44,6 +47,7 @@ export default defineConfig({
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
       KAMUI_ACCOUNT_CLASS_HASH: '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
+      EIP191_SECP256K1_VERIFIER_CLASS: '0x1919',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
     },

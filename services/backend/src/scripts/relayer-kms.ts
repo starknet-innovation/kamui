@@ -12,7 +12,8 @@
 // The key version comes from --key-version or RELAYER_KMS_KEY_VERSION. Credentials: --token-source
 // gcloud (default; your `gcloud auth` login), adc (application default credentials) or metadata
 // (on a Google Cloud host). Tokens and signatures are never printed.
-import { Account, constants, hash, shortString, uint256, type RpcProvider } from 'starknet';
+import { Account, constants, hash, uint256, type RpcProvider } from 'starknet';
+import { shortStringFelt, shortStringText } from '../short-string';
 import { makeProvider } from '../env';
 import { gcloudTokenSource, gcpSecp256k1Kms, metadataTokenSource, type Secp256k1Kms, type TokenSource } from '../kms/gcp-kms';
 import { GcpKmsEthSigner, ozEthPublicKeyCalldata } from '../kms/gcp-kms-signer';
@@ -26,7 +27,7 @@ import { parseRelayerKeyVersion } from '../kms/relayer-signer';
  */
 export const OZ_ETH_ACCOUNT_CLASS_HASH = '0x0b5bcc16b8b0d86c24996e22206f6071bb8d7307837a02720f0ce2fa1b3d7c';
 /** Default address salt: the short string "kamui-relayer". */
-export const DEFAULT_RELAYER_SALT = shortString.encodeShortString('kamui-relayer');
+export const DEFAULT_RELAYER_SALT = shortStringFelt('kamui-relayer');
 /** STRK, the V3 fee token (same address on Sepolia and mainnet). */
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -81,7 +82,7 @@ async function deploy(args: Args, kms: Secp256k1Kms, provider: RpcProvider): Pro
   const allowed = [constants.StarknetChainId.SN_SEPOLIA, ...(args.allowMainnet ? [constants.StarknetChainId.SN_MAIN] : [])];
   if (!allowed.some((id) => BigInt(id) === BigInt(chainId))) throw new Error(BigInt(chainId) === BigInt(constants.StarknetChainId.SN_MAIN) ? 'OPERATOR_MAINNET_REFUSED' : 'OPERATOR_CHAIN_REFUSED');
   const d = await describeRelayer(kms, args.classHash, args.salt);
-  console.log(JSON.stringify({ chain: shortString.decodeShortString(chainId), ...d }, null, 2));
+  console.log(JSON.stringify({ chain: shortStringText(chainId), ...d }, null, 2));
   if (await provider.getClassHashAt(d.address).then(() => true, () => false)) { console.log('Already deployed; nothing to do.'); return; }
   await provider.getClassByHash(d.classHash).catch(() => { throw new Error('OPERATOR_CLASS_NOT_DECLARED'); });
 

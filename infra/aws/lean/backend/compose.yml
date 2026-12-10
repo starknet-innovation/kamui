@@ -28,6 +28,7 @@ services:
     env_file: ["${CONFIG_DIRECTORY:-/etc/kamui}/keychain.public.env"]
     environment:
       NODE_ENV: production
+      CHAIN_ID: SN_SEPOLIA
       HOST: 0.0.0.0
       PORT: "5173"
       API_URL: http://api:3000

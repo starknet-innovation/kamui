@@ -9,6 +9,10 @@ pub const SOCIAL_COMPONENT_ID: felt252 =
 /// limit an expired token or a removed issuer key would stay provable against the past.
 /// Sized for in-browser proving: about 4 minutes of proving at Sepolia's ~1.7 s
 /// blocks is ~150 blocks; 1000 leaves room for slow machines and one retry.
+/// Same value on mainnet: mainnet and Sepolia both run ~1.67-1.70 s per block (mainnet measured
+/// 1.668 s over blocks 19269694-19279694, 10 December 2026), so 1000 blocks is ~28 minutes on
+/// both, the same margin over the keychain's 20-minute proving timeout (keychain/src/proving.ts,
+/// PROVING_TIMEOUT_MS). Revisit if either network's block time drops well below 1.2 s.
 pub const PROOF_VALIDITY_BLOCKS: u64 = 1000;
 
 /// Unix seconds of how much a recovery can be delayed, so
@@ -23,11 +27,15 @@ pub const FINALIZE_WINDOW: u64 = 604800;
 /// The JwkRegistry this class trusts for its issuer keys and audiences, pinned per network: a
 /// Scarb feature picks it, so a mainnet build and a Sepolia build are two class hashes and a
 /// build for one network can never verify against the other's registry (see Scarb.toml).
-/// Mainnet: deployed 1 December 2026 from the deployer, roles to be handed to the Foundation's
-/// administrator (contracts/docs/mainnet-proof.md).
+/// Mainnet: the Foundation-owned registry, counterfactual until it is deployed
+/// (contracts/docs/mainnet-foundation-registry.md). JwkRegistry class 0x49d0fdd5…d5506 deployed
+/// through the Universal Deployer with unique = false, salt 'jwk_registry_snf_v1' and
+/// owner = the KmsK1Admin account 0x47a69bea…5030f (Cloud KMS key
+/// kamui-registry-admin-mainnet/registry-admin, version 1). The 1 December test registry
+/// 0x1c3441b8…f8237 (contracts/docs/mainnet-proof.md) is a proof artifact only.
 #[cfg(feature: 'mainnet')]
 pub const JWK_REGISTRY_ADDRESS: ContractAddress =
-    0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237;
+    0x4d0bad702a94dd00043c67105bee5a70cde80f46d2e6a9f25857a5a1afb0f2a;
 /// Sepolia: the registry the hosted keychain and the prover use
 /// (services/backend/deployments.env, SN_SEPOLIA_REGISTRY_ADDRESS).
 #[cfg(feature: 'sepolia')]

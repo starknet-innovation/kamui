@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { RpcError } from 'starknet';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,6 +129,43 @@ test('intent is committed before broadcast, and a journal failure prevents the s
   expect(sends).toBe(1);
   await expect(journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, { beforeSend() { throw Error('disk full'); }, deploymentConfirmed() {} }, 'recover', result)).rejects.toThrow('disk full');
   expect(sends).toBe(1);
+});
+
+test.each([
+  { singleAttempt: true, rpcCode: 69, expected: 'failed' },
+  { singleAttempt: true, rpcCode: 63, expected: 'running' },
+  { singleAttempt: false, rpcCode: 69, expected: 'running' },
+])('only a definitive proof admission verdict settles a journaled send ($singleAttempt, $rpcCode)', async ({ singleAttempt, rpcCode, expected }) => {
+  const temp = directory();
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    const sends: string[] = [];
+    const rejection = () => new RpcError({ code: rpcCode, message: 'Test admission result' } as never, 'starknet_addInvokeTransaction', {});
+    const ctx = {
+      relayer: {
+        estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: fixture.transaction.resource_bounds }),
+        getSignedTransaction: async () => fixture.transaction,
+      },
+      provider: {
+        getChainId: async () => fixture.chainId,
+        invokeSignedTx: async () => { sends.push('ordinary'); throw rejection(); },
+      },
+      ...(singleAttempt ? {
+        proofBroadcast: { invokeSignedTx: async () => { sends.push('single-attempt'); throw rejection(); } },
+      } : {}),
+    } as unknown as Parameters<typeof journaledTransaction>[0];
+    jobs.submit(id(), request, async journal => {
+      await journaledTransaction(ctx, { contractAddress: result.address, entrypoint: 'recover' }, { proof: 'fixture' }, journal!, 'recover', result);
+      return result;
+    }, failure);
+    await tick();
+    expect(sends).toEqual([singleAttempt ? 'single-attempt' : 'ordinary']);
+    expect(jobs.status(id())).toEqual(expected === 'failed'
+      ? { status: 'failed', error: 'RECOVERY_INVALID_PROOF', httpStatus: 400, transaction_hash: fixture.transaction_hash }
+      : { status: 'running', phase: 'reconciling', transaction_hash: fixture.transaction_hash });
+    if (expected === 'failed') jobs.assertAccountAvailable(request.account);
+    else expect(() => jobs.assertAccountAvailable(request.account)).toThrow('IN_PROGRESS');
+  } finally { jobs.close(); temp.remove(); }
 });
 
 test('shared relayer lock serializes preparation/send and releases on failure', async () => {

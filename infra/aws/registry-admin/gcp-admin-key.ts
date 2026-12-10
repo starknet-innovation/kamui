@@ -3,7 +3,7 @@
  * KmsK1Admin constructor calldata and counterfactual account address. No signing, RPC or broadcast.
  */
 import { hash } from 'starknet';
-import { KmsK1Signer, type K1Provider } from './signer';
+import { k1ConstructorCalldata, type K1Provider } from './signer';
 import { gcpKmsProvider } from './gcp-kms';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -19,10 +19,8 @@ function felt(value: string, nonzero: boolean): string {
 export async function describeGcpAdminKey(provider: K1Provider, classHash: string, salt: string): Promise<GcpAdminKey> {
   const publicKey = await provider.publicKey();
   const klass = felt(classHash, true), addressSalt = felt(salt, false);
-  // Placeholder account: only constructorCalldata() is used, which needs no account address.
-  const signer = new KmsK1Signer(provider, { keyId: provider.keyId, publicKey, accountAddress: '0x1',
-    classHash: klass, maxFeeFri: 1n, approve: async () => false });
-  const constructorCalldata = signer.constructorCalldata();
+  // Network-independent: no signer is built, so no network pin applies to a read-only describe.
+  const constructorCalldata = k1ConstructorCalldata(publicKey);
   const accountAddress = hash.calculateContractAddressFromHash(addressSalt, klass, constructorCalldata, 0);
   return { publicKey, constructorCalldata, classHash: klass, salt: addressSalt, accountAddress };
 }

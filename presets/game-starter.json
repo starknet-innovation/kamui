@@ -1,0 +1,21 @@
+{
+  "$schema": "./schema.json",
+  "id": "game-starter",
+  "name": "Kamui game starter",
+  "description": "The reference game: a 16 by 16 board where each move is one sponsored session call.",
+  "origins": ["http://localhost:5177"],
+  "chains": {
+    "SN_MAIN": {
+      "contracts": [
+        {
+          "address": "0xb95737c09a85e8ac3cb3202d3137090d9602d0fe566952c2465500aa85d981",
+          "name": "Game board",
+          "description": "The kamui_game-actions contract of the game's Dojo world on mainnet (deployments/mainnet.json in the game repository).",
+          "methods": [
+            { "entrypoint": "move", "name": "Move", "description": "Moves your piece one square: left, right, up or down.", "sponsored": true }
+          ]
+        }
+      ]
+    }
+  }
+}

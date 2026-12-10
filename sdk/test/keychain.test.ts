@@ -1,12 +1,14 @@
 // The keychain protocol: what an app may ask, what the keychain refuses, and that an answer
 // only reaches the request it belongs to.
 import { describe, expect, test } from 'bun:test';
-import { ec, outsideExecution, OutsideExecutionVersion, shortString, type TypedData } from 'starknet';
+import { ec, hash as starkHash, outsideExecution, OutsideExecutionVersion, type TypedData } from 'starknet';
 import {
   MAX_EXECUTE_CALLDATA,
   MAX_EXECUTE_CALLS,
   MAX_SIGN_MESSAGE_BYTES,
   MAX_SIGN_MESSAGE_FIELDS,
+  OWNER_ENVELOPE_TAG,
+  OWNER_KINDS,
   beginConnect,
   beginExecute,
   beginSignMessage,
@@ -38,6 +40,7 @@ import {
   type ConnectRequest,
   type KeyValueStore,
 } from '../src';
+import { shortStringFelt } from '../src/utils';
 
 const APP = 'https://game.example';
 const KEYCHAIN = 'https://keychain.example';
@@ -292,7 +295,7 @@ describe('transaction requests', () => {
 });
 
 describe('message requests', () => {
-  const SEPOLIA = shortString.encodeShortString('SN_SEPOLIA');
+  const SEPOLIA = shortStringFelt('SN_SEPOLIA');
   const signIn = (): TypedData => ({
     types: {
       StarknetDomain: [
@@ -391,7 +394,7 @@ describe('message requests', () => {
 
   test('a transaction written as a message is never signed', () => {
     const calls = [{ contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, '0x64', '0x0'] }];
-    const window = { caller: shortString.encodeShortString('ANY_CALLER'), execute_after: 0, execute_before: FUTURE };
+    const window = { caller: shortStringFelt('ANY_CALLER'), execute_after: 0, execute_before: FUTURE };
     const { request } = signFrom(memoryStore(), outsideExecution.getTypedData(SEPOLIA as any, window, '0x1', calls, OutsideExecutionVersion.V2));
     expect(signMessageProblems(SEPOLIA, request.typedData)).toEqual(['it is a transaction written as a message (an outside execution)']);
     // SNIP-9 v1 is a revision 0 message: not read at all (and the account does not accept v1).
@@ -401,7 +404,7 @@ describe('message requests', () => {
     expect(typedDataHash(execution, ACCOUNT)).toBe(outsideExecutionHash(SEPOLIA, ACCOUNT, calls, '0x1', { executeBefore: FUTURE }));
     // The domain name is compared as the felt it hashes to, however it is written.
     const disguised = signIn();
-    (disguised.domain as any).name = shortString.encodeShortString('Account.execute_from_outside');
+    (disguised.domain as any).name = shortStringFelt('Account.execute_from_outside');
     expect(signMessageProblems(SEPOLIA, disguised)).toHaveLength(1);
   });
 
@@ -435,7 +438,8 @@ describe('message requests', () => {
     expect(signature).toHaveLength(4);
     expect(signature[0]).toBe(session.publicKey);
     expect(BigInt(signature[3]!)).toBe(BigInt(FUTURE));
-    expect(verifies(hash, signature[1]!, signature[2]!, session)).toBe(true);
+    const sessionHash = starkHash.computePoseidonHashOnElements([shortStringFelt('KAMUI_SESSION_MESSAGE_V1'), ACCOUNT, hash]);
+    expect(verifies(sessionHash, signature[1]!, signature[2]!, session)).toBe(true);
   });
 
   test('an approval returns the signature to the request it belongs to', () => {
@@ -458,6 +462,11 @@ describe('message requests', () => {
     expect(answerTo((id) => ({ v: 1, id, ok: false, error: 'denied by the user' }))).toThrow(/denied by the user/);
     expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1'] }))).toThrow(/malformed/);
     expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', 'x'] }))).toThrow(/malformed/);
+    // An owner envelope (a passkey's signature) is an owner signature too; a session's four felts are not.
+    const envelope = [OWNER_ENVELOPE_TAG, '0x1', OWNER_KINDS.WEBAUTHN_P256, '0x1', '0x2', '0x3'];
+    expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: envelope }))()!.signature).toEqual(envelope);
+    expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', '0x2', '0x3', '0x4'] }))).toThrow(/malformed/);
+    expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x9', '0x1', '0x2', '0x3', '0x4'] }))).toThrow(/malformed/);
   });
 });
 

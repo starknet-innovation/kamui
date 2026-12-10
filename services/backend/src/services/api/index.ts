@@ -19,7 +19,7 @@
 // Run: bun run service:api. Settings: .env.example.
 
 import { Account } from 'starknet';
-import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
+import { accountClassHash, env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
 import { JwksCache } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
 import { log } from '../../log';
@@ -29,11 +29,13 @@ import { ProofQueue } from '../prover/queue';
 import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
-import { assertRegistryAdminOffHost } from '../registry/governance';
+import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
+import { mainnetStartupRefusal } from '../../class-registry';
 import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
-import { MemoryLedger, loadBudgets } from '../sponsor/budgets';
+import { MemoryLedger, loadBudgets, type Budgets } from '../sponsor/budgets';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
+import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
 import { buildApp, metricsResponse, parseLimits } from './app';
 import { gcpKmsRelayerSigner, parseRelayerSigner, relayerStartupEvent } from '../../kms/relayer-signer';
 
@@ -43,6 +45,23 @@ const number = (name: string, fallback: number) => {
   return value;
 };
 
+/**
+ * The reviewed presets (presets/README.md) from PRESETS_DIR, by default the repository's
+ * presets/ folder. A budget that names a preset the folder does not hold, or that has no
+ * sponsored method on this chain, stops the api: it would refuse every call, silently.
+ */
+function loadPresetsFor(budgets: Budgets, chain: string): SponsoredPresets {
+  const dir = process.env.PRESETS_DIR ?? new URL('../../../../../presets', import.meta.url).pathname;
+  const presets = loadSponsoredPresets(dir);
+  for (const budget of [budgets.anonymous, ...budgets.byKey.values()]) {
+    if (!budget.preset) continue;
+    const sponsored = presets[budget.preset]?.sponsored[chain];
+    if (!sponsored) throw new Error(`PRESET_MISSING ${budget.preset} for ${budget.name} on ${chain} (PRESETS_DIR=${dir})`);
+    if (sponsored.size === 0) throw new Error(`PRESET_SPONSORS_NOTHING ${budget.preset} on ${chain}`);
+  }
+  return presets;
+}
+
 async function main(): Promise<void> {
   try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
@@ -50,11 +69,32 @@ async function main(): Promise<void> {
   // Kamui: with CHAIN_ID set the api starts without the RPC and checks the chain in the background.
   const { chain, chainId, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
+  // On mainnet the class decides the registry (class-registry.ts): a registry setting that names
+  // another one would have the gate and the watcher check a registry the accounts do not trust, and
+  // a class the table does not know (say, newly declared but not yet added) cannot be checked.
+  if (chain === 'SN_MAIN') {
+    let refusal: ReturnType<typeof mainnetStartupRefusal>;
+    try {
+      refusal = mainnetStartupRefusal(accountClassHash(chain), {
+        SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
+        SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
+      });
+    } catch { log('error', 'account_class_unset', { chain }); process.exit(1); }
+    if (refusal) { log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain }); process.exit(1); }
+  }
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
-  if (governanceFlag === 'true') await assertRegistryAdminOffHost({
-    provider, chainId, registryAddress: env(`${chain}_REGISTRY_ADDRESS`), relayerAddress: env('RELAYER_ADDRESS'),
-  });
+  if (governanceFlag === 'true') {
+    try {
+      await assertRegistryAdminOffHost({
+        provider, chainId, registryAddress: env(`${chain}_REGISTRY_ADDRESS`), relayerAddress: env('RELAYER_ADDRESS'),
+        configuredPin: process.env[`${chain}_PINNED_REGISTRY_ADDRESS`],
+      });
+    } catch (error) {
+      log('error', 'registry_governance_refused', { code: governanceRefusalCode(error), chain });
+      process.exit(1);
+    }
+  }
   // Kamui: signing keys come from the secret source (secrets.ts), not straight from the environment.
   // RELAYER_SIGNER=gcp-kms signs in a Cloud KMS HSM instead and reads no relayer key (kms/relayer-signer.ts).
   let relayerMode: ReturnType<typeof parseRelayerSigner>;
@@ -71,9 +111,12 @@ async function main(): Promise<void> {
 
   const ctx: RecoverContext = {
     provider,
+    // A definitive proof rejection only settles the intent when no other endpoint got the send.
+    proofBroadcast: makeProvider({ singleAttempt: true }),
     assertPaidAvailable: () => assertRestoreReady(process.env),
+    chain,
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
-    classHash: env('KAMUI_ACCOUNT_CLASS_HASH'),
+    classHash: accountClassHash(chain),
     audiences: {
       'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
       ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID } : {}),
@@ -113,12 +156,14 @@ async function main(): Promise<void> {
   void recoveryJobs.reconcile(provider).catch(() => log('error', 'recovery_reconciliation_failed'));
   setInterval(() => { void recoveryJobs.reconcile(provider).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
 
+  const budgets = storage.fundingPolicy ? sponsorBudgetsFromFundingPolicy(storage.fundingPolicy) : loadBudgets(chain, { file: process.env.SPONSOR_BUDGETS_FILE, sponsoredPerHour: process.env.SPONSORED_PER_HOUR });
+  const presets = loadPresetsFor(budgets, chain);
   const app = buildApp({
     recoveryJobs,
     admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
-    sponsor: { ...ctx, budgets: storage.fundingPolicy ? sponsorBudgetsFromFundingPolicy(storage.fundingPolicy) : loadBudgets(chain, { file: process.env.SPONSOR_BUDGETS_FILE, sponsoredPerHour: process.env.SPONSORED_PER_HOUR }), ledger, paymaster: paymasterFromEnvironment(chainId) },
+    sponsor: { ...ctx, budgets, ledger, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
     registry: { provider, classHash: ctx.classHash, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

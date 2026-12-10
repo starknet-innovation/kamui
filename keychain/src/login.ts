@@ -1,23 +1,36 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
 import { browserProver, assertBrowserProvingSupported } from './proving';
+import { chainIdFelt } from '../server-config';
 import {
   KamuiReader,
+  OWNER_KINDS,
+  assertionIsForRpId,
   authUrl,
   beginLogin,
   browserRecoverBackend,
+  bytesToHex,
+  checkClientData,
   completeLogin,
+  discoverPasskey,
   exportPepper,
   fetchPepper,
+  findPasskeyOwner,
   newKeyPair,
+  parseAuthenticatorData,
   parseLoginRedirect,
   parsePepperFile,
+  webAuthnAvailable,
   pepperFromFile,
+  toBase64Url,
   type LoginAttempt,
   type LoginProvider,
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
-import { loadLogin, loadPendingDevice, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
+import { loadLogin, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
+import { showGuardianRecovery } from './recover-guardian';
+import { rpId, signingFor, storedStarkOwner } from './owner';
+import { framed, requestPageStorage, storageAccessAvailable } from './frame';
 import { config, provider, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { button, el, sameFelt, short, show, status } from './ui';
@@ -29,8 +42,13 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
 
+/** Why Google and Apple sign-in are missing on a chain without browser proving. */
+export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in need browser proving, which is not set up on this keychain yet. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
+const browserProving = () => config.browserProving !== false;
+
 function assertProvingAvailable() {
-  assertBrowserProvingSupported(config.proverRpcUrl);
+  if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
+  assertBrowserProvingSupported(config.proverRpcUrl, config.chain ?? 'SN_SEPOLIA');
   if (!config.proverReady) throw new Error('Browser prover assets are unavailable. The wallet operator must install the pinned release before recovery.');
   if (![config.proverExecutor, config.jwkRegistry].every(v => /^0x[0-9a-f]+$/i.test(v) && BigInt(v) !== 0n)) throw new Error('Browser proving is not configured for this network.');
 }
@@ -67,7 +85,7 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   // This page may be stale: the user may have signed in from another tab since it was drawn.
   // A second sign-in would add a second key for the same device, so look again first.
   const existing = await loadLogin();
-  if (existing && (await new KamuiReader(provider, existing.account.account).isOwner(existing.device.publicKey))) {
+  if (existing && (await signingFor(existing.owner, existing.account).isOwner())) {
     return resume();
   }
   assertProvingAvailable();
@@ -90,7 +108,90 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   location.assign(authUrl(attempt, clientIdOf(via), config.redirectUri));
 }
 
+/**
+ * Signs in with a passkey the user added to their account on another device: no login, no proof,
+ * no pepper service. The authenticator names the account (the passkey was registered with the
+ * account address as its user handle); that is a hint, and the account is what decides: the
+ * passkey must verify against one of the account's passkey owners before anything is stored.
+ */
+async function signInWithPasskey(resume: Resume) {
+  // The authenticator is asked first, straight from the click: some browsers want the gesture.
+  const found = await discoverPasskey({ rpId: rpId() });
+  if (!found.account) throw new Error('This passkey is not attached to a Kamui account.');
+  checkClientData(found.assertion.clientDataJSON, found.challengeHash, location.origin, framed());
+  if (!(await assertionIsForRpId(found.assertion.authenticatorData, rpId()))) throw new Error('This passkey was made for another site.');
+  const chainId = await provider.getChainId();
+  let classHash: string;
+  try {
+    classHash = await provider.getClassHashAt(found.account);
+  } catch {
+    throw new Error('The account this passkey names is not deployed on this network.');
+  }
+  if (!sameFelt(classHash, config.classHash)) throw new Error('The account this passkey names runs another version of Kamui and cannot be used here.');
+  const owners = await new KamuiReader(provider, found.account).ownersDetailed();
+  const candidates = owners.filter((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
+  const match = await findPasskeyOwner(candidates, found.assertion);
+  if (!match) throw new Error('This passkey is not an owner of the account it names. It may have been removed; sign in with Google to add a key for this device instead.');
+  await saveLogin(
+    {
+      kind: 'WEBAUTHN_P256',
+      credentialId: toBase64Url(found.credentialId),
+      publicKey: { x: bytesToHex(match.publicKey.x), y: bytesToHex(match.publicKey.y) },
+      signCount: parseAuthenticatorData(found.assertion.authenticatorData).signCount,
+    },
+    { account: found.account, chainId, classHash },
+  );
+  await resume();
+}
+
+/**
+ * Sign-in inside an app's frame (./frame.ts). The browser gives the frame storage of its own, so
+ * the key this browser keeps for Kamui's own pages is out of reach, and an issuer's page cannot
+ * be shown in a frame. Three ways in: a passkey (the authenticator is not partitioned), the
+ * page's own storage through the Storage Access API where the browser grants it, or Kamui in a
+ * window of its own.
+ */
+function showFrameSignIn(resume: Resume, reason: string) {
+  const pending = pendingRequest();
+  const request = pending?.request;
+  const nodes: Node[] = [el('h2', 'Sign in')];
+  if (pending) {
+    const origin = new URL(pending.request.redirectUri).origin;
+    const asks = pending.kind === 'connect' ? 'wants to connect' : pending.kind === 'execute' ? 'asks you to approve a transaction' : 'asks you to sign a message';
+    nodes.push(el('p', `${origin} ${asks}. Sign in first.`));
+  }
+  if (reason) nodes.push(el('p', reason, 'note'));
+  // Offered wherever WebAuthn exists: the passkey may be on a security key, a phone or a
+  // password manager, which a platform-authenticator check does not see.
+  const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume), true);
+  passkeyButton.hidden = !webAuthnAvailable();
+  const passkeyNote = el('p', 'A passkey you added to your account signs you in here directly.', 'note');
+  passkeyNote.hidden = passkeyButton.hidden;
+  nodes.push(passkeyButton, passkeyNote);
+  if (storageAccessAvailable()) {
+    nodes.push(
+      button("Use this browser's Kamui key", async () => {
+        await requestPageStorage();
+        if (!(await loadLogin())) throw new Error('No Kamui key was found in this browser. Open Kamui in a new window and sign in there first, or use a passkey.');
+        await resume();
+      }),
+      el('p', 'If you have signed in to Kamui in this browser before, the browser can let this frame use that key. It will ask you first.', 'note'),
+    );
+  }
+  nodes.push(
+    button('Open Kamui in a new window', () => {
+      window.open(`${location.origin}/`, '_blank', 'noopener');
+      // Nothing is drawn here: the user comes back to this frame and goes on from its buttons.
+      return false;
+    }),
+    el('p', 'Signing in with Google or Apple, and recovering with a guardian, happen in Kamui\'s own window. Come back here afterwards.', 'note'),
+  );
+  if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
+  show(...nodes);
+}
+
 export function showSignIn(resume: Resume, reason = '') {
+  if (framed()) return showFrameSignIn(resume, reason);
   const pending = pendingRequest();
   const request = pending?.request;
   const nodes: Node[] = [el('h2', 'Sign in')];
@@ -133,15 +234,42 @@ export function showSignIn(resume: Resume, reason = '') {
     await startLogin(via, file, resume);
   };
 
-  nodes.push(
-    el('p', 'Signing in on a new device adds a key for this device to your account. Proving runs in this browser and may take several minutes; it ends every session your apps have, on all your devices.', 'warn'),
-    el('p', 'New-device recovery currently requires a recent desktop Chromium browser with WebAssembly memory64 and at least 8 GB of device RAM recommended.', 'note'),
-    el('p', 'Browser storage can disappear. Safari may clear it after inactivity; private browsing and clearing website data can also remove this device’s key. If a key is lost, you will need another sign-in. A recovery file replaces the account lookup; it does not restore the lost device key or keep sessions alive.', 'note'),
-    button('Continue with Google', signIn('google'), true),
-  );
-  if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
+  if (browserProving()) {
+    nodes.push(
+      el('p', 'Signing in on a new device adds a key for this device to your account. Proving runs in this browser and may take several minutes; it ends every session your apps have, on all your devices.', 'warn'),
+      el('p', 'New-device recovery currently requires a recent desktop Chromium browser with WebAssembly memory64 and at least 8 GB of device RAM recommended.', 'note'),
+      el('p', 'Browser storage can disappear. Safari may clear it after inactivity; private browsing and clearing website data can also remove this device’s key. If a key is lost, you will need another sign-in. A recovery file replaces the account lookup; it does not restore the lost device key or keep sessions alive.', 'note'),
+      button('Continue with Google', signIn('google'), true),
+    );
+    if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
+  } else {
+    const note = el('p', NO_BROWSER_PROVING, 'note');
+    note.id = 'no-browser-proving';
+    nodes.push(note);
+  }
+  const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
+  passkeyButton.hidden = !webAuthnAvailable();
+  const passkeyNote = el('p', 'If you added a passkey to your account on another device, it signs you in here directly: no proving, and no session is ended.', 'note');
+  passkeyNote.hidden = passkeyButton.hidden;
+  nodes.push(passkeyButton, passkeyNote);
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
+  const guardianNote = el('p', '', 'note');
+  const guardianButton = button('Recover with a guardian', () => showGuardianRecovery(resume));
+  guardianNote.hidden = true;
   nodes.push(
+    el('h2', 'Lost every owner?'),
+    el('p', 'If the account has guardians (a Starknet or Ethereum wallet you named), they can give this device a new key after seven days.', 'note'),
+    guardianNote,
+    guardianButton,
+  );
+  void loadPendingGuardianRecovery().then((record) => {
+    if (!record) return;
+    guardianNote.textContent = `A guardian recovery of the account ${short(record.account)} is in progress from this device.`;
+    guardianNote.hidden = false;
+    guardianButton.textContent = 'Continue the guardian recovery';
+  });
+  // A recovery file only serves a Google or Apple sign-in.
+  if (browserProving()) nodes.push(
     el('h2', 'Using a recovery file'),
     el('p', 'If you kept a recovery file, you can choose it here before you continue. You still sign in as usual; the file only replaces Kamui\'s lookup service, in case it cannot be reached.', 'note'),
     label,
@@ -165,6 +293,7 @@ export async function finishLogin() {
 
   const response = parseLoginRedirect(fragment, attempt);
   if (!response) throw new Error('No sign-in answer was found.');
+  if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
   show(el('h2', 'Signing in'), el('p', 'Keep this page open. A new device proves in this browser and may take several minutes.', 'note'));
   status('Looking up your account…');
@@ -190,11 +319,11 @@ export async function finishLogin() {
   const login = await completeLogin({
     provider,
     backend: browserRecoverBackend({
-      apiUrl: config.apiUrl, provider, classHash: config.classHash,
+      apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
       assertSupported: assertProvingAvailable,
       onStatus: status,
       onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
-      prove: browserProver({ rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: status, signal: proving.signal }),
+      prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: status, signal: proving.signal }),
     }),
     chainId,
     classHash: config.classHash,
@@ -205,7 +334,7 @@ export async function finishLogin() {
   });
 
   cancel.remove();
-  await saveLogin(device, {
+  await saveLogin(storedStarkOwner(device), {
     account: login.account,
     chainId,
     classHash: config.classHash,

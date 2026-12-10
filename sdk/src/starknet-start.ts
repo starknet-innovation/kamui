@@ -6,9 +6,8 @@
 //   const kamui = new KamuiStandardWallet({ keychainUrl, provider, session, sponsor: '/api/kamui/sponsor' });
 //   <StarknetConfig extraWallets={[kamui]} …>
 //
-// `useAccount`, `useSendTransaction`, `useSignTypedData` and the other hooks then see the
-// session. Connecting leaves the page (see ./wallet), so the connection has to be picked up
-// again on the next page load: call `useKamuiReconnect(kamui)` once under `<StarknetConfig>`.
+// `useAccount` and `useSendTransaction` then see the session. Redirect mode picks up the
+// connection on the next page load through `useKamuiReconnect(kamui)` under `<StarknetConfig>`.
 import { useEffect, useState } from 'react';
 import type { WalletWithStarknetFeatures } from '@starknet-io/get-starknet-core';
 import { useAccount, useConnect } from '@starknetfoundation/starknet-start-react';
@@ -38,6 +37,31 @@ export type KamuiStandardWalletOptions = {
    */
   watch?: boolean | WatchSessionOptions;
 };
+
+/** What a wallet-standard app hands a wallet: `register` lists it and returns how to unlist it. */
+type RegisterApi = { register: (...wallets: WalletWithStarknetFeatures[]) => () => void };
+
+/**
+ * Lists the wallet with every wallet-standard app on the page, as `@wallet-standard/wallet`'s
+ * `registerWallet` does and without the dependency: dispatches `wallet-standard:register-wallet`
+ * for the apps already listening, and answers `wallet-standard:app-ready` from the ones that start
+ * later. A get-starknet 6 picker then shows Kamui without being given it. Returns how to unlist it
+ * everywhere. Does nothing without a window (a server).
+ */
+export function registerKamuiStandardWallet(wallet: KamuiStandardWallet, target: EventTarget | undefined = typeof window !== 'undefined' ? window : undefined): () => void {
+  if (!target || typeof CustomEvent === 'undefined') return () => {};
+  const unregisters: (() => void)[] = [];
+  const callback = (api: RegisterApi | undefined) => {
+    if (api && typeof api.register === 'function') unregisters.push(api.register(wallet));
+  };
+  const onAppReady = (event: Event) => callback((event as CustomEvent<RegisterApi>).detail);
+  target.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: callback }));
+  target.addEventListener('wallet-standard:app-ready', onAppReady);
+  return () => {
+    target.removeEventListener('wallet-standard:app-ready', onAppReady);
+    for (const unregister of unregisters.splice(0)) unregister();
+  };
+}
 
 export class KamuiStandardWallet implements WalletWithStarknetFeatures {
   readonly version = '1.0.0' as const;
@@ -113,8 +137,8 @@ export class KamuiStandardWallet implements WalletWithStarknetFeatures {
   }) as Features[typeof StandardEvents]['on'];
 
   /**
-   * The wallet API. Accounts, permissions, the chain, invoke and typed-data signing are served
-   * from the session; a request a session cannot serve is refused with a `KamuiWalletError`.
+   * The wallet API serves accounts, permissions, chain selection and invokes from the session.
+   * The wallet refuses standard typed-data requests because they require an owner signature.
    */
   private request = (async (call: { type: string; params?: unknown }) => {
     switch (call.type) {

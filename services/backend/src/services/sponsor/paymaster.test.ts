@@ -109,6 +109,9 @@ describe('SNIP-29 transport', () => {
   test('is off by default and rejects mainnet and credential-bearing URLs', () => {
     expect(paymasterFromEnvironment(chainId, {})).toBeUndefined();
     expect(() => paymasterFromEnvironment('0x534e5f4d41494e', { PAYMASTER_URL: 'https://paymaster.test' })).toThrow('only on Sepolia');
+    expect(() => paymasterFromEnvironment('0x534e5f4d41494e', { PAYMASTER_URL: 'https://paymaster.test', PAYMASTER_MAINNET: 'true' })).toThrow('PAYMASTER_MAINNET');
+    expect(() => paymasterFromEnvironment(chainId, { PAYMASTER_URL: 'https://paymaster.test', PAYMASTER_MAINNET: 'yes' })).toThrow('PAYMASTER_MAINNET');
+    expect(paymasterFromEnvironment('0x534e5f4d41494e', { PAYMASTER_URL: 'https://paymaster.test', PAYMASTER_MAINNET: 'enabled' })).toBeDefined();
     for (const url of ['http://remote.test', 'https://user:pass@example.com', 'https://example.com?key=secret']) {
       expect(() => avnuPaymaster({ url, chainId })).toThrow();
     }

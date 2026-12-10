@@ -54,6 +54,8 @@ export function fakeNode(over: { maxCalls?: number } = {}) {
     /** The chain's height, and the account's events by block, for a session watcher. */
     block: 100,
     events: [] as { keys: string[]; data: string[]; block_number: number }[],
+    /** The session's scope as `to:selector` felts (decimal), or null to allow every call. */
+    scope: null as Set<string> | null,
   };
   const provider = {
     async getBlockNumber() {
@@ -69,9 +71,11 @@ export function fakeNode(over: { maxCalls?: number } = {}) {
       if (state.down) throw new Error('node unreachable');
       switch (entrypoint) {
         case 'get_session_data':
-          return state.alive ? [`0x${state.validUntil.toString(16)}`, `0x${state.maxCalls.toString(16)}`, '0x0', '0x1'] : ['0x0', '0x0', '0x0', '0x0'];
+          return state.alive ? [`0x${state.validUntil.toString(16)}`, `0x${state.maxCalls.toString(16)}`, '0x0', `0x${(state.scope?.size ?? 1).toString(16)}`] : ['0x0', '0x0', '0x0', '0x0'];
         case 'get_session_nonce_base':
           return [`0x${state.base.toString(16)}`];
+        case 'is_session_call_allowed':
+          return [state.scope === null || state.scope.has(`${BigInt(calldata[1]!)}:${BigInt(calldata[2]!)}`) ? '0x1' : '0x0'];
         case 'is_valid_outside_execution_nonce':
           return [state.used.has(BigInt(calldata[0]!)) ? '0x0' : '0x1'];
         default:

@@ -406,13 +406,41 @@ describe('wallet API', () => {
     expect(account.execute({ contractAddress: TOKEN, entrypoint: 'transfer', calldata: [] })).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
   });
 
-  test('injectKamuiWallet exposes it where wallet discovery looks', () => {
+  test('injectKamuiWallet exposes it where wallet discovery looks', async () => {
     const target: Record<string, unknown> = {};
     const wallet = new KamuiWallet(world().options);
-    injectKamuiWallet(wallet, target);
+    const uninject = injectKamuiWallet(wallet, target);
     expect(target.starknet_kamui).toBe(wallet);
     expect(wallet).toMatchObject({ id: 'kamui', name: 'Kamui', version: '1' });
     expect(wallet.icon).toStartWith('data:image/svg+xml;base64,');
+    // get-starknet 4 itself, scanning that object, finds a wallet it recognises.
+    const { getStarknet, isWalletObj } = await import('get-starknet-core');
+    expect(isWalletObj(wallet)).toBe(true);
+    const found = await getStarknet({ windowObject: target as any }).getAvailableWallets();
+    expect(found.map((w) => w.id)).toEqual(['kamui']);
+    uninject();
+    expect('starknet_kamui' in target).toBe(false);
+  });
+
+  test('injectKamuiWallet announces the wallet to pages that listen, and answers the ones that ask', () => {
+    const page = new EventTarget() as EventTarget & Record<string, unknown>;
+    const announced: unknown[] = [];
+    page.addEventListener('starknet:announceWallet', (event) => announced.push((event as CustomEvent).detail));
+    const wallet = new KamuiWallet(world().options);
+    const uninject = injectKamuiWallet(wallet, page);
+    expect(announced).toEqual([wallet]);
+    page.dispatchEvent(new CustomEvent('starknet:requestWallets'));
+    expect(announced).toEqual([wallet, wallet]);
+    uninject();
+    page.dispatchEvent(new CustomEvent('starknet:requestWallets'));
+    expect(announced).toHaveLength(2);
+    expect(page.starknet_kamui).toBeUndefined();
+    // A newer wallet under the same key is not removed by an older injection's undo.
+    const other = new KamuiWallet(world().options);
+    const undoFirst = injectKamuiWallet(wallet, page);
+    injectKamuiWallet(other, page);
+    undoFirst();
+    expect(page.starknet_kamui).toBe(other);
   });
 });
 
@@ -425,7 +453,10 @@ describe('signing messages', () => {
     expect(signature).toHaveLength(4);
     expect(signature[0]).toBe(session.publicKey);
     expect(BigInt(signature[3]!)).toBe(BigInt(FUTURE));
-    expect(await wallet.request({ type: 'wallet_signTypedData', params: signInMessage() })).toEqual(signature);
+    expect(await wallet.account().signMessage(signInMessage())).toEqual(signature);
+    const error = await refusal(() => wallet.request({ type: 'wallet_signTypedData', params: signInMessage() }));
+    expect(error.code).toBe('UNSUPPORTED');
+    expect(error.message).toContain('owner approval');
   });
 
   test('a message for another chain is refused', async () => {

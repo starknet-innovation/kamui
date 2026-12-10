@@ -13,8 +13,8 @@ export KAMUI_BUN=/Users/adrienlacombe/ws/kamui/spikes/s1/tools/node_modules/.bin
 export KAMUI_KMS_LIVE_JOURNAL=/private/kamui/kms-sepolia-budget.json
 
 "$KAMUI_BUN" live-budget.ts inspect --journal "$KAMUI_KMS_LIVE_JOURNAL"
-"$KAMUI_BUN" operator.ts check --input /absolute/private/operator-input.json
-"$KAMUI_BUN" operator.ts sign --input /absolute/private/operator-input.json \
+"$KAMUI_BUN" operator.ts check --network sepolia --input /absolute/private/operator-input.json
+"$KAMUI_BUN" operator.ts sign --network sepolia --input /absolute/private/operator-input.json \
   --output /absolute/private/operator-signed.json
 
 "$KAMUI_BUN" submit.ts send --input /absolute/private/operator-input.json \

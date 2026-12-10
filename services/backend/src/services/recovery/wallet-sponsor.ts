@@ -1,13 +1,15 @@
 // Owner-authorized wallet maintenance only. An app's generic calls use /sponsor instead.
 // The account remains authority; this service only limits which signed actions it funds.
-import { RpcError, hash, shortString, typedData, type Account, type RpcProvider } from 'starknet';
+import { RpcError, hash, typedData, type Account, type RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import type { FundingController } from '../sponsor/funding';
+import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { maxFee, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
 import { withRelayerLock } from './transaction';
+import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
@@ -24,18 +26,27 @@ export const MAX_WALLET_CALLS = 33;
 export const MAX_WALLET_OUTSIDE_SECONDS = 900;
 const CONTRACT_BOUND = 1n << 251n;
 const FELT_BOUND = (1n << 251n) + 17n * (1n << 192n) + 1n;
-const VALID = BigInt(shortString.encodeShortString('VALID'));
+const VALID = BigInt(shortStringFelt('VALID'));
 const selectors = Object.fromEntries([
   'add_or_update_session_key', 'add_or_update_scoped_session_key', 'set_spending_policy',
-  'remove_spending_policy', 'revoke_session_key', 'revoke_all_sessions', 'add_owner', 'remove_owner',
+  'remove_spending_policy', 'revoke_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
+  'propose_verifier_class', 'execute_verifier_class', 'cancel_registry_op',
+  'propose_add_guardian', 'execute_add_guardian', 'propose_remove_guardian', 'execute_remove_guardian',
+  'propose_guardian_threshold', 'execute_guardian_threshold', 'cancel_guardians_op', 'cancel_guardian_recovery',
 ].map(name => [hash.getSelectorFromName(name), name]));
+// Mirrors `is_blocked_selector` in contracts/src/session/interface.cairo.
 const blockedScope = new Set([
   'upgrade', 'add_or_update_session_key', 'revoke_session_key', '__execute__', 'set_public_key',
   'setPublicKey', 'execute_from_outside_v2', 'set_spending_policy', 'remove_spending_policy',
-  'add_or_update_scoped_session_key', 'revoke_all_sessions', 'add_owner', 'remove_owner',
+  'add_or_update_scoped_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
+  'propose_verifier_class', 'execute_verifier_class', 'propose_remove_verifier_class', 'execute_remove_verifier_class', 'cancel_registry_op',
+  'propose_add_guardian', 'execute_add_guardian', 'propose_remove_guardian', 'execute_remove_guardian', 'propose_guardian_threshold',
+  'execute_guardian_threshold', 'cancel_guardians_op', 'initiate_guardian_recovery', 'finalize_guardian_recovery', 'cancel_guardian_recovery',
+  'clear_expired_guardian_recovery',
   '__validate__', '__validate_declare__', '__validate_deploy__', 'recover', 'prove_jwt',
   'finalize_override_recovery', 'cancel_override_recovery',
 ].map(name => BigInt(hash.getSelectorFromName(name)).toString()));
+const MAX_PUBKEY_FELTS = 8;
 const bad = (): never => { throw new HttpError(400, 'WALLET_CALL_NOT_ALLOWED'); };
 const uint = (value: bigint, bits: number, positive = false) => value >= (positive ? 1n : 0n) && value < (1n << BigInt(bits));
 
@@ -43,9 +54,36 @@ function validateManagementCall(account: bigint, selector: string, calldata: str
   const name = selectors['0x' + BigInt(selector).toString(16)];
   if (!name) bad();
   const data = calldata.map(BigInt);
-  if (name === 'revoke_all_sessions') { if (data.length) bad(); return; }
-  if (name === 'revoke_session_key' || name === 'remove_owner') { if (data.length !== 1 || !data[0]) bad(); return; }
+  if (name === 'revoke_all_sessions' || name === 'cancel_guardian_recovery') { if (data.length) bad(); return; }
+  if (name === 'revoke_session_key' || name === 'remove_owner' || name === 'cancel_registry_op') { if (data.length !== 1 || !data[0]) bad(); return; }
+  // The verifier registry: a kind tag and a class hash, plus the op id for the execution.
+  if (name === 'propose_verifier_class') { if (data.length !== 2 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND) bad(); return; }
+  if (name === 'execute_verifier_class') { if (data.length !== 3 || !data[0] || !data[1] || !data[2] || data[2]! >= CONTRACT_BOUND) bad(); return; }
+  // Guardians: proposals and executions through the same timelocked registry, and the owner's veto.
+  if (name === 'propose_add_guardian' || name === 'execute_add_guardian') {
+    // [op_id,] kind, pubkey span, weight (u8, non-zero)
+    const d = name === 'execute_add_guardian' ? data.slice(1) : data;
+    if (name === 'execute_add_guardian' && !data[0]) bad();
+    if (d.length < 3 || !d[0] || !uint(d[1]!, 8, true) || d[1]! > BigInt(MAX_PUBKEY_FELTS)) bad();
+    const keyLength = Number(d[1]);
+    if (d.length !== 3 + keyLength || d.slice(2, 2 + keyLength).every(v => !v) || !uint(d[2 + keyLength]!, 8, true)) bad();
+    return;
+  }
+  if (name === 'propose_remove_guardian') { if (data.length !== 1 || !uint(data[0]!, 32)) bad(); return; }
+  if (name === 'execute_remove_guardian') { if (data.length !== 2 || !data[0] || !uint(data[1]!, 32)) bad(); return; }
+  if (name === 'propose_guardian_threshold') { if (data.length !== 1 || !uint(data[0]!, 8, true)) bad(); return; }
+  if (name === 'execute_guardian_threshold') { if (data.length !== 2 || !data[0] || !uint(data[1]!, 8, true)) bad(); return; }
+  if (name === 'cancel_guardians_op') { if (data.length !== 1 || !data[0]) bad(); return; }
   if (name === 'add_owner') { if (data.length !== 4 || !data[0] || data[1] !== 2n || !data[2] || !data[3]) bad(); return; }
+  if (name === 'add_owner_of_kind') {
+    // kind, pubkey span, acceptance span: as many felts as the spans say, a kind and a key that are not zero.
+    if (data.length < 3 || !data[0] || !uint(data[1]!, 8, true) || data[1]! > BigInt(MAX_PUBKEY_FELTS)) bad();
+    const keyLength = Number(data[1]);
+    if (data.length < 3 + keyLength || data.slice(2, 2 + keyLength).every(v => !v)) bad();
+    const acceptanceLength = data[2 + keyLength]!;
+    if (!uint(acceptanceLength, 8, true) || acceptanceLength < 2n || data.length !== 3 + keyLength + Number(acceptanceLength)) bad();
+    return;
+  }
   if (name === 'remove_spending_policy') {
     if (data.length !== 2 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND) bad();
     return;
@@ -81,7 +119,8 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   const request=parseSponsorRequest(body);
   if (BigInt(request.account) === 0n || BigInt(request.account) >= CONTRACT_BOUND) throw new HttpError(400,'BAD_ACCOUNT');
   const execution=decodeOutsideExecution(request.calldata,chainId);
-  if (execution.signature.length !== 2) throw new HttpError(400,'WALLET_OWNER_SIGNATURE_REQUIRED');
+  // An owner's `[r, s]` or an owner envelope; never a session's four felts.
+  if (!isOwnerSignature(execution.signature)) throw new HttpError(400,'WALLET_OWNER_SIGNATURE_REQUIRED');
   assertWindow(execution,now);
   const message=execution.typedData.message as Record<string,any>;
   const calls=message.Calls as {To:string;Selector:string;Calldata:string[]}[];
@@ -92,7 +131,7 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   }
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
-  const debitId=hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
+  const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
   return {request,execution,messageHash,debitId,nonce:message.Nonce as string};
 }
 
@@ -111,7 +150,7 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400,'ACCOUNT_NOT_DEPLOYED'); throw error;}
     if (BigInt(classHash)!==BigInt(ctx.classHash)) throw new HttpError(400,'WRONG_CLASS');
     let signature:string[];
-    try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:[parsed.messageHash,'0x2',...parsed.execution.signature]});}
+    try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:ownerSignatureCalldata(parsed.messageHash,parsed.execution.signature)});}
     catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE'); throw error;}
     if (signature.length!==1 || !/^0x[0-9a-fA-F]+$/.test(signature[0]!) || BigInt(signature[0]!)!==VALID) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE');
     const nonce=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_outside_execution_nonce',calldata:[parsed.nonce]});

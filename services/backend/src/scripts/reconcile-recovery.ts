@@ -1,6 +1,6 @@
 // Operator-only: settle an orphaned intent using a finalized replacement transaction.
 // No signing, private key, JWT, proof or pepper is read or accepted by this command.
-import { env, makeProvider } from '../env';
+import { accountClassHash, chainName, makeProvider } from '../env';
 import { openBackendStorage } from '../storage/backend-storage';
 
 import { loadRuntimeSecretFiles } from '../secrets';
@@ -14,7 +14,7 @@ let storage: Awaited<ReturnType<typeof openBackendStorage>> | undefined;
 try {
   await loadRuntimeSecretFiles(process.env, ['DATABASE_URL']);
   const provider = makeProvider();
-  storage = await openBackendStorage(process.env, `${await provider.getChainId()}:${env('KAMUI_ACCOUNT_CLASS_HASH')}`, () => {
+  storage = await openBackendStorage(process.env, `${await provider.getChainId()}:${accountClassHash(await chainName(provider))}`, () => {
     console.error(JSON.stringify({ status: 'refused', error: 'POSTGRES_WRITER_LEASE_LOST' }));
     process.exit(1);
   });

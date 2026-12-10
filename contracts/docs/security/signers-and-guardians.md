@@ -212,6 +212,50 @@ scoring only), backup flags.
   generation and die with it (section 4), and Kamui refuses a guardian's key as an owner on
   every path, not only an owner's key as a guardian.
 
+## 8a. Verifier classes added for milestone 2
+
+Seven more classes under the same `ISigner` interface, none seeded: an account adopts one
+through `propose_verifier_class` and `execute_verifier_class` (48 hours), so the account class
+hash and the three pinned constants in `src/signer/classes.cairo` do not move. All ported from
+SHHH V8.5 (`THIRD_PARTY.md`) and hardened the same way as the WebAuthn class: every malformed
+input returns false, every scalar is range-checked, `s` is required in low form, and every
+point is checked on its curve before it is stored.
+
+| Kind | Class | Signs | Added over SHHH |
+|---|---|---|---|
+| `SECP256K1` | `Secp256k1Verifier` | the hash itself, `[r, s, y_parity]`, key recovered and compared | r and s in (0, n), low-s, coordinates below p |
+| `EIP191_SECP256K1` | `EIP191Secp256k1Verifier` | `personal_sign`: keccak of the EIP-191 prefix and the 32-byte hash | the same |
+| `EIP712_SECP256K1` | `EIP712Secp256k1Verifier` | `eth_signTypedData_v4` under `EIP712Domain(name Kamui, version 1, chainId, salt)` and `MessageHash(bytes32 hash)`; chain id from `get_tx_info`, salt from `get_contract_address` | the same; domain name `Kamui` |
+| `P256` | `P256Verifier` | raw ECDSA over the hash, `[r, s]` | r and s in (0, n), low-s, coordinates below p; the unused `y_parity` felt removed |
+| `ED25519` | `Ed25519Verifier` | EdDSA over the 64 hex characters of the hash, with garaga's hints | `s < L` (garaga does not check it), exact message length, no trailing felts |
+| `JWT_ES256` | `JwtES256AppleVerifier` | an ES256 id token whose `nonce` is the hash, under the Apple issuer | r and s range and low-s, size bounds, offsets checked before indexing, anchored `nonce` and `iss` members, `alg` checked on the decoded header |
+| `JWT_ES256_APPLE_SUB` | `JwtES256AppleSubVerifier` | the same, bound to one `sub` through a poseidon commitment in the fifth key felt | the same, plus a non-zero `sub_hash` |
+
+Four facts for the auditor:
+
+- garaga 1.1.0 panics rather than returning false on a hint that does not match its scalar or
+  point (`Wrong FakeGLV decomposition`, `point not on curve`). A tampered Ed25519 envelope
+  therefore panics inside the class; the account's safe library call turns that into a
+  refusal, and `tests/test_signers_ed25519.cairo` covers that path through the account.
+- Apple signs id tokens with RS256 today; the two ES256 classes need an ES256 key published
+  under the Apple issuer. They are shipped for parity with SHHH and tested with a synthetic key.
+  Because the account stores the signing key itself, these classes trust whoever holds that key,
+  not Apple: any token it signs with the right `iss` string verifies.
+- `JWT_ES256` binds no subject. It checks the token's signature, `alg`, `iss` and that `nonce`
+  is the hash, but not `sub` or `aud`. Every user the stored key issues tokens to can therefore
+  sign for every account that stores that key, as owner or as guardian (a guardian approval is
+  just a token whose nonce is the approval hash). Neither the owner set nor the guardian set
+  refuses the kind. Use it only with a key that issues tokens to one person;
+  `JWT_ES256_APPLE_SUB` is the kind for a shared issuer, since it also binds one `sub`.
+  Google tokens use the SNIP-36 path, not these classes.
+- MetaMask refuses an EIP-712 domain whose `chainId` is not the EVM chain it is connected to,
+  and the Starknet chain id never is; the SDK defaults to the EIP-191 kind for browser wallets.
+
+Tests: `tests/test_signers_secp256k1.cairo` (23), `tests/test_signers_p256.cairo` (8),
+`tests/test_signers_ed25519.cairo` (8), `tests/test_signers_jwt_es256.cairo` (18). Each kind has
+an account-level test: proposal, 48-hour warp, execution, `add_owner_of_kind` with a signed
+acceptance, then `__validate__` and `is_valid_signature` through the owner envelope.
+
 ## 9. Open items
 
 - The mainnet class hash depends on the Foundation's mainnet `JwkRegistry` address, a constant

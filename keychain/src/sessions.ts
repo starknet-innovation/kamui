@@ -2,35 +2,30 @@
 import {
   KamuiReader,
   SPENDING_ENTRYPOINTS,
-  registryClient,
-  type KeyPair,
   type RegistryEntry,
   type RegistrySession,
   type ScopedCall,
 } from '../../sdk/src';
 import { loadUnrecordedSessions, saveUnrecordedSessions, type AccountRecord } from './vault';
-import { config } from './context';
+import type { Signing } from './owner';
 import type { Limit } from './tokens';
-import { sameFelt, within } from './ui';
+import { sameFelt } from './ui';
 
-/** How long the keychain waits for the session registry before going on without it. */
-export const REGISTRY_TIMEOUT_MS = 5000;
-
-export const registryFor = (device: KeyPair, record: AccountRecord) =>
-  registryClient({ apiUrl: config.apiUrl, chainId: record.chainId, account: record.account, ownerPrivateKey: device.privateKey });
+export const registryFor = (signing: Signing, _record: AccountRecord) => signing.registry();
 
 /**
  * Records an approved session in the registry, so it can be listed and revoked later. It never
- * throws and never takes long: the session exists on chain either way, and the user is on the
- * way back to the app. The session is written to this device's storage first and taken out
+ * throws, and once the request is signed it waits at most `REGISTRY_TIMEOUT_MS` (see
+ * `registryFetch`): the session exists on chain either way, and the user is on the way back to
+ * the app. The session is written to this device's storage first and taken out
  * once the registry has it, so a registry that is down loses nothing: the account page shows
  * the session from here and sends it again.
  */
-export async function recordSession(device: KeyPair, record: AccountRecord, session: RegistrySession): Promise<void> {
+export async function recordSession(signing: Signing, record: AccountRecord, session: RegistrySession): Promise<void> {
   try {
     const others = (await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey));
     await saveUnrecordedSessions([...others, session]);
-    await within(REGISTRY_TIMEOUT_MS, registryFor(device, record).put(session));
+    await registryFor(signing, record).put(session);
     await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey)));
   } catch {
     // Still in this device's storage, unless storing it is what failed.
@@ -41,11 +36,11 @@ export async function recordSession(device: KeyPair, record: AccountRecord, sess
  * The site a session key was recorded for, from this device's storage or the registry. Null when
  * neither has a record of it, or when the registry cannot be reached. Never throws.
  */
-export async function recordedOrigin(device: KeyPair, record: AccountRecord, publicKey: string): Promise<string | null> {
+export async function recordedOrigin(signing: Signing, record: AccountRecord, publicKey: string): Promise<string | null> {
   try {
     const waiting = (await loadUnrecordedSessions()).find((session) => sameFelt(session.publicKey, publicKey));
     if (waiting) return waiting.origin;
-    const listed = await within(REGISTRY_TIMEOUT_MS, registryFor(device, record).list());
+    const listed = await registryFor(signing, record).list();
     return listed.find((entry) => sameFelt(entry.publicKey, publicKey))?.origin ?? null;
   } catch {
     return null;
@@ -110,13 +105,13 @@ async function readLiveSession(reader: KamuiReader, claimed: RegistrySession): P
  * no longer exist are removed, and waiting ones are sent to the registry again; `onFull` is
  * called, possibly after this returns, if the registry has no room for one.
  */
-export async function loadSessions(device: KeyPair, record: AccountRecord, reader: KamuiReader, onFull: () => void): Promise<{ sessions: LiveSession[]; registryReachable: boolean }> {
-  const registry = registryFor(device, record);
+export async function loadSessions(signing: Signing, record: AccountRecord, reader: KamuiReader, onFull: () => void): Promise<{ sessions: LiveSession[]; registryReachable: boolean }> {
+  const registry = registryFor(signing, record);
   const waiting = await loadUnrecordedSessions();
   let listed: RegistryEntry[] = [];
   let registryReachable = true;
   try {
-    listed = await within(REGISTRY_TIMEOUT_MS, registry.list());
+    listed = await registry.list();
   } catch {
     registryReachable = false;
   }

@@ -14,6 +14,8 @@ import { assertPepperShape, confirmPepper, type PepperSettings } from './pepper'
 
 export type RecoverContext = {
   provider: RpcProvider;
+  /** A proof broadcast transport that performs one request and follows no redirects. */
+  proofBroadcast?: Pick<RpcProvider, 'invokeSignedTx'>;
   funding?: FundingController;
   assertPaidAvailable?: () => void | Promise<void>;
   /** Durable paid-send intent journal; supplied only by the job executor. */
@@ -22,6 +24,8 @@ export type RecoverContext = {
   assertRecoveryAvailable?: (account: string) => void | Promise<void>;
   /** Funded. Deploys accounts and submits recover. */
   relayer: Account;
+  /** The configured chain name (SN_SEPOLIA, SN_MAIN). Selects the proof profile a relay accepts. */
+  chain: string;
   /** The SNIP-36 prover and the unfunded account that signs its virtual transaction. */
   prover?: { account: Account; url: string };
   classHash: string;
@@ -196,7 +200,7 @@ export async function relayRecover(
   signature: string[],
   proof: string,
   proofFacts: string[],
-  ctx: Pick<RecoverContext, 'relayer' | 'provider' | 'journal' | 'funding' | 'assertPaidAvailable'>,
+  ctx: Pick<RecoverContext, 'relayer' | 'provider' | 'proofBroadcast' | 'journal' | 'funding' | 'assertPaidAvailable'>,
   result?: Omit<RecoverResult, 'transaction_hash'>,
 ): Promise<string> {
   // The gateway rejects a decoded proof above max_proof_size (480,000 bytes on 0.14.5).

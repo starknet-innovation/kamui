@@ -119,7 +119,7 @@ test.describe('signing in', () => {
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     await expect(page.getByText(ACCOUNT)).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Devices (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
 
     // What the keychain sent out: a key proof to the pepper service, and one relay request
@@ -243,6 +243,23 @@ test.describe('key storage', () => {
     expect(stored.pending).toBeUndefined();
     expect(stored.localStorageKeys).toEqual([]);
     expect(stored.sessionStorageKeys).toEqual([]);
+  });
+
+  test('without browser proving (mainnet), the home page says how to get back in without this key before forgetting it', async ({ page, context }) => {
+    await setup(context);
+    await signIn(page);
+    await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+      const response = await route.fetch();
+      const config = await response.json();
+      await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
+    });
+    await page.reload();
+    await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
+    await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    // This device's key is the account's only owner here.
+    await expect(page.getByRole('alertdialog')).toContainText('only guardian recovery gets you back in');
+    await answer(page, false);
   });
 
   test('forgetting the device clears its key and account', async ({ page, context }) => {
@@ -586,13 +603,13 @@ test.describe('the account page', () => {
     const other = '0x5f513650a95ebc650404cfb1da39de4eba808aab4273f0c9a0d6d3bb09d3966';
     world.owners.unshift(other);
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     // Only the other key can be removed from here.
     await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(1);
 
     await page.getByRole('button', { name: 'Remove' }).click();
     await answer(page, true);
-    await expect(page.getByRole('heading', { name: 'Devices (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
 
     expect(world.sponsorRequests).toHaveLength(1);
     const [call] = world.sponsorRequests[0]!.calls;
@@ -608,7 +625,7 @@ test.describe('the account page', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Remove' }).click();
     await answer(page, false);
-    await expect(page.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.sponsorRequests).toHaveLength(0);
     // The page is still usable.
     await expect(page.getByRole('button', { name: 'Remove' })).toBeEnabled();
@@ -1102,7 +1119,7 @@ test.describe('signing in with a recovery file', () => {
     await second.goto(`${KEYCHAIN}/`);
     await choose(second, text);
     await second.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(second.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(second.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.pepperRequests).toHaveLength(0);
     await other.close();
   });
@@ -1272,7 +1289,7 @@ test.describe('signing in with Apple', () => {
     await page.locator('#recovery-file').setInputFiles({ name: 'kamui-recovery.json', mimeType: 'application/json', buffer: Buffer.from(text) });
     await expect(page.locator('#recovery-file-note')).toContainText('Recovery file for the account');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.pepperRequests).toHaveLength(0);
   });
 
@@ -1308,6 +1325,34 @@ test.describe('signing in with Apple', () => {
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
   });
+
+  test('without browser proving (mainnet) the page offers no Google or Apple sign-in and says why', async ({ page, context }) => {
+    await setup(context);
+    await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+      const response = await route.fetch();
+      const config = await response.json();
+      await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
+    });
+    await page.goto('/');
+    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account or add a new device');
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
+    await expect(page.locator('#recovery-file')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Recover with a guardian' })).toBeVisible();
+  });
+});
+
+test('on mainnet with browser proving on, Google sign-in is offered and the no-proving note is not shown', async ({ page, context }) => {
+  await setup(context);
+  await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: true } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await expect(page.locator('#no-browser-proving')).toHaveCount(0);
 });
 
 test.describe('message requests', () => {

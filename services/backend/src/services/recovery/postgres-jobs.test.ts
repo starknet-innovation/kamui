@@ -3,7 +3,9 @@ import { SQL } from 'bun';
 import { randomUUID } from 'node:crypto';
 import { PostgresRecoveryJobs, RECOVERY_POSTGRES_SCHEMA } from './postgres-store';
 import { digest, type JobRequest, type RecoveryJournal, type RecoveryStatus } from './jobs';
-import { journaledTransaction } from './transaction';
+import { journaledTransaction, signedMaxFee } from './transaction';
+import { makeProvider } from '../../env';
+import { disabledFundingPolicy, FUNDING_SCHEMA_SQL, PostgresFunding } from '../sponsor/funding';
 import { setLogSink } from '../../log';
 import fixture from './fixtures/invoke-v3.json';
 
@@ -14,10 +16,9 @@ const result = { address:'0x1', identity:'0x7', transaction_hash:'0x8' };
 const failure = () => ({ status:502, error:'UPSTREAM_UNAVAILABLE' });
 const never = () => new Promise<typeof result>(() => {});
 const receipt = (status = 'SUCCEEDED', finality = 'ACCEPTED_ON_L2') => ({ getTransactionReceipt:async () => ({ finality_status:finality, execution_status:status }) }) as any;
-async function until(jobs:PostgresRecoveryJobs, key:string, status:RecoveryStatus['status']) {
-  for(let i=0;i<100;i++) {
-    const value = await jobs.status(key);
-    if(value.status === status) return value;
+async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
     await Bun.sleep(5);
   }
   throw Error('TEST_JOB_TIMEOUT');
@@ -84,7 +85,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       let now=100;
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class',now:()=>now,retentionMs:10});
       await jobs.submit(id(1),request,async()=>result,failure);
-      await until(jobs,id(1),'succeeded');
+      await until(async () => (await jobs.status(id(1))).status === 'succeeded');
       const reopened=await PostgresRecoveryJobs.create(second,{binding:'chain:class',now:()=>now,retentionMs:10});
       expect(await reopened.status(id(1))).toEqual({status:'succeeded',result});
       now=110; await expect(reopened.status(id(1))).rejects.toThrow('RECOVERY_JOB_NOT_FOUND');
@@ -123,6 +124,121 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       expect(await restart.status(id(5))).toEqual({status:'failed',error:'RECOVERY_REVERTED',httpStatus:400,transaction_hash:result.transaction_hash});
     });
   });
+
+  test.each(['refused', 'transport failure', 'debit release failure'] as const)(
+    'single-attempt invoke through starknet.js preserves the journal and funding invariants (%s)',
+    async outcome => {
+      await withDatabase(async (sql, second) => {
+        await sql.unsafe(FUNDING_SCHEMA_SQL);
+        const fee = signedMaxFee(fixture.transaction as Parameters<typeof signedMaxFee>[0]);
+        const policy = disabledFundingPolicy();
+        policy.global = policy.operations.recovery = {
+          periodSeconds: 3600, txPerPeriod: 2, perAccountPerPeriod: 2,
+          maxFeePerTx: fee, maxFeePerPeriod: 2n * fee, perAccountMaxFeePerPeriod: 2n * fee,
+        };
+        const funding = new PostgresFunding(sql, policy);
+        await funding.setPaused(false);
+        const jobs = await PostgresRecoveryJobs.create(sql, { binding: 'chain:class' });
+        if (outcome === 'debit release failure') {
+          await sql.unsafe(`CREATE FUNCTION deny_debit_release() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RAISE EXCEPTION 'TEST_DEBIT_RELEASE_FAILURE'; END $$`);
+          await sql.unsafe(`CREATE TRIGGER deny_debit_release BEFORE DELETE ON funding_debits
+            FOR EACH ROW EXECUTE FUNCTION deny_debit_release()`);
+        }
+
+        const primary = 'https://primary.invalid/rpc';
+        const prevRpc = process.env.RPC_URL;
+        const prevFallback = process.env.RPC_FALLBACK_URL;
+        const fetch = globalThis.fetch;
+        const calls: { url: string; redirect?: RequestRedirect; method: string }[] = [];
+        const receipts: string[] = [];
+        const receiptProvider = {
+          getTransactionReceipt: async (hash: string) => { receipts.push(hash); throw Error('Test receipt unavailable'); },
+        };
+        const transactionHash = fixture.transaction_hash;
+        const debitId = 'tx:' + BigInt(transactionHash).toString(16);
+        const logs: string[] = [];
+        const previousSink = setLogSink(line => logs.push(line));
+        let ordinarySends = 0;
+        try {
+          process.env.RPC_URL = primary;
+          process.env.RPC_FALLBACK_URL = 'https://fallback.invalid/rpc';
+          globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body));
+            calls.push({ url: String(input), redirect: init?.redirect, method: body.method });
+            if (outcome === 'transport failure') throw new TypeError('Test network failure');
+            return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: 69, message: 'Invalid proof' } });
+          }) as typeof globalThis.fetch;
+          const proof = 'Zml4dHVyZQ==';
+          const ctx = {
+            relayer: {
+              estimateInvokeFee: async () => ({ overall_fee: fee, resourceBounds: fixture.transaction.resource_bounds }),
+              getSignedTransaction: async () => ({ ...fixture.transaction, proof }),
+            },
+            provider: {
+              getChainId: async () => fixture.chainId,
+              invokeSignedTx: async () => { ordinarySends++; throw Error('Unexpected ordinary broadcast'); },
+            },
+            proofBroadcast: makeProvider({ singleAttempt: true }),
+            funding,
+          } as unknown as Parameters<typeof journaledTransaction>[0];
+          await jobs.submit(id(1), request, async journal => {
+            await journaledTransaction(ctx, { contractAddress: request.account, entrypoint: 'recover' }, { proof }, journal!, 'recover', result);
+            return result;
+          }, failure);
+
+          if (outcome === 'transport failure') {
+            await until(async () => {
+              const value = await jobs.status(id(1));
+              return value.status === 'running' && value.phase === 'reconciling';
+            });
+          } else if (outcome === 'debit release failure') {
+            await until(() => logs.some(line => line.includes('recovery_journal_write_failed')));
+          } else {
+            await until(async () => (await jobs.status(id(1))).status === 'failed');
+          }
+          const reopened = await PostgresRecoveryJobs.create(second, { binding: 'chain:class' });
+          if (outcome === 'transport failure') {
+            const pending: RecoveryStatus = { status: 'running', phase: 'reconciling', transaction_hash: transactionHash };
+            await reopened.reconcile(receiptProvider, id(1));
+            expect(await reopened.status(id(1))).toEqual(pending);
+            expect(receipts).toEqual([transactionHash]);
+            const [row] = await second`SELECT intent FROM recovery_jobs WHERE id = ${digest(id(1))}`;
+            const intent = JSON.parse(row.intent);
+            expect(intent).toMatchObject({ transaction_hash: transactionHash });
+            expect(intent.verdict).toBeUndefined();
+            expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([{ id: debitId }]);
+            await expect(reopened.assertAccountAvailable(request.account)).rejects.toThrow('IN_PROGRESS');
+          } else {
+            if (outcome === 'debit release failure') {
+              const [row] = await second`SELECT intent, finished_at FROM recovery_jobs WHERE id = ${digest(id(1))}`;
+              expect(row.finished_at).toBeNull();
+              expect(JSON.parse(row.intent)).toMatchObject({ transaction_hash: transactionHash, verdict: 'invalid_proof' });
+              expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([{ id: debitId }]);
+              await expect(reopened.assertAccountAvailable(request.account)).rejects.toThrow('IN_PROGRESS');
+              await sql`DROP TRIGGER deny_debit_release ON funding_debits`;
+              await reopened.reconcile(receiptProvider, id(1));
+            }
+            expect(await reopened.status(id(1))).toEqual({
+              status: 'failed', error: 'RECOVERY_INVALID_PROOF', httpStatus: 400, transaction_hash: transactionHash,
+            });
+            expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([]);
+            await reopened.assertAccountAvailable(request.account);
+            expect(receipts).toEqual([]);
+          }
+          expect(ordinarySends).toBe(0);
+          expect(calls).toEqual([{ url: primary, redirect: 'error', method: 'starknet_addInvokeTransaction' }]);
+        } finally {
+          globalThis.fetch = fetch;
+          if (prevRpc === undefined) delete process.env.RPC_URL;
+          else process.env.RPC_URL = prevRpc;
+          if (prevFallback === undefined) delete process.env.RPC_FALLBACK_URL;
+          else process.env.RPC_FALLBACK_URL = prevFallback;
+          setLogSink(previousSink);
+        }
+      });
+    },
+  );
 
   test('a stale receipt callback cannot settle an intent changed while its RPC was pending',async()=>{
     await withDatabase(async(sql,second)=>{

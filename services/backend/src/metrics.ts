@@ -94,7 +94,7 @@ export const metrics = {
   proofSeconds: new Histogram('kamui_proof_duration_seconds', 'Time the prover took for one proof.', [5, 15, 30, 60, 120, 300, 600]),
   proofsWaiting: new Gauge('kamui_proofs_waiting', 'Proof requests waiting for the prover.'),
   proofsRunning: new Gauge('kamui_proofs_running', 'Proofs the prover is working on.'),
-  /** decision: sponsored, refused_budget, refused_account_budget, refused_fee, reverted, disabled, unknown_app, failed. */
+  /** decision: sponsored, refused_budget, refused_account_budget, refused_fee, refused_not_sponsored, reverted, disabled, unknown_app, failed. */
   sponsor: new Counter('kamui_sponsor_decisions_total', 'Sponsor decisions by budget and decision.'),
   /** target: jwks, pepper, prover, rpc. */
   outboundFailures: new Counter('kamui_outbound_failures_total', 'Failed calls to a service this backend depends on, by target.'),

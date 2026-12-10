@@ -16,15 +16,17 @@
     "declare:account": "bun run src/scripts/declare-account.ts",
     "deploy:executor": "bun run src/scripts/deploy-executor.ts",
     "test": "bun test",
+    "typecheck": "tsc --noEmit",
     "migrate:postgres": "bun run src/scripts/migrate-postgres.ts",
     "relayer:kms": "bun run src/scripts/relayer-kms.ts"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",
     "garaga": "1.1.0",
-    "starknet": "10.8.0"
+    "starknet": "11.12.0"
   },
   "devDependencies": {
-    "@types/bun": "^1.2.0"
+    "@types/bun": "^1.2.0",
+    "typescript": "5.9.3"
   }
 }

@@ -5,7 +5,7 @@
 name: social
 services:
   api:
-    build: { context: ., dockerfile: src/services/api/Dockerfile }
+    build: { context: ., dockerfile: src/services/api/Dockerfile, additional_contexts: { presets: ../../presets } }
     env_file: .env.local
     environment:
       ROTATOR_URL: http://rotator:3001

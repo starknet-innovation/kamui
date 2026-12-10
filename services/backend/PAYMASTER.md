@@ -2,7 +2,36 @@
 
 The optional transport in `src/services/sponsor/paymaster.ts` sends Kamui's existing signed SNIP-9 v2 payload to an unmodified AVNU paymaster over the SNIP-29 HTTP API. `/sponsor` remains the browser-facing gateway. Its app budgets, account-class check, rate limits and local preflight estimate still run. The paymaster API key stays in the backend. No AVNU implementation is copied, adapted or linked into Kamui.
 
-This Sepolia integration passed a managed-AVNU live run on 2026-11-12: owner session approval, two session pings, scope/replay refusals, a lost gateway response and a budget refusal (run 9 in `../../spikes/s1/results/RESULTS.md`). A self-hosted AVNU container has not been run. It does not enable mainnet. With no `PAYMASTER_URL`, the development relayer behaves as before. When AVNU is configured, failures do not fall back to that relayer.
+This Sepolia integration passed a managed-AVNU live run on 2026-11-12: owner session approval, two session pings, scope/replay refusals, a lost gateway response and a budget refusal (run 9 in `../../spikes/s1/results/RESULTS.md`). A self-hosted AVNU container has not been run. Mainnet stays off unless the operator sets `PAYMASTER_MAINNET=enabled` next to `PAYMASTER_URL`, a decision for after the external spending controls in FUNDING.md and an end-to-end run on that chain (`contracts/scripts/paymaster-proof.ts` sends an owner-signed and a session-signed ping through a running backend). With no `PAYMASTER_URL`, the development relayer behaves as before. When AVNU is configured, failures do not fall back to that relayer.
+
+## Mainnet run, 7 December 2026
+
+The transport was run once on Starknet mainnet against a production SNIP-29 service other than AVNU's: Chipi Pay's paymaster, a fork of AVNU's, at its public endpoint. The backend ran locally with `PAYMASTER_URL`, `PAYMASTER_API_KEY`, `PAYMASTER_MAINNET=enabled`, an app budget file, the M1 test account's class pinned and the M1 deployer as the (unused) relayer. `contracts/scripts/paymaster-proof.ts` signed each request with the test account's keys and posted it to `/sponsor`.
+
+| What | Tx | L2 gas | Fee (STRK) | Paid by |
+|---|---|---:|---:|---|
+| owner-signed ping (`[r, s]`) | [0x17b37a3b...](https://voyager.online/tx/0x17b37a3b165ebeac4f566c84f3f59415b9e7b973d27e80b72c41c0418db519f) | 2050000 | 0.053897 | the paymaster's relayer |
+| session-signed ping (4 felts) | [0x2ab694a0...](https://voyager.online/tx/0x2ab694a0baef281fed453531b5ebf4dd5b0703dc0c39ba552537fe083cf7a42) | 2260240 | 0.058464 | the paymaster's relayer |
+
+Both calls reached the account through the service's forwarder, which is why the payload is signed for `ANY_CALLER`. The local preflight estimate, the class check and the budget ran as on Sepolia; the backend saw only the transaction hash. Two things the run showed: an invalid API key comes back as JSON-RPC code 163 with the reason only in `data`, which the backend does not log, so a wrong key looks like `PAYMASTER_SUBMISSION_UNCERTAIN` (check the key with the probe's direct mode first); and a session's SNIP-9 nonces are its nonce base plus an offset below `max_calls`, so a second sponsored call needs the next free nonce, which the probe now finds with `is_valid_outside_execution_nonce`.
+
+### Wallet management route, 8 December 2026
+
+The owner-authorized route `/wallet/sponsor`, which the keychain uses for session approvals, revocations and owner changes, ran on mainnet through the same service. It needs PostgreSQL funding, so the backend ran with `DATABASE_URL` pointing at a disposable local PostgreSQL 18 database, a policy file with `global` and `operations.wallet` above zero and `allowExternalPaymaster: true`, and the new database's pause cleared with `spending-control.ts --api-stopped resume` before the API started. The probe's `wallet-grant`, `wallet-revoke` and `wallet-revoke-passkey` phases signed the keychain's own calls for the M1 test account; the account's owners were the same before and after.
+
+| What | Tx | L2 gas | Fee (STRK) | Debited (STRK) | Paid by |
+|---|---|---:|---:|---:|---|
+| Stark owner approves a one-call scoped session (`add_or_update_scoped_session_key`, `[r, s]`) | [0x3493ec7b...](https://voyager.online/tx/0x3493ec7bcf5da14a72990467faebcd05351677b17baec60db4183433ec5bfb3) | 3703040 | 0.126204 | 0.117003 | the paymaster's relayer |
+| passkey owner revokes it (envelope, slot 1, `WEBAUTHN_P256`) | refused by the paymaster, see below | | | 2.834624 | nobody |
+| Starknet wallet owner revokes it (envelope `['KAMUI_SIGNER_V1', 2, 'STARK_SNIP12', r, s]`) | [0x2717b63d...](https://voyager.online/tx/0x2717b63de1a17b98d1c6a62e52cbd88efb0039ee86006332e80b4629349c230) | 2570960 | 0.072548 | 0.080285 | the paymaster's relayer |
+
+What the run showed:
+
+1. The owner envelope travels through `/wallet/sponsor`, the funding ledger and the external service unchanged. The service's forwarder handed the five-felt `STARK_SNIP12` envelope to the account, which verified it and revoked the session. Both debits were `kind = wallet`, `external = true`.
+2. The passkey owner's revocation was refused by the paymaster, not by Kamui. The request passed the shape checks, `is_valid_signature`, the nonce check and the preflight (2.83 STRK, about 80M L2 gas with starknet.js's margin), and the ledger debited that allowance. The service answered JSON-RPC code 156, `TRANSACTION_EXECUTION_ERROR`, with the sequencer's reason in `data`: `Max gas amount is too high: GasAmount(4938867500), maximum allowed gas amount: 1210000000`. That fork multiplies its own L2 gas estimate by 50 as a safety margin, which is harmless for a 2M-gas Stark signature and exceeds the network's per-transaction cap for any `__validate__` above about 24M gas; a passkey verification costs 50 to 90M on mainnet (`contracts/docs/mainnet-proof.md`). The fix is the operator's: cap `l2_gas.max_amount` at the network maximum or scale the margin down for large estimates. Until then passkey owners cannot be sponsored through that service, and AVNU's own bounds for heavy validates are untested. The backend's preflight was the only Kamui-side bound and it was right.
+3. The first passkey attempt failed earlier, in Kamui: the wallet budget's `maxFeePerTx` was 1 STRK and the preflight asked for 2.83, so the route answered `402 FUNDING_FEE_CEILING` before any RPC to the service. A wallet budget meant to serve passkey owners needs a per-transaction ceiling of several STRK at today's gas price; the preflight bound for the passkey revocation was 35 times the one for the same call signed by the wallet owner.
+4. The debit of the refused attempt stays spent, as FUNDING.md says it must (the service may have submitted): 2.83 STRK of the hourly allowance went to a transaction that never existed. Size `maxFeePerPeriod` with refused external attempts in mind.
+5. The debit for the grant (0.117 STRK) was below the fee the service paid (0.126 STRK): the service's transaction goes through its forwarder, so it is not the transaction the backend estimated, and its relayer paid at a later block's gas price. The preflight allowance is not a bound in either direction, which is what FUNDING.md already says.
 
 ## What travels to AVNU
 

@@ -1,11 +1,11 @@
 // Token names and amounts for approval screens.
 import { describe, expect, test } from 'bun:test';
-import { shortString } from 'starknet';
+import { shortStringFelt } from '../src/utils';
 import { STRK_ADDRESS, describeAmount, formatTokenAmount, isUnlimitedAmount, readTokenInfo, type TokenInfo } from '../src';
 
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const OTHER = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
-const felt = (text: string) => shortString.encodeShortString(text);
+const felt = (text: string) => shortStringFelt(text);
 
 /** A chain where `OTHER` answers `symbol()` and `decimals()` as given. */
 function chain(answers: { symbol?: string[]; decimals?: string[] } | 'not a contract') {

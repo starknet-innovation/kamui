@@ -60,6 +60,22 @@ note of its source at the top.
   size bounds added, and the unused `y_parity` and `challenge_offset` fields removed.
 - `src/signer/stark_snip12.cairo` from `src/signer/stark_snip12/verifier.cairo`, under Kamui's
   SNIP-12 domain (`src/signer/snip12.cairo`).
+- `src/signer/secp256k1.cairo`, `src/signer/eip191_secp256k1.cairo` and
+  `src/signer/eip712_secp256k1.cairo` from `src/signer/secp256k1/verifier.cairo`,
+  `src/signer/eip191_secp256k1/verifier.cairo` and `src/signer/eip712_secp256k1/verifier.cairo`,
+  with the r/s range and low-s checks, the coordinate range check and shared parsing helpers
+  added; the EIP-712 domain name is `Kamui` (`NAME_HASH = keccak("Kamui")`), with the chain id
+  and the account address as `salt`, as upstream did under its own name.
+- `src/signer/jwt_es256.cairo` and `src/signer/jwt_es256_apple_sub.cairo` from
+  `src/signer/jwt_es256/verifier.cairo` and `src/signer/jwt_es256_apple_sub/verifier.cairo`,
+  with the r/s range and low-s checks, size bounds on the header, payload and subject, offset
+  checks before indexing, anchored `nonce`, `iss` and `sub` members, an `alg` check on the
+  decoded header and a non-zero `sub_hash` added.
+- `src/signer/p256.cairo` from `src/signer/p256/verifier.cairo`, with the r/s range and low-s
+  checks and the coordinate range check added, and the unused `y_parity` felt removed.
+- `src/signer/ed25519.cairo` from `src/signer/ed25519/verifier.cairo`, with the `s < L` check
+  (garaga does not make it), the exact message length and the no-trailing-felts check added;
+  `scripts/gen-ed25519-fixture.mjs` from `scripts/ts/regen-ed25519-fixture.mjs`.
 - `src/owners.cairo`: the owner-of-a-kind model, the verifier registry, the reentrancy flag
   around verifier calls and the fail-closed dispatch come from `src/account.cairo` and
   `src/owner_set/`; the slot model, anchor and hooks are Kamui's.

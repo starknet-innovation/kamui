@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../presets/schema.json",
+  "id": "example-game",
+  "name": "Example Game",
+  "description": "The test app of the keychain's browser tests.",
+  "origins": ["http://localhost:5196"],
+  "chains": {
+    "SN_SEPOLIA": {
+      "contracts": [
+        {
+          "address": "0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc",
+          "name": "Game board",
+          "description": "Where moves are recorded.",
+          "methods": [
+            { "entrypoint": "move", "name": "Move", "description": "Moves your piece one square.", "sponsored": true }
+          ]
+        }
+      ]
+    }
+  }
+}

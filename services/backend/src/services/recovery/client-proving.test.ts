@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { RpcError, shortString } from 'starknet';
+import { RpcError } from 'starknet';
 import { HttpError } from '../../http';
 import { extractJwt, type Jwk } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
@@ -11,10 +11,11 @@ import { buildApp } from '../api/app';
 import { ProofQueue } from '../prover/queue';
 import { prepareDeployment } from './authenticated-deploy';
 import { RecoveryJobs } from './jobs';
-import { parseRelayRequest, checkRelay, type RelayRequest } from './relay';
+import { assertProofProfileAvailable, parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
 import { signedTransactionHash } from './transaction';
 import type { RecoverContext, RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
+import { shortStringFelt } from '../../short-string';
 
 const AUD = 'kamui-client-proving-test';
 const ISS = 'https://accounts.google.com';
@@ -28,10 +29,12 @@ const HEADER = '020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245b
 const id = (n: number) => '0x' + n.toString(16).padStart(62, '0');
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const accepted = { execution_status: 'SUCCEEDED', finality_status: 'ACCEPTED_ON_L2' };
-function relay(): RelayRequest {
+const SEPOLIA_CONFIG = '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57';
+const MAINNET_CONFIG = '0x5b3bc83b3a47231aa5f15e73309ef7e09e087bd4ace767656fe5d713f6e2d7a';
+function relay(config = SEPOLIA_CONFIG): RelayRequest {
   return { account: ACCOUNT, newPubkey: NEW_KEY, signature: ['0x1', '0x2'], proof: Buffer.from(HEADER + '00', 'hex').toString('base64'), proofFacts: [
-    shortString.encodeShortString('PROOF2'), shortString.encodeShortString('VIRTUAL_SNOS'), PROGRAM,
-    shortString.encodeShortString('VIRTUAL_SNOS0'), '0x50', '0x123', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1',
+    shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), PROGRAM,
+    shortStringFelt('VIRTUAL_SNOS0'), '0x50', '0x123', config, '0x1',
     '0x' + recoverMessageHash(ACCOUNT, IDENTITY, NEW_KEY, ANCHOR, false).toString(16),
   ], override: false };
 }
@@ -53,19 +56,19 @@ function context() {
       if (seen.reject) throw new HttpError(400, 'REVERTED: SECRET_PROOF_ECHO_MUST_NOT_PERSIST');
       return { ...fixture.transaction, proof: details.proof, proof_facts: details.proofFacts };
     } },
-    classHash: CLASS, audiences: { [ISS]: AUD }, pepper: { mainnet: false }, deploysPerHour: 10,
+    chain: 'SN_SEPOLIA', classHash: CLASS, audiences: { [ISS]: AUD }, pepper: { mainnet: false }, deploysPerHour: 10,
     limiter: new MemoryLimiter(), jwks: { keys: async () => [] }, proofs: new ProofQueue(),
   } as unknown as RecoverContext;
   return { ctx, seen };
 }
-function app(ctx: RecoverContext, jobs: RecoveryJobs) {
-  const built = buildApp({ chain: 'SN_SEPOLIA', ctx, limiter: ctx.limiter, recoveryJobs: jobs } as any);
+function app(ctx: RecoverContext, jobs: RecoveryJobs, chain = 'SN_SEPOLIA') {
+  const built = buildApp({ chain, ctx, limiter: ctx.limiter, recoveryJobs: jobs } as any);
   return (path: string, body: unknown) => built.handle(new Request(`http://api.test${path}`, { method: 'POST', body: JSON.stringify(body) }), '192.0.2.1');
 }
 
 describe('client proof validation', () => {
   test('the pinned V2 profile binds the deployed class, audience, key and owners anchor', () => {
-    const request = parseRelayRequest(relay());
+    const request = parseRelayRequest(relay(), 'SN_SEPOLIA');
     const chain = { head: 100, classHash: CLASS, identity: IDENTITY, currentPubkey: ANCHOR };
     const ctx = { classHash: CLASS, audiences: { [ISS]: AUD } };
     expect(checkRelay(request, chain, ctx)).toBe(IDENTITY);
@@ -77,15 +80,62 @@ describe('client proof validation', () => {
   });
   test('old/tampered circuits, invalid facts, noncanonical base64, oversized inputs and non-boolean overrides fail before admission', () => {
     for (const index of [0, 1, 2, 3, 6, 7]) {
-      const r = relay(); r.proofFacts[index] = '0x2'; expect(() => parseRelayRequest(r)).toThrow('BAD_PROOF_FACTS');
+      const r = relay(); r.proofFacts[index] = '0x2'; expect(() => parseRelayRequest(r, 'SN_SEPOLIA')).toThrow('BAD_PROOF_FACTS');
     }
-    for (const proof of [Buffer.from('wrong circuit').toString('base64'), Buffer.from(HEADER, 'hex').toString('base64')]) expect(() => parseRelayRequest({ ...relay(), proof })).toThrow('BAD_PROOF_PROFILE');
-    expect(() => parseRelayRequest({ ...relay(), proof: Buffer.from(HEADER + '0000', 'hex').toString('base64').replace(/A==$/, 'B==') })).toThrow('BAD_PROOF');
-    expect(() => parseRelayRequest({ ...relay(), proof: 'A'.repeat(640_004) })).toThrow('BAD_PROOF');
-    expect(() => parseRelayRequest({ ...relay(), signature: [1, 2] as any })).toThrow('BAD_SIGNATURE_FORMAT');
-    expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) })).toThrow('BAD_ACCOUNT');
-    expect(() => parseRelayRequest({ ...relay(), override: 'true' as any })).toThrow('BAD_OVERRIDE');
+    for (const proof of [Buffer.from('wrong circuit').toString('base64'), Buffer.from(HEADER, 'hex').toString('base64')]) expect(() => parseRelayRequest({ ...relay(), proof }, 'SN_SEPOLIA')).toThrow('BAD_PROOF_PROFILE');
+    expect(() => parseRelayRequest({ ...relay(), proof: Buffer.from(HEADER + '0000', 'hex').toString('base64').replace(/A==$/, 'B==') }, 'SN_SEPOLIA')).toThrow('BAD_PROOF');
+    expect(() => parseRelayRequest({ ...relay(), proof: 'A'.repeat(640_004) }, 'SN_SEPOLIA')).toThrow('BAD_PROOF');
+    expect(() => parseRelayRequest({ ...relay(), signature: [1, 2] as any }, 'SN_SEPOLIA')).toThrow('BAD_SIGNATURE_FORMAT');
+    expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) }, 'SN_SEPOLIA')).toThrow('BAD_ACCOUNT');
+    expect(() => parseRelayRequest({ ...relay(), override: 'true' as any }, 'SN_SEPOLIA')).toThrow('BAD_OVERRIDE');
   });
+  test('the proof profile is selected by the configured chain: each network takes only its own OS config', () => {
+    expect(parseRelayRequest(relay(), 'SN_SEPOLIA').account).toBe(relay().account);
+    expect(parseRelayRequest(relay(MAINNET_CONFIG), 'SN_MAIN').account).toBe(relay().account);
+    expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('BAD_PROOF_FACTS');
+    expect(() => parseRelayRequest(relay(MAINNET_CONFIG), 'SN_SEPOLIA')).toThrow('BAD_PROOF_FACTS');
+    expect(() => parseRelayRequest(relay(), 'SN_GOERLI')).toThrow('PROOF_PROFILE_UNAVAILABLE');
+  });
+  test('relayProof on SN_MAIN relays only for a production class, refusing before any read or signature', async () => {
+    const { ctx, seen } = context();
+    // The test class is not in the table; Carlos's proof class is, but not as production.
+    for (const classHash of [ctx.classHash, '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0']) {
+      await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    }
+    expect(seen.reads).toBe(0);
+    expect(seen.signed).toBe(0);
+    expect(seen.broadcasts).toBe(0);
+  });
+
+  test('the proof profile is available on Sepolia, and on SN_MAIN only for a production class', () => {
+    const table = { '0xc1': { registry: '0xabc', production: true, executor: '0xe1', note: 'test' }, '0xc2': { registry: '0xdef', production: false, note: 'test' } };
+    expect(() => assertProofProfileAvailable('SN_SEPOLIA', '0x123', table)).not.toThrow();
+    expect(() => assertProofProfileAvailable('SN_MAIN', '0xc1', table)).not.toThrow();
+    for (const classHash of ['0xc2', '0xc3']) expect(() => assertProofProfileAvailable('SN_MAIN', classHash, table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(() => assertProofProfileAvailable('SN_GOERLI', '0xc1', table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+  });
+});
+
+test('on SN_MAIN, /relay and /deploy/authenticated refuse a class that is not production before any job, chain read or spending', async () => {
+  const PROOF_CLASS = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
+  const deployment = { jwt: 'a.b.c', account: ACCOUNT, newPubkey: '0x5', blinding: '0x6', pepper: '0x7' };
+  for (const classHash of [undefined, PROOF_CLASS]) {
+    const t = temp(); const jobs = new RecoveryJobs({ path: t.path });
+    const { ctx, seen } = context();
+    const post = app(classHash ? { ...ctx, chain: 'SN_MAIN', classHash } : { ...ctx, chain: 'SN_MAIN' }, jobs, 'SN_MAIN');
+    try {
+      const relayBody = { ...relay(MAINNET_CONFIG), jobId: id(1) };
+      const refused = await post('/relay', relayBody);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: 'PROOF_PROFILE_UNAVAILABLE' });
+      const deploy = await post('/deploy/authenticated', { ...deployment, jobId: id(2) });
+      expect(deploy.status).toBe(400);
+      expect(await deploy.json()).toMatchObject({ error: 'PROOF_PROFILE_UNAVAILABLE' });
+      // No job was recorded, nothing was read from the chain, nothing was signed or sent.
+      expect(jobs.hasSubmission(relayBody.jobId, { account: ACCOUNT, operation: 'relay', payload: [relayBody.newPubkey, relayBody.signature, relayBody.proof, relayBody.proofFacts, false] })).toBe(false);
+      expect(seen.reads).toBe(0); expect(seen.signed).toBe(0); expect(seen.broadcasts).toBe(0);
+    } finally { jobs.close(); t.cleanup(); }
+  }
 });
 
 test('lost relay response is retried and reconciled after reopen without signing or broadcasting twice; no proof/capability reaches disk', async () => {

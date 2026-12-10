@@ -27,6 +27,11 @@ export type Budget = {
   perAccountPerPeriod: number;
   /** The relayer refuses to pay more than this for one transaction, in fri. */
   maxFeePerTx: bigint;
+  /**
+   * The reviewed preset (presets/README.md) whose sponsored methods are the only calls this
+   * budget pays for. Without one, any call the account accepts is paid: see FUNDING.md.
+   */
+  preset?: string;
 };
 
 export type Budgets = { anonymous: Budget; byKey: Map<string, Budget> };
@@ -47,7 +52,9 @@ function parseBudget(raw: any, name: string, fallback?: Budget): Budget {
     maxFeePerTx = BigInt(raw.maxFeePerTx);
     if (maxFeePerTx <= 0n) throw new Error(`budgets: ${name}.maxFeePerTx must be above 0`);
   }
-  return { name, txPerPeriod, periodSeconds, perAccountPerPeriod, maxFeePerTx };
+  const preset = raw.preset ?? fallback?.preset;
+  if (preset !== undefined && (typeof preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(preset))) throw new Error(`budgets: ${name}.preset must be a preset id`);
+  return { name, txPerPeriod, periodSeconds, perAccountPerPeriod, maxFeePerTx, ...(preset !== undefined ? { preset } : {}) };
 }
 
 /** The anonymous budget when no file configures one: SPONSORED_PER_HOUR, or 120 an hour on a testnet and off on mainnet. */

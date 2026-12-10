@@ -42,6 +42,7 @@ A server that holds the credential itself can call Kamui directly, see the [Node
 - The app key and token match a registered app.
 - The account is a deployed Kamui account of the expected class.
 - The call is an `execute_from_outside_v2` the account will accept, with a fee within limits.
+- When your app's entry names a [preset](/guide/presets), every call in the transaction is to a function the preset marks `"sponsored": true` on this network. Otherwise `CALL_NOT_SPONSORED`, whoever sent it.
 - Your app's budget, the account's budget and the global budget are not spent.
 
 The **account** is the authority over what the call may do: a call outside the session's scope or limits fails on chain no matter who submits it.
@@ -54,6 +55,7 @@ Errors come back as `{ "error": "CODE" }` and `sponsor()` throws `sponsor: CODE`
 |---|---|---|
 | `APP_AUTH_REQUIRED` | No credential, or a wrong one | Check your server's headers and secrets |
 | `UNKNOWN_APP_KEY` | App key not registered | Check `KAMUI_APP_KEY` |
+| `CALL_NOT_SPONSORED` | A call is not one your preset sponsors | Pay for it yourself, or ask for the method to be marked sponsored in your preset |
 | `SPONSOR_CAP`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `ACCOUNT_BUDGET_SPENT` | A budget is spent for this period | Wait, or ask for a larger budget |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | Sponsorship is paused by the operator | Retry later |
 | `FEE_ABOVE_CEILING` | The call costs more than allowed | Split the work into smaller calls |
