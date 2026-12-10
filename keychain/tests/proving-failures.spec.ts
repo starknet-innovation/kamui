@@ -18,7 +18,7 @@ test('unsupported proving fails before deployment or relay without server fallba
 test('cancelling a running prover never submits a proof or starts server proving', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
-  await context.route(`${KEYCHAIN}/prover/v1.0.1/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
+  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.locator('#status')).toHaveText(/Proving in this browser/);
@@ -30,7 +30,7 @@ test('cancelling a running prover never submits a proof or starts server proving
 test('private worker errors are sanitized and cannot reach a relay', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
-  await context.route(`${KEYCHAIN}/prover/v1.0.1/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'error',error:'private-witness-marker JWT pepper calldata'})} cancel(){} }` }));
+  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'error',error:'private-witness-marker JWT pepper calldata'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByText(/Browser proving failed/)).toBeVisible();
@@ -39,15 +39,15 @@ test('private worker errors are sanitized and cannot reach a relay', async ({ pa
 });
 
 test('only pinned public prover files are served with Wasm MIME and immutable caching', async ({ request }) => {
-  const profile = await request.get('/prover/v1.0.1/prover-profile.mjs');
+  const profile = await request.get('/prover/v1.1.2/prover-profile.mjs');
   expect(profile.ok()).toBe(true);
   expect(profile.headers()['cache-control']).toContain('immutable');
   expect(await profile.text()).toContain('0x50524f4f4632');
-  expect((await request.get('/prover/v1.0.1/manifest.json')).status()).toBe(404);
-  expect((await request.get('/prover/v1.0.1/not-present.wasm')).status()).toBe(404);
-  const wasm = await request.get('/prover/v1.0.1/auth/browser_virtual_os_bg.wasm');
+  expect((await request.get('/prover/v1.1.2/manifest.json')).status()).toBe(404);
+  expect((await request.get('/prover/v1.1.2/not-present.wasm')).status()).toBe(404);
+  const wasm = await request.get('/prover/v1.1.2/auth/browser_virtual_os_bg.wasm');
   expect(wasm.headers()['content-type']).toBe('application/wasm');
-  expect((await wasm.body()).length).toBe(36330443);
+  expect((await wasm.body()).length).toBe(25711899);
 });
 
 test('cancellation also interrupts preparation RPC before any Worker or relay', async ({ page, context }) => {

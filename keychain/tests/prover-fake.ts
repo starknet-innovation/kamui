@@ -13,7 +13,7 @@ export async function installProverFake(context: BrowserContext, world: World) {
       return bytes.length === 13 && bytes[11] === 4 ? true : validate(b);
     };
   });
-  await context.route(`${KEYCHAIN}/prover/v1.0.1/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `
+  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `
     export class PublicRunController {
       constructor(hooks) { this.hooks = hooks; }
       cancel() { this.cancelled = true; }

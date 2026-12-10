@@ -135,7 +135,7 @@ def run(client_id=None, probe_only=False, fetcher=fetch, main_sha256=None):
         manifest = json.loads((ROOT/'keychain/prover/manifest.json').read_text())
         for name, pin in manifest['files'].items():
             def asset(n=name, p=pin):
-                code, h, _, size, digest = fetcher(KEYCHAIN + '/prover/v1.0.1/' + n, limit=p['bytes'], digest_only=True)
+                code, h, _, size, digest = fetcher(KEYCHAIN + f"/prover/{manifest['release']}/" + n, limit=p['bytes'], digest_only=True)
                 require(code == 200, 'ASSET_UNAVAILABLE')
                 headers_ok(h, asset=True)
                 mime = 'application/wasm' if n.endswith('.wasm') else 'text/javascript' if n.endswith(('.mjs', '.js')) else 'text/plain'

@@ -68,7 +68,7 @@ The backend-account ALB is reused for the keychain instead of adding a third ALB
 
 A demo-dapp service is not included in the baseline. The first HTTPS test can use the existing local Ping demo, configured with the new keychain URL and its server-side API proxy. Verify that cross-origin round trip in the acceptance drill. A later hosted demo needs a separate origin and its own reviewed routing/configuration.
 
-No hosted prover task, port 9900, prover-account credential or cloud proof queue is included. They have been removed from the current templates; no AWS resource change has been applied. Browser assets add about 108 MiB before compression/glue; measure delivery and client resource needs for Kamui's real JWT workload. Unsupported browsers must receive a clear limitation, with no server fallback. See the [client integration plan](../../../keychain/CLIENT_PROVING.md).
+No hosted prover task, port 9900, prover-account credential or cloud proof queue is included. They have been removed from the current templates; no AWS resource change has been applied. Browser assets add about 98 MiB before compression/glue; measure delivery and client resource needs for Kamui's real JWT workload. Unsupported browsers must receive a clear limitation, with no server fallback. See the [client integration plan](../../../keychain/CLIENT_PROVING.md).
 
 Selected estimate baseline: `eu-west-1`, existing two test accounts and ECS/Fargate, subject to the AWS owner confirming the existing test key's Region and SNF policy. The operator must verify the actual key/Region, Fargate quota and reviewed image architecture. Steady CPU is 1.25 vCPU in the backend account and 0.25 vCPU in the pepper account; allow deployment headroom. No account quota was queried.
 
@@ -174,7 +174,7 @@ The priced scenario is now in [COST_ESTIMATE.md](COST_ESTIMATE.md), with committ
 | Images and logs | Five service repositories, image GB, scanning configuration, log ingest/retention, metrics/alarms | No hosted prover image in target; measure log volume |
 | Secrets | Relayer, registry owner, backend RPC + AVNU; optional watcher webhook; no prover-account key | Operator-managed values, no values in Terraform |
 | Pepper KMS and audit | Existing key/replicas, MAC requests, trail storage/delivery and alarms | Confirm ownership, retention and which existing costs are incremental |
-| Browser assets | 113,080,170 bytes (~108 MiB) for executor + prover before compression/glue, multiplied by cache misses | Price measured transfer/ALB traffic; public versioned assets only, no witness cache |
+| Browser assets | 102,451,365 bytes (~98 MiB, v1.1.2) for executor + prover before compression/glue, multiplied by cache misses | Price measured transfer/ALB traffic; public versioned assets only, no witness cache |
 | Traffic/vendors | AWS outbound/data transfer, public RPC, DNS/domain and AVNU terms | Review quotas and limits; do not assume future vendor pricing |
 
 Let `c_b,m_b` be hourly vCPU/GiB rates for the small-task architecture in the reviewed Region:

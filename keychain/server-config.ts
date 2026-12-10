@@ -83,6 +83,10 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
   return [trust.mode === 'append' ? incoming : undefined, peer].filter(Boolean).join(', ') || undefined;
 }
 
+// Where the server serves the pinned runtime (prover/manifest.json) and the page loads it from.
+// Named after the release: the files are served immutable, so a new release needs a new path.
+export const PROVER_ASSETS = '/prover/v1.1.2/';
+
 // src/proving.ts re-exports these as PROVING_RPC_ENDPOINT/PROVING_RPC_FALLBACK_ENDPOINT.
 // The pinned transport fails over to the second endpoint itself, so both must be connectable.
 export const SEPOLIA_PROVER_RPC = 'https://sepolia.nodes.starknet.org/rpc/v0_10';

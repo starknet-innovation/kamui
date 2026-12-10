@@ -49,7 +49,7 @@ Costs of this choice: it runs all the time, it needs a NAT gateway (the task mus
 | api | 0.5 vCPU / 1 GiB, exactly one task | HTTPS ALB in current templates; proposed private routing is not implemented | Session registry and durable deployment/recovery journal on the reviewed persistent volume |
 | rotator | 0.25 vCPU / 0.5 GiB, one task | API only, port 3001 for health | Registry-owner signer, no browser witness |
 
-Proving consumes browser resources rather than a cloud task. The keychain needs the complete verified Worker/Wasm bundle, about 108 MiB before compression/glue, and supported memory64-capable desktop Chromium. Actual Kamui JWT proof size, memory and latency remain unverified.
+Proving consumes browser resources rather than a cloud task. The keychain needs the complete verified Worker/Wasm bundle, about 98 MiB before compression/glue, and supported memory64-capable desktop Chromium. Actual Kamui JWT proof size, memory and latency remain unverified.
 
 The keychain and independent key watcher are not yet in Terraform. Adding them and making the API private are review gates in [HOSTING_REVIEW.md](HOSTING_REVIEW.md). The target pilot sizing is five small services across both accounts, not the two backend tasks alone.
 

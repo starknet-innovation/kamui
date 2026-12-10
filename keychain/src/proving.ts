@@ -1,10 +1,10 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
 import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
-import { MAINNET_PROVER_RPC, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
+import { MAINNET_PROVER_RPC, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, type ClientProver } from '../../sdk/src';
 
-export const PROVER_ASSETS = '/prover/v1.0.1/';
+export { PROVER_ASSETS };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
 // One definition, shared with server.ts's connect allow-list.
@@ -138,8 +138,8 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the browser prover (about 108 MiB on first use)…');
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76749727, sha256: 'febb42b85947772b129eec17ba58aec50dae1988a7af5ef0fd6b61812358bde7' } });
+        args.onStatus('Loading the browser prover (about 98 MiB on first use)…');
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } });
       });
       check();
       if (receipt.kind !== 'proof' || !receipt.proof || !receipt.output_preimage) throw new Error('prover: no proof returned');

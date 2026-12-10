@@ -32,7 +32,7 @@ Not audited, like the contracts. It builds as the npm package `@starknetfoundati
 
 ## Client-side login proving
 
-`completeLogin` still skips recovery when the device already owns the account. For a new device, supply `browserRecoverBackend` with a local `ClientProver` implementation; the keychain adapter is `../keychain/src/proving.ts`. It uses the pinned `snip-36-prover-wasm` v1.0.1 V2 runtime in Workers, without a server fallback.
+`completeLogin` still skips recovery when the device already owns the account. For a new device, supply `browserRecoverBackend` with a local `ClientProver` implementation; the keychain adapter is `../keychain/src/proving.ts`. It uses the pinned `snip-36-prover-wasm` v1.1.2 V2 runtime in Workers, without a server fallback.
 
 The browser backend authenticates `/deploy/authenticated` only when an account needs deployment, then sends completed proof/facts and ownership authorization to `/relay`. Both submissions have independent random job capabilities and poll `/recover/status`. Existing-account recovery sends no JWT or pepper to the API. Ordinary pepper lookup still sends the token to the pepper service, and first deployment sends it to the API for verification. The older `httpRecoverBackend` default `/recover` path is historical; the public API rejects server proving. See [CLIENT_PROVING.md](../keychain/CLIENT_PROVING.md) for installation, browser limits and live Kamui run 11 evidence.
 

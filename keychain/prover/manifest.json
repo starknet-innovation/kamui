@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/starknet-innovation/snip-36-prover-wasm",
-  "commit": "4791ed7c1d67615b74845601ac55b7df01bccf54",
-  "release": "v1.0.2",
+  "commit": "e101c56a65072d62c9f4307a1436ca0eeeaffc4b",
+  "release": "v1.1.2",
   "files": {
     "public-run-controller.mjs": {
       "bytes": 3359,
@@ -40,16 +40,16 @@
       "sha256": "4f79c59590fcd7117098731b43768a42f928496f1320bfb9fb3af96f34a6ce21"
     },
     "auth/browser_virtual_os.js": {
-      "bytes": 21705,
-      "sha256": "69e0b926e6ff082259f69bc2aeecf76b07d49f8fe7f75ae04a2e8aaf679afefc"
+      "bytes": 21962,
+      "sha256": "3beb533bbb376a86006f2e2db203ab62c68e70df848ad0d06ce6f6e735b163fc"
     },
     "auth/browser_virtual_os_bg.wasm": {
-      "bytes": 36330443,
-      "sha256": "9f9bc0c258df577a2136c3484c6bd48de22dfae51530901b4cf5c269ef8036fd"
+      "bytes": 25711899,
+      "sha256": "bcc6d15ff7fb806fae42545f62e2b953083992325ed36db4de68c536cdf42609"
     },
     "sequencer-prover.wasm": {
-      "bytes": 76749727,
-      "sha256": "febb42b85947772b129eec17ba58aec50dae1988a7af5ef0fd6b61812358bde7"
+      "bytes": 76739466,
+      "sha256": "5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918"
     },
     "LICENSE": {
       "bytes": 11355,

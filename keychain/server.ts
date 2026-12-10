@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
-import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck } from './server-config';
+import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -124,7 +124,7 @@ if (production) void (async () => {
 const proverFiles = new Map<string, Uint8Array>();
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
-// the assets are never served, so neither the manifest nor any asset is read (no ~108 MiB held,
+// the assets are never served, so neither the manifest nor any asset is read (no ~98 MiB held,
 // and a missing manifest does not block startup).
 let proverReady = chain.browserProving;
 if (chain.browserProving) {
@@ -133,7 +133,7 @@ if (chain.browserProving) {
     const file = Bun.file(`${import.meta.dir}/prover/${path}`);
     const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
     if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
-    proverFiles.set(`/prover/v1.0.1/${path}`, new Uint8Array(data));
+    proverFiles.set(`${PROVER_ASSETS}${path}`, new Uint8Array(data));
   }
 }
 config.proverReady = proverReady;
@@ -197,7 +197,7 @@ Bun.serve({
   async fetch(request, server) {
     const url = new URL(request.url);
     if (url.pathname === '/live' && request.method === 'GET') return respond('{"ok":true}', 'application/json');
-    if (url.pathname.startsWith('/prover/v1.0.1/')) {
+    if (url.pathname.startsWith(PROVER_ASSETS)) {
       if (!proverReady) return new Response('Pinned prover assets unavailable', { status: 503, headers: security });
       // Exact manifest allow-list; no path traversal or directory listing.
       const file = proverFiles.get(url.pathname);

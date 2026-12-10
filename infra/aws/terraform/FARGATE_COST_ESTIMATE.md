@@ -63,7 +63,7 @@ Amounts are rounded for display; totals use unrounded Decimal arithmetic. Quanti
 - Small audit/state allowance: 5 GB S3, 10,000 PUTs, 100,000 GETs, 100,000 paid management-event copies and 100,000 data events. These are planning quantities, not measured account traffic or an audit-policy decision. Free quotas/credits are not deducted.
 - Higher usage keeps the same task/database sizes but models two average LCUs per ALB, ten million WAF requests, 100 GB NAT, 1,000 GB internet egress, 200 combined billed cross-AZ GB units, 50 GB log ingestion and 5 GB retained logs. It is a cost sensitivity, not a throughput claim or expected tester count.
 
-Browser asset delivery through the ALB is not also counted as NAT processing. NAT usage covers backend egress/image pulls. The two principal Wasm assets total 113,080,170 bytes before glue and compression. Current prover loading requests `cache: no-store` when verifying identity, so repeated proving can redownload the prover even with immutable server headers. Measure actual compressed transfer and cache behavior before relying on a download budget. Do not cache private witnesses or proofs as a cost optimization.
+Browser asset delivery through the ALB is not also counted as NAT processing. NAT usage covers backend egress/image pulls. The two principal Wasm assets (snip-36-prover-wasm v1.1.2) total 102,451,365 bytes before glue and compression. Current prover loading requests `cache: no-store` when verifying identity, so repeated proving can redownload the prover even with immutable server headers. Measure actual compressed transfer and cache behavior before relying on a download budget. Do not cache private witnesses or proofs as a cost optimization.
 
 ## Sensitivities and exclusions
 

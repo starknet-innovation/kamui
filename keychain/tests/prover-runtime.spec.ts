@@ -15,7 +15,7 @@ test('pinned runtime executes and proves a public capture in real Workers under 
   await page.goto('/');
   const result = await page.evaluate(async () => {
     const fixture = await (await fetch('/public-runtime-fixture.json')).json();
-    const base = new URL('/prover/v1.0.1/', location.origin);
+    const base = new URL('/prover/v1.1.2/', location.origin);
     const { PublicRunController } = await import(new URL('public-run-controller.mjs', base).href);
     return await new Promise<any>((resolve, reject) => {
       const controller = new PublicRunController({
@@ -27,7 +27,7 @@ test('pinned runtime executes and proves a public capture in real Workers under 
         },
         onComplete: (r: any) => resolve({ proofHeader: r.proof.slice(0,35).map((v: number) => v.toString(16).padStart(2,'0')).join(''), proofBytes: r.proof.length, outputPreimage: r.output_preimage, report: r.report, execution: r.execution_report }),
       });
-      controller.start(fixture.request, fixture.source, {build:'standard', expectedWasm: {bytes:76749727, sha256:'febb42b85947772b129eec17ba58aec50dae1988a7af5ef0fd6b61812358bde7'}});
+      controller.start(fixture.request, fixture.source, {build:'standard', expectedWasm: {bytes:76739466, sha256:'5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918'}});
     });
   });
   const measurements = info.outputPath('public-proof-measurements.json');
@@ -38,5 +38,5 @@ test('pinned runtime executes and proves a public capture in real Workers under 
   expect(result.outputPreimage[6]).toBe(V2_SEPOLIA_CONFIG);
   expect(result.proofBytes).toBeGreaterThan(35);
   expect(result.proofBytes).toBeLessThanOrEqual(480_000);
-  expect(result.report.wasm_sha256).toBe('febb42b85947772b129eec17ba58aec50dae1988a7af5ef0fd6b61812358bde7');
+  expect(result.report.wasm_sha256).toBe('5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918');
 });

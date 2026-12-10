@@ -38,3 +38,15 @@ describe('proving endpoint', () => {
     }
   });
 });
+
+describe('pinned prover release', () => {
+  test('the served path and the prover Wasm the loader expects follow prover/manifest.json', async () => {
+    const { PROVER_ASSETS } = await import('./src/proving');
+    const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
+    // Assets are served immutable, so each release needs its own path.
+    expect(PROVER_ASSETS).toBe(`/prover/${manifest.release}/`);
+    const pin = manifest.files['sequencer-prover.wasm'];
+    const source = await Bun.file(`${import.meta.dir}/src/proving.ts`).text();
+    expect(source).toContain(`expectedWasm: { bytes: ${pin.bytes}, sha256: '${pin.sha256}' }`);
+  });
+});

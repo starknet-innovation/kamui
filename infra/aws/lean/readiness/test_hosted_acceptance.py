@@ -45,8 +45,9 @@ class HostedAcceptanceTests(unittest.TestCase):
         seen=[]
         def get(url, **_):
             seen.append(url)
-            if '/prover/v1.0.1/' in url:
-                name=url.split('/prover/v1.0.1/')[1]; p=manifest['files'][name]
+            base=f"/prover/{manifest['release']}/"
+            if base in url:
+                name=url.split(base)[1]; p=manifest['files'][name]
                 mime='application/wasm' if name.endswith('.wasm') else 'text/javascript' if name.endswith(('.mjs','.js')) else 'text/plain'
                 return 200,{**HEADERS,'cache-control':'public, max-age=31536000, immutable','content-type':mime},b'',p['bytes'],p['sha256']
             if url.endswith('/main.js'):return 200,{**HEADERS,'content-type':'text/javascript'},b'',42,'a'*64
