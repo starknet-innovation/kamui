@@ -99,7 +99,7 @@ Public only through the load balancer (ingress `internal-and-cloud-load-balancin
 
 | Variable | Value |
 |---|---|
-| `CHAIN_ID` | **Required** (`NODE_ENV=production` refuses to start without it): `SN_SEPOLIA` or `SN_MAIN`. Set `SN_SEPOLIA` on the Sepolia keychain too. Selects the chain profile in `keychain/server-config.ts` (`chainProfile`); any other value fails startup. The keychain then checks in the background that `PUBLIC_RPC_URL` reports the same chain, retrying while it is unreachable, and exits (`wrong_chain`) if it does not. |
+| `CHAIN_ID` | **Required** (`NODE_ENV=production` refuses to start without it): `SN_SEPOLIA` or `SN_MAIN`. Set `SN_SEPOLIA` on the Sepolia keychain too. **Rollout dependency:** a Sepolia keychain that runs this image without `CHAIN_ID` fails to start, so apply `CHAIN_ID=SN_SEPOLIA` in kamui-offchain before rolling the image out (it is applied on the Sepolia keychain as of 10 December 2026). Selects the chain profile in `keychain/server-config.ts` (`chainProfile`); any other value fails startup. The keychain then checks in the background that `PUBLIC_RPC_URL` and, if set, `PUBLIC_RPC_FALLBACK_URL` each report the same chain, retrying while one is unreachable, and exits (`wrong_chain`, naming the setting) if either does not. Until both are confirmed it answers `/live` and serves nothing else (`503 CHAIN_UNCONFIRMED`). Chain values (`KAMUI_ACCOUNT_CLASS_HASH`, registry, EIP-191 verifier class) are read from the generic name, then the chain-prefixed environment name (`SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH`, …). |
 | `KEYCHAIN_PUBLIC_ORIGIN` | `https://<keychain host>` (mainnet: `https://keychain.kamui.page`) |
 | `API_URL` | The API's `run.app` URL |
 | `KEYCHAIN_TRUST_PROXY` | `2` (see "Client addresses"). Not `true`. |

@@ -245,6 +245,23 @@ test.describe('key storage', () => {
     expect(stored.sessionStorageKeys).toEqual([]);
   });
 
+  test('without browser proving (mainnet), the home page says how to get back in without this key before forgetting it', async ({ page, context }) => {
+    await setup(context);
+    await signIn(page);
+    await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+      const response = await route.fetch();
+      const config = await response.json();
+      await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
+    });
+    await page.reload();
+    await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey or Starknet wallet')).toBeVisible();
+    await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    // This device's key is the account's only owner here.
+    await expect(page.getByRole('alertdialog')).toContainText('only guardian recovery gets you back in');
+    await answer(page, false);
+  });
+
   test('forgetting the device clears its key and account', async ({ page, context }) => {
     await setup(context);
     await signIn(page);

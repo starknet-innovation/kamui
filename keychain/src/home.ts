@@ -32,6 +32,12 @@ import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { ask, button, code, el, sameFelt, short, show, status, table } from './ui';
 
+// What returning without this browser's key takes. Without browser proving (mainnet today) there
+// is no Google or Apple sign-in to fall back on.
+const RETURN_WITHOUT_KEY = config.browserProving === false
+  ? 'getting back in needs a passkey or Starknet wallet that owns the account, or guardian recovery (Google and Apple sign-in are not available on this network yet)'
+  : 'signing in again means proving again';
+
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
 
@@ -405,7 +411,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       // make the passkey the owner instead, so nothing secret stays in browser storage.
       nodes.push(
         el('h2', 'Protect this account with a passkey'),
-        el('p', 'This device signs with a key kept in this browser. Clearing site data loses it, and signing in again means proving again. A passkey lives in an authenticator (this device\'s, a security key, your phone or your password manager), often syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.', 'note'),
+        el('p', `This device signs with a key kept in this browser. Clearing site data loses it, and ${RETURN_WITHOUT_KEY}. A passkey lives in an authenticator (this device's, a security key, your phone or your password manager), often syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.`, 'note'),
         button('Replace this device key with a passkey', async () => {
           if (!(await ask('Replace this device\'s key with a passkey? The key in this browser stops being an owner, and every session on your account will end.', 'Yes, use a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor, device.publicKey);
@@ -454,12 +460,20 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   }
 
   const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
+  // Without browser proving (mainnet today) Google and Apple sign-in are not offered, so a lost
+  // device key comes back only through another owner or guardian recovery.
+  const otherOwners = owners.filter((owner) => !isSameOwner(signing.owner, owner.kind, owner.pubkey)).length;
+  const keyOnlyWarning = config.browserProving === false
+    ? otherOwners > 0
+      ? ' Google and Apple sign-in are not available on this network yet: to sign in again, use a passkey or Starknet wallet that owns this account, or ask your guardians for recovery.'
+      : ' This key is your account\'s only owner, and Google and Apple sign-in are not available on this network yet: without it, only guardian recovery gets you back in. Add a passkey or a wallet owner first.'
+    : '';
   nodes.push(
     el('h2', 'This device'),
     button('Forget this device', async () => {
       const question = passkeyHere
         ? 'Forget this account on this device? The passkey stays in your authenticator and stays an owner of your account until you remove it from the owners list.'
-        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.';
+        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.' + keyOnlyWarning;
       if (!(await ask(question, 'Yes, forget it'))) return false;
       await forget();
       await resume();

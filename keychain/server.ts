@@ -96,18 +96,27 @@ const config = {
   presets,
 };
 
-// In production, confirm in the background that the page's RPC is on CHAIN_ID, as the API does
-// for its own node: the keychain starts at once, retries while the node is unreachable, and
-// stops if the node is on another chain (a Sepolia keychain against a mainnet node, or the other
-// way round, would show accounts and classes from the wrong network).
+// In production, confirm in the background that every RPC the page may use (PUBLIC_RPC_URL and,
+// if set, PUBLIC_RPC_FALLBACK_URL, which the page switches to when the first fails) is on
+// CHAIN_ID, as the API does for its own node. The keychain starts at once and answers /live, but
+// serves no page, script or config until both are confirmed, and retries while a node is
+// unreachable; it stops if either is on another chain (a Sepolia keychain against a mainnet node,
+// or the other way round, would show accounts and classes from the wrong network).
+let chainConfirmed = !production;
 if (production) void (async () => {
+  const urls = ([['PUBLIC_RPC_URL', config.rpcUrl], ['PUBLIC_RPC_FALLBACK_URL', config.rpcFallbackUrl]] as const).filter(([, url]) => url);
+  const pending = new Set<string>(urls.map(([name]) => name));
   while (true) {
-    const result = await rpcChainCheck(config.rpcUrl, chain.chain);
-    if (result === 'match') return;
-    if (result === 'mismatch') {
-      console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', event: 'wrong_chain', detail: `CHAIN_ID is ${chain.chain} but PUBLIC_RPC_URL is on another chain` }));
-      process.exit(1);
+    for (const [name, url] of urls) {
+      if (!pending.has(name)) continue;
+      const result = await rpcChainCheck(url, chain.chain);
+      if (result === 'match') pending.delete(name);
+      if (result === 'mismatch') {
+        console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', event: 'wrong_chain', detail: `CHAIN_ID is ${chain.chain} but ${name} is on another chain` }));
+        process.exit(1);
+      }
     }
+    if (pending.size === 0) { chainConfirmed = true; return; }
     await Bun.sleep(15_000);
   }
 })();
@@ -187,6 +196,9 @@ Bun.serve({
   idleTimeout: 255, // a proof takes tens of seconds
   async fetch(request, server) {
     const url = new URL(request.url);
+    if (url.pathname === '/live' && request.method === 'GET') return respond('{"ok":true}', 'application/json');
+    // Nothing else until the page's RPCs are confirmed on CHAIN_ID.
+    if (!chainConfirmed) return new Response('{"error":"CHAIN_UNCONFIRMED"}', { status: 503, headers: { ...security, 'content-type': 'application/json', 'retry-after': '15' } });
     if (url.pathname.startsWith('/prover/v1.0.1/')) {
       if (!proverReady) return new Response('Pinned prover assets unavailable', { status: 503, headers: security });
       // Exact manifest allow-list; no path traversal or directory listing.
@@ -197,7 +209,6 @@ Bun.serve({
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
-    if (url.pathname === '/live' && request.method === 'GET') return respond('{"ok":true}', 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);
       if (!apiProxyAllowed(target, request.method)) return new Response('not found', { status: 404, headers: security });

@@ -188,6 +188,18 @@ describe('chain profile', () => {
       .toMatchObject({ jwkRegistry: '0xabc', classHash: '0xdef' });
   });
 
+  test('chain-prefixed values are read from the environment before deployments.env, after the generic names', () => {
+    const env = { CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xe1', SN_MAIN_REGISTRY_ADDRESS: '0xe2', SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS: '0xe3' };
+    // The production image has no deployments.env: the prefixed environment names alone are enough.
+    expect(chainProfile(env, {})).toMatchObject({ classHash: '0xe1', jwkRegistry: '0xe2', eip191VerifierClass: '0xe3' });
+    expect(chainProfile(env, deployments)).toMatchObject({ classHash: '0xe1', jwkRegistry: '0xe2', eip191VerifierClass: '0xe3' });
+    expect(chainProfile({ ...env, KAMUI_ACCOUNT_CLASS_HASH: '0xf1', JWK_REGISTRY_ADDRESS: '0xf2', EIP191_SECP256K1_VERIFIER_CLASS: '0xf3' }, deployments))
+      .toMatchObject({ classHash: '0xf1', jwkRegistry: '0xf2', eip191VerifierClass: '0xf3' });
+    expect(chainProfile({ CHAIN_ID: 'SN_SEPOLIA', SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH: '0xe5' }, deployments).classHash).toBe('0xe5');
+    // Another chain's prefixed names are never read.
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH: '0xe5' }, {}).classHash).toBeUndefined();
+  });
+
   test('any other chain is refused', () => {
     for (const CHAIN_ID of ['SN_GOERLI', 'sn_main', '0x534e5f4d41494e']) expect(() => chainProfile({ CHAIN_ID }, deployments)).toThrow('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
   });

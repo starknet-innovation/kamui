@@ -106,23 +106,29 @@ export type ChainProfile = {
 };
 
 /**
- * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, unchanged; SN_MAIN serves
- * existing passkey owners (who can then add wallet co-owners) and turns browser proving off (no prover executor, no
- * mainnet proving profile). In production CHAIN_ID is required: a mainnet container that lost it
- * must not start as a Sepolia keychain. Unset means SN_SEPOLIA only in local development and the
- * browser tests. The environment wins over the backend's deployments.env values.
+ * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, which behaves as before once
+ * CHAIN_ID is set; SN_MAIN serves existing passkey owners (who can then add wallet co-owners) and
+ * turns browser proving off (no prover executor, no mainnet proving profile). In production
+ * CHAIN_ID is required: a mainnet container that lost it must not start as a Sepolia keychain, so
+ * a production Sepolia deployment must set CHAIN_ID=SN_SEPOLIA before it runs this image (see
+ * infra/gcp/README.md). Unset means SN_SEPOLIA only in local development and the browser tests.
+ * Each value is read from the generic environment name, then the chain-prefixed environment name
+ * (SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH, ...), then the backend's deployments.env.
  */
 export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, production = false): ChainProfile {
   if (production && !env.CHAIN_ID) throw new Error('CHAIN_ID is required in production (SN_SEPOLIA or SN_MAIN)');
   const chain = env.CHAIN_ID || 'SN_SEPOLIA';
+  // The chain-prefixed names are read from the environment as well as from deployments.env,
+  // which the production image does not carry.
+  const prefixed = (name: string) => env[`${chain}_${name}`] ?? deployments[`${chain}_${name}`];
   if (chain === 'SN_SEPOLIA') return {
     chain,
     browserProving: true,
     proverRpcUrl: SEPOLIA_PROVER_RPC,
     proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
     proverExecutor: env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '',
-    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? deployments.SN_SEPOLIA_REGISTRY_ADDRESS ?? '',
-    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH,
+    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '',
+    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH'),
     defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10',
     eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
     ignored: [],
@@ -133,10 +139,10 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
     proverRpcUrl: '',
     proverRpcFallbackUrl: '',
     proverExecutor: '',
-    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? deployments.SN_MAIN_REGISTRY_ADDRESS ?? '',
-    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH,
+    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '',
+    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH'),
     defaultRpcUrl: undefined,
-    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS ?? '',
+    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? prefixed('EIP191_SECP256K1_VERIFIER_CLASS') ?? '',
     ignored: env.PROVER_EXECUTOR_ADDRESS ? ['PROVER_EXECUTOR_ADDRESS'] : [],
   };
   throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
@@ -150,7 +156,7 @@ export function chainIdFelt(chain: string): string {
 /**
  * Asks the page's public RPC for its chain. 'match' and 'mismatch' are answers; 'unavailable'
  * means the node could not be asked or answered something that is not a chain id, so the
- * caller retries. Only the URL the page itself uses is asked, and nothing is sent but the call.
+ * caller retries. Only URLs the page itself uses are asked, and nothing is sent but the call.
  */
 export async function rpcChainCheck(rpcUrl: string, chain: string, send: typeof fetch = fetch, timeoutMs = 10_000): Promise<'match' | 'mismatch' | 'unavailable'> {
   let answer: unknown;
