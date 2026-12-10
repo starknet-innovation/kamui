@@ -29,7 +29,7 @@ import { ProofQueue } from '../prover/queue';
 import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
-import { assertRegistryAdminOffHost } from '../registry/governance';
+import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { MemoryLedger, loadBudgets, type Budgets } from '../sponsor/budgets';
@@ -70,10 +70,17 @@ async function main(): Promise<void> {
   exitOnWrongChain(confirmed);
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
-  if (governanceFlag === 'true') await assertRegistryAdminOffHost({
-    provider, chainId, registryAddress: env(`${chain}_REGISTRY_ADDRESS`), relayerAddress: env('RELAYER_ADDRESS'),
-    configuredPin: process.env[`${chain}_PINNED_REGISTRY_ADDRESS`],
-  });
+  if (governanceFlag === 'true') {
+    try {
+      await assertRegistryAdminOffHost({
+        provider, chainId, registryAddress: env(`${chain}_REGISTRY_ADDRESS`), relayerAddress: env('RELAYER_ADDRESS'),
+        configuredPin: process.env[`${chain}_PINNED_REGISTRY_ADDRESS`],
+      });
+    } catch (error) {
+      log('error', 'registry_governance_refused', { code: governanceRefusalCode(error), chain });
+      process.exit(1);
+    }
+  }
   // Kamui: signing keys come from the secret source (secrets.ts), not straight from the environment.
   // RELAYER_SIGNER=gcp-kms signs in a Cloud KMS HSM instead and reads no relayer key (kms/relayer-signer.ts).
   let relayerMode: ReturnType<typeof parseRelayerSigner>;

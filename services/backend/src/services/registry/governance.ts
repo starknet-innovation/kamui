@@ -72,3 +72,16 @@ export async function assertRegistryAdminOffHost(ctx: RegistryGovernanceContext)
   });
   if (held.some(Boolean)) throw new Error('REGISTRY_ADMIN_STILL_ONLINE');
 }
+
+/** The refusal codes this gate throws. Only these are logged by name; anything else is logged as a generic failure. */
+export const GOVERNANCE_REFUSALS: ReadonlySet<string> = new Set([
+  'REGISTRY_GOVERNANCE_PIN_UNSET', 'REGISTRY_GOVERNANCE_PIN_MISMATCH', 'REGISTRY_GOVERNANCE_CHAIN_MISMATCH',
+  'REGISTRY_GOVERNANCE_CONFIG_INVALID', 'REGISTRY_ADMIN_STILL_ONLINE', 'REGISTRY_GOVERNANCE_UNAVAILABLE',
+  'REGISTRY_GOVERNANCE_MALFORMED_RESPONSE',
+]);
+
+/** The code to log for a gate failure: an allowlisted refusal code, never a raw RPC error message. */
+export function governanceRefusalCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  return GOVERNANCE_REFUSALS.has(message) ? message : 'REGISTRY_GOVERNANCE_FAILED';
+}

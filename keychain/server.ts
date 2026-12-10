@@ -112,19 +112,21 @@ if (production) void (async () => {
   }
 })();
 
-const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
 const proverFiles = new Map<string, Uint8Array>();
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
-// only proving requests, so an existing owner can still use the wallet.
-let proverReady = true;
-for (const [path, pin] of Object.entries(manifest.files) as [string, { bytes: number; sha256: string }][]) {
-  const file = Bun.file(`${import.meta.dir}/prover/${path}`);
-  const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
-  if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
-  proverFiles.set(`/prover/v1.0.1/${path}`, new Uint8Array(data));
+// only proving requests, so an existing owner can still use the wallet. Without browser proving
+// the assets are never served, so neither the manifest nor any asset is read (no ~108 MiB held,
+// and a missing manifest does not block startup).
+let proverReady = chain.browserProving;
+if (chain.browserProving) {
+  const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
+  for (const [path, pin] of Object.entries(manifest.files) as [string, { bytes: number; sha256: string }][]) {
+    const file = Bun.file(`${import.meta.dir}/prover/${path}`);
+    const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
+    if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
+    proverFiles.set(`/prover/v1.0.1/${path}`, new Uint8Array(data));
+  }
 }
-// Without browser proving the assets are never served, so they are not required either.
-if (!chain.browserProving) proverReady = false;
 config.proverReady = proverReady;
 if (production && chain.browserProving && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
 let script: string;

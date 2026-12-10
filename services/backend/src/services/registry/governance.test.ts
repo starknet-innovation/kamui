@@ -1,6 +1,6 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { hash } from 'starknet';
-import { assertRegistryAdminOffHost, PINNED_SEPOLIA_REGISTRY, pinnedRegistryFor, type RegistryGovernanceContext } from './governance';
+import { assertRegistryAdminOffHost, GOVERNANCE_REFUSALS, governanceRefusalCode, PINNED_SEPOLIA_REGISTRY, pinnedRegistryFor, type RegistryGovernanceContext } from './governance';
 
 const chainId = '0x534e5f5345504f4c4941' as const;
 function fixture() {
@@ -125,4 +125,22 @@ test('mainnet admin or revoker authority on the relayer still refuses startup', 
   const { ctx } = mainnetFixture();
   ctx.provider.callContract = async () => ['0x1'];
   await expect(assertRegistryAdminOffHost(ctx)).rejects.toThrow('REGISTRY_ADMIN_STILL_ONLINE');
+});
+
+describe('governance refusal codes at the startup gate', () => {
+  test('every code the gate throws is logged by name; anything else is generic, never a raw message', () => {
+    for (const code of ['REGISTRY_GOVERNANCE_PIN_UNSET', 'REGISTRY_GOVERNANCE_PIN_MISMATCH', 'REGISTRY_GOVERNANCE_CHAIN_MISMATCH', 'REGISTRY_GOVERNANCE_CONFIG_INVALID', 'REGISTRY_ADMIN_STILL_ONLINE', 'REGISTRY_GOVERNANCE_UNAVAILABLE', 'REGISTRY_GOVERNANCE_MALFORMED_RESPONSE']) {
+      expect(GOVERNANCE_REFUSALS.has(code)).toBe(true);
+      expect(governanceRefusalCode(new Error(code))).toBe(code);
+    }
+    expect(governanceRefusalCode(new Error('fetch failed: https://rpc.example/key=secret'))).toBe('REGISTRY_GOVERNANCE_FAILED');
+    expect(governanceRefusalCode('REGISTRY_GOVERNANCE_PIN_UNSET')).toBe('REGISTRY_GOVERNANCE_FAILED');
+    expect(governanceRefusalCode(undefined)).toBe('REGISTRY_GOVERNANCE_FAILED');
+  });
+
+  test('the allowlist covers every code thrown in governance.ts', async () => {
+    const source = await Bun.file(new URL('./governance.ts', import.meta.url)).text();
+    const thrown = new Set([...source.matchAll(/new Error\('([A-Z_]+)'\)/g)].map((m) => m[1]!));
+    expect([...thrown].sort()).toEqual([...GOVERNANCE_REFUSALS].sort());
+  });
 });
