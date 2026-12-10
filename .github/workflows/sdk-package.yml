@@ -1,17 +1,16 @@
-# Builds the SDK as an npm package on every pull request that touches it, and checks the packed
-# tarball from a scratch project: plain Node, Bun, and the type declarations (sdk/scripts/
-# check-package.mjs). The keychain and the apps import sdk/src directly, so nothing else in CI
-# would notice a broken build or `exports` map.
+# Builds, tests and packs @kamui/sdk, and publishes it to npm from a release tag.
 #
-# Publishing is manual only. A run started by hand with "publish" ticked publishes the tarball
-# this run built and checked, and nothing else does: no push, tag or pull request publishes.
-# Three things have to be true first, and each is a person's decision:
-#   1. `"private": true` is removed from sdk/package.json (npm refuses a private package), once
-#      the package name, scope and visibility are settled.
-#   2. The `npm` environment exists in this repository's settings, with required reviewers.
-#   3. npmjs.com trusts this workflow for the package (package settings > Trusted publisher:
-#      this repository, workflow `sdk-package.yml`, environment `npm`). No npm token is stored
-#      in GitHub.
+# On a pull request that touches the SDK: typecheck, the SDK test suite, build, then the packed
+# tarball is used from a scratch project (plain Node, Bun, and the type declarations;
+# sdk/scripts/check-package.mjs). The keychain and the apps import sdk/src directly, so nothing
+# else in CI would notice a broken build or `exports` map.
+#
+# On a pushed tag `sdk-v<version>`: the same checks, then the `publish` job publishes the
+# tarball this run built and checked, with npm trusted publishing (OIDC, no token stored in
+# GitHub) and a provenance attestation. The job runs in the `npm` environment and waits for its
+# reviewers. It refuses a tag that does not match sdk/package.json's version or that points at
+# a commit not on main. One-time setup (npm scope, environment, trusted publisher):
+# sdk/PUBLISHING.md.
 
 name: sdk-package
 
@@ -23,24 +22,9 @@ on:
       # preset is invalid (keychain/src/context.ts), and the backend trusts CI for the full check.
       - 'presets/**'
       - '.github/workflows/sdk-package.yml'
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the built tarball to npm (main only; needs the npm environment's approval)
-        required: true
-        type: boolean
-        default: false
-      access:
-        description: npm visibility of the published package
-        required: true
-        type: choice
-        options: [restricted, public]
-        default: restricted
-      tag:
-        description: npm dist-tag
-        required: true
-        type: string
-        default: latest
+  push:
+    tags:
+      - 'sdk-v*'
 
 permissions:
   contents: read
@@ -52,12 +36,32 @@ concurrency:
 jobs:
   package:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: sdk
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The tag check below needs main's history.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          persist-credentials: false
+
+      - name: Check the tag against the version and main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "sdk-v$version" ]; then
+            echo "::error::Tag $TAG does not match sdk/package.json version $version (expected sdk-v$version)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG points at $GITHUB_SHA, which is not on main."
+            exit 1
+          fi
 
       - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
         with:
@@ -65,25 +69,32 @@ jobs:
 
       # The oldest Node that starknet.js 11 supports (its `engines`, and the SDK's: 22.12 is the
       # first 22.x that can require() an ES module), so the plain-Node check is the strict one.
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.12'
 
+      # The SDK's tests pin the backend's copies of shared code and use the pepper service's
+      # test helpers, so those install too (as in unit-tests.yml).
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        working-directory: .
+        run: |
+          set -euo pipefail
+          for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      # The devnet suite needs a running starknet-devnet and skips itself here.
+      - name: Test
+        run: bun test
 
       - name: Build
         run: bun run build
 
-      # Every file in presets/ against the SDK's rules (sdk/src/presets.ts): schema, id matching
-      # the file name, no origin claimed by two presets, and the demo's preset resolving.
-      - name: Check the committed preset registry
-        run: bun test test/presets.test.ts
-
       - name: Pack, and use the tarball from a scratch project
         run: node scripts/check-package.mjs "$RUNNER_TEMP/sdk-package"
 
-      - uses: actions/upload-artifact@v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-package
           path: ${{ runner.temp }}/sdk-package/*.tgz
@@ -91,27 +102,21 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/sdk-v')
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Waits for this environment's reviewers.
+    # Waits for this environment's reviewers. npm trusts only this workflow in this environment.
     environment: npm
     permissions:
       contents: read
-      id-token: write # npm trusted publishing
+      id-token: write # npm trusted publishing and provenance
     steps:
-      - name: Refuse anything but main
-        if: github.ref != 'refs/heads/main'
-        run: |
-          echo "::error::Publish from main only (this run is on $GITHUB_REF)."
-          exit 1
-
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-package
 
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -127,18 +132,22 @@ jobs:
             if (!ok) { console.error("::error::npm 11.5.1 or later is needed for trusted publishing."); process.exit(1); }
           ' "$(npm --version)"
 
-      - name: Refuse a private package
+      # A prerelease (0.3.0-rc.1) goes to the `next` dist-tag so `latest` stays on a release.
+      - name: Check the tarball and pick the dist-tag
+        id: meta
         run: |
           set -euo pipefail
           tar -xzf ./*.tgz package/package.json
-          if [ "$(node -p 'require("./package/package.json").private === true')" = "true" ]; then
-            echo '::error::sdk/package.json is still "private": true. Remove it in a reviewed pull request once the name, scope and visibility are decided.'
-            exit 1
-          fi
+          node -e '
+            const p = require("./package/package.json");
+            if (p.name !== "@kamui/sdk") { console.error("::error::unexpected package name " + p.name); process.exit(1); }
+            if (p.private === true) { console.error("::error::sdk/package.json is \"private\": true."); process.exit(1); }
+            if ("sdk-v" + p.version !== process.env.GITHUB_REF_NAME) { console.error("::error::tarball version " + p.version + " does not match " + process.env.GITHUB_REF_NAME); process.exit(1); }
+            console.log("tag=" + (p.version.includes("-") ? "next" : "latest"));
+          ' >> "$GITHUB_OUTPUT"
           rm -r package
 
       - name: Publish
         env:
-          ACCESS: ${{ inputs.access }}
-          TAG: ${{ inputs.tag }}
-        run: npm publish ./*.tgz --access "$ACCESS" --tag "$TAG"
+          DIST_TAG: ${{ steps.meta.outputs.tag }}
+        run: npm publish ./*.tgz --provenance --access public --tag "$DIST_TAG"

@@ -34,10 +34,10 @@ try {
   const [packed] = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', work], sdk));
   const files = packed.files.map((f) => f.path).sort();
   const entryPoints = Object.values(manifest.exports).flatMap((entry) => typeof entry === 'string' ? [] : Object.values(entry));
-  for (const needed of ['package.json', 'README.md', 'LICENSE', ...entryPoints.map((file) => file.replace(/^\.\//, ''))]) {
+  for (const needed of ['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', ...entryPoints.map((file) => file.replace(/^\.\//, ''))]) {
     if (!files.includes(needed)) throw new Error(`the tarball is missing ${needed}`);
   }
-  const stray = files.filter((f) => !f.startsWith('dist/') && !['package.json', 'README.md', 'LICENSE'].includes(f));
+  const stray = files.filter((f) => (!f.startsWith('dist/') || f.endsWith('.map')) && !['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md'].includes(f));
   if (stray.length) throw new Error(`the tarball has files it should not: ${stray.join(', ')}`);
   console.log(`packed ${packed.filename}: ${files.length} files, ${packed.size} bytes`);
 

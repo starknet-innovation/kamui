@@ -163,7 +163,7 @@ bun run test:package   # npm pack, then use the tarball from a scratch project
 
 Relative imports in `src/` carry a `.js` extension (`./utils.js`). That is what makes the built files load in plain Node; `tsconfig.build.json` rejects an import without it, and `test:package` looks for one in `dist/` as well.
 
-The package is not on npm yet, and `"private": true` stays in `package.json` until its name, scope and visibility are decided. Publishing is a manual run of the [sdk-package](../.github/workflows/sdk-package.yml) workflow; its header lists what has to be set up first. Until then, `npm pack` here gives an installable `kamui-sdk-<version>.tgz`.
+The package is public on npm as `@kamui/sdk` once the first version is released. A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `kamui-sdk-<version>.tgz`.
 
 ## Tests
 
@@ -195,4 +195,4 @@ Bun 1.2 or later. The devnet tests deploy `DevAccount` (the production owner, se
 - Browser proving (the backend proves; plan D9).
 - A wallet-standard connector. Apps connect with the redirect helpers in `keychain`; see `../keychain/README.md` and `../apps/demo-dapp`.
 - Override recovery calls.
-- A release on npm. The package builds and is checked in CI; publishing it is a manual step that has not been taken.
+- A release on npm. The package builds and is checked in CI, and the publish workflow is in place; no version has been published yet ([PUBLISHING.md](PUBLISHING.md)).
