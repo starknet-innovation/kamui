@@ -1,6 +1,6 @@
 // A Kamui session as a wallet-standard wallet, for Starknet Start
 // (`@starknetfoundation/starknet-start-react`) and anything else built on get-starknet 6. Import
-// from `@kamui/sdk/starknet-start`; the rest of the SDK does not depend on React or on the
+// from `@starknetfoundation/kamui-sdk/starknet-start`; the rest of the SDK does not depend on React or on the
 // Starknet Start and get-starknet packages.
 //
 //   const kamui = new KamuiStandardWallet({ keychainUrl, provider, session, sponsor: '/api/kamui/sponsor' });

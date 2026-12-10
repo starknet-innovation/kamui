@@ -13,7 +13,7 @@ import {
   sponsor,
   watchSession,
   type Connection,
-} from '@kamui/sdk';
+} from '@starknetfoundation/kamui-sdk';
 import { KEYCHAIN_URL, SPONSOR_URL, provider, sessionRequest } from './kamui';
 
 type Status = 'loading' | 'disconnected' | 'connected';

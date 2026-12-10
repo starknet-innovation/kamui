@@ -13,8 +13,8 @@
     "types": ["node", "svelte"],
     "baseUrl": ".",
     "paths": {
-      "@kamui/sdk": ["../../sdk/src/index.ts"],
-      "@kamui/sdk/starknet-start": ["../../sdk/src/starknet-start.ts"],
+      "@starknetfoundation/kamui-sdk": ["../../sdk/src/index.ts"],
+      "@starknetfoundation/kamui-sdk/starknet-start": ["../../sdk/src/starknet-start.ts"],
       "@starknetfoundation/*": ["../../sdk/node_modules/@starknetfoundation/*"],
       "@starknet-io/get-starknet-core": ["../../sdk/node_modules/@starknet-io/get-starknet-core"],
       "starknet": ["../../sdk/node_modules/starknet"]

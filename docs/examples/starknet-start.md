@@ -15,21 +15,21 @@ Install the SDK with `starknet`, React and Starknet Start. Before the first npm 
 ::: code-group
 
 ```sh [npm]
-npm install @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
+npm install @starknetfoundation/kamui-sdk starknet@11.12.0 react@19 react-dom@19 \
   @starknetfoundation/starknet-start-react@2.0.3 \
   @starknetfoundation/starknet-start-chains @starknetfoundation/starknet-start-providers \
   @starknet-io/get-starknet-core@6 @starknet-io/get-starknet-modal@6 @starknet-io/get-starknet-wallet-standard@6
 ```
 
 ```sh [pnpm]
-pnpm add @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
+pnpm add @starknetfoundation/kamui-sdk starknet@11.12.0 react@19 react-dom@19 \
   @starknetfoundation/starknet-start-react@2.0.3 \
   @starknetfoundation/starknet-start-chains @starknetfoundation/starknet-start-providers \
   @starknet-io/get-starknet-core@6 @starknet-io/get-starknet-modal@6 @starknet-io/get-starknet-wallet-standard@6
 ```
 
 ```sh [bun]
-bun add @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
+bun add @starknetfoundation/kamui-sdk starknet@11.12.0 react@19 react-dom@19 \
   @starknetfoundation/starknet-start-react@2.0.3 \
   @starknetfoundation/starknet-start-chains @starknetfoundation/starknet-start-providers \
   @starknet-io/get-starknet-core@6 @starknet-io/get-starknet-modal@6 @starknet-io/get-starknet-wallet-standard@6
@@ -37,9 +37,9 @@ bun add @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
 
 :::
 
-The adapter is the `@kamui/sdk/starknet-start` entry point of the same package. No alias is needed.
+The adapter is the `@starknetfoundation/kamui-sdk/starknet-start` entry point of the same package. No alias is needed.
 
-The three `@starknet-io/get-starknet-*` packages are peer dependencies of Starknet Start. `@kamui/sdk` itself does not import React, Starknet Start or get-starknet; only `@kamui/sdk/starknet-start` does.
+The three `@starknet-io/get-starknet-*` packages are peer dependencies of Starknet Start. `@starknetfoundation/kamui-sdk` itself does not import React, Starknet Start or get-starknet; only `@starknetfoundation/kamui-sdk/starknet-start` does.
 
 ## 1. Create the wallet
 
@@ -122,7 +122,7 @@ new KamuiStandardWallet(options, { watch: false });
 
 ## Without Starknet Start
 
-`KamuiStandardWallet` is a thin wrapper around `KamuiWallet` from `@kamui/sdk`, which has the shape get-starknet 4 calls a wallet object: `id`, `name`, `icon`, `request`, `on`, `off`. Use it directly: `wallet.account()` is a starknet.js `Account` for the session, and nothing else needs installing. You can also expose it as `window.starknet_kamui`. starknet.js 11 deprecates `WalletAccount`, its get-starknet 4 wrapper, and plans to remove it in 12, so don't build on it:
+`KamuiStandardWallet` is a thin wrapper around `KamuiWallet` from `@starknetfoundation/kamui-sdk`, which has the shape get-starknet 4 calls a wallet object: `id`, `name`, `icon`, `request`, `on`, `off`. Use it directly: `wallet.account()` is a starknet.js `Account` for the session, and nothing else needs installing. You can also expose it as `window.starknet_kamui`. starknet.js 11 deprecates `WalletAccount`, its get-starknet 4 wrapper, and plans to remove it in 12, so don't build on it:
 
 <<< @/snippets/starknet-start/get-starknet.ts
 
@@ -134,12 +134,12 @@ An app still on `@starknet-react/core` 5 lists Kamui with its `injected({ id: 'k
 
 ## Coming from the starknet-react connector
 
-`@kamui/sdk/starknet-react` (`KamuiConnector`, for `@starknet-react/core` 5) is gone: starknet-react 5 asks for `starknet ^8`, which the SDK's `starknet` 10 does not satisfy. To move:
+`@starknetfoundation/kamui-sdk/starknet-react` (`KamuiConnector`, for `@starknet-react/core` 5) is gone: starknet-react 5 asks for `starknet ^8`, which the SDK's `starknet` 10 does not satisfy. To move:
 
 | Before | Now |
 |---|---|
 | `@starknet-react/core`, `@starknet-react/chains`, React 18 | `@starknetfoundation/starknet-start-react`, `@starknetfoundation/starknet-start-chains`, React 19 |
-| `import … from '@kamui/sdk/starknet-react'` | `import … from '@kamui/sdk/starknet-start'` |
+| `import … from '@starknetfoundation/kamui-sdk/starknet-react'` | `import … from '@starknetfoundation/kamui-sdk/starknet-start'` |
 | `new KamuiConnector(options)` | `new KamuiStandardWallet(options)`, same options |
 | `<StarknetConfig connectors={[kamui]}>` | `<StarknetConfig extraWallets={[kamui]}>` |
 | `useKamuiReconnect(connector)` | `useKamuiReconnect(wallet)`, same result |

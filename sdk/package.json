@@ -1,7 +1,6 @@
 {
-  "name": "@kamui/sdk",
+  "name": "@starknetfoundation/kamui-sdk",
   "version": "0.2.0",
-  "private": true,
   "description": "TypeScript SDK for Kamui accounts: owners, sessions, spending limits and sponsored calls.",
   "license": "MIT",
   "repository": {
@@ -14,6 +13,10 @@
     "node": ">=22.12"
   },
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -31,7 +34,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",

@@ -1,5 +1,5 @@
 // Popup mode: connect and approve without leaving the page.
-import { KeychainPopupError, connectWithPopup, executeWithPopup, finishConnect, loadConnection, relayPopupResult, type Connection } from '@kamui/sdk';
+import { KeychainPopupError, connectWithPopup, executeWithPopup, finishConnect, loadConnection, relayPopupResult, type Connection } from '@starknetfoundation/kamui-sdk';
 
 const KEYCHAIN_URL = 'https://sepolia.kamui.page';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';

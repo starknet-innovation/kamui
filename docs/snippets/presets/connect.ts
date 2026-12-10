@@ -1,4 +1,4 @@
-import { beginConnect } from '@kamui/sdk';
+import { beginConnect } from '@starknetfoundation/kamui-sdk';
 
 location.assign(
   beginConnect(
