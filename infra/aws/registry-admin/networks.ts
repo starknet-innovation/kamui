@@ -80,9 +80,10 @@ export const SEPOLIA_REHEARSAL_PINS: Readonly<MainnetPins> = Object.freeze({
   registry: '0x7652fd1837b208338b8d64ba1915be18d33b0c4d7fea40a690f2a9ce9cfe761',
   // OAuth client of the hosted Sepolia keychain (kamui-offchain envs/sepolia google_client_id).
   googleRecoveryAud: '900868881003-qcgm36vr5rc31lcttr60d9nmqeb0f6ps.apps.googleusercontent.com',
-  // Stand-ins for the governance multisig and the separate REVOKER holder: Sepolia dev accounts.
-  governance: '0x49dfb8ce986e21d354ac93ea65e6a11f639c1934ea253e5ff14ca62eca0f38e',
-  revoker: '0x78662e7352d062084b0010068b99288486c2d8b914f6e2a55ce945f8792c8b1',
+  // Stand-ins for the governance multisig and the separate REVOKER holder: deployed Sepolia dev
+  // accounts that have sent transactions (sncast `deployer` and `eip712-account`).
+  governance: '0x66fb4e0de0cc19a658c014bcc6e15d26e3dc1d53357b7762b0ffe12dedf8573',
+  revoker: '0x2e96e6e563f18dfdfa0cd4db57e7ba948037bd9bf9033b43c018f3ad2710384',
   maxFeeFri: 5n * STRK,
 });
 

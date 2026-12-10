@@ -7,10 +7,13 @@
 //
 // It cannot send anything: it imports no Account, holds no key, contacts no KMS, and its only
 // network access to the chain is `rpc()` below, which refuses every JSON-RPC method outside
-// READ_ONLY_METHODS (no starknet_add*Transaction). It refuses any chain but SN_MAIN.
+// READ_ONLY_METHODS (no starknet_add*Transaction). It refuses any chain but the one --network names.
 //
-//   bun run src/scripts/plan-mainnet-registry.ts [--rpc URL] [--dev-wallet 0x..] [--governance 0x..]
-//     [--revoker 0x..] [--relayer 0x..] [--public-key 0x04..] [--json /abs/path/plan.json]
+//   bun run src/scripts/plan-mainnet-registry.ts --network mainnet|sepolia [--rpc URL] [--dev-wallet 0x..]
+//     [--governance 0x..] [--revoker 0x..] [--relayer 0x..] [--public-key 0x04..] [--json /abs/path/plan.json]
+//
+// --network is required: `mainnet` is the runbook; `sepolia` is its dress rehearsal (the Sepolia
+// Cloud KMS admin, its own registry and the Sepolia Google audience; runbook "Sepolia dress rehearsal").
 //
 // --governance is the account that takes DEFAULT_ADMIN_ROLE in C2 (a multisig). --revoker is the
 // REVOKER_ROLE holder; without it, governance holds that role too.
@@ -22,7 +25,8 @@ import { filterEligibleKeys, modulusHash, storedKey } from '../jwk/modulus';
 import { fetchJwks } from '../jwk/verification';
 import {
   ADMIN_SALT, DEFAULT_ADMIN_ROLE, EXECUTOR_SALT, GOOGLE_ISS, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE,
-  KMS_K1_ADMIN_CLASS, PREVIOUS_JWK_REGISTRY_CLASS, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, UDC_ADDRESS,
+  KMS_K1_ADMIN_CLASS, PREVIOUS_JWK_REGISTRY_CLASS, REGISTRY_SALT, REVOKER_ROLE, SEPOLIA_REHEARSAL_GOOGLE_AUD, SN_MAIN_CHAIN_ID,
+  SN_SEPOLIA_CHAIN_ID, UDC_ADDRESS,
   assertReadOnlyMethod, boundsFromEstimate, c1Plan, declareRefusal, executeCalldata, governanceHandoffCalls, initializeCall, invokeV3Hash,
   kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri, setKeyCall, strk, strkTransferCall, udcDeploy,
   type Bounds, type FeeEstimate,
@@ -39,6 +43,12 @@ const DEFAULT_RPC = 'https://mainnet.nodes.starknet.org/rpc/v0_10';
  */
 const MAINNET_ADMIN_PUBLIC_KEY =
   '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d';
+/**
+ * The Sepolia registry-admin Cloud KMS key version 1 (kamui-registry-admin-sepolia/registry-admin),
+ * read 10 December 2026 the same way. Equals networks.ts SEPOLIA_REHEARSAL_PINS.publicKey.
+ */
+const SEPOLIA_REHEARSAL_ADMIN_PUBLIC_KEY =
+  '0x04e459fad41ea9aa4f4b2564ae95cc626a94adcf76e867fee20d21924287aaf940632358afb746732dfeea4e109a4cde0eaee8a42b23c8f2baaf216a63de323512';
 
 /**
  * Stand-ins used only as `sender_address` of SKIP_VALIDATE estimates, never as signers:
@@ -69,27 +79,42 @@ const KMS_VALIDATE_L2_GAS_ALLOWANCE = 40_000_000n;
 const args = new Map<string, string>();
 {
   const argv = process.argv.slice(2);
-  const known = new Set(['--rpc', '--dev-wallet', '--governance', '--revoker', '--relayer', '--public-key', '--json']);
+  const known = new Set(['--network', '--rpc', '--dev-wallet', '--governance', '--revoker', '--relayer', '--public-key', '--json']);
+  const usage = () => {
+    console.error('usage: plan-mainnet-registry.ts --network mainnet|sepolia [--rpc URL] [--dev-wallet 0x..] [--governance 0x..] [--revoker 0x..] [--relayer 0x..] [--public-key 0x04..] [--json /abs/path]');
+    process.exit(2);
+  };
   for (let i = 0; i < argv.length; i += 2) {
-    if (!known.has(argv[i]!) || argv[i + 1] === undefined) {
-      console.error('usage: plan-mainnet-registry.ts [--rpc URL] [--dev-wallet 0x..] [--governance 0x..] [--revoker 0x..] [--relayer 0x..] [--public-key 0x04..] [--json /abs/path]');
-      process.exit(2);
-    }
+    if (!known.has(argv[i]!) || argv[i + 1] === undefined) usage();
     args.set(argv[i]!, argv[i + 1]!);
   }
+  // Explicit, like the operator tooling: nothing defaults to mainnet.
+  if (args.get('--network') !== 'mainnet' && args.get('--network') !== 'sepolia') usage();
 }
+const NETWORK = args.get('--network') as 'mainnet' | 'sepolia';
+/**
+ * What differs between the runbook and its Sepolia dress rehearsal. Classes, salts and the UDC are
+ * the same; the key (so the admin and registry addresses), the chain, the audience differ. Sepolia
+ * has no proxy registry, so C1 and C2 are estimated on the real registry once A and B have landed.
+ */
+const PROFILE = NETWORK === 'mainnet'
+  ? { label: 'Starknet mainnet', chainId: SN_MAIN_CHAIN_ID, rpc: DEFAULT_RPC, publicKey: MAINNET_ADMIN_PUBLIC_KEY,
+    aud: GOOGLE_RECOVERY_AUD, proxy: true }
+  : { label: 'Starknet Sepolia (dress rehearsal of the mainnet runbook)', chainId: SN_SEPOLIA_CHAIN_ID,
+    rpc: 'https://sepolia.nodes.starknet.org/rpc/v0_10', publicKey: SEPOLIA_REHEARSAL_ADMIN_PUBLIC_KEY,
+    aud: SEPOLIA_REHEARSAL_GOOGLE_AUD, proxy: false };
 const address = (name: string) => {
   const v = args.get(name);
   if (v !== undefined && (!/^0x[0-9a-fA-F]{1,64}$/.test(v) || BigInt(v) === 0n || BigInt(v) >= 1n << 251n)) throw new Error(`${name} is not an address`);
   return v === undefined ? undefined : '0x' + BigInt(v).toString(16);
 };
-const rpcUrl = new URL(args.get('--rpc') ?? DEFAULT_RPC);
+const rpcUrl = new URL(args.get('--rpc') ?? PROFILE.rpc);
 if (rpcUrl.protocol !== 'https:' || rpcUrl.username || rpcUrl.password) throw new Error('--rpc must be a plain https URL');
 const devWallet = address('--dev-wallet');
 const governance = address('--governance');
 const revoker = address('--revoker');
 const relayer = address('--relayer');
-const publicKey = (args.get('--public-key') ?? MAINNET_ADMIN_PUBLIC_KEY).toLowerCase();
+const publicKey = (args.get('--public-key') ?? PROFILE.publicKey).toLowerCase();
 
 // ---------- read-only JSON-RPC ----------
 
@@ -112,8 +137,8 @@ async function rpc<T = any>(method: string, params: unknown): Promise<T> {
 }
 
 const chainId = await rpc<string>('starknet_chainId', []);
-if (BigInt(chainId) !== BigInt(SN_MAIN_CHAIN_ID)) {
-  console.error(`PLANNER_CHAIN_REFUSED: the node is on ${chainId}; this planner only reads SN_MAIN`);
+if (BigInt(chainId) !== BigInt(PROFILE.chainId)) {
+  console.error(`PLANNER_CHAIN_REFUSED: the node is on ${chainId}; --network ${NETWORK} reads ${PROFILE.chainId} only`);
   process.exit(1);
 }
 const head = await rpc<number>('starknet_blockNumber', []);
@@ -131,7 +156,9 @@ async function declared(classHash: string): Promise<boolean> {
   catch (e) { if (e instanceof RpcError && e.code === 28) return false; throw e; }
 }
 async function call(contract: string, entrypoint: string, calldata: string[] = []): Promise<string[]> {
-  return rpc<string[]>('starknet_call', { block_id, request: { contract_address: contract, entry_point_selector: hash.getSelectorFromName(entrypoint), calldata } });
+  // JSON-RPC felts are 0x-hex; CallData.compile gives decimal strings (is_whitelisted's ByteArrays).
+  const felts = calldata.map((value) => '0x' + BigInt(value).toString(16));
+  return rpc<string[]>('starknet_call', { block_id, request: { contract_address: contract, entry_point_selector: hash.getSelectorFromName(entrypoint), calldata: felts } });
 }
 async function nonceOf(contract: string): Promise<bigint> {
   return BigInt(await rpc<string>('starknet_getNonce', { block_id, contract_address: contract }));
@@ -213,10 +240,13 @@ const state = {
 // check reads the artifact D would declare, not the source (a stale or Sepolia build, or a source
 // edit after the last build, fails it).
 const artifactPinsRegistry = built.account.bytecode.has(BigInt(registry));
-const artifactCarriesSepoliaPin = built.account.bytecode.has(BigInt(SEPOLIA_REGISTRY));
+// A build that also carries another network's registry is the wrong build: for mainnet, the hosted
+// Sepolia registry; for the rehearsal, that one or the mainnet constant from component.cairo.
+const foreignRegistries = NETWORK === 'mainnet' ? [SEPOLIA_REGISTRY] : [SEPOLIA_REGISTRY, pinned];
+const artifactCarriesSepoliaPin = foreignRegistries.some((r) => BigInt(r) !== BigInt(registry) && built.account.bytecode.has(BigInt(r)));
 
 // The proxy must still be the class it was deployed with (it is upgradeable).
-const proxyClass = await classAt(PROXY_REGISTRY);
+const proxyClass = PROFILE.proxy ? await classAt(PROXY_REGISTRY) : null;
 const proxyUsable = !!proxyClass && BigInt(proxyClass) === BigInt(PREVIOUS_JWK_REGISTRY_CLASS)
   && (await call(PROXY_REGISTRY, 'has_role', [DEFAULT_ADMIN_ROLE, PROXY_REGISTRY_ADMIN]).catch(() => ['0x0']))[0] === '0x1'
   && (await call(PROXY_REGISTRY, 'is_initialized').catch(() => ['0x1']))[0] === '0x0';
@@ -299,10 +329,10 @@ const readKey = async (kid: string) => storedKey({
 }, GOOGLE_ISS, kid);
 const registryContent = state.registryDeployed ? {
   initialized: registryInitialized,
-  audienceWhitelisted: (await call(registry, 'is_whitelisted', CallData.compile([byteArray.byteArrayFromString(GOOGLE_ISS), byteArray.byteArrayFromString(GOOGLE_RECOVERY_AUD)])))[0] === '0x1',
+  audienceWhitelisted: (await call(registry, 'is_whitelisted', CallData.compile([byteArray.byteArrayFromString(GOOGLE_ISS), byteArray.byteArrayFromString(PROFILE.aud)])))[0] === '0x1',
   keys: googleKeys.size ? await Promise.all([...googleKeys].map(async ([kid, limbs]) => ({ kid, limbs, stored: await readKey(kid) }))) : undefined,
 } : { initialized: false, audienceWhitelisted: false, keys: googleKeys.size ? [...googleKeys].map(([kid, limbs]) => ({ kid, limbs, stored: null })) : undefined };
-const c1 = c1Plan(registry, registryContent, !adminRoles || adminRoles.defaultAdmin);
+const c1 = c1Plan(registry, registryContent, !adminRoles || adminRoles.defaultAdmin, PROFILE.aud);
 const c1Done = c1.status === 'done';
 const c1Nonce = adminNonce;
 const c2Nonce = c1.status === 'calls' ? adminNonce + 1n : adminNonce;
@@ -338,7 +368,7 @@ for (const [flag, holder] of [['--governance', governance], ['--revoker', revoke
 const adminCalls1: Call[] = c1.status === 'calls' ? c1.calls : [];
 // The proxy registry is uninitialized and holds no key, so the estimate always uses the full C1.
 const fullC1: Call[] = [
-  initializeCall(registry, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]),
+  initializeCall(registry, [{ issuer: 0, aud: PROFILE.aud }]),
   ...[...googleKeys].map(([kid, limbs]) => setKeyCall(registry, 0, kid, limbs)),
 ];
 // Without --governance the stand-ins below are for the estimate only; the hash needs the real holders.
@@ -351,9 +381,21 @@ const proxied = (calls: Call[]): Call[] => calls.map((c) => ({
   calldata: c.entrypoint === 'renounce_role' ? [(c.calldata as string[])[0]!, PROXY_REGISTRY_ADMIN] : c.calldata,
 }));
 
-const a1Estimate = proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(fullC1))) : 'proxy registry unusable (initialized or admin changed)';
-const a2Estimate = proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(adminCalls2))) : 'proxy registry unusable (initialized or admin changed)';
-const adminEstimateNote = `proxy: same calls on the test registry ${PROXY_REGISTRY} (the JwkRegistry class before KEY_WRITER_ROLE) from its admin ${PROXY_REGISTRY_ADMIN}, SKIP_VALIDATE; bounds add ${KMS_VALIDATE_L2_GAS_ALLOWANCE} L2 gas for the KMS secp256k1 __validate__ (unmeasured allowance)`;
+// Once the admin and the registry exist, estimate on them (SKIP_VALIDATE, from the admin): the real
+// class, the real storage. Before that, the proxy on mainnet; nothing on Sepolia, which has none.
+const realC1 = !!state.adminDeployed && !!state.registryDeployed && !!adminRoles?.keyWriter;
+const realC2 = !!state.adminDeployed && !!state.registryDeployed && !!adminRoles?.defaultAdmin;
+const noProxy = PROFILE.proxy ? 'proxy registry unusable (initialized or admin changed)' : 'not estimable before A and B land (no proxy registry on this network)';
+const a1Estimate = realC1 ? (adminCalls1.length ? await tryEstimate(() => estimateInvoke(admin, adminCalls1)) : 'nothing left to estimate')
+  : proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(fullC1))) : noProxy;
+const a2Estimate = realC2 ? await tryEstimate(() => estimateInvoke(admin, adminCalls2))
+  : proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(adminCalls2))) : noProxy;
+const validateNote = `bounds add ${KMS_VALIDATE_L2_GAS_ALLOWANCE} L2 gas for the KMS secp256k1 __validate__ (unmeasured allowance)`;
+const realNote = `the calls on the deployed registry from the deployed KMS admin, SKIP_VALIDATE; ${validateNote}`;
+const proxyNote = `proxy: same calls on the test registry ${PROXY_REGISTRY} (the JwkRegistry class before KEY_WRITER_ROLE) from its admin ${PROXY_REGISTRY_ADMIN}, SKIP_VALIDATE; ${validateNote}`;
+const noteFor = (real: boolean) => real ? realNote : proxyUsable ? proxyNote : `no estimate yet; once estimable, ${validateNote}`;
+const adminEstimateNote = noteFor(realC1);
+const c2EstimateNote = noteFor(realC2);
 const withBounds = (p: Planned, extraL2 = 0n): Planned => {
   if (typeof p.estimate === 'string') return p;
   const bounds = boundsFromEstimate(p.estimate, extraL2);
@@ -368,12 +410,12 @@ const a1 = c1.status === 'done'
   : c1.status === 'blocked'
     ? { id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key: BLOCKED', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: [], estimate: c1Blocked ?? `blocked: ${c1.reason}`, estimateNote: c1Blocked ? 'retry once Google publishes an eligible key' : 'nothing is planned until this is resolved' } as Planned
     : withBounds({ id: 'C1', title: c1Title, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: adminCalls1, estimate: a1Estimate, estimateNote: adminEstimateNote + (c1.initialize ? '' : '; the estimate is for the full C1 (initialize and every key), an upper bound for these calls') }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
-if (a1.bounds && a1.calls.length) a1.kmsHash = invokeV3Hash(admin, adminCalls1, c1Nonce, a1.bounds);
+if (a1.bounds && a1.calls.length) a1.kmsHash = invokeV3Hash(admin, adminCalls1, c1Nonce, a1.bounds, 0n, PROFILE.chainId);
 const c2Title = `grant_role(DEFAULT_ADMIN_ROLE, ${governance ?? '<governance account: decision pending>'}) + grant_role(REVOKER_ROLE, ${revoker ?? (governance ? 'governance' : '<REVOKER holder: decision pending>')}) + renounce_role(REVOKER_ROLE, admin) + renounce_role(DEFAULT_ADMIN_ROLE, admin)`;
 const a2 = c2Done
   ? { id: 'C2', title: 'hand DEFAULT_ADMIN_ROLE and REVOKER_ROLE to governance: done (the KMS admin holds neither)', signer: 'KMS admin', sender: admin, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned
-  : withBounds({ id: 'C2', title: c2Title, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c2Nonce), calls: governance ? adminCalls2 : [], estimate: a2Estimate, estimateNote: adminEstimateNote + (governance ? '' : `; estimated with ${governanceHolder} as a stand-in holder, whose calls are not exported`) }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
-if (!c2Done && a2.bounds && governance) a2.kmsHash = invokeV3Hash(admin, adminCalls2, c2Nonce, a2.bounds);
+  : withBounds({ id: 'C2', title: c2Title, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c2Nonce), calls: governance ? adminCalls2 : [], estimate: a2Estimate, estimateNote: c2EstimateNote + (governance ? '' : `; estimated with ${governanceHolder} as a stand-in holder, whose calls are not exported`) }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
+if (!c2Done && a2.bounds && governance) a2.kmsHash = invokeV3Hash(admin, adminCalls2, c2Nonce, a2.bounds, 0n, PROFILE.chainId);
 
 // Fund only from known maxima: an unavailable admin estimate must not count as zero. A C1 already
 // done needs no funding.
@@ -383,10 +425,15 @@ const fundRounded = c1Max !== undefined && c2Max !== undefined
   ? (((c1Max + c2Max) + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n // whole STRK, +2 STRK buffer
   : undefined;
 
-plan.push(withBounds({ id: 'A', title: 'deploy KmsK1Admin through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [adminDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [adminDeploy.call])), estimateNote: devNote }));
+// The runbook assumes the KmsK1Admin class is declared (it is on mainnet). Where it is not (Sepolia),
+// A cannot land until it is: A0 declares it.
+if (!state.adminClassDeclared) plan.push(withBounds({ id: 'A0', title: `declare KmsK1Admin ${built.admin.classHash} (compiled ${built.admin.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: !toolchainMatches ? 'REFUSED: the built KmsK1Admin is not the planned class' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KmsK1Admin', built.admin.compiledClassHash)), estimateNote: devNote }));
+// A deployed contract makes its UDC deploy revert, so a landed A or B is shown as done, not as an estimate error.
+const deployedRow = (id: string, what: string, at: string): Planned => ({ id, title: `${what}: done (deployed, class ${at})`, signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' });
+plan.push(state.adminDeployed ? deployedRow('A', 'deploy KmsK1Admin', state.adminDeployed) : withBounds({ id: 'A', title: 'deploy KmsK1Admin through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [adminDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [adminDeploy.call])), estimateNote: devNote }));
 plan.push(c1Done && c2Done ? { id: 'A2', title: 'fund the KMS admin: not needed (C1 and C2 are done)', signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
 plan.push(withBounds({ id: 'B0', title: `declare JwkRegistry ${built.registry.classHash} (compiled ${built.registry.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: !toolchainMatches ? 'REFUSED: the built JwkRegistry is not the class this plan deploys: build contracts/ at this commit with scarb 2.22.0' : state.registryClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_JwkRegistry', built.registry.compiledClassHash)), estimateNote: devNote }));
-plan.push(withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: state.registryClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])) : 'not estimable before B0 lands (class not declared)', estimateNote: devNote }));
+plan.push(state.registryDeployed ? deployedRow('B', 'deploy JwkRegistry', state.registryDeployed) : withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: state.registryClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])) : 'not estimable before B0 lands (class not declared)', estimateNote: devNote }));
 plan.push(a1);
 plan.push(a2);
 // Nothing in this plan proposes an upgrade or a key writer, so both must read (0, 0) on the
@@ -398,14 +445,14 @@ const pendingOf = async (view: string) => {
 const pending = state.registryDeployed ? { upgrade: await pendingOf('pending_upgrade'), keyWriter: await pendingOf('pending_key_writer') } : undefined;
 const pendingNames = [...(pending?.upgrade ? [`upgrade to ${pending.upgrade.value}`] : []), ...(pending?.keyWriter ? [`key writer ${pending.keyWriter.value}`] : [])];
 const dRefused = declareRefusal({ registryDeployed: !!state.registryDeployed, c1Done, c2Done, governanceIsAdmin: governanceRoles?.defaultAdmin, pending: pendingNames });
-plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: dRefused ? dRefused : !artifactPinsRegistry || artifactCarriesSepoliaPin ? 'REFUSED: the built KamuiAccount does not carry this registry (stale or Sepolia build): run `scarb build` with the mainnet feature and re-run' : state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
+plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: dRefused ? dRefused : !artifactPinsRegistry || artifactCarriesSepoliaPin ? (NETWORK === 'mainnet' ? 'REFUSED: the built KamuiAccount does not carry this registry (stale or Sepolia build): run `scarb build` with the mainnet feature and re-run' : 'REFUSED: the built KamuiAccount does not carry the rehearsal registry, or still carries another network\'s: build the rehearsal class (runbook, Sepolia dress rehearsal, step D) and re-run') : state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
 plan.push(withBounds({ id: 'E1', title: `declare ProverExecutor ${built.executor.classHash} (compiled ${built.executor.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: state.executorClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_ProverExecutor', built.executor.compiledClassHash)), estimateNote: devNote }));
-plan.push(withBounds({ id: 'E2', title: 'deploy ProverExecutor through the UDC (unique = false, salt prover_executor_v1, no calldata)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [executorDeploy.call], estimate: state.executorClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [executorDeploy.call])) : 'not estimable before E1 lands (class not declared); expect about the cost of B', estimateNote: devNote }));
+plan.push(state.executorDeployed ? deployedRow('E2', 'deploy ProverExecutor', state.executorDeployed) : withBounds({ id: 'E2', title: 'deploy ProverExecutor through the UDC (unique = false, salt prover_executor_v1, no calldata)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [executorDeploy.call], estimate: state.executorClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [executorDeploy.call])) : 'not estimable before E1 lands (class not declared); expect about the cost of B', estimateNote: devNote }));
 
 // ---------- output ----------
 
 const out = {
-  network: { chainId, block: head, blockTimestamp: headBlock.timestamp },
+  network: { name: NETWORK, chainId, block: head, blockTimestamp: headBlock.timestamp },
   toolchain: { builtClasses: built, buildsPlannedRegistryAndAdmin: toolchainMatches },
   addresses: {
     kmsAdmin: admin, kmsAdminSalt: ADMIN_SALT, kmsAdminPublicKey: publicKey,
@@ -437,11 +484,11 @@ const out = {
   })),
 };
 
-console.log(`Starknet mainnet (${chainId}) at block ${head}, read-only. Nothing below is signed or sent.\n`);
+console.log(`${PROFILE.label} (${chainId}) at block ${head}, read-only. Nothing below is signed or sent.\n`);
 console.log(`KMS admin       ${admin}  (${state.adminDeployed ? 'DEPLOYED ' + state.adminDeployed : 'not deployed'})`);
 console.log(`JwkRegistry     ${registry}  (${state.registryDeployed ? 'DEPLOYED ' + state.registryDeployed : 'not deployed'})`);
-console.log(`  component.cairo mainnet pin ${pinned} ${out.addresses.pinMatchesRegistry ? 'matches' : 'DOES NOT MATCH: rebuild the class'}`);
-console.log(`  built KamuiAccount artifact ${out.addresses.builtAccountPinsRegistry ? 'carries this registry' : 'DOES NOT carry this registry: rebuild for mainnet (D refused)'}`);
+if (NETWORK === 'mainnet') console.log(`  component.cairo mainnet pin ${pinned} ${out.addresses.pinMatchesRegistry ? 'matches' : 'DOES NOT MATCH: rebuild the class'}`);
+console.log(`  built KamuiAccount artifact ${out.addresses.builtAccountPinsRegistry ? 'carries this registry' : `DOES NOT carry this registry: rebuild for ${NETWORK === 'mainnet' ? 'mainnet' : 'the rehearsal'} (D refused)`}`);
 console.log(`ProverExecutor  ${executorDeploy.address}  (${state.executorDeployed ? 'DEPLOYED' : 'not deployed'}; class ${state.executorClassDeclared ? 'declared' : 'not declared'})`);
 console.log(`KamuiAccount    ${built.account.classHash}  (${state.accountClassDeclared ? 'declared' : 'not declared'}), compiled ${built.account.compiledClassHash}`);
 console.log(`JwkRegistry class ${JWK_REGISTRY_CLASS}  (${state.registryClassDeclared ? 'declared' : 'not declared: B0'})`);

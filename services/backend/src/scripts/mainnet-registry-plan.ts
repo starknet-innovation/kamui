@@ -7,6 +7,7 @@ import { assertSec1Point } from '../kms/gcp-kms-signer';
 import { CallData, ETransactionVersion, byteArray, hash, transaction, type Call } from 'starknet';
 
 export const SN_MAIN_CHAIN_ID = '0x534e5f4d41494e';
+export const SN_SEPOLIA_CHAIN_ID = '0x534e5f5345504f4c4941';
 
 /** The Universal Deployer (OpenZeppelin v2, `deploy_contract`), as starknet.js 11.12 `UDC`. */
 export const UDC_ADDRESS = '0x02ceed65a4bd731034c01113685c831b01c15d7d432f71afb1cf1634b53a2125';
@@ -44,6 +45,12 @@ export const EXECUTOR_SALT = shortStringHex('prover_executor_v1');
 export const GOOGLE_ISS = 'https://accounts.google.com';
 /** The Google web client whose tokens may recover any Google account (initialize's audience). */
 export const GOOGLE_RECOVERY_AUD = '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com';
+/**
+ * The Sepolia dress rehearsal's audience: the OAuth client of the hosted Sepolia keychain
+ * (kamui-offchain envs/sepolia `google_client_id`). It must equal the operator tooling's pin
+ * (infra/aws/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.googleRecoveryAud).
+ */
+export const SEPOLIA_REHEARSAL_GOOGLE_AUD = '900868881003-qcgm36vr5rc31lcttr60d9nmqeb0f6ps.apps.googleusercontent.com';
 
 /** `Issuer` enum index (contracts/src/jwt/types.cairo): Google = 0, Apple = 1. */
 export type IssuerVariant = 0 | 1;
@@ -157,16 +164,16 @@ export type C1Plan =
  * differs from the published one is never overwritten by a plan: it blocks.
  * `ownerIsAdmin`: whether the KMS admin still holds DEFAULT_ADMIN_ROLE, which `add_whitelisted` needs.
  */
-export function c1Plan(registry: string, content: RegistryContent, ownerIsAdmin: boolean): C1Plan {
+export function c1Plan(registry: string, content: RegistryContent, ownerIsAdmin: boolean, aud: string = GOOGLE_RECOVERY_AUD): C1Plan {
   if (!content.keys || content.keys.length === 0) return { status: 'blocked', reason: "Google's current keys are not available, so the registry's keys cannot be planned or checked" };
   const differs = content.keys.find((k) => k.stored && (k.stored.length !== k.limbs.length || k.stored.some((limb, i) => limb !== k.limbs[i])));
   if (differs) return { status: 'blocked', reason: `REGISTRY_KEY_MISMATCH: the registry stores another modulus than Google publishes for kid ${differs.kid}; investigate before any write` };
   const missing = content.keys.filter((k) => !k.stored).map((k) => setKeyCall(registry, 0, k.kid, k.limbs));
-  if (!content.initialized) return { status: 'calls', initialize: true, calls: [initializeCall(registry, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]), ...missing] };
+  if (!content.initialized) return { status: 'calls', initialize: true, calls: [initializeCall(registry, [{ issuer: 0, aud }]), ...missing] };
   if (!content.audienceWhitelisted && !ownerIsAdmin) {
     return { status: 'blocked', reason: 'the registry is initialized without the Google recovery audience, and the KMS admin no longer holds DEFAULT_ADMIN_ROLE: the governance account must send add_whitelisted(Google, recovery aud)' };
   }
-  const calls = [...(content.audienceWhitelisted ? [] : [addWhitelistedCall(registry, 0, GOOGLE_RECOVERY_AUD)]), ...missing];
+  const calls = [...(content.audienceWhitelisted ? [] : [addWhitelistedCall(registry, 0, aud)]), ...missing];
   return calls.length ? { status: 'calls', initialize: false, calls } : { status: 'done' };
 }
 
