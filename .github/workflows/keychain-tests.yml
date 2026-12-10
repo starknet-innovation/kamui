@@ -58,7 +58,7 @@ jobs:
         run: bun run typecheck
 
       - name: Server config unit tests
-        run: bun test ./server-config.test.ts
+        run: bun test ./server-config.test.ts ./wallet-owner.test.ts
 
       # The server reports proverReady only when every pinned file matches keychain/prover/
       # manifest.json, and one test checks the executor Wasm is served. The prover itself is

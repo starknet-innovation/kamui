@@ -1324,6 +1324,7 @@ test.describe('signing in with Apple', () => {
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Sign in with a Starknet wallet' })).toHaveCount(0);
   });
 
   test('without browser proving (mainnet) the page offers no Google or Apple sign-in and says why', async ({ page, context }) => {
@@ -1334,10 +1335,11 @@ test.describe('signing in with Apple', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.goto('/');
-    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account or add a new device');
+    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account yet');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
     await expect(page.locator('#recovery-file')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Sign in with a Starknet wallet' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Recover with a guardian' })).toBeVisible();
   });

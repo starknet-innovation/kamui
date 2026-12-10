@@ -28,6 +28,7 @@ import {
 } from '../../sdk/src';
 import { loadLogin, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
 import { showGuardianRecovery } from './recover-guardian';
+import { showWalletSignIn } from './wallet-sign-in';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { framed, requestPageStorage, storageAccessAvailable } from './frame';
 import { config, provider, view } from './context';
@@ -42,7 +43,7 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 type Resume = () => Promise<void>;
 
 /** Why Google and Apple sign-in are missing on a chain without browser proving. */
-export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in are not available on mainnet: they need browser proving, which Kamui supports on Sepolia only. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
+export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account yet. Google and Apple sign-in are not available on mainnet: they need browser proving, which Kamui supports on Sepolia only. Sign in with a Starknet wallet that already owns your account, or with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
 const browserProving = () => config.browserProving !== false;
 
 function assertProvingAvailable() {
@@ -244,7 +245,11 @@ export function showSignIn(resume: Resume, reason = '') {
   } else {
     const note = el('p', NO_BROWSER_PROVING, 'note');
     note.id = 'no-browser-proving';
-    nodes.push(note);
+    nodes.push(
+      note,
+      button('Sign in with a Starknet wallet', () => showWalletSignIn(resume, () => showSignIn(resume, reason)), true),
+      el('p', 'A Starknet wallet that already owns your account adds a key for this browser. It ends every session your apps have.', 'note'),
+    );
   }
   const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
   passkeyButton.hidden = !webAuthnAvailable();
