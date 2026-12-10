@@ -1,6 +1,5 @@
 // Network-only test double for expensive browser proving. Never included in app builds.
 import type { BrowserContext } from '@playwright/test';
-import { hash } from 'starknet';
 import { identity } from '../../sdk/src/address';
 import { recoveryMessage, V2_HEADER, V2_PROGRAM, V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
 import { ACCOUNT, APPLE_CLAIMS, CLAIMS, KEYCHAIN, PEPPER, type World } from './fakes';
