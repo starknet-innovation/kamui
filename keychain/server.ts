@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
-import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS } from './server-config';
+import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -122,17 +122,6 @@ if (production) void (async () => {
 })();
 
 const proverFiles = new Map<string, Uint8Array>();
-/** `bytes` as a stream of 1 MiB views, so the response has no Content-Length (see the prover route). */
-function chunked(bytes: Uint8Array, size = 1 << 20): ReadableStream<Uint8Array> {
-  let offset = 0;
-  return new ReadableStream({
-    pull(controller) {
-      if (offset >= bytes.byteLength) return controller.close();
-      controller.enqueue(bytes.subarray(offset, offset + size));
-      offset += size;
-    },
-  });
-}
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
 // the assets are never served, so neither the manifest nor any asset is read (no ~98 MiB held,

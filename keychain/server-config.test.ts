@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, frameAncestor, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { createHash } from 'node:crypto';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, frameAncestor, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -287,4 +288,27 @@ describe('public RPC chain check', () => {
     await rpcChainCheck('https://rpc.test/v0_10', 'SN_MAIN', (async (url: string, init: RequestInit) => { seen.push({ url, body: JSON.parse(String(init.body)) }); return new Response(JSON.stringify({ result: '0x534e5f4d41494e' })); }) as unknown as typeof fetch);
     expect(seen).toEqual([{ url: 'https://rpc.test/v0_10', body: { jsonrpc: '2.0', id: 1, method: 'starknet_chainId', params: [] } }]);
   });
+});
+
+test('prover assets stream without a Content-Length, so Cloud Run serves files over 32 MiB', async () => {
+  // Larger than Cloud Run's 32 MiB cap on fixed-length responses, and not a multiple of 1 MiB.
+  const bytes = new Uint8Array(33 * 1024 * 1024 + 12_345);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31 + (i >> 11)) & 0xff;
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(chunked(bytes)) });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.port}/`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-length')).toBeNull();
+    expect(response.headers.get('transfer-encoding')).toBe('chunked');
+    const received = new Uint8Array(await response.arrayBuffer());
+    expect(received.byteLength).toBe(bytes.byteLength);
+    expect(createHash('sha256').update(received).digest('hex')).toBe(createHash('sha256').update(bytes).digest('hex'));
+  } finally { server.stop(true); }
+});
+
+test('chunked yields every byte once, in views of the given size, and closes on an empty input', async () => {
+  const read = async (stream: ReadableStream<Uint8Array>) => { const parts: number[] = []; for await (const part of stream) parts.push(part.byteLength); return parts; };
+  expect(await read(chunked(new Uint8Array(10), 4))).toEqual([4, 4, 2]);
+  expect(await read(chunked(new Uint8Array(8), 4))).toEqual([4, 4]);
+  expect(await read(chunked(new Uint8Array(0), 4))).toEqual([]);
 });

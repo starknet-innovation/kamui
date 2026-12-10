@@ -194,3 +194,19 @@ export async function rpcChainCheck(rpcUrl: string, chain: string, send: typeof 
   if (typeof answer !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(answer)) return 'unavailable';
   return BigInt(answer) === BigInt(chainIdFelt(chain)) ? 'match' : 'mismatch';
 }
+
+/**
+ * `bytes` as a stream of `size`-byte views (1 MiB by default), so a response built from it has no
+ * Content-Length and is sent chunked. Cloud Run refuses a fixed-length HTTP/1 response over 32 MiB,
+ * and the pinned sequencer prover is ~77 MB (the prover route in server.ts).
+ */
+export function chunked(bytes: Uint8Array, size = 1 << 20): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (offset >= bytes.byteLength) return controller.close();
+      controller.enqueue(bytes.subarray(offset, offset + size));
+      offset += size;
+    },
+  });
+}
