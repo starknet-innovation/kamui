@@ -17,7 +17,11 @@
 //   Upgraded               data: class_hash
 //   UpgradeProposed        keys: class_hash [key]; data: ready_at
 //   UpgradeCancelled       keys: class_hash [key]; data: (none)
-// The last two belong to the registry class with the 48-hour upgrade delay: `UpgradeProposed`
+//   KeyWriterProposed      keys: account [key]; data: ready_at
+//   KeyWriterCancelled     keys: account [key]; data: (none)
+// These four belong to the registry class with the 48-hour delays. `KeyWriterProposed` announces
+// the account that `grant_key_writer` can give KEY_WRITER_ROLE from `ready_at`; the grant itself
+// then shows as `RoleGranted`. For the upgrade pair: `UpgradeProposed`
 // starts the delay (`ready_at` is the block timestamp from which `upgrade` accepts the class) and
 // is the signal to review the class and, if it was not expected, to cancel.
 //   WhitelistAdded         data: iss, aud   (each poseidon over the string's ByteArray, see `slot`)
@@ -46,7 +50,7 @@ export function slot(value: string): string {
 
 export type GovernanceReason =
   | 'INITIALIZED' | 'ROLE_GRANTED' | 'ROLE_GRANTED_WITH_DELAY' | 'ROLE_REVOKED' | 'ROLE_ADMIN_CHANGED' | 'UPGRADED'
-  | 'UPGRADE_PROPOSED' | 'UPGRADE_CANCELLED'
+  | 'UPGRADE_PROPOSED' | 'UPGRADE_CANCELLED' | 'KEY_WRITER_PROPOSED' | 'KEY_WRITER_CANCELLED'
   | 'WHITELIST_ADDED' | 'WHITELIST_REMOVED' | 'UNKNOWN_EVENT' | 'MALFORMED_EVENT' | 'CLASS_HASH_MISMATCH';
 
 export type GovernanceAlert = {
@@ -75,6 +79,8 @@ const LAYOUTS = new Map<bigint, Layout & { name: string }>(Object.entries({
   Upgraded: { reason: 'UPGRADED', fields: ['class_hash'] },
   UpgradeProposed: { reason: 'UPGRADE_PROPOSED', keys: ['class_hash'], fields: ['ready_at'] },
   UpgradeCancelled: { reason: 'UPGRADE_CANCELLED', keys: ['class_hash'], fields: [] },
+  KeyWriterProposed: { reason: 'KEY_WRITER_PROPOSED', keys: ['account'], fields: ['ready_at'] },
+  KeyWriterCancelled: { reason: 'KEY_WRITER_CANCELLED', keys: ['account'], fields: [] },
   WhitelistAdded: { reason: 'WHITELIST_ADDED', fields: ['iss_hash', 'aud_hash'] },
   WhitelistRemoved: { reason: 'WHITELIST_REMOVED', fields: ['iss_hash', 'aud_hash'] },
 } satisfies Record<string, Layout>).map(([name, layout]): [bigint, Layout & { name: string }] => [BigInt(hash.getSelectorFromName(name)), { name, ...layout }]));
@@ -115,8 +121,8 @@ export function parseGovernanceEvent(event: RawEvent, knownAudiences: KnownAudie
   } catch {
     return { source: 'governance', reason: 'MALFORMED_EVENT', detail: { event_name: layout.name, ...raw(event) }, ...at };
   }
-  // Seconds since the epoch; also given as a date so the alert says when the upgrade becomes possible.
-  if (layout.reason === 'UPGRADE_PROPOSED') {
+  // Seconds since the epoch; also given as a date so the alert says when the upgrade or the grant becomes possible.
+  if (layout.reason === 'UPGRADE_PROPOSED' || layout.reason === 'KEY_WRITER_PROPOSED') {
     const readyAt = BigInt(detail.ready_at as string);
     if (readyAt <= 8_640_000_000_000n) detail.ready_at_utc = new Date(Number(readyAt) * 1000).toISOString();
   }
