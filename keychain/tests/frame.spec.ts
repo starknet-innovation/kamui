@@ -435,6 +435,21 @@ test.describe('frame mode', () => {
     await expect(frame.getByText(`${APP} asks you to approve a transaction. Sign in first.`)).toBeVisible();
   });
 
+  test('embedded approval requires browser visibility support', async ({ page, context }) => {
+    await context.addInitScript(() => {
+      if (typeof IntersectionObserverEntry !== 'undefined') {
+        Reflect.deleteProperty(IntersectionObserverEntry.prototype, 'isVisible');
+      }
+    });
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByText('This browser cannot verify that an embedded Kamui request is visible.', { exact: false })).toBeVisible();
+    await expect(frame.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    await frame.getByRole('button', { name: 'Deny', exact: true }).click();
+    expect((await outcome(page)).ok).toBe(false);
+  });
+
   test('the consent button stays held while the frame is too small to show the request', async ({ page, context }) => {
     await setup(context, page);
     await start(page, 'connect');

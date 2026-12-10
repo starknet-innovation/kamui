@@ -36,7 +36,7 @@ The frame is served only to the one origin its address names, so only the app ca
 - disabled while the frame is under `MIN_FRAME_WIDTH` x `MIN_FRAME_HEIGHT` (320 x 400), with a line asking for room;
 - where the browser implements `IntersectionObserver` v2 (`trackVisibility`, Chromium), disabled while `isVisible` is false for the button or for the card: something covers any part of either (the app cannot paint its own text over the origin, the calls or the amounts while leaving Approve clear), or either has a transform or filter, or is translucent. A held button is styled by colour, not by opacity, because opacity itself makes `isVisible` false. A covered card holds the consent with a line saying so.
 
-`button()` in `src/ui.ts` keeps a held button disabled through its own enable/disable cycle (`data-consent`). Firefox and WebKit do not implement v2; there, the delay, the size and the in-view checks (button and card) apply, and an app page there can still cover parts of the card without the keychain noticing.
+`button()` in `src/ui.ts` keeps a held button disabled through its own enable/disable cycle (`data-consent`). Embedded approval requires positive visibility for both the button and the request card. On browsers without `trackVisibility`, the user can deny the request and retry through the app's popup or redirect flow.
 
 ### The frame's own page state
 

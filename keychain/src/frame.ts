@@ -148,7 +148,7 @@ export async function requestPageStorage(): Promise<void> {
  *   - while the frame is too small to show the request;
  *   - until the whole button is in view, and until the whole of `card` (the element that shows
  *     the request's details and holds the button) is in view;
- *   - where the browser reports it (`IntersectionObserver` with `trackVisibility`), while the
+ *   - without a browser that reports visibility, or while the
  *     button or any part of `card` is covered, transparent or otherwise not actually visible, so
  *     the page cannot paint its own text over the request's origin, calls or amounts while
  *     leaving the button clear;
@@ -161,6 +161,16 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement, card: E
   if (!framed()) return;
   node.disabled = true;
   node.dataset.consent = 'held';
+  const unavailable = () => {
+    note.hidden = false;
+    note.textContent = 'This browser cannot verify that an embedded Kamui request is visible. Deny this request and ask the app to open Kamui in a separate window.';
+  };
+  if (typeof IntersectionObserver === 'undefined'
+    || typeof IntersectionObserverEntry === 'undefined'
+    || !('isVisible' in IntersectionObserverEntry.prototype)) {
+    unavailable();
+    return;
+  }
   /** Whether the button has been showable for a whole `CONSENT_DELAY_MS`, without a break. */
   let armed = false;
   /** Counts the delay down while the button is showable and not yet armed. */
@@ -168,12 +178,12 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement, card: E
   /** How much of the button, and of the card, is in view: 0 none, 1 all of it. */
   let shown = 0;
   let cardShown = 0;
-  /** What the browser says about the button and the card being really visible; null where it cannot tell. */
-  let visible: boolean | null = null;
-  let cardVisible: boolean | null = null;
+  /** Positive visibility is required for both the button and its details. */
+  let visible = false;
+  let cardVisible = false;
   const roomy = () => window.innerWidth >= MIN_FRAME_WIDTH && window.innerHeight >= MIN_FRAME_HEIGHT;
   /** Everything but the delay and the button's own action. */
-  const showable = () => roomy() && shown >= 1 && visible !== false && cardShown >= 1 && cardVisible !== false;
+  const showable = () => roomy() && shown >= 1 && visible && cardShown >= 1 && cardVisible;
   let observer: IntersectionObserver | null = null;
   /** Once the button has been drawn and then taken away (another page), the guard stops. */
   let drawn = false;
@@ -213,15 +223,12 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement, card: E
     window.removeEventListener('resize', update);
     if (arming !== null) clearTimeout(arming);
   };
-  window.addEventListener('resize', update);
-  node.addEventListener(CONSENT_RECHECK, update);
-  if (typeof IntersectionObserver !== 'undefined') {
-    const tracks = 'isVisible' in IntersectionObserverEntry.prototype;
+  try {
     observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries as (IntersectionObserverEntry & { isVisible?: boolean })[]) {
           const ratio = entry.intersectionRatio >= 0.999 ? 1 : entry.intersectionRatio;
-          const seen = tracks ? entry.isVisible === true : null;
+          const seen = entry.isVisible === true;
           if (entry.target === node) {
             shown = ratio;
             visible = seen;
@@ -232,13 +239,16 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement, card: E
         }
         update();
       },
-      { threshold: [0, 0.5, 0.999], ...(tracks ? { trackVisibility: true, delay: 100 } : {}) } as IntersectionObserverInit,
+      { threshold: [0, 0.5, 0.999], trackVisibility: true, delay: 100 } as IntersectionObserverInit,
     );
     observer.observe(node);
     observer.observe(card);
-  } else {
-    shown = 1;
-    cardShown = 1;
+  } catch {
+    stop();
+    unavailable();
+    return;
   }
+  window.addEventListener('resize', update);
+  node.addEventListener(CONSENT_RECHECK, update);
   update();
 }
