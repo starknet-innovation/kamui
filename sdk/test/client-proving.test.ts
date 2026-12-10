@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { RpcError, hash } from 'starknet';
 import { accountAddressFromLogin, identity } from '../src/address';
-import { browserRecoverBackend, clientProofFacts, recoveryMessage, V2_HEADER, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
+import { blake2s } from '@noble/hashes/blake2.js';
+import { browserRecoverBackend, clientProofFacts, recoveryMessage, v2ConfigFor, V2_HEADER, V2_MAINNET_CONFIG, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
 import { type RecoverRequest } from '../src/login';
 import { shortStringFelt } from '../src/utils';
 
 const CLASS = '0x123';
+const SEPOLIA = '0x534e5f5345504f4c4941';
+const MAINNET = '0x534e5f4d41494e';
 const CLAIMS = { iss: 'https://accounts.google.com', aud: 'client', sub: 'subject', nonce: '0x1', iat: 1, exp: 9999999999 };
 const PEPPER = '0x456';
 const ACCOUNT = accountAddressFromLogin(CLASS, CLAIMS, PEPPER);
@@ -14,8 +17,8 @@ const ANCHOR = '0x777';
 const B64 = (data: object) => Buffer.from(JSON.stringify(data)).toString('base64url');
 const request = (): RecoverRequest => ({ jwt: `${B64({ alg: 'RS256', kid: 'k' })}.${B64(CLAIMS)}.c2ln`, account: ACCOUNT, newPubkey: '0x2', blinding: '0x3', pepper: PEPPER, signature: ['0x4', '0x5'], keyProof: ['0x6', '0x7'], override: false });
 const message = (anchor = ANCHOR) => recoveryMessage(ACCOUNT, ACCOUNT_ID, '0x2', anchor);
-const preimage = (anchor = ANCHOR) => ['0x1', '0x8', V2_PROGRAM, shortStringFelt('VIRTUAL_SNOS0'), '0x64', '0xabc', V2_SEPOLIA_CONFIG, '0x1', message(anchor)];
-const proof = (anchor = ANCHOR): ClientProof => ({ proof: Buffer.from(V2_HEADER + '00', 'hex').toString('base64'), proofFacts: clientProofFacts(preimage(anchor), message(anchor)) });
+const preimage = (anchor = ANCHOR, config = V2_SEPOLIA_CONFIG) => ['0x1', '0x8', V2_PROGRAM, shortStringFelt('VIRTUAL_SNOS0'), '0x64', '0xabc', config, '0x1', message(anchor)];
+const proof = (anchor = ANCHOR): ClientProof => ({ proof: Buffer.from(V2_HEADER + '00', 'hex').toString('base64'), proofFacts: clientProofFacts(preimage(anchor), message(anchor), SEPOLIA) });
 
 function setup(deployed = true) {
   const state = { deployed, anchor: deployed ? ANCHOR : '0x0' };
@@ -31,6 +34,7 @@ function setup(deployed = true) {
       return [state.anchor];
     },
     waitForTransaction: async (hash: string) => { waits.push(hash); },
+    getChainId: async () => SEPOLIA,
   } as any;
   const send = async (url: string, init: { body: string }) => {
     const path = new URL(url).pathname;
@@ -50,17 +54,51 @@ function setup(deployed = true) {
 describe('client proof validation', () => {
   test('the recovery statement matches the Cairo message shape, including the account in its payload', () => {
     expect(BigInt(message())).toBe(BigInt(hash.computePoseidonHashOnElements([ACCOUNT, '0x0', '0x5', ACCOUNT, ACCOUNT_ID, '0x2', ANCHOR, '0x0'])));
-    const facts = clientProofFacts(preimage(), message());
+    const facts = clientProofFacts(preimage(), message(), SEPOLIA);
     expect(facts).toEqual([shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), ...preimage().slice(2)]);
   });
 
   test('rejects incompatible output envelopes, program, output version, message count and bindings', () => {
     for (const [index, value] of [[0, '0x2'], [1, '0x7'], [2, '0x1'], [3, '0x2'], [4, '0x20000000000000'], [7, '0x0'], [8, '0x1'], [5, 'not a felt'], [6, '0x' + 'f'.repeat(64)], [6, '0x1']] as [number, string][]) {
       const changed = preimage(); changed[index] = value;
-      expect(() => clientProofFacts(changed, message())).toThrow('recovery output mismatch');
+      expect(() => clientProofFacts(changed, message(), SEPOLIA)).toThrow('recovery output mismatch');
     }
-    expect(() => clientProofFacts(preimage().slice(1), message())).toThrow('recovery output mismatch');
-    expect(() => clientProofFacts([...preimage(), '0x0'], message())).toThrow('recovery output mismatch');
+    expect(() => clientProofFacts(preimage().slice(1), message(), SEPOLIA)).toThrow('recovery output mismatch');
+    expect(() => clientProofFacts([...preimage(), '0x0'], message(), SEPOLIA)).toThrow('recovery output mismatch');
+  });
+
+  test('the OS config hash is per network: a proof for one chain is refused on the other, and other chains have no profile', () => {
+    expect(clientProofFacts(preimage(ANCHOR, V2_MAINNET_CONFIG), message(), MAINNET)[6]).toBe(V2_MAINNET_CONFIG);
+    expect(() => clientProofFacts(preimage(ANCHOR, V2_MAINNET_CONFIG), message(), SEPOLIA)).toThrow('recovery output mismatch');
+    expect(() => clientProofFacts(preimage(), message(), MAINNET)).toThrow('recovery output mismatch');
+    expect(() => clientProofFacts(preimage(), message(), '0x1234')).toThrow('no proving profile for this network');
+    expect(v2ConfigFor('not a felt')).toBeNull();
+  });
+
+  // OsChainInfo::compute_virtual_os_config_hash (starkware-libs/sequencer, crates/starknet_api/src/core.rs)
+  // from Starknet 0.14.3 on: Blake2s over ['StarknetOsConfig4', chain id, STRK fee token], each felt
+  // encoded as starknet-types-core's Blake2Felt252 does (2 big-endian u32 words below 2^63, else 8
+  // with the top bit set), the words as little-endian bytes, the digest read little-endian mod p.
+  test('both pinned config hashes follow from the OS formula', () => {
+    const P = (1n << 251n) + 17n * (1n << 192n) + 1n;
+    const blakeFelts = (felts: bigint[]) => {
+      const words: number[] = [];
+      for (const x of felts) {
+        const be = x.toString(16).padStart(64, '0');
+        if (x < 1n << 63n) words.push(parseInt(be.slice(48, 56), 16), parseInt(be.slice(56), 16));
+        else { const start = words.length; for (let i = 0; i < 8; i++) words.push(parseInt(be.slice(i * 8, i * 8 + 8), 16)); words[start] = (words[start]! | 0x80000000) >>> 0; }
+      }
+      const bytes = new Uint8Array(words.length * 4);
+      words.forEach((w, i) => new DataView(bytes.buffer).setUint32(i * 4, w, true));
+      const digest = blake2s(bytes);
+      let value = 0n;
+      for (let i = 31; i >= 0; i--) value = (value << 8n) | BigInt(digest[i]!);
+      return value % P;
+    };
+    const STRK = BigInt('0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d');
+    const config = (chain: string) => blakeFelts([BigInt(shortStringFelt('StarknetOsConfig4')), BigInt(chain), STRK]);
+    expect(config(SEPOLIA)).toBe(BigInt(V2_SEPOLIA_CONFIG));
+    expect(config(MAINNET)).toBe(BigInt(V2_MAINNET_CONFIG));
   });
 });
 

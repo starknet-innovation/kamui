@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, frameAncestor, keychainOrigin, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, frameAncestor, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -170,7 +170,7 @@ describe('chain profile', () => {
       .toMatchObject({ proverExecutor: '0x123', jwkRegistry: '0x456', classHash: '0x789' });
   });
 
-  test('SN_MAIN turns browser proving off and reads the mainnet values', () => {
+  test('SN_MAIN without an executor and a registry turns browser proving off and reads the mainnet values', () => {
     const profile = chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments);
     expect(profile).toEqual({
       chain: 'SN_MAIN', browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '',
@@ -178,14 +178,36 @@ describe('chain profile', () => {
     });
   });
 
-  test('SN_MAIN never uses the Sepolia executor, registry or class, and names an executor it ignores', () => {
-    const profile = chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123' }, { ...deployments, SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: undefined });
+  test('SN_MAIN never uses the Sepolia executor, registry or class, and names what it ignores without both', () => {
+    const profile = chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123' }, { ...deployments, SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: undefined, SN_MAIN_REGISTRY_ADDRESS: '0x77' });
+    expect(profile.browserProving).toBe(false);
     expect(profile.proverExecutor).toBe('');
     expect(profile.jwkRegistry).toBe('');
     expect(profile.classHash).toBeUndefined();
     expect(profile.ignored).toEqual(['PROVER_EXECUTOR_ADDRESS']);
     expect(chainProfile({ CHAIN_ID: 'SN_MAIN', JWK_REGISTRY_ADDRESS: '0xabc', KAMUI_ACCOUNT_CLASS_HASH: '0xdef' }, deployments))
-      .toMatchObject({ jwkRegistry: '0xabc', classHash: '0xdef' });
+      .toMatchObject({ browserProving: false, jwkRegistry: '', classHash: '0xdef', ignored: ['JWK_REGISTRY_ADDRESS'] });
+  });
+
+  test('SN_MAIN proves in the browser once the environment names a non-zero executor and registry', () => {
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS: '0x123', JWK_REGISTRY_ADDRESS: '0xabc' }, deployments)).toEqual({
+      chain: 'SN_MAIN', browserProving: true,
+      proverRpcUrl: MAINNET_PROVER_RPC, proverRpcFallbackUrl: MAINNET_PROVER_RPC_FALLBACK,
+      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', defaultRpcUrl: undefined, eip191VerifierClass: '0x1911', ignored: [],
+    });
+    // No defaults: deployments.env cannot turn it on, and zero or malformed values do not count.
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN' }, { ...deployments, SN_MAIN_REGISTRY_ADDRESS: '0x77', SN_MAIN_PROVER_EXECUTOR_ADDRESS: '0x88' }).browserProving).toBe(false);
+    for (const [PROVER_EXECUTOR_ADDRESS, JWK_REGISTRY_ADDRESS] of [['0x0', '0xabc'], ['0x123', '0x0'], ['123', '0xabc'], ['0x123', 'registry'], ['0x123', '']]) {
+      const profile = chainProfile({ CHAIN_ID: 'SN_MAIN', PROVER_EXECUTOR_ADDRESS, JWK_REGISTRY_ADDRESS }, deployments);
+      expect(profile).toMatchObject({ browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '', proverExecutor: '', jwkRegistry: '' });
+    }
+  });
+
+  test('the mainnet prover endpoints are the pinned transport\'s mainnet allow-list', async () => {
+    const { RPC_NETWORKS } = await import('./prover/anchored-rpc.mjs');
+    expect(RPC_NETWORKS.mainnet.chainId).toBe('0x534e5f4d41494e');
+    expect([...RPC_NETWORKS.mainnet.endpoints]).toEqual([MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK]);
+    expect([...RPC_NETWORKS.sepolia.endpoints]).toEqual([SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK]);
   });
 
   test('chain-prefixed values are read from the environment before deployments.env, after the generic names', () => {

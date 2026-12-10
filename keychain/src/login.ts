@@ -42,7 +42,7 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 type Resume = () => Promise<void>;
 
 /** Why Google and Apple sign-in are missing on a chain without browser proving. */
-export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in are not available on mainnet: they need browser proving, which Kamui supports on Sepolia only. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
+export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in need browser proving, which is not set up on this keychain yet. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
 const browserProving = () => config.browserProving !== false;
 
 function assertProvingAvailable() {

@@ -29,10 +29,12 @@ const HEADER = '020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245b
 const id = (n: number) => '0x' + n.toString(16).padStart(62, '0');
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const accepted = { execution_status: 'SUCCEEDED', finality_status: 'ACCEPTED_ON_L2' };
-function relay(): RelayRequest {
+const SEPOLIA_CONFIG = '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57';
+const MAINNET_CONFIG = '0x5b3bc83b3a47231aa5f15e73309ef7e09e087bd4ace767656fe5d713f6e2d7a';
+function relay(config = SEPOLIA_CONFIG): RelayRequest {
   return { account: ACCOUNT, newPubkey: NEW_KEY, signature: ['0x1', '0x2'], proof: Buffer.from(HEADER + '00', 'hex').toString('base64'), proofFacts: [
     shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), PROGRAM,
-    shortStringFelt('VIRTUAL_SNOS0'), '0x50', '0x123', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1',
+    shortStringFelt('VIRTUAL_SNOS0'), '0x50', '0x123', config, '0x1',
     '0x' + recoverMessageHash(ACCOUNT, IDENTITY, NEW_KEY, ANCHOR, false).toString(16),
   ], override: false };
 }
@@ -87,14 +89,16 @@ describe('client proof validation', () => {
     expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) }, 'SN_SEPOLIA')).toThrow('BAD_ACCOUNT');
     expect(() => parseRelayRequest({ ...relay(), override: 'true' as any }, 'SN_SEPOLIA')).toThrow('BAD_OVERRIDE');
   });
-  test('the proof profile is selected by the configured chain: mainnet has none and refuses every proof', () => {
+  test('the proof profile is selected by the configured chain: each network takes only its own OS config', () => {
     expect(parseRelayRequest(relay(), 'SN_SEPOLIA').account).toBe(relay().account);
-    expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(parseRelayRequest(relay(MAINNET_CONFIG), 'SN_MAIN').account).toBe(relay().account);
+    expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('BAD_PROOF_FACTS');
+    expect(() => parseRelayRequest(relay(MAINNET_CONFIG), 'SN_SEPOLIA')).toThrow('BAD_PROOF_FACTS');
     expect(() => parseRelayRequest(relay(), 'SN_GOERLI')).toThrow('PROOF_PROFILE_UNAVAILABLE');
   });
-  test('relayProof on an SN_MAIN context refuses before any read or signature', async () => {
+  test('relayProof on an SN_MAIN context refuses a Sepolia proof before any read or signature', async () => {
     const { ctx, seen } = context();
-    await expect(relayProof(relay(), '192.0.2.1', { ...ctx, chain: 'SN_MAIN' })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    await expect(relayProof(relay(), '192.0.2.1', { ...ctx, chain: 'SN_MAIN' })).rejects.toThrow('BAD_PROOF_FACTS');
     expect(seen.reads).toBe(0);
     expect(seen.signed).toBe(0);
     expect(seen.broadcasts).toBe(0);
