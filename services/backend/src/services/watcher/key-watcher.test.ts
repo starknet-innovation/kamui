@@ -7,7 +7,7 @@ import { TEST_JWK, cairoFixture } from '../../test-fixtures';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { IncompletePassError, alertIdentity, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
+import { IncompletePassError, alertIdentity, poller, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
 import { slot } from './governance';
 
 const GOOGLE = 'https://accounts.google.com';
@@ -632,6 +632,34 @@ describe('registry administration', () => {
       deps.provider.getClassHashAt = read;
       await expect(run(deps)).rejects.toThrow();
     }
+  });
+
+  test('continuous watcher: the first class hash read is the reference even if that pass failed on another check', async () => {
+    const UPGRADED = '0xbeef';
+    const lines: any[] = [];
+    const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+    try {
+      // No configured class hash (Sepolia). The first poll reads the class, then fails on the key reads.
+      let keyReadsFail = true;
+      const { deps, posts } = watcher([], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x', () => {
+        if (keyReadsFail) throw new Error('RPC_SOCKET_UNAVAILABLE');
+        throw new Error("'UNKNOWN_KID'");
+      });
+      deps.publishedIssuers = [GOOGLE];
+      const poll = poller(deps, block);
+      await poll();
+      expect(lines.some((l) => l.event === 'watcher_poll_failed')).toBe(true);
+      expect(posts).toHaveLength(0);
+      // The class changes before any pass has completed: it must be an alert, not the new reference.
+      keyReadsFail = false;
+      classHash = UPGRADED;
+      await poll();
+      expect(lines.filter((l) => l.event === 'registry_governance_alert')).toMatchObject([{ reason: 'CLASS_HASH_MISMATCH', class_hash: UPGRADED, expected_class_hash: CLASS, expected_from: 'first_observed' }]);
+      expect(posts).toHaveLength(1);
+      // Still in effect on the next poll, and not raised again within the repeat window.
+      await poll();
+      expect(lines.filter((l) => l.event === 'registry_governance_alert')).toHaveLength(1);
+    } finally { classHash = CLASS; setLogSink(previous); }
   });
 
   test('an upgrade that breaks the key reads is still reported: governance alerts go out, then the pass fails', async () => {

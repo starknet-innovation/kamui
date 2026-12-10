@@ -268,7 +268,8 @@ const failureName = (e: unknown): string => {
 };
 
 export class IncompletePassError extends Error {
-  constructor(readonly governance: GovernanceAlert[], readonly reason: unknown, readonly alerts: Alert[] = []) {
+  /** `classHash`: the registry's class hash if this pass did read it, so the caller can still remember it. */
+  constructor(readonly governance: GovernanceAlert[], readonly reason: unknown, readonly alerts: Alert[] = [], readonly classHash?: string) {
     super(reason instanceof Error ? reason.message : 'WATCHER_PASS_INCOMPLETE');
   }
 }
@@ -302,7 +303,7 @@ async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?:
   const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
   const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
   const keys = await attempt(() => checkKeys(deps, liveAfterBlock, toBlock));
-  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? []);
+  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
   return {
     ...keys,
     governance,
@@ -497,11 +498,22 @@ function report(result: PassResult): void {
  */
 export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs = 3_600_000): Promise<never> {
   const startBlock = await deps.provider.getBlockNumber();
+  log('info', 'watcher_started', { from_block: deps.fromBlock, live_after_block: startBlock });
+  const poll = poller(deps, startBlock, repeatMs);
+  while (true) {
+    await poll();
+    await Bun.sleep(pollMs);
+  }
+}
+
+/** One poll of the continuous watcher, with what it remembers between polls. Never throws. */
+export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_000): () => Promise<void> {
   const raised = new Map<string, number>();
   const reported = new Set<string>();
   // Without a configured class hash, the first one read is what later polls are compared with.
+  // It is remembered from the first pass that reads it, even one that then fails on another
+  // check: otherwise a class that changed before the first complete pass would become the reference.
   let firstClassHash: string | undefined;
-  log('info', 'watcher_started', { from_block: deps.fromBlock, live_after_block: startBlock });
   const isFresh = (id: string, inEffect: boolean) => {
     const now = Date.now();
     const last = raised.get(id);
@@ -509,7 +521,7 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
     raised.set(id, now);
     return true;
   };
-  while (true) {
+  return async () => {
     try {
       const result = await checkPass(deps, startBlock, undefined, firstClassHash);
       firstClassHash ??= result.classHash;
@@ -527,12 +539,12 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
       await raise(fresh, deps, freshGovernance);
     } catch (e) {
       if (e instanceof IncompletePassError) {
+        firstClassHash ??= e.classHash;
         await raise(e.alerts.filter((alert) => isFresh(alertIdentity(alert), alert.inEffect)), deps, e.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect)));
       }
       log('error', 'watcher_poll_failed', { error: failureName(e) });
     }
-    await Bun.sleep(pollMs);
-  }
+  };
 }
 
 /** How long `--once` waits for the node to confirm CHAIN_ID before giving up. */
