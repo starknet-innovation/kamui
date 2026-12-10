@@ -7,14 +7,19 @@
 // Events and layouts (contracts/src/jwt/registry.cairo, contracts/src/jwt/rec_aud_component.cairo,
 // OpenZeppelin Cairo 4.0.1 `AccessControlComponent` and `UpgradeableComponent`). The components'
 // events are flattened into the registry's, so the first key is the selector of the event's own
-// name. None of these events has a `#[key]` field: keys is the selector alone and every field is
-// in data, in declaration order.
+// name. Unless marked, an event has no `#[key]` field: keys is the selector alone and every field
+// is in data, in declaration order. A field marked [key] follows the selector in keys.
 //   Initialized            data: (none)
 //   RoleGranted            data: role, account, sender
 //   RoleGrantedWithDelay   data: role, account, sender, delay
 //   RoleRevoked            data: role, account, sender
 //   RoleAdminChanged       data: role, previous_admin_role, new_admin_role
 //   Upgraded               data: class_hash
+//   UpgradeProposed        keys: class_hash [key]; data: ready_at
+//   UpgradeCancelled       keys: class_hash [key]; data: (none)
+// The last two belong to the registry class with the 48-hour upgrade delay: `UpgradeProposed`
+// starts the delay (`ready_at` is the block timestamp from which `upgrade` accepts the class) and
+// is the signal to review the class and, if it was not expected, to cancel.
 //   WhitelistAdded         data: iss, aud   (each poseidon over the string's ByteArray, see `slot`)
 //   WhitelistRemoved       data: iss, aud
 // `KeySet` and `KeyRemoved` are the key watcher's and are skipped here. Any other event from the
@@ -41,6 +46,7 @@ export function slot(value: string): string {
 
 export type GovernanceReason =
   | 'INITIALIZED' | 'ROLE_GRANTED' | 'ROLE_GRANTED_WITH_DELAY' | 'ROLE_REVOKED' | 'ROLE_ADMIN_CHANGED' | 'UPGRADED'
+  | 'UPGRADE_PROPOSED' | 'UPGRADE_CANCELLED'
   | 'WHITELIST_ADDED' | 'WHITELIST_REMOVED' | 'UNKNOWN_EVENT' | 'MALFORMED_EVENT' | 'CLASS_HASH_MISMATCH';
 
 export type GovernanceAlert = {
@@ -58,7 +64,8 @@ export type GovernanceAlert = {
 /** An audience the operator expects in the registry, so its hash in a whitelist event can be named. */
 export type KnownAudience = { iss: string; aud: string };
 
-type Layout = { reason: GovernanceReason; fields: string[] };
+/** `fields` are read from data; `keys`, when present, from the event's keys after the selector. */
+type Layout = { reason: GovernanceReason; fields: string[]; keys?: string[] };
 const LAYOUTS = new Map<bigint, Layout & { name: string }>(Object.entries({
   Initialized: { reason: 'INITIALIZED', fields: [] },
   RoleGranted: { reason: 'ROLE_GRANTED', fields: ['role', 'account', 'sender'] },
@@ -66,6 +73,8 @@ const LAYOUTS = new Map<bigint, Layout & { name: string }>(Object.entries({
   RoleRevoked: { reason: 'ROLE_REVOKED', fields: ['role', 'account', 'sender'] },
   RoleAdminChanged: { reason: 'ROLE_ADMIN_CHANGED', fields: ['role', 'previous_admin_role', 'new_admin_role'] },
   Upgraded: { reason: 'UPGRADED', fields: ['class_hash'] },
+  UpgradeProposed: { reason: 'UPGRADE_PROPOSED', keys: ['class_hash'], fields: ['ready_at'] },
+  UpgradeCancelled: { reason: 'UPGRADE_CANCELLED', keys: ['class_hash'], fields: [] },
   WhitelistAdded: { reason: 'WHITELIST_ADDED', fields: ['iss_hash', 'aud_hash'] },
   WhitelistRemoved: { reason: 'WHITELIST_REMOVED', fields: ['iss_hash', 'aud_hash'] },
 } satisfies Record<string, Layout>).map(([name, layout]): [bigint, Layout & { name: string }] => [BigInt(hash.getSelectorFromName(name)), { name, ...layout }]));
@@ -96,13 +105,20 @@ export function parseGovernanceEvent(event: RawEvent, knownAudiences: KnownAudie
   if (!layout) return { source: 'governance', reason: 'UNKNOWN_EVENT', detail: { selector: felt(selector), ...raw(event) }, ...at };
   const detail: Record<string, string | boolean> = {};
   try {
-    if (event.keys.length !== 1 || event.data.length !== layout.fields.length) throw new Error('layout');
+    const keyed = layout.keys ?? [];
+    if (event.keys.length !== 1 + keyed.length || event.data.length !== layout.fields.length) throw new Error('layout');
+    keyed.forEach((field, i) => { detail[field] = felt(event.keys[i + 1]!); });
     layout.fields.forEach((field, i) => {
       detail[field] = felt(event.data[i]!);
       if (ROLE_FIELDS.has(field)) detail[`${field}_name`] = roleName(event.data[i]!);
     });
   } catch {
     return { source: 'governance', reason: 'MALFORMED_EVENT', detail: { event_name: layout.name, ...raw(event) }, ...at };
+  }
+  // Seconds since the epoch; also given as a date so the alert says when the upgrade becomes possible.
+  if (layout.reason === 'UPGRADE_PROPOSED') {
+    const readyAt = BigInt(detail.ready_at as string);
+    if (readyAt <= 8_640_000_000_000n) detail.ready_at_utc = new Date(Number(readyAt) * 1000).toISOString();
   }
   if (layout.reason === 'WHITELIST_ADDED' || layout.reason === 'WHITELIST_REMOVED') {
     // The event carries hashes only. The issuer is one of two known strings; the audience can be

@@ -119,6 +119,7 @@ The watcher holds no key and shares no cache/state with signing tooling, only ar
 | Change | How it is seen | Alert `reason` |
 |---|---|---|
 | A role granted or revoked, or a role's admin role changed | `RoleGranted`, `RoleGrantedWithDelay`, `RoleRevoked`, `RoleAdminChanged` events | `ROLE_GRANTED`, `ROLE_GRANTED_WITH_DELAY`, `ROLE_REVOKED`, `ROLE_ADMIN_CHANGED` |
+| An upgrade proposed or cancelled (registry class with the 48-hour upgrade delay) | `UpgradeProposed`, `UpgradeCancelled` events | `UPGRADE_PROPOSED` (with the class and `ready_at`, the time from which it can be applied), `UPGRADE_CANCELLED` |
 | An upgrade | `Upgraded` event, and the class hash read on every pass (`starknet_getClassHashAt`) | `UPGRADED`, `CLASS_HASH_MISMATCH` |
 | `initialize` | `Initialized` event | `INITIALIZED` |
 | A recovery audience added or removed | `WhitelistAdded`, `WhitelistRemoved` events | `WHITELIST_ADDED`, `WHITELIST_REMOVED` |

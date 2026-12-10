@@ -521,8 +521,26 @@ describe('registry administration', () => {
     expect(posts).toHaveLength(1);
   });
 
+  test('a proposed or cancelled upgrade is an alert that names the class and when it can take effect', async () => {
+    const CLASS_TO = '0xc1a55';
+    // Layouts of the registry class with the upgrade delay: class_hash is a key, ready_at is data.
+    const proposed = { keys: [sel('UpgradeProposed'), CLASS_TO], data: ['0x69399a00'], block_number: 301, transaction_hash: '0x12d' };
+    const cancelled = { keys: [sel('UpgradeCancelled'), CLASS_TO], data: [], block_number: 302, transaction_hash: '0x12e' };
+    const unkeyed = { keys: [sel('UpgradeProposed')], data: [CLASS_TO, '0x69399a00'], block_number: 303, transaction_hash: '0x12f' };
+    const { deps, posts } = watcher([proposed, cancelled, unkeyed], {}, 'https://hooks.test/x');
+    const { code, result, lines } = await run(deps, 300);
+    expect(code).toBe(1);
+    expect(result.governance.map((a) => [a.reason, a.detail])).toEqual([
+      ['UPGRADE_PROPOSED', { class_hash: CLASS_TO, ready_at: '0x69399a00', ready_at_utc: '2025-12-10T16:04:16.000Z' }],
+      ['UPGRADE_CANCELLED', { class_hash: CLASS_TO }],
+      ['MALFORMED_EVENT', { event_name: 'UpgradeProposed', keys: sel('UpgradeProposed'), data: `${CLASS_TO},0x69399a00` }],
+    ]);
+    expect(lines.find((l) => l.reason === 'UPGRADE_PROPOSED')).toMatchObject({ event: 'registry_governance_alert', level: 'error', class_hash: CLASS_TO, ready_at_utc: '2025-12-10T16:04:16.000Z', block: 301 });
+    expect(posts[0]!.body.text).toContain(`UPGRADE_PROPOSED governance class_hash ${CLASS_TO} ready_at 0x69399a00 ready_at_utc 2025-12-10T16:04:16.000Z tx 0x12d`);
+  });
+
   test('an event the watcher does not know, or one with an unexpected shape, is reported with its raw felts and stops nothing', async () => {
-    const proposed = { keys: [sel('UpgradeProposed'), '0xabc'], data: ['0x1', '0x2'], block_number: 301, transaction_hash: '0x12d' };
+    const proposed = { keys: [sel('SomethingNew'), '0xabc'], data: ['0x1', '0x2'], block_number: 301, transaction_hash: '0x12d' };
     const oddGrant = { keys: [sel('RoleGranted'), '0x0'], data: [ADMIN, DEPLOYER], block_number: 302, transaction_hash: '0x12e' };
     const noSelector = { keys: [], data: [], block_number: 303, transaction_hash: '0x12f' };
     const good = keySet('kid-1', TEST_JWK.n);
@@ -532,7 +550,7 @@ describe('registry administration', () => {
     expect(code).toBe(1);
     expect(result.verified).toBe(1);
     expect(result.governance.map((a) => [a.reason, a.detail])).toEqual([
-      ['UNKNOWN_EVENT', { selector: '0x' + BigInt(sel('UpgradeProposed')).toString(16), keys: `${sel('UpgradeProposed')},0xabc`, data: '0x1,0x2' }],
+      ['UNKNOWN_EVENT', { selector: '0x' + BigInt(sel('SomethingNew')).toString(16), keys: `${sel('SomethingNew')},0xabc`, data: '0x1,0x2' }],
       ['MALFORMED_EVENT', { event_name: 'RoleGranted', keys: `${sel('RoleGranted')},0x0`, data: `${ADMIN},${DEPLOYER}` }],
       ['MALFORMED_EVENT', { keys: '', data: '' }],
     ]);
