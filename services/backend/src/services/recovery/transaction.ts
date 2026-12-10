@@ -94,11 +94,10 @@ export async function journaledTransaction(
     await journal.beforeSend({ kind, ...result, transaction_hash, sender_address: signed.sender_address, nonce: signed.nonce });
     await ctx.assertPaidAvailable?.();
     const proofBroadcast = kind === 'recover' && details?.proof ? ctx.proofBroadcast : undefined;
-    const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch(async (error: unknown) => {
+    const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch((error: unknown) => {
       if (proofBroadcast && error instanceof RpcError && error.code === INVALID_PROOF_RPC
         && error.request.method === 'starknet_addInvokeTransaction') {
         // The only endpoint rejected this proof during admission. This hash never entered the pool.
-        await ctx.funding?.releaseRejectedRecovery?.(result.address, transaction_hash);
         throw new ConfirmedInvalidProof(transaction_hash);
       }
       throw error;

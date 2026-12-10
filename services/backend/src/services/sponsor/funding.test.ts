@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
-import { FUNDING_SCHEMA_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, sponsorBudgetsFromFundingPolicy, type FundingLimit, type FundingPolicy } from './funding';
+import { FUNDING_SCHEMA_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, sponsorBudgetsFromFundingPolicy, type FundingLimit, type FundingPolicy } from './funding';
 import { MemoryLedger } from './budgets';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
@@ -77,11 +77,11 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const guardian = { ...rejected, id: '0x20' };
       await funding.debit(rejected);
       await funding.debitGuardianRelayAttempt(guardian, { base: '0x1', attempt: 0, transactionHash: '0x20', expiresAt: null });
-      await funding.releaseRejectedRecovery('0x2', rejected.id);
-      await funding.releaseRejectedRecovery(guardian.account, guardian.id);
+      await sql.begin(tx => releaseRejectedRecoveryDebit(tx, '0x2', rejected.id));
+      await sql.begin(tx => releaseRejectedRecoveryDebit(tx, guardian.account, guardian.id));
       await expect(funding.debit(rejected)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
       await expect(funding.debit(guardian)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
-      await funding.releaseRejectedRecovery(rejected.account, rejected.id);
+      await sql.begin(tx => releaseRejectedRecoveryDebit(tx, rejected.account, rejected.id));
       await funding.debit(rejected);
     });
   });

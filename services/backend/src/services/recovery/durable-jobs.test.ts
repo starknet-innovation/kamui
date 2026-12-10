@@ -139,40 +139,30 @@ test.each([
   const temp = directory();
   const jobs = new RecoveryJobs({ path: temp.path });
   try {
-    let refunds = 0;
-    let sends = 0;
-    let debits = 0;
-    const invokeSignedTx = async () => {
-      sends++;
-      expect(debits).toBe(1);
-      throw new RpcError({ code: rpcCode, message: 'Test admission result' } as never, 'starknet_addInvokeTransaction', {});
-    };
+    const sends: string[] = [];
+    const rejection = () => new RpcError({ code: rpcCode, message: 'Test admission result' } as never, 'starknet_addInvokeTransaction', {});
     const ctx = {
       relayer: {
-        estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }),
+        estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: fixture.transaction.resource_bounds }),
         getSignedTransaction: async () => fixture.transaction,
       },
-      provider: { getChainId: async () => fixture.chainId, invokeSignedTx },
-      ...(singleAttempt ? { proofBroadcast: { invokeSignedTx } } : {}),
-      funding: {
-        debit: async () => { debits++; },
-        releaseRejectedRecovery: async (account: string, hash: string) => {
-          expect(account).toBe(result.address);
-          expect(hash).toBe(fixture.transaction_hash);
-          refunds++;
-        },
+      provider: {
+        getChainId: async () => fixture.chainId,
+        invokeSignedTx: async () => { sends.push('ordinary'); throw rejection(); },
       },
-    } as any;
+      ...(singleAttempt ? {
+        proofBroadcast: { invokeSignedTx: async () => { sends.push('single-attempt'); throw rejection(); } },
+      } : {}),
+    } as unknown as Parameters<typeof journaledTransaction>[0];
     jobs.submit(id(), request, async journal => {
       await journaledTransaction(ctx, { contractAddress: result.address, entrypoint: 'recover' }, { proof: 'fixture' }, journal!, 'recover', result);
       return result;
     }, failure);
     await tick();
-    expect(sends).toBe(1);
+    expect(sends).toEqual([singleAttempt ? 'single-attempt' : 'ordinary']);
     expect(jobs.status(id())).toEqual(expected === 'failed'
       ? { status: 'failed', error: 'RECOVERY_INVALID_PROOF', httpStatus: 400, transaction_hash: fixture.transaction_hash }
       : { status: 'running', phase: 'reconciling', transaction_hash: fixture.transaction_hash });
-    expect(refunds).toBe(expected === 'failed' ? 1 : 0);
     if (expected === 'failed') jobs.assertAccountAvailable(request.account);
     else expect(() => jobs.assertAccountAvailable(request.account)).toThrow('IN_PROGRESS');
   } finally { jobs.close(); temp.remove(); }

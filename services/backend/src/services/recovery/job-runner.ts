@@ -9,6 +9,8 @@ import type { RecoveryJournal, RecoveryStatus, TransactionIntent } from './jobs'
 
 export type Awaitable<T> = T | Promise<T>;
 export type RecoveryRow = { id: string; fingerprint: string; account: string; state: string; finished_at: number | null; intent: string | null };
+type InvalidProofStatus = { status: 'failed'; error: 'RECOVERY_INVALID_PROOF'; httpStatus: 400; transaction_hash: string };
+
 export interface RecoveryPersistence {
   row(key: string): Awaitable<RecoveryRow | null>;
   unfinished(): Awaitable<RecoveryRow[]>;
@@ -16,6 +18,8 @@ export interface RecoveryPersistence {
   setIntent(key: string, intent: TransactionIntent): Awaitable<void>;
   clearIntent(key: string): Awaitable<void>;
   markReconciling(row: RecoveryRow, hash: string): Awaitable<boolean>;
+  recordProofRejection(row: RecoveryRow, intent: string): Awaitable<boolean>;
+  finishInvalidProof(row: RecoveryRow, state: InvalidProofStatus, now: number): Awaitable<boolean>;
   finishExpected(row: RecoveryRow, state: RecoveryStatus, now: number): Awaitable<boolean>;
 }
 export type RecoveryWork = (journal?: RecoveryJournal) => Promise<RecoverResult>;
@@ -48,17 +52,21 @@ export class RecoveryJobRunner {
       async (error) => {
         const row = await this.store.row(key);
         if (!row || row.finished_at !== null) return;
-        const intent = row.intent;
-        if (intent && (error instanceof ConfirmedTransactionReverted || error instanceof ConfirmedInvalidProof)
-          && BigInt(error.transactionHash) === BigInt((JSON.parse(intent) as TransactionIntent).transaction_hash)) {
-          const code = error instanceof ConfirmedInvalidProof ? 'RECOVERY_INVALID_PROOF' : 'RECOVERY_REVERTED';
-          if (await this.store.finishExpected(row, { status: 'failed', error: code, httpStatus: 400, transaction_hash: error.transactionHash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
+        const intent: TransactionIntent | undefined = row.intent ? JSON.parse(row.intent) : undefined;
+        if (intent && error instanceof ConfirmedInvalidProof && intent.kind === 'recover'
+          && BigInt(error.transactionHash) === BigInt(intent.transaction_hash)) {
+          const refused = JSON.stringify({ ...intent, verdict: 'invalid_proof' });
+          if (await this.store.recordProofRejection(row, refused)) {
+            await this.settleInvalidProof({ ...row, intent: refused }, intent.transaction_hash);
+          }
+        } else if (intent && error instanceof ConfirmedTransactionReverted
+          && BigInt(error.transactionHash) === BigInt(intent.transaction_hash)) {
+          if (await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_REVERTED', httpStatus: 400, transaction_hash: intent.transaction_hash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
         } else if (intent) {
           // Missing/timeout/rejection does not prove that this hash was never accepted. Log why the
           // send failed (code only, never upstream text), or a rejected send is invisible.
-          const transaction_hash = (JSON.parse(intent) as TransactionIntent).transaction_hash;
-          log('warn', 'recovery_send_uncertain', { tx: transaction_hash, error: errorCode(error), rpc_code: typeof (error as { code?: unknown })?.code === 'number' ? (error as { code: number }).code : undefined });
-          await this.store.markReconciling(row, transaction_hash);
+          log('warn', 'recovery_send_uncertain', { tx: intent.transaction_hash, error: errorCode(error), rpc_code: typeof (error as { code?: unknown })?.code === 'number' ? (error as { code: number }).code : undefined });
+          await this.store.markReconciling(row, intent.transaction_hash);
         } else {
           const described = failure(error);
           if (await this.store.finish(key, { status: 'failed', error: described.error, httpStatus: described.status }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
@@ -68,6 +76,13 @@ export class RecoveryJobRunner {
       // No payload/error text: a driver error may contain connection credentials or values.
       log('error', 'recovery_journal_write_failed');
     }).finally(() => { this.active.delete(key); });
+  }
+
+  private async settleInvalidProof(row: RecoveryRow, transactionHash: string): Promise<void> {
+    const status: InvalidProofStatus = {
+      status: 'failed', error: 'RECOVERY_INVALID_PROOF', httpStatus: 400, transaction_hash: transactionHash,
+    };
+    if (await this.store.finishInvalidProof(row, status, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
   }
 
   /** Reconcile only orphaned tasks. Never broadcast, re-prove or trust an owner claim. */
@@ -83,6 +98,10 @@ export class RecoveryJobRunner {
           return;
         }
         const intent = JSON.parse(row.intent) as TransactionIntent;
+        if (intent.kind === 'recover' && intent.verdict === 'invalid_proof') {
+          await this.settleInvalidProof(row, intent.transaction_hash);
+          return;
+        }
         if (!await this.store.markReconciling(row, intent.transaction_hash)) return;
         let receipt;
         try { receipt = await provider.getTransactionReceipt(intent.transaction_hash); }
@@ -109,6 +128,7 @@ export class RecoveryJobRunner {
     if (!row) throw new Error('RECOVERY_INTENT_NOT_FOUND');
     if (this.active.has(row.id)) throw new Error('RECOVERY_STILL_ACTIVE');
     const intent = JSON.parse(row.intent!) as TransactionIntent;
+    if (intent.verdict === 'invalid_proof') throw new Error('RECOVERY_REFUSAL_PENDING_SETTLEMENT');
     if (!intent.sender_address || intent.nonce === undefined) throw new Error('RECOVERY_INTENT_MISSING_NONCE');
     const [receipt, transaction] = await Promise.all([provider.getTransactionReceipt(replacementHash), provider.getTransactionByHash(replacementHash)]);
     if (!('finality_status' in receipt) || receipt.finality_status !== 'ACCEPTED_ON_L1') throw new Error('REPLACEMENT_NOT_FINAL');

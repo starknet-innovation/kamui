@@ -3,6 +3,7 @@ import type { SQL } from 'bun';
 import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
+import { releaseRejectedRecoveryDebit } from '../sponsor/funding';
 import { digest, fingerprintOf, JOB_ID, type JobRequest, type RecoveryJobOptions, type RecoveryJobsService, type RecoveryStatus } from './jobs';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow, type RecoveryWork, type RecoveryFailure } from './job-runner';
 
@@ -20,6 +21,10 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
   readonly durable = true;
   private runner: RecoveryJobRunner;
   private constructor(private sql: SQL, private options: RecoveryJobOptions) {
+    const finishExpected = async (tx: SQL, row: RecoveryRow, state: RecoveryStatus, now: number) =>
+      (await tx`UPDATE recovery_jobs SET state = ${JSON.stringify(state)}, finished_at = ${now}, intent = NULL
+        WHERE id = ${row.id} AND fingerprint = ${row.fingerprint} AND account = ${row.account} AND finished_at IS NULL
+          AND intent IS NOT DISTINCT FROM ${row.intent} RETURNING id`).length === 1;
     const store: RecoveryPersistence = {
       row: (key) => this.row(key),
       unfinished: async () => (await sql`SELECT * FROM recovery_jobs WHERE finished_at IS NULL`).map((row: RecoveryRow) => rowValue(row)!),
@@ -31,7 +36,15 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
         if ((await sql`UPDATE recovery_jobs SET intent = NULL WHERE id = ${key} AND finished_at IS NULL AND intent IS NOT NULL RETURNING id`).length !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
       },
       markReconciling: async (row, hash) => (await sql`UPDATE recovery_jobs SET state = ${JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash })} WHERE id = ${row.id} AND finished_at IS NULL AND intent = ${row.intent} RETURNING id`).length === 1,
-      finishExpected: async (row, state, now) => (await sql`UPDATE recovery_jobs SET state = ${JSON.stringify(state)}, finished_at = ${now}, intent = NULL WHERE id = ${row.id} AND fingerprint = ${row.fingerprint} AND account = ${row.account} AND finished_at IS NULL AND intent IS NOT DISTINCT FROM ${row.intent} RETURNING id`).length === 1,
+      recordProofRejection: async (row, intent) => (await sql`UPDATE recovery_jobs SET intent = ${intent}
+        WHERE id = ${row.id} AND fingerprint = ${row.fingerprint} AND account = ${row.account}
+        AND finished_at IS NULL AND intent IS NOT DISTINCT FROM ${row.intent} RETURNING id`).length === 1,
+      finishInvalidProof: (row, state, now) => sql.begin(async tx => {
+        if (!await finishExpected(tx, row, state, now)) return false;
+        await releaseRejectedRecoveryDebit(tx, '0x' + row.account, state.transaction_hash);
+        return true;
+      }),
+      finishExpected: (row, state, now) => finishExpected(sql, row, state, now),
     };
     this.runner = new RecoveryJobRunner(store, true, () => this.now());
   }
