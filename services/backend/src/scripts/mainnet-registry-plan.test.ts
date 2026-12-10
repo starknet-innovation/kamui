@@ -40,6 +40,14 @@ describe('addresses', () => {
     expect(BigInt(ours.address)).toBe(BigInt(hash.calculateContractAddressFromHash(REGISTRY_SALT, JWK_REGISTRY_CLASS, [DESCRIBE_ADDRESS], 0)));
   });
 
+  test('the Sepolia rehearsal pin (networks.ts) is the registry the Sepolia planner derives', async () => {
+    const source = await Bun.file(`${import.meta.dir}/../../../../infra/aws/registry-admin/networks.ts`).text();
+    const block = source.slice(source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
+    const account = /\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!;
+    const registry = /\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!;
+    expect(BigInt(udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [account]).address)).toBe(BigInt(registry));
+  });
+
   test('component.cairo pins the registry this plan deploys', async () => {
     const source = await Bun.file(`${import.meta.dir}/../../../../contracts/src/social/component.cairo`).text();
     const registry = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]).address;

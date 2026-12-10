@@ -390,7 +390,7 @@ bun run src/scripts/plan-mainnet-registry.ts --network mainnet \
 
 ## Sepolia dress rehearsal (10 December 2026)
 
-The whole runbook, A to E2, was run once on Sepolia with the same tooling, to find what the mainnet run would trip on. It ran on the branch before #82 (the delayed revoker removal), so it deployed the registry class of that time, `0x5ce15331…19b8`, not today's `0x471aadfa…409a`. The procedure and tooling findings carry over; the class-specific figures do not. A short re-run of B0 to C2 on the new class is cheap (about 21 STRK on Sepolia) if reviewers want it. Every transaction was shown decoded, with its fee and network, and approved before it was signed. Every "Checks after" list was run against the chain.
+The whole runbook, A to E2, was run once on Sepolia with the same tooling, to find what the mainnet run would trip on. It ran on the branch before #82 (the delayed revoker removal), so it deployed the registry class of that time, `0x5ce15331…19b8`, not today's `0x471aadfa…409a`. The procedure and tooling findings carry over; the class-specific figures do not. A short re-run of B0 to C2 on the new class is cheap (about 21 STRK on Sepolia) if reviewers want it. `SEPOLIA_REHEARSAL_PINS.registry` now names the registry the planner derives for the current class (`0x4a5464ae…a4e`, not deployed yet), so such a re-run works with the tooling as committed; a test fails if the class changes without the pin. Every transaction was shown decoded, with its fee and network, and approved before it was signed. Every "Checks after" list was run against the chain.
 
 ### What was deployed (Sepolia only)
 

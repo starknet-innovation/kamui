@@ -77,7 +77,11 @@ export const SEPOLIA_REHEARSAL_PINS: Readonly<MainnetPins> = Object.freeze({
   // UDC, unique = false, the mainnet salts and classes: only the key differs from mainnet.
   account: '0x5d5d1ed8392e874352c450af58f2009b503b7dba4f237e8100af10c039c106d',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
-  registry: '0x7652fd1837b208338b8d64ba1915be18d33b0c4d7fea40a690f2a9ce9cfe761',
+  // The registry the planner derives today: UDC, unique = false, the current JwkRegistry class
+  // (0x471aadfa…409a) and this admin as constructor argument. It changes whenever that class does;
+  // services/backend/src/scripts/mainnet-registry-plan.test.ts checks this pin against the planner.
+  // The 10 December 2026 rehearsal deployed the earlier class at 0x7652fd18…e761 (see the runbook).
+  registry: '0x4a5464ae43b3fe4955c314f42bd72b1a9027fc67d18df5b171d43e8c0df6a4e',
   // OAuth client of the hosted Sepolia keychain (kamui-offchain envs/sepolia google_client_id).
   googleRecoveryAud: '900868881003-qcgm36vr5rc31lcttr60d9nmqeb0f6ps.apps.googleusercontent.com',
   // Stand-ins for the governance multisig and the separate REVOKER holder: deployed Sepolia dev

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { constants, hash } from 'starknet';
-import { mkdtemp, writeFile, chmod, symlink, rm, stat, readFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, chmod, symlink, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KmsK1Signer, type KmsPort } from './signer';
@@ -173,8 +173,9 @@ test('private files reject symlinks/public mode and signed output cannot overwri
     expect((await readPrivateInput(input)).accountAddress).toBe(f.input.accountAddress);
     await symlink(input, link); await expect(readPrivateInput(link)).rejects.toThrow('OPERATOR_PRIVATE_FILE_INVALID');
     await chmod(input, 0o644); await expect(readPrivateInput(input)).rejects.toThrow('OPERATOR_PRIVATE_FILE_INVALID');
-    const handle = await reservePrivateOutput(output); await handle.writeFile('test'); await handle.close();
-    expect((await stat(output)).mode & 0o777).toBe(0o600);
+    // Check the mode on the open handle, not by path, so nothing can swap the file in between.
+    const handle = await reservePrivateOutput(output); await handle.writeFile('test');
+    expect((await handle.stat()).mode & 0o777).toBe(0o600); await handle.close();
     await expect(reservePrivateOutput(output)).rejects.toThrow('OPERATOR_OUTPUT_EXISTS'); expect(await readFile(output, 'utf8')).toBe('test');
     await chmod(directory, 0o755); await expect(reservePrivateOutput(join(directory, 'other.json'))).rejects.toThrow('OPERATOR_OUTPUT_INVALID');
   } finally { await rm(directory, { recursive: true, force: true }); }
