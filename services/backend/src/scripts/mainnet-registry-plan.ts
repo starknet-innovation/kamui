@@ -21,7 +21,7 @@ export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d
  * The JwkRegistry with KEY_WRITER_ROLE (contracts/src/jwt/registry.cairo), as `scarb build`
  * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
  */
-export const JWK_REGISTRY_CLASS = '0x66620e99f61ba56db6b991a4d4c3f689e1813ffa4dd380983f98814afa86f20';
+export const JWK_REGISTRY_CLASS = '0x5ce15331275cd7a07eb64bb47d917d8a823a86c68982b065048c711a30e19b8';
 /**
  * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
  * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,
@@ -173,15 +173,18 @@ export function c1Plan(registry: string, content: RegistryContent, ownerIsAdmin:
 /**
  * Why D (declaring the account class that pins the registry) is refused on a deployed registry,
  * or undefined when it may go ahead. The class is declared only once the registry it pins works
- * for Google recovery (C1), the KMS admin is reduced to key writer (C2), and a named governance
+ * for Google recovery (C1), the KMS admin is reduced to key writer (C2), no upgrade and no key
+ * writer is proposed (`pending`), and a named governance
  * account has been read on chain as the holder of DEFAULT_ADMIN_ROLE: without that last read,
  * "the KMS admin holds no admin role" also describes a registry nobody administers.
  */
-export function declareRefusal(s: { registryDeployed: boolean; c1Done: boolean; c2Done: boolean; governanceIsAdmin: boolean | undefined }): string | undefined {
+export function declareRefusal(s: { registryDeployed: boolean; c1Done: boolean; c2Done: boolean; governanceIsAdmin: boolean | undefined; pending?: string[] }): string | undefined {
   if (!s.registryDeployed) return undefined;
   if (!s.c1Done || !s.c2Done) return 'REFUSED: the registry is deployed but C1 and the governance handoff (C2) are not both done; the account class is declared only once the KMS admin holds KEY_WRITER_ROLE alone';
   if (s.governanceIsAdmin === undefined) return 'REFUSED: C2 is done, but no governance account was named: pass --governance so its DEFAULT_ADMIN_ROLE is read on chain before the account class is declared';
   if (!s.governanceIsAdmin) return 'REFUSED: --governance does not hold DEFAULT_ADMIN_ROLE on the registry';
+  // A registry with an upgrade or a key writer on its way is about to change what it trusts.
+  if (s.pending?.length) return `REFUSED: the registry has a pending ${s.pending.join(' and a pending ')}; the account class is declared only on a registry with nothing proposed`;
   return undefined;
 }
 

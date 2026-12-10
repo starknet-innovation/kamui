@@ -95,7 +95,7 @@ test('the planner can only call read-only JSON-RPC methods', () => {
 
 describe('invokeV3Hash, the digest the KMS admin signs', () => {
   const sender = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
-  const registry = '0x792a27e0124c74c54f941df23fa9f602dbcd0009f7dcd01e1a1b2e82441167a';
+  const registry = '0x5dbb76de881f1060d186f26e8d7d10f18ac5423866608f722561b35bb1fc7e8';
   const calls = [initializeCall(registry, [{ issuer: 0, aud: 'aud.apps.googleusercontent.com' }])];
   const bounds = {
     l1_gas: { max_amount: 0n, max_price_per_unit: 70_000_000_000_000n },
@@ -131,10 +131,10 @@ describe('invokeV3Hash, the digest the KMS admin signs', () => {
   });
 });
 // Computed once from the inputs above; a change in nonce, bounds, DA mode or calldata encoding breaks it.
-const KAT_INVOKE_HASH = '0xeac5c301c3c69da2fdba26e6ef1d452a60cea0eb83cbb5f174f447b22b607a';
+const KAT_INVOKE_HASH = '0x375e89e6af87bb0c4d531201e16115acb6de68e3b875b083de052f8e49cb4d5';
 
 test('C2 hands both roles to governance and renounces the admin role last', () => {
-  const registry = '0x792a27e0124c74c54f941df23fa9f602dbcd0009f7dcd01e1a1b2e82441167a';
+  const registry = '0x5dbb76de881f1060d186f26e8d7d10f18ac5423866608f722561b35bb1fc7e8';
   const owner = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
   const calls = governanceHandoffCalls(registry, owner, '0xa11', '0xb22');
   expect(calls.map((c) => [c.entrypoint, ...(c.calldata as string[])])).toEqual([
@@ -212,6 +212,11 @@ describe('D is refused on a deployed registry until C1, C2 and a verified govern
   test('refused while C1 or C2 is open', () => {
     expect(declareRefusal({ ...ok, c1Done: false })).toContain('REFUSED');
     expect(declareRefusal({ ...ok, c2Done: false })).toContain('REFUSED');
+  });
+  test('refused while an upgrade or a key writer is pending on the registry', () => {
+    expect(declareRefusal({ ...ok, pending: [] })).toBeUndefined();
+    expect(declareRefusal({ ...ok, pending: ['upgrade to 0xbeef'] })).toContain('pending upgrade to 0xbeef');
+    expect(declareRefusal({ ...ok, pending: ['upgrade to 0xbeef', 'key writer 0xabc'] })).toContain('and a pending key writer 0xabc');
   });
   test('refused after C2 when no governance account was named, or when it is not the admin', () => {
     expect(declareRefusal({ ...ok, governanceIsAdmin: undefined })).toContain('--governance');
