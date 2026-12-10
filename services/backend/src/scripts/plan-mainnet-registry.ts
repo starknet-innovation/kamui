@@ -17,13 +17,13 @@
 //
 // Needs `scarb build` (default features = mainnet) in contracts/ first.
 
-import { hash, json, type Call } from 'starknet';
-import { filterEligibleKeys, modulusHash } from '../jwk/modulus';
+import { CallData, byteArray, hash, json, type Call } from 'starknet';
+import { filterEligibleKeys, modulusHash, storedKey } from '../jwk/modulus';
 import { fetchJwks } from '../jwk/verification';
 import {
   ADMIN_SALT, DEFAULT_ADMIN_ROLE, EXECUTOR_SALT, GOOGLE_ISS, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE,
   KMS_K1_ADMIN_CLASS, PREVIOUS_JWK_REGISTRY_CLASS, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, UDC_ADDRESS,
-  assertReadOnlyMethod, boundsFromEstimate, executeCalldata, governanceHandoffCalls, initializeCall, invokeV3Hash,
+  assertReadOnlyMethod, boundsFromEstimate, c1Plan, declareRefusal, executeCalldata, governanceHandoffCalls, initializeCall, invokeV3Hash,
   kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri, setKeyCall, strk, strkTransferCall, udcDeploy,
   type Bounds, type FeeEstimate,
 } from './mainnet-registry-plan';
@@ -247,8 +247,6 @@ const relayerRoles = state.registryDeployed && relayer ? {
 } : undefined;
 const adminNonce = state.adminDeployed ? await nonceOf(admin) : 0n;
 const registryInitialized = state.registryDeployed ? (await call(registry, 'is_initialized'))[0] === '0x1' : false;
-const c1Nonce = adminNonce;
-const c2Nonce = registryInitialized ? adminNonce : adminNonce + 1n;
 // C2 is the governance handoff. It is done once the KMS admin holds neither DEFAULT_ADMIN_ROLE nor
 // REVOKER_ROLE on the deployed registry. Then it cannot grant anything: a change of governance or
 // of the revoker is a governance transaction with its own reviewed plan.
@@ -257,6 +255,21 @@ const adminRoles = state.registryDeployed ? {
   defaultAdmin: await hasRole(DEFAULT_ADMIN_ROLE, admin), revoker: await hasRole(REVOKER_ROLE, admin), keyWriter: await hasRole(KEY_WRITER_ROLE, admin),
 } : undefined;
 const c2Done = !!adminRoles && !adminRoles.defaultAdmin && !adminRoles.revoker;
+// The constructor gives the KMS admin KEY_WRITER_ROLE and nothing in this plan takes it away. A
+// registry on which it is gone has no planned key writer: no later step is safe to plan.
+if (adminRoles && !adminRoles.keyWriter) {
+  console.error('KEY_WRITER_MISSING: the KMS admin does not hold KEY_WRITER_ROLE on the registry. Nothing in this plan removes it: read the registry\'s role events, and have the governance account grant the role back, before planning anything.');
+  process.exit(1);
+}
+// C2 hands the admin role to an account that must be able to act: an address with no contract
+// cannot, and after the renounce nothing could repair the registry. This reads deployment only;
+// the signers and threshold of the multisig are checked by people (runbook, C2).
+for (const [flag, holder] of [['--governance', governance], ['--revoker', revoker]] as const) {
+  if (holder && !(await classAt(holder))) {
+    console.error(`HOLDER_NOT_DEPLOYED: ${flag} ${holder} is not a deployed contract at block ${head}. Deploy the account and send a transaction from it first.`);
+    process.exit(1);
+  }
+}
 const governanceRoles = state.registryDeployed && governance ? {
   defaultAdmin: await hasRole(DEFAULT_ADMIN_ROLE, governance), revoker: await hasRole(REVOKER_ROLE, governance), keyWriter: await hasRole(KEY_WRITER_ROLE, governance),
 } : undefined;
@@ -268,10 +281,31 @@ if (c2Done && governanceRoles && !governanceRoles.defaultAdmin) {
   console.error('HANDOFF_MISMATCH: the KMS admin no longer holds DEFAULT_ADMIN_ROLE, and --governance does not hold it either. Find the holder from the registry\'s RoleGranted events before going further.');
   process.exit(1);
 }
-if (c2Done && revoker && !(await hasRole(REVOKER_ROLE, revoker))) {
-  console.error('REVOKER_MISMATCH: C2 already ran and --revoker does not hold REVOKER_ROLE. Changing the revoker is now a governance transaction.');
+// Without --revoker, C2 gives REVOKER_ROLE to governance, so that is the holder to check.
+const revokerHolderNamed = revoker ?? governance;
+if (c2Done && revokerHolderNamed && !(await hasRole(REVOKER_ROLE, revokerHolderNamed))) {
+  console.error(`REVOKER_MISMATCH: C2 already ran and ${revoker ? '--revoker' : '--governance (the REVOKER holder when no --revoker is given)'} does not hold REVOKER_ROLE. Changing the revoker is now a governance transaction.`);
   process.exit(1);
 }
+
+// What the registry holds of C1, read from storage: `is_initialized` alone would call an
+// initialize-only registry done.
+const readKey = async (kid: string) => storedKey({
+  registryContractAddress: registry,
+  provider: { callContract: async (c) => {
+    try { return await call(c.contractAddress, c.entrypoint, c.calldata); }
+    catch (e) { throw e instanceof RpcError ? new Error(`${e.message} ${JSON.stringify(e.data ?? '')}`) : e; }
+  } },
+}, GOOGLE_ISS, kid);
+const registryContent = state.registryDeployed ? {
+  initialized: registryInitialized,
+  audienceWhitelisted: (await call(registry, 'is_whitelisted', CallData.compile([byteArray.byteArrayFromString(GOOGLE_ISS), byteArray.byteArrayFromString(GOOGLE_RECOVERY_AUD)])))[0] === '0x1',
+  keys: googleKeys.size ? await Promise.all([...googleKeys].map(async ([kid, limbs]) => ({ kid, limbs, stored: await readKey(kid) }))) : undefined,
+} : { initialized: false, audienceWhitelisted: false, keys: googleKeys.size ? [...googleKeys].map(([kid, limbs]) => ({ kid, limbs, stored: null })) : undefined };
+const c1 = c1Plan(registry, registryContent, !adminRoles || adminRoles.defaultAdmin);
+const c1Done = c1.status === 'done';
+const c1Nonce = adminNonce;
+const c2Nonce = c1.status === 'calls' ? adminNonce + 1n : adminNonce;
 
 // ---------- transactions ----------
 
@@ -301,7 +335,9 @@ for (const [flag, holder] of [['--governance', governance], ['--revoker', revoke
   }
 }
 
-const adminCalls1: Call[] = [
+const adminCalls1: Call[] = c1.status === 'calls' ? c1.calls : [];
+// The proxy registry is uninitialized and holds no key, so the estimate always uses the full C1.
+const fullC1: Call[] = [
   initializeCall(registry, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]),
   ...[...googleKeys].map(([kid, limbs]) => setKeyCall(registry, 0, kid, limbs)),
 ];
@@ -315,7 +351,7 @@ const proxied = (calls: Call[]): Call[] => calls.map((c) => ({
   calldata: c.entrypoint === 'renounce_role' ? [(c.calldata as string[])[0]!, PROXY_REGISTRY_ADMIN] : c.calldata,
 }));
 
-const a1Estimate = proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(adminCalls1))) : 'proxy registry unusable (initialized or admin changed)';
+const a1Estimate = proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(fullC1))) : 'proxy registry unusable (initialized or admin changed)';
 const a2Estimate = proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(adminCalls2))) : 'proxy registry unusable (initialized or admin changed)';
 const adminEstimateNote = `proxy: same calls on the test registry ${PROXY_REGISTRY} (the JwkRegistry class before KEY_WRITER_ROLE) from its admin ${PROXY_REGISTRY_ADMIN}, SKIP_VALIDATE; bounds add ${KMS_VALIDATE_L2_GAS_ALLOWANCE} L2 gas for the KMS secp256k1 __validate__ (unmeasured allowance)`;
 const withBounds = (p: Planned, extraL2 = 0n): Planned => {
@@ -324,11 +360,14 @@ const withBounds = (p: Planned, extraL2 = 0n): Planned => {
   return { ...p, bounds, maxFee: maxFeeFri(bounds) };
 };
 
-const a1 = registryInitialized
-  ? { id: 'C1', title: 'initialize + set_key: done (the registry is initialized)', signer: 'KMS admin', sender: admin, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned
-  : c1Blocked
-    ? { id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key: BLOCKED', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: [], estimate: c1Blocked, estimateNote: 'retry once Google publishes an eligible key' } as Planned
-    : withBounds({ id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key for each current Google RS256 key', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: adminCalls1, estimate: a1Estimate, estimateNote: adminEstimateNote }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
+const c1Title = c1.status !== 'calls' ? '' : c1.initialize
+  ? 'initialize([(Google, recovery aud)]) + set_key for each current Google RS256 key'
+  : `the registry is initialized but incomplete: ${c1.calls.map((c) => c.entrypoint).join(' + ')} for the missing ${c1.calls.some((c) => c.entrypoint === 'add_whitelisted') ? 'Google recovery audience and ' : ''}Google key(s), without repeating initialize`;
+const a1 = c1.status === 'done'
+  ? { id: 'C1', title: 'initialize + set_key: done (initialized, the Google recovery audience is whitelisted, every key Google publishes now is stored)', signer: 'KMS admin', sender: admin, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned
+  : c1.status === 'blocked'
+    ? { id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key: BLOCKED', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: [], estimate: c1Blocked ?? `blocked: ${c1.reason}`, estimateNote: c1Blocked ? 'retry once Google publishes an eligible key' : 'nothing is planned until this is resolved' } as Planned
+    : withBounds({ id: 'C1', title: c1Title, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: adminCalls1, estimate: a1Estimate, estimateNote: adminEstimateNote + (c1.initialize ? '' : '; the estimate is for the full C1 (initialize and every key), an upper bound for these calls') }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
 if (a1.bounds && a1.calls.length) a1.kmsHash = invokeV3Hash(admin, adminCalls1, c1Nonce, a1.bounds);
 const c2Title = `grant_role(DEFAULT_ADMIN_ROLE, ${governance ?? '<governance account: decision pending>'}) + grant_role(REVOKER_ROLE, ${revoker ?? (governance ? 'governance' : '<REVOKER holder: decision pending>')}) + renounce_role(REVOKER_ROLE, admin) + renounce_role(DEFAULT_ADMIN_ROLE, admin)`;
 const a2 = c2Done
@@ -338,19 +377,20 @@ if (!c2Done && a2.bounds && governance) a2.kmsHash = invokeV3Hash(admin, adminCa
 
 // Fund only from known maxima: an unavailable admin estimate must not count as zero. A C1 already
 // done needs no funding.
-const c1Max = registryInitialized ? 0n : a1.maxFee;
+const c1Max = c1Done ? 0n : a1.maxFee;
 const c2Max = c2Done ? 0n : a2.maxFee;
 const fundRounded = c1Max !== undefined && c2Max !== undefined
   ? (((c1Max + c2Max) + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n // whole STRK, +2 STRK buffer
   : undefined;
 
 plan.push(withBounds({ id: 'A', title: 'deploy KmsK1Admin through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [adminDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [adminDeploy.call])), estimateNote: devNote }));
-plan.push(registryInitialized && c2Done ? { id: 'A2', title: 'fund the KMS admin: not needed (C1 and C2 are done)', signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
+plan.push(c1Done && c2Done ? { id: 'A2', title: 'fund the KMS admin: not needed (C1 and C2 are done)', signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
 plan.push(withBounds({ id: 'B0', title: `declare JwkRegistry ${built.registry.classHash} (compiled ${built.registry.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: !toolchainMatches ? 'REFUSED: the built JwkRegistry is not the class this plan deploys: build contracts/ at this commit with scarb 2.22.0' : state.registryClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_JwkRegistry', built.registry.compiledClassHash)), estimateNote: devNote }));
 plan.push(withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: state.registryClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])) : 'not estimable before B0 lands (class not declared)', estimateNote: devNote }));
 plan.push(a1);
 plan.push(a2);
-plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: state.registryDeployed && !(registryInitialized && c2Done) ? 'REFUSED: the registry is deployed but C1 and the governance handoff (C2) are not both done; the account class is declared only once the KMS admin holds KEY_WRITER_ROLE alone' : !artifactPinsRegistry || artifactCarriesSepoliaPin ? 'REFUSED: the built KamuiAccount does not carry this registry (stale or Sepolia build): run `scarb build` with the mainnet feature and re-run' : state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
+const dRefused = declareRefusal({ registryDeployed: !!state.registryDeployed, c1Done, c2Done, governanceIsAdmin: governanceRoles?.defaultAdmin });
+plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: dRefused ? dRefused : !artifactPinsRegistry || artifactCarriesSepoliaPin ? 'REFUSED: the built KamuiAccount does not carry this registry (stale or Sepolia build): run `scarb build` with the mainnet feature and re-run' : state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
 plan.push(withBounds({ id: 'E1', title: `declare ProverExecutor ${built.executor.classHash} (compiled ${built.executor.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: state.executorClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_ProverExecutor', built.executor.compiledClassHash)), estimateNote: devNote }));
 plan.push(withBounds({ id: 'E2', title: 'deploy ProverExecutor through the UDC (unique = false, salt prover_executor_v1, no calldata)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [executorDeploy.call], estimate: state.executorClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [executorDeploy.call])) : 'not estimable before E1 lands (class not declared); expect about the cost of B', estimateNote: devNote }));
 

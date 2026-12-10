@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { byteArray, constants, defaultDeployer, hash } from 'starknet';
 import {
-  ADMIN_SALT, EXECUTOR_SALT, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, KMS_K1_ADMIN_CLASS, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
+  ADMIN_SALT, EXECUTOR_SALT, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, KMS_K1_ADMIN_CLASS, c1Plan, declareRefusal, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
   assertReadOnlyMethod, boundsFromEstimate, governanceHandoffCalls, initializeCall, kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri,
   invokeV3Hash, renounceRoleCall, setKeyCall, shortStringHex, strk, strkTransferCall, udcDeploy,
 } from './mainnet-registry-plan';
@@ -157,4 +157,64 @@ test('kmsAdminConstructorCalldata refuses an off-curve public key', () => {
   const offCurve = PUBLIC_KEY.slice(0, -1) + (PUBLIC_KEY.endsWith('d') ? 'e' : 'd');
   expect(() => kmsAdminConstructorCalldata(offCurve)).toThrow('KMS_PUBLIC_KEY_INVALID');
   expect(() => kmsAdminConstructorCalldata(PUBLIC_KEY)).not.toThrow();
+});
+
+describe('C1 is judged on what the registry stores, not on is_initialized alone', () => {
+  const R = '0x792a';
+  const limbs = (seed: bigint) => Array.from({ length: 24 }, (_, i) => seed + BigInt(i));
+  const key = (kid: string, seed: bigint, stored: bigint[] | null) => ({ kid, limbs: limbs(seed), stored });
+  const entrypoints = (plan: ReturnType<typeof c1Plan>) => plan.status === 'calls' ? plan.calls.map((c) => c.entrypoint) : plan.status;
+
+  test('a fresh registry gets initialize and every key', () => {
+    const plan = c1Plan(R, { initialized: false, audienceWhitelisted: false, keys: [key('a', 1n, null), key('b', 2n, null)] }, true);
+    expect(entrypoints(plan)).toEqual(['initialize', 'set_key', 'set_key']);
+    expect(plan).toMatchObject({ initialize: true });
+  });
+
+  test('initialized with no key stored is not done: the missing keys are planned, initialize is not repeated', () => {
+    const plan = c1Plan(R, { initialized: true, audienceWhitelisted: true, keys: [key('a', 1n, null), key('b', 2n, limbs(2n))] }, false);
+    expect(entrypoints(plan)).toEqual(['set_key']);
+    expect(plan).toMatchObject({ initialize: false });
+  });
+
+  test('done only when initialized, the audience is whitelisted and every published key is stored unchanged', () => {
+    expect(c1Plan(R, { initialized: true, audienceWhitelisted: true, keys: [key('a', 1n, limbs(1n))] }, false)).toEqual({ status: 'done' });
+  });
+
+  test('a missing audience is added by the KMS admin while it is admin, and blocks once it is not', () => {
+    const content = { initialized: true, audienceWhitelisted: false, keys: [key('a', 1n, limbs(1n))] };
+    const plan = c1Plan(R, content, true);
+    expect(entrypoints(plan)).toEqual(['add_whitelisted']);
+    expect(plan.status === 'calls' && plan.calls[0]!.calldata).toEqual((initializeCall(R, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]).calldata as string[]).slice(1));
+    const blocked = c1Plan(R, content, false);
+    expect(blocked).toMatchObject({ status: 'blocked' });
+    expect((blocked as { reason: string }).reason).toContain('governance');
+  });
+
+  test('a stored key that differs from the published one blocks; it is never overwritten by a plan', () => {
+    const plan = c1Plan(R, { initialized: true, audienceWhitelisted: true, keys: [key('a', 1n, limbs(9n)), key('b', 2n, null)] }, true);
+    expect(plan).toMatchObject({ status: 'blocked' });
+    expect((plan as { reason: string }).reason).toContain('REGISTRY_KEY_MISMATCH');
+  });
+
+  test('without Google keys nothing can be checked, so C1 is blocked, never done', () => {
+    expect(c1Plan(R, { initialized: true, audienceWhitelisted: true, keys: undefined }, false)).toMatchObject({ status: 'blocked' });
+    expect(c1Plan(R, { initialized: true, audienceWhitelisted: true, keys: [] }, false)).toMatchObject({ status: 'blocked' });
+  });
+});
+
+describe('D is refused on a deployed registry until C1, C2 and a verified governance admin', () => {
+  const ok = { registryDeployed: true, c1Done: true, c2Done: true, governanceIsAdmin: true as boolean | undefined };
+  test('goes ahead before the registry exists and when everything is verified', () => {
+    expect(declareRefusal({ registryDeployed: false, c1Done: false, c2Done: false, governanceIsAdmin: undefined })).toBeUndefined();
+    expect(declareRefusal(ok)).toBeUndefined();
+  });
+  test('refused while C1 or C2 is open', () => {
+    expect(declareRefusal({ ...ok, c1Done: false })).toContain('REFUSED');
+    expect(declareRefusal({ ...ok, c2Done: false })).toContain('REFUSED');
+  });
+  test('refused after C2 when no governance account was named, or when it is not the admin', () => {
+    expect(declareRefusal({ ...ok, governanceIsAdmin: undefined })).toContain('--governance');
+    expect(declareRefusal({ ...ok, governanceIsAdmin: false })).toContain('does not hold DEFAULT_ADMIN_ROLE');
+  });
 });
