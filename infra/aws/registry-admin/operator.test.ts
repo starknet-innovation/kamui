@@ -79,7 +79,8 @@ test('exact review hash is signed, input/review mutation cannot alter the artifa
     expect(review.details.nonce).toBe('7'); expect(review.maxFeeFri).toBe('68');
     expect(review.calls).toEqual(f.input.transaction.kind === 'invoke' ? f.input.transaction.calls : []);
     review.hash = '0x1';
-    if (f.input.transaction.kind === 'invoke') f.input.transaction.calls[0].calldata = ['999'];
+    // Not a felt, so it cannot appear by chance in the artifact's hex (the signature is random).
+    if (f.input.transaction.kind === 'invoke') f.input.transaction.calls[0].calldata = ['MUTATED_AFTER_REVIEW'];
     return true;
   } });
   expect(artifact.schema).toBe('kamui.kms-signed.v1'); expect(artifact.transactionHash).toBe(reviewedHash);
@@ -87,7 +88,7 @@ test('exact review hash is signed, input/review mutation cannot alter the artifa
   expect(f.calls.filter(call => call.method === 'starknet_chainId')).toHaveLength(2);
   const serialized = JSON.stringify(artifact);
   expect(serialized).not.toContain('keyId'); expect(serialized).not.toContain(f.input.keyId);
-  expect(serialized).not.toContain('rpc.invalid'); expect(serialized).not.toContain('999');
+  expect(serialized).not.toContain('rpc.invalid'); expect(serialized).not.toContain('MUTATED_AFTER_REVIEW');
 });
 test('approval rejection and changed state during review prevent KMS access', async () => {
   const f = fixture();

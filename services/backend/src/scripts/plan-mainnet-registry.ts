@@ -447,14 +447,15 @@ plan.push(withBounds({ id: 'B0', title: `declare JwkRegistry ${built.registry.cl
 plan.push(state.registryDeployed ? deployedRow('B', 'deploy JwkRegistry', state.registryDeployed) : withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: state.registryClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])) : 'not estimable before B0 lands (class not declared)', estimateNote: devNote }));
 plan.push(a1);
 plan.push(a2);
-// Nothing in this plan proposes an upgrade or a key writer, so both must read (0, 0) on the
-// deployed registry: `pending_upgrade()` and `pending_key_writer()` each return (felt, timestamp).
+// Nothing in this plan proposes an upgrade, a key writer or a revoker's removal, so all three must
+// read (0, 0) on the deployed registry: `pending_upgrade()`, `pending_key_writer()` and
+// `pending_revoker_removal()` each return (felt, timestamp).
 const pendingOf = async (view: string) => {
   const [value, readyAt] = await call(registry, view);
   return BigInt(value!) === 0n ? undefined : { value: '0x' + BigInt(value!).toString(16), readyAt: Number(BigInt(readyAt!)) };
 };
-const pending = state.registryDeployed ? { upgrade: await pendingOf('pending_upgrade'), keyWriter: await pendingOf('pending_key_writer') } : undefined;
-const pendingNames = [...(pending?.upgrade ? [`upgrade to ${pending.upgrade.value}`] : []), ...(pending?.keyWriter ? [`key writer ${pending.keyWriter.value}`] : [])];
+const pending = state.registryDeployed ? { upgrade: await pendingOf('pending_upgrade'), keyWriter: await pendingOf('pending_key_writer'), revokerRemoval: await pendingOf('pending_revoker_removal') } : undefined;
+const pendingNames = [...(pending?.upgrade ? [`upgrade to ${pending.upgrade.value}`] : []), ...(pending?.keyWriter ? [`key writer ${pending.keyWriter.value}`] : []), ...(pending?.revokerRemoval ? [`removal of revoker ${pending.revokerRemoval.value}`] : [])];
 const dRefused = declareRefusal({ registryDeployed: !!state.registryDeployed, c1Done, c2Done, governanceIsAdmin: governanceRoles?.defaultAdmin, pending: pendingNames });
 plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: dRefused ? dRefused : !artifactPinsRegistry || artifactCarriesSepoliaPin ? (NETWORK === 'mainnet' ? 'REFUSED: the built KamuiAccount does not carry this registry (stale or Sepolia build): run `scarb build` with the mainnet feature and re-run' : 'REFUSED: the built KamuiAccount does not carry the rehearsal registry, or still carries another network\'s: build the rehearsal class (runbook, Sepolia dress rehearsal, step D) and re-run') : state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
 plan.push(withBounds({ id: 'E1', title: `declare ProverExecutor ${built.executor.classHash} (compiled ${built.executor.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: state.executorClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_ProverExecutor', built.executor.compiledClassHash)), estimateNote: devNote }));
@@ -481,6 +482,7 @@ const out = {
     kmsAdminRoles: adminRoles ?? 'not read (registry not deployed)',
     pendingUpgrade: pending ? pending.upgrade ?? 'none' : 'not read (registry not deployed)',
     pendingKeyWriter: pending ? pending.keyWriter ?? 'none' : 'not read (registry not deployed)',
+    pendingRevokerRemoval: pending ? pending.revokerRemoval ?? 'none' : 'not read (registry not deployed)',
     governanceRoles: governanceRoles ?? 'not read (registry not deployed, or no --governance)',
     relayerRoles: relayerRoles ?? 'not read (registry not deployed, or no --relayer)',
   },
@@ -504,7 +506,7 @@ console.log(`ProverExecutor  ${executorDeploy.address}  (${state.executorDeploye
 console.log(`KamuiAccount    ${built.account.classHash}  (${state.accountClassDeclared ? 'declared' : 'not declared'}), compiled ${built.account.compiledClassHash}`);
 console.log(`JwkRegistry class ${JWK_REGISTRY_CLASS}  (${state.registryClassDeclared ? 'declared' : 'not declared: B0'})`);
 console.log(`The build produces the planned JwkRegistry class and the declared KmsK1Admin class: ${toolchainMatches}`);
-if (pending) console.log(`Pending on the registry: upgrade ${pending.upgrade ? `${pending.upgrade.value}, ready at ${new Date(pending.upgrade.readyAt * 1000).toISOString()}` : 'none'}; key writer ${pending.keyWriter ? `${pending.keyWriter.value}, ready at ${new Date(pending.keyWriter.readyAt * 1000).toISOString()}` : 'none'}${pendingNames.length ? ' (NOT EXPECTED by this plan: find out who proposed it; the admin or a revoker can cancel)' : ''}`);
+if (pending) console.log(`Pending on the registry: upgrade ${pending.upgrade ? `${pending.upgrade.value}, ready at ${new Date(pending.upgrade.readyAt * 1000).toISOString()}` : 'none'}; key writer ${pending.keyWriter ? `${pending.keyWriter.value}, ready at ${new Date(pending.keyWriter.readyAt * 1000).toISOString()}` : 'none'}; revoker removal ${pending.revokerRemoval ? `${pending.revokerRemoval.value}, ready at ${new Date(pending.revokerRemoval.readyAt * 1000).toISOString()}` : 'none'}${pendingNames.length ? ' (NOT EXPECTED by this plan: find out who proposed it; the admin can cancel any of them, a revoker the upgrade or the key writer)' : ''}`);
 if (adminRoles) console.log(`KMS admin roles on the registry: DEFAULT_ADMIN ${adminRoles.defaultAdmin}, REVOKER ${adminRoles.revoker}, KEY_WRITER ${adminRoles.keyWriter}${c2Done ? ' (handoff done)' : ' (handoff C2 pending)'}`);
 console.log(`Google kids: ${out.google.kids.map((k) => k.kid).join(', ')}\n`);
 for (const t of out.transactions) {

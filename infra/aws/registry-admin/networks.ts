@@ -54,7 +54,7 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   publicKey: '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d',
   account: '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
-  registry: '0x5dbb76de881f1060d186f26e8d7d10f18ac5423866608f722561b35bb1fc7e8',
+  registry: '0x75c837427cece6708a244ec2280602fe8ebdc6b8928bd3e136ac9cdf5a7f7f6',
   // OAuth client kamui-keychain-mainnet (runbook step C1).
   googleRecoveryAud: '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com',
   maxFeeFri: 5n * STRK,
@@ -244,7 +244,8 @@ const MAINNET_ENTRYPOINTS: Readonly<Record<string, (next: Felts, pins: MainnetPi
  *   earlier in the same transaction: the handoff to the governance account (C2) is atomic, so the
  *   registry is never left without an admin.
  * No `propose_upgrade`, `cancel_upgrade` or `upgrade`, no `propose_key_writer`, `cancel_key_writer`
- * or `grant_key_writer`, no `KEY_WRITER_ROLE` grant, revoke or renounce, no other target, no calldata
+ * or `grant_key_writer`, no `propose_revoker_removal`, `cancel_revoker_removal` or `remove_revoker`,
+ * no `KEY_WRITER_ROLE` grant, revoke or renounce, no other target, no calldata
  * that is short, long or malformed. Anything else:
  * `KMS_OPERATION_FORBIDDEN`. After C2 the admin holds KEY_WRITER_ROLE only, and the registry itself
  * refuses everything here except `initialize` and `set_key`. Whether a `set_key` modulus is the key
