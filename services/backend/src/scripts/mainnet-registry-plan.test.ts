@@ -1,0 +1,94 @@
+import { describe, expect, test } from 'bun:test';
+import { byteArray, constants, defaultDeployer, hash } from 'starknet';
+import {
+  ADMIN_SALT, EXECUTOR_SALT, JWK_REGISTRY_CLASS, KMS_K1_ADMIN_CLASS, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
+  assertReadOnlyMethod, boundsFromEstimate, initializeCall, kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri,
+  renounceRoleCall, setKeyCall, shortStringHex, strk, strkTransferCall, udcDeploy,
+} from './mainnet-registry-plan';
+
+// The mainnet registry-admin Cloud KMS key, version 1 (public), and what
+// infra/aws/registry-admin/gcp-admin-key.ts `describe` printed for it with salt kamui_registry_admin_v1.
+const PUBLIC_KEY = '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d';
+const DESCRIBE_CALLDATA = [
+  '289452698796243558753235287626960201458', '282481674086553060004656101687979639272',
+  '257277860313947331896454007738664856877', '164922295018085169387032733738649422482',
+];
+const DESCRIBE_ADDRESS = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
+
+describe('addresses', () => {
+  test('salts are the expected short strings', () => {
+    expect(ADMIN_SALT).toBe('0x6b616d75695f72656769737472795f61646d696e5f7631');
+    expect(REGISTRY_SALT).toBe('0x6a776b5f72656769737472795f736e665f7631');
+    expect(EXECUTOR_SALT).toBe('0x70726f7665725f6578656375746f725f7631'); // deploy-executor.ts
+    expect(() => shortStringHex('x'.repeat(32))).toThrow();
+  });
+
+  test('the KMS admin constructor and address match the operator tooling', () => {
+    expect(kmsAdminConstructorCalldata(PUBLIC_KEY).map((v) => BigInt(v).toString())).toEqual(DESCRIBE_CALLDATA);
+    expect(udcDeploy(KMS_K1_ADMIN_CLASS, ADMIN_SALT, kmsAdminConstructorCalldata(PUBLIC_KEY)).address).toBe(DESCRIBE_ADDRESS);
+    expect(() => kmsAdminConstructorCalldata('0x02' + 'ab'.repeat(32))).toThrow();
+  });
+
+  test('a unique = false UDC deploy matches starknet.js and a from-zero derivation', () => {
+    expect(UDC_ADDRESS).toBe(constants.UDC.ADDRESS);
+    expect(UDC_ENTRYPOINT).toBe(constants.UDC.ENTRYPOINT);
+    const ours = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]);
+    const theirs = defaultDeployer.buildDeployerCall({ classHash: JWK_REGISTRY_CLASS, salt: REGISTRY_SALT, unique: false, constructorCalldata: [DESCRIBE_ADDRESS] }, '0x1234');
+    expect(BigInt(ours.address)).toBe(BigInt(theirs.addresses[0]!));
+    expect(ours.call.calldata as string[]).toEqual((theirs.calls[0]!.calldata as string[]).map((v) => '0x' + BigInt(v).toString(16)));
+    // unique = false: the sender plays no part, so it equals a DEPLOY_ACCOUNT-style derivation from 0.
+    expect(BigInt(ours.address)).toBe(BigInt(hash.calculateContractAddressFromHash(REGISTRY_SALT, JWK_REGISTRY_CLASS, [DESCRIBE_ADDRESS], 0)));
+  });
+
+  test('component.cairo pins the registry this plan deploys', async () => {
+    const source = await Bun.file(`${import.meta.dir}/../../../../contracts/src/social/component.cairo`).text();
+    const registry = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]).address;
+    expect(mainnetRegistryConstant(source)).toBe(registry);
+  });
+});
+
+describe('calldata', () => {
+  test('initialize carries the audiences as (Issuer, ByteArray) pairs', () => {
+    const aud = '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com';
+    const call = initializeCall('0x1', [{ issuer: 0, aud }]);
+    const ba = byteArray.byteArrayFromString(aud);
+    expect((call.calldata as string[]).map(String)).toEqual(['1', '0', String(ba.data.length), ...ba.data.map((d) => BigInt(d).toString()), BigInt(ba.pending_word).toString(), String(ba.pending_word_len)]);
+    expect(() => initializeCall('0x1', [])).toThrow('NO_AUDIENCES');
+  });
+
+  test('set_key is issuer, kid, 24 limbs', () => {
+    const limbs = Array.from({ length: 24 }, (_, i) => BigInt(i + 1));
+    const call = setKeyCall('0x1', 0, '943a3a5d7d919625a454e489b75c29adab57acba', limbs);
+    expect(call.entrypoint).toBe('set_key');
+    expect((call.calldata as string[]).length).toBe(1 + 4 + 24);
+    expect((call.calldata as string[]).slice(-24).map(BigInt)).toEqual(limbs);
+    expect(() => setKeyCall('0x1', 0, 'k', limbs.slice(1))).toThrow();
+  });
+
+  test('roles and transfers', () => {
+    expect(REVOKER_ROLE).toBe(hash.getSelectorFromName('REVOKER_ROLE'));
+    expect(renounceRoleCall('0x1', REVOKER_ROLE, '0xabc').calldata).toEqual([REVOKER_ROLE, '0xabc']);
+    expect(strkTransferCall('0xabc', (1n << 128n) + 5n).calldata).toEqual(['0xabc', '0x5', '0x1']);
+  });
+});
+
+describe('fees', () => {
+  const estimate = { l1_gas_consumed: 0n, l1_gas_price: 10n, l2_gas_consumed: 100n, l2_gas_price: 3n, l1_data_gas_consumed: 7n, l1_data_gas_price: 2n, overall_fee: 314n };
+  test('bounds are 1.5x amounts, 2x prices, plus the validate allowance', () => {
+    const b = boundsFromEstimate(estimate, 50n);
+    expect(b.l2_gas).toEqual({ max_amount: 200n, max_price_per_unit: 6n });
+    expect(b.l1_data_gas).toEqual({ max_amount: 11n, max_price_per_unit: 4n });
+    expect(maxFeeFri(b)).toBe(200n * 6n + 11n * 4n);
+    expect(maxFeeFri(b, 1n)).toBe(200n * 7n + 11n * 4n);
+  });
+  test('STRK formatting', () => {
+    expect(strk(1_585_624_000_000_000_000n)).toBe('1.585624');
+    expect(strk(0n)).toBe('0.000000');
+  });
+});
+
+test('the planner can only call read-only JSON-RPC methods', () => {
+  for (const m of ['starknet_chainId', 'starknet_call', 'starknet_estimateFee', 'starknet_getClassHashAt', 'starknet_getNonce']) expect(() => assertReadOnlyMethod(m)).not.toThrow();
+  for (const m of ['starknet_addInvokeTransaction', 'starknet_addDeclareTransaction', 'starknet_addDeployAccountTransaction', 'starknet_simulateTransactions', 'starknet_traceTransaction'])
+    expect(() => assertReadOnlyMethod(m)).toThrow('PLANNER_METHOD_FORBIDDEN');
+});
