@@ -7,7 +7,7 @@ import { TEST_JWK, cairoFixture } from '../../test-fixtures';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { alertIdentity, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
+import { IncompletePassError, alertIdentity, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
 import { slot } from './governance';
 
 const GOOGLE = 'https://accounts.google.com';
@@ -614,6 +614,48 @@ describe('registry administration', () => {
       deps.provider.getClassHashAt = read;
       await expect(run(deps)).rejects.toThrow();
     }
+  });
+
+  test('an upgrade that breaks the key reads is still reported: governance alerts go out, then the pass fails', async () => {
+    const UPGRADED = '0xbeef';
+    const path = stateFile();
+    const lines: any[] = [];
+    const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+    try {
+      // The new class's get_key reverts: every stored-key read fails with something other than UNKNOWN_KID.
+      const broken = () => { throw new Error('ENTRYPOINT_FAILED'); };
+      const { deps, posts } = watcher([at('Upgraded', [UPGRADED], 205)], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x', broken);
+      deps.publishedIssuers = [GOOGLE];
+      deps.expectedClassHash = CLASS;
+      classHash = UPGRADED;
+      const failure = await watchOnce(deps, 200).catch((e) => e);
+      expect(failure).toBeInstanceOf(IncompletePassError);
+      expect(failure.governance.map((a: any) => a.reason)).toEqual(['UPGRADED', 'CLASS_HASH_MISMATCH']);
+      expect(lines.filter((l) => l.event === 'registry_governance_alert').map((l) => l.reason)).toEqual(['UPGRADED', 'CLASS_HASH_MISMATCH']);
+      expect(lines.some((l) => l.event === 'registry_keys_checked')).toBe(false);
+      expect(posts).toHaveLength(1);
+      expect(posts[0]!.body.text).toContain('2 alert(s)');
+
+      // With a state file: same alerts, the pass still fails and no boundary is written.
+      await expect(watchOnceWithState(deps, path, { chain: 'SN_SEPOLIA', registryAddress: '0x1' })).rejects.toBeInstanceOf(IncompletePassError);
+      expect(posts).toHaveLength(2);
+      expect(existsSync(path)).toBe(false);
+
+      // The event read failing does not hide the class-hash alert either.
+      const blind = watcher([], {}, 'https://hooks.test/x');
+      blind.deps.expectedClassHash = CLASS;
+      blind.deps.provider.getEvents = async () => { throw new Error('RPC_SOCKET_UNAVAILABLE'); };
+      await expect(watchOnce(blind.deps)).rejects.toBeInstanceOf(IncompletePassError);
+      expect(blind.posts).toHaveLength(1);
+      expect(blind.posts[0]!.body.alerts.map((a: any) => a.reason)).toEqual(['CLASS_HASH_MISMATCH']);
+
+      // A pass that fails with nothing found raises nothing.
+      classHash = CLASS;
+      const quiet = watcher([], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x', broken);
+      quiet.deps.publishedIssuers = [GOOGLE];
+      await expect(watchOnce(quiet.deps)).rejects.toBeInstanceOf(IncompletePassError);
+      expect(quiet.posts).toHaveLength(0);
+    } finally { classHash = CLASS; setLogSink(previous); }
   });
 });
 

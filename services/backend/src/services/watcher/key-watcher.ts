@@ -255,8 +255,26 @@ export function baselineIssuers(deps: Pick<WatcherDeps, 'publishedIssuers' | 'pu
   return [...new Set([...(deps.publishedIssuers ?? []), ...(deps.publishedIssuersWhenInRegistry ?? []).filter((iss) => held.has(iss))])];
 }
 
+/**
+ * A pass whose key checks could not finish. It carries the governance alerts the same pass did
+ * collect, so the caller can raise them before reporting the failure: an upgrade to a class whose
+ * `get_key` reverts or has another layout breaks the key checks, and is exactly the change that
+ * must still be reported.
+ */
+/** The log label of a failed pass: the class of what went wrong, never its message. */
+const failureName = (e: unknown): string => {
+  const cause = e instanceof IncompletePassError ? e.reason : e;
+  return cause instanceof Error ? cause.constructor.name : 'UNKNOWN';
+};
+
+export class IncompletePassError extends Error {
+  constructor(readonly governance: GovernanceAlert[], readonly reason: unknown) {
+    super(reason instanceof Error ? reason.message : 'WATCHER_PASS_INCOMPLETE');
+  }
+}
+
 /** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
-async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string): Promise<PassResult> {
+async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: number): Promise<CheckResult> {
   const events = await history(deps, toBlock);
   const publishedIssuers = baselineIssuers(deps, events);
   const wanted = new Set([...events.map(event => event.iss), ...publishedIssuers]);
@@ -266,11 +284,28 @@ async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?:
   result.alerts.push(...current.alerts);
   result.verified += current.verified;
   result.issuersUnavailable = [...new Set([...result.issuersUnavailable, ...current.issuersUnavailable])];
-  const administration = await governanceEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest', deps.knownAudiences);
-  const classHash = await checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock);
+  return result;
+}
+
+/**
+ * The governance checks run first and separately from each other and from the key checks, so a
+ * failure in one does not hide what another found. If anything failed, the pass throws
+ * IncompletePassError with the governance alerts that were collected; it never returns a partial
+ * result as if it were complete.
+ */
+async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string): Promise<PassResult> {
+  const failures: unknown[] = [];
+  const attempt = async <T>(check: () => Promise<T>): Promise<T | undefined> => {
+    try { return await check(); } catch (e) { failures.push(e); return undefined; }
+  };
+  const administration = await attempt(() => governanceEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest', deps.knownAudiences));
+  const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
+  const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
+  const keys = await attempt(() => checkKeys(deps, liveAfterBlock, toBlock));
+  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0]);
   return {
-    ...result,
-    governance: [...administration.filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash.alert ? [classHash.alert] : [])],
+    ...keys,
+    governance,
     governanceHistory: administration.filter((event) => !(event.blockNumber! > liveAfterBlock)),
     classHash: classHash.observed,
   };
@@ -316,7 +351,13 @@ export async function raise(alerts: Alert[], deps: Pick<WatcherDeps, 'webhookUrl
  * `liveAfterBlock` are held to the live rule; events are read up to `toBlock` (default latest).
  */
 export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string): Promise<{ code: 0 | 1 | 2; result: PassResult }> {
-  const result = await checkPass(deps, liveAfterBlock, toBlock, rememberedClassHash);
+  let result: PassResult;
+  try { result = await checkPass(deps, liveAfterBlock, toBlock, rememberedClassHash); }
+  catch (e) {
+    // The pass still fails (the caller exits 2 and no boundary is written), but what it did find is raised first.
+    if (e instanceof IncompletePassError) await raise([], deps, e.governance);
+    throw e;
+  }
   report(result);
   await raise(result.alerts, deps, result.governance);
   return { code: result.alerts.length || result.governance.length ? 1 : result.issuersUnavailable.length ? 2 : 0, result };
@@ -461,17 +502,17 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
   // Without a configured class hash, the first one read is what later polls are compared with.
   let firstClassHash: string | undefined;
   log('info', 'watcher_started', { from_block: deps.fromBlock, live_after_block: startBlock });
+  const isFresh = (id: string, inEffect: boolean) => {
+    const now = Date.now();
+    const last = raised.get(id);
+    if (last !== undefined && (!inEffect || now - last < repeatMs)) return false;
+    raised.set(id, now);
+    return true;
+  };
   while (true) {
     try {
       const result = await checkPass(deps, startBlock, undefined, firstClassHash);
       firstClassHash ??= result.classHash;
-      const now = Date.now();
-      const isFresh = (id: string, inEffect: boolean) => {
-        const last = raised.get(id);
-        if (last !== undefined && (!inEffect || now - last < repeatMs)) return false;
-        raised.set(id, now);
-        return true;
-      };
       const fresh = result.alerts.filter((alert) => isFresh(alertIdentity(alert), alert.inEffect));
       const freshGovernance = result.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect));
       result.unverifiable = result.unverifiable.filter((event) => {
@@ -485,7 +526,10 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
       report({ ...result, alerts: fresh, governance: freshGovernance });
       await raise(fresh, deps, freshGovernance);
     } catch (e) {
-      log('error', 'watcher_poll_failed', { error: e instanceof Error ? e.constructor.name : 'UNKNOWN' });
+      if (e instanceof IncompletePassError) {
+        await raise([], deps, e.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect)));
+      }
+      log('error', 'watcher_poll_failed', { error: failureName(e) });
     }
     await Bun.sleep(pollMs);
   }
@@ -542,7 +586,7 @@ async function main(): Promise<void> {
       if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
         log('error', 'watcher_state_refused', { error: message });
         code = 1;
-      } else log('error', 'watcher_poll_failed', { error: e instanceof Error ? e.constructor.name : 'UNKNOWN' });
+      } else log('error', 'watcher_poll_failed', { error: failureName(e) });
     }
     process.exit(code);
   }
