@@ -11,15 +11,15 @@ Install the SDK and `starknet`. Before the first npm release, install the SDK fr
 ::: code-group
 
 ```sh [npm]
-npm install @kamui/sdk starknet@11.12.0
+npm install @starknetfoundation/kamui-sdk starknet@11.12.0
 ```
 
 ```sh [pnpm]
-pnpm add @kamui/sdk starknet@11.12.0
+pnpm add @starknetfoundation/kamui-sdk starknet@11.12.0
 ```
 
 ```sh [bun]
-bun add @kamui/sdk starknet@11.12.0
+bun add @starknetfoundation/kamui-sdk starknet@11.12.0
 ```
 
 :::

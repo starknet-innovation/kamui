@@ -1,5 +1,5 @@
 // Frame mode: connect and approve in a frame over the page. Nothing is reloaded, no window opens.
-import { KeychainFrameError, connectWithFrame, executeWithFrame, loadConnection, prepareFrame, type Connection } from '@kamui/sdk';
+import { KeychainFrameError, connectWithFrame, executeWithFrame, loadConnection, prepareFrame, type Connection } from '@starknetfoundation/kamui-sdk';
 
 const KEYCHAIN_URL = 'https://sepolia.kamui.page';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';

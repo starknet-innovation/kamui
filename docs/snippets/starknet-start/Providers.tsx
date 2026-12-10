@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { sepolia } from '@starknetfoundation/starknet-start-chains';
 import { jsonRpcProvider } from '@starknetfoundation/starknet-start-providers';
 import { StarknetConfig } from '@starknetfoundation/starknet-start-react';
-import { useKamuiReconnect } from '@kamui/sdk/starknet-start';
+import { useKamuiReconnect } from '@starknetfoundation/kamui-sdk/starknet-start';
 import { RPC_URL, kamui } from './kamui';
 
 /**

@@ -1,4 +1,4 @@
-# Builds, tests and packs @kamui/sdk, and publishes it to npm from a release tag.
+# Builds, tests and packs @starknetfoundation/kamui-sdk, and publishes it to npm from a release tag.
 #
 # On a pull request that touches the SDK: typecheck, the SDK test suite, build, then the packed
 # tarball is used from a scratch project (plain Node, Bun, and the type declarations;
@@ -140,7 +140,7 @@ jobs:
           tar -xzf ./*.tgz package/package.json
           node -e '
             const p = require("./package/package.json");
-            if (p.name !== "@kamui/sdk") { console.error("::error::unexpected package name " + p.name); process.exit(1); }
+            if (p.name !== "@starknetfoundation/kamui-sdk") { console.error("::error::unexpected package name " + p.name); process.exit(1); }
             if (p.private === true) { console.error("::error::sdk/package.json is \"private\": true."); process.exit(1); }
             if ("sdk-v" + p.version !== process.env.GITHUB_REF_NAME) { console.error("::error::tarball version " + p.version + " does not match " + process.env.GITHUB_REF_NAME); process.exit(1); }
             console.log("tag=" + (p.version.includes("-") ? "next" : "latest"));

@@ -19,7 +19,7 @@ import {
   type ConnectOptions,
   type Connection,
   type KeyValueStore,
-} from '@kamui/sdk';
+} from '@starknetfoundation/kamui-sdk';
 
 export type NodeConnectOptions = Omit<ConnectOptions, 'redirectUri'> & {
   provider: ProviderInterface;

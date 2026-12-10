@@ -1,12 +1,12 @@
-# Publishing `@kamui/sdk`
+# Publishing `@starknetfoundation/kamui-sdk`
 
-`@kamui/sdk` is published to npm by the [sdk-package](../.github/workflows/sdk-package.yml) workflow, with [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): GitHub Actions proves its identity to npm with a short-lived OIDC token, so no npm token is stored anywhere. Each published version carries a provenance attestation that links it to the commit and workflow run that built it.
+`@starknetfoundation/kamui-sdk` is published to npm by the [sdk-package](../.github/workflows/sdk-package.yml) workflow, with [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): GitHub Actions proves its identity to npm with a short-lived OIDC token, so no npm token is stored anywhere. Each published version carries a provenance attestation that links it to the commit and workflow run that built it.
 
 ## One-time setup
 
 These are done once, by a person, outside this repository.
 
-1. **Create the `@kamui` scope on npmjs.com.** Sign in, then Add Organization, name `kamui` (the free plan is enough for public packages). Turn on two-factor authentication for every member.
+1. **Use the `starknetfoundation` npm org.** It already exists ([its packages](https://www.npmjs.com/settings/starknetfoundation/packages)). Whoever does step 3 needs publish rights in it; every member should have two-factor authentication on.
 2. **Create the `npm` environment in GitHub.** In starknet-innovation/kamui: Settings, Environments, New environment, name `npm`.
    - Required reviewers: add the people who approve a release. Tick "Prevent self-review".
    - Deployment branches and tags: "Selected branches and tags", add the tag rule `sdk-v*`.
@@ -18,10 +18,10 @@ These are done once, by a person, outside this repository.
    npm version 0.0.0 --no-git-tag-version
    npm publish --access public --no-provenance
    git checkout package.json
-   npm deprecate @kamui/sdk@0.0.0 "placeholder, use a later version"
+   npm deprecate @starknetfoundation/kamui-sdk@0.0.0 "placeholder, use a later version"
    ```
 
-   Then on npmjs.com, open `@kamui/sdk`, Settings, Trusted Publisher, GitHub Actions:
+   Then on npmjs.com, open `@starknetfoundation/kamui-sdk`, Settings, Trusted Publisher, GitHub Actions:
    - Organization or user: `starknet-innovation`
    - Repository: `kamui`
    - Workflow filename: `sdk-package.yml`
@@ -43,4 +43,4 @@ These are done once, by a person, outside this repository.
 
 The workflow refuses a tag that does not equal `sdk-v` plus the version in `package.json`, a tag on a commit that is not on `main`, and a package marked `"private"`.
 
-A published version cannot be republished. If something is wrong, deprecate it (`npm deprecate @kamui/sdk@<version> "<reason>"`) and release the next patch version.
+A published version cannot be republished. If something is wrong, deprecate it (`npm deprecate @starknetfoundation/kamui-sdk@<version> "<reason>"`) and release the next patch version.

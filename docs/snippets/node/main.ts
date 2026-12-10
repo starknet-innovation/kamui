@@ -1,6 +1,6 @@
 // bun run main.ts
 import { RpcProvider } from 'starknet';
-import { sessionCall, sponsor } from '@kamui/sdk';
+import { sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
 import { connect } from './connect';
 import { fileStore } from './file-store';
 

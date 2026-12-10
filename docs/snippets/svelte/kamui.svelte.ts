@@ -13,7 +13,7 @@ import {
   sessionCall,
   sponsor,
   type Connection,
-} from '@kamui/sdk';
+} from '@starknetfoundation/kamui-sdk';
 
 export const KEYCHAIN_URL = 'https://sepolia.kamui.page';
 export const SPONSOR_URL = '/api/kamui/sponsor'; // your server route, see "Sponsorship"

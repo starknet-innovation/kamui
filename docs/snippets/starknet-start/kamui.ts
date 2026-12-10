@@ -1,6 +1,6 @@
 // Kamui as a wallet for Starknet Start. Created once, outside any component.
 import { RpcProvider } from 'starknet';
-import { KamuiStandardWallet, registerKamuiStandardWallet } from '@kamui/sdk/starknet-start';
+import { KamuiStandardWallet, registerKamuiStandardWallet } from '@starknetfoundation/kamui-sdk/starknet-start';
 
 /** Any Starknet Sepolia JSON-RPC endpoint. */
 export const RPC_URL = 'https://YOUR-SEPOLIA-RPC';

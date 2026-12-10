@@ -4,7 +4,7 @@ TypeScript helpers for Kamui accounts, on starknet.js 11: where an account lives
 
 It covers the login (from a Google or Apple sign-in to a device key that owns the account) and what happens once a user has an account. Storing the login attempt across the redirect, and the redirect itself, are left to the caller (the keychain).
 
-Not audited, like the contracts. It builds as the npm package `@kamui/sdk` (ESM and type declarations, `starknet` as a peer dependency); see [Package](#package). Code in this repository imports `src/` directly.
+Not audited, like the contracts. It builds as the npm package `@starknetfoundation/kamui-sdk` (ESM and type declarations, `starknet` as a peer dependency); see [Package](#package). Code in this repository imports `src/` directly.
 
 ## What is in it
 
@@ -28,7 +28,7 @@ Not audited, like the contracts. It builds as the npm package `@kamui/sdk` (ESM 
 | `watch` | `watchSession`: tells an app once when its session ends (expiry timer, and the account's `SessionKeyRevoked` / `AllSessionsRevoked` / `SessionKeySet` events, polled or pushed over a WebSocket), with the reason. `checkSessionEnded` and `isSessionRefusal` for a failed call; `sessionEventTracker` and `SESSION_END_EVENT_KEYS` for your own event source. |
 | `sessionAccount` | `createSessionAccount`: a starknet.js `Account` that signs as a session, for self-paid transactions. |
 | `wallet` | `KamuiWallet`: the app side of `keychain` behind the get-starknet wallet-object interface (`request`, `on`, `off`). Resumes after the redirect, routes `execute` through `sessionCall` and refuses calls outside the session with a `KamuiWalletError`. |
-| `starknet-start` | `KamuiStandardWallet` (a wallet-standard wallet over `KamuiWallet`) and `useKamuiReconnect`, for Starknet Start (`@starknetfoundation/starknet-start-react` 2). Not part of the main entry point: import `@kamui/sdk/starknet-start`. React 19, Starknet Start and `@starknet-io/get-starknet-core` are optional peers. |
+| `starknet-start` | `KamuiStandardWallet` (a wallet-standard wallet over `KamuiWallet`) and `useKamuiReconnect`, for Starknet Start (`@starknetfoundation/starknet-start-react` 2). Not part of the main entry point: import `@starknetfoundation/kamui-sdk/starknet-start`. React 19, Starknet Start and `@starknet-io/get-starknet-core` are optional peers. |
 
 ## Client-side login proving
 
@@ -44,7 +44,7 @@ An owner approves a session for a game, limited to one contract and to 150 token
 import {
   KamuiReader, createSessionCalls, newKeyPair, nextSessionNonce,
   ownerOutsideExecution, sessionOutsideExecution,
-} from '@kamui/sdk';
+} from '@starknetfoundation/kamui-sdk';
 
 const reader = new KamuiReader(provider, account);
 const session = { ...newKeyPair(), validUntil: Math.floor(Date.now() / 1000) + 3600 };
@@ -83,7 +83,7 @@ A session that pays its own fees uses `createSessionAccount(...)` and then `exec
 ## Logging in
 
 ```ts
-import { beginLogin, authUrl, parseLoginRedirect, fetchPepper, completeLogin, httpRecoverBackend, newKeyPair } from '@kamui/sdk';
+import { beginLogin, authUrl, parseLoginRedirect, fetchPepper, completeLogin, httpRecoverBackend, newKeyPair } from '@starknetfoundation/kamui-sdk';
 
 // Before the redirect: keep `device` and `attempt` (the attempt holds no secret key).
 const device = newKeyPair();
@@ -114,7 +114,7 @@ const login = await completeLogin({
 An owner is `(kind, pubkey)`. A Stark key (`STARK`) keeps signing `[r, s]`, and everything above still works unchanged. A passkey (`WEBAUTHN_P256`) or a Starknet wallet (`STARK_SNIP12`) signs the envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]`, where `slot` is the owner's position in the account's set, read with `reader.ownerSlot(kind, pubkey)` right before signing and never cached across owner changes.
 
 ```ts
-import { KamuiReader, addOwnerOfKindCall, createOwnerAccount, ownerOutsideExecutionWith, passkeyOwnerSigner, registerPasskey, signNewOwnerWith } from '@kamui/sdk';
+import { KamuiReader, addOwnerOfKindCall, createOwnerAccount, ownerOutsideExecutionWith, passkeyOwnerSigner, registerPasskey, signNewOwnerWith } from '@starknetfoundation/kamui-sdk';
 
 // A signed-in device registers a passkey on this device's authenticator and adds it as an owner.
 const passkey = await registerPasskey({ rpId: location.hostname, rpName: 'Kamui', account, label: 'Kamui' });
@@ -159,11 +159,11 @@ bun run build          # dist/: ESM and .d.ts, from src/ only
 bun run test:package   # npm pack, then use the tarball from a scratch project
 ```
 
-`test:package` (`scripts/check-package.mjs`) checks the tarball's file list, imports `@kamui/sdk` under plain Node and Bun with only `starknet` installed, and type-checks its declarations under `NodeNext` and `Bundler` resolution. It then installs the optional peers and does the same for `@kamui/sdk/starknet-start`. It needs npm and the network.
+`test:package` (`scripts/check-package.mjs`) checks the tarball's file list, imports `@starknetfoundation/kamui-sdk` under plain Node and Bun with only `starknet` installed, and type-checks its declarations under `NodeNext` and `Bundler` resolution. It then installs the optional peers and does the same for `@starknetfoundation/kamui-sdk/starknet-start`. It needs npm and the network.
 
 Relative imports in `src/` carry a `.js` extension (`./utils.js`). That is what makes the built files load in plain Node; `tsconfig.build.json` rejects an import without it, and `test:package` looks for one in `dist/` as well.
 
-The package is public on npm as `@kamui/sdk` once the first version is released. A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `kamui-sdk-<version>.tgz`.
+The package is public on npm as `@starknetfoundation/kamui-sdk` once the first version is released. A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `starknetfoundation-kamui-sdk-<version>.tgz`.
 
 ## Tests
 

@@ -1,5 +1,5 @@
 {
-  "name": "@kamui/sdk",
+  "name": "@starknetfoundation/kamui-sdk",
   "version": "0.2.0",
   "description": "TypeScript SDK for Kamui accounts: owners, sessions, spending limits and sponsored calls.",
   "license": "MIT",

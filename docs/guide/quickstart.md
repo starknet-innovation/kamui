@@ -4,20 +4,20 @@ This page gets a browser app from nothing to a sponsored session call. Framework
 
 ## 1. Add the SDK
 
-`@kamui/sdk` is a built ESM package with type declarations. `starknet` is a peer dependency: your app installs it, and the SDK uses your copy. The SDK needs `starknet` 11 and is tested against 11.12.0.
+`@starknetfoundation/kamui-sdk` is a built ESM package with type declarations. `starknet` is a peer dependency: your app installs it, and the SDK uses your copy. The SDK needs `starknet` 11 and is tested against 11.12.0.
 
 ::: code-group
 
 ```sh [npm]
-npm install @kamui/sdk starknet@11.12.0
+npm install @starknetfoundation/kamui-sdk starknet@11.12.0
 ```
 
 ```sh [pnpm]
-pnpm add @kamui/sdk starknet@11.12.0
+pnpm add @starknetfoundation/kamui-sdk starknet@11.12.0
 ```
 
 ```sh [bun]
-bun add @kamui/sdk starknet@11.12.0
+bun add @starknetfoundation/kamui-sdk starknet@11.12.0
 ```
 
 :::
@@ -25,12 +25,12 @@ bun add @kamui/sdk starknet@11.12.0
 No alias or bundler setting is needed. The package works with Vite, Next.js, SvelteKit, Bun and plain Node.js 22.12 or later (starknet.js 11's minimum).
 
 ::: warning Before the first npm release
-`@kamui/sdk` has not been released to npm yet. Until it is, build the same package from the [Kamui repository](https://github.com/starknet-innovation/kamui) and install the file:
+`@starknetfoundation/kamui-sdk` has not been released to npm yet. Until it is, build the same package from the [Kamui repository](https://github.com/starknet-innovation/kamui) and install the file:
 
 ```sh
 git clone https://github.com/starknet-innovation/kamui
-(cd kamui/sdk && bun install && npm pack)   # writes kamui-sdk-0.2.0.tgz
-npm install ./kamui/sdk/kamui-sdk-0.2.0.tgz starknet@11.12.0
+(cd kamui/sdk && bun install && npm pack)   # writes starknetfoundation-kamui-sdk-0.2.0.tgz
+npm install ./kamui/sdk/starknetfoundation-kamui-sdk-0.2.0.tgz starknet@11.12.0
 ```
 
 Everything else on this site is the same either way.
@@ -48,7 +48,7 @@ Add the [sponsor route](/guide/sponsorship#your-sponsor-route) to your server. W
 ## 3. Connect
 
 ```ts
-import { beginConnect } from '@kamui/sdk';
+import { beginConnect } from '@starknetfoundation/kamui-sdk';
 
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 
@@ -75,7 +75,7 @@ location.assign(
 When the user comes back, the answer is in the URL fragment:
 
 ```ts
-import { finishConnect, loadConnection } from '@kamui/sdk';
+import { finishConnect, loadConnection } from '@starknetfoundation/kamui-sdk';
 
 const connection = finishConnect(location.hash, localStorage) ?? loadConnection(localStorage);
 history.replaceState(null, '', location.pathname); // take the answer out of the address bar
@@ -86,7 +86,7 @@ history.replaceState(null, '', location.pathname); // take the answer out of the
 ## 5. Send a sponsored call
 
 ```ts
-import { sessionCall, sponsor } from '@kamui/sdk';
+import { sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
 
 const prepared = await sessionCall(connection, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }], provider);
 const transactionHash = await sponsor('/api/kamui/sponsor', prepared!.call);
