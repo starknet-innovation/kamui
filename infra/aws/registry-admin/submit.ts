@@ -57,6 +57,8 @@ function hex(value: string | bigint | number): string { return `0x${BigInt(value
 /** Recompute from every signed field, verify the K1 signature, bind to exact operator input and operation. */
 export function prepareSubmission(rawInput: OperatorInput, rawArtifact: unknown): Prepared {
   const input = parseOperatorInput(rawInput), artifact = record(structuredClone(rawArtifact));
+  // This sender is the Sepolia acceptance path only. Mainnet transactions are submitted by hand.
+  if (input.network !== 'sepolia') throw new Error('SUBMIT_NETWORK_FORBIDDEN');
   exactKeys(artifact, ['schema', 'kind', 'transactionHash', 'signature', 'account', 'classHash', 'chainId', 'transaction', 'observation']);
   if (artifact.schema !== 'kamui.kms-signed.v1' || artifact.kind !== input.transaction.kind
     || integer(artifact.account) !== integer(input.accountAddress) || integer(artifact.classHash) !== integer(input.classHash)

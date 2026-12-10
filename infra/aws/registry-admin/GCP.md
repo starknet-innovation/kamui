@@ -56,14 +56,14 @@ This performs only the two read calls above (no signing, no RPC) and prints `pub
 Copy [operator-input.gcp.example.json](operator-input.gcp.example.json) to a private `0700` directory (file mode `0600`). It is the AWS schema with `"provider": "gcp"`, `keyId` = the key version name, and **no `region`**. AWS inputs (no `provider`, or `"provider": "aws"` with `region`) are unchanged.
 
 ```sh
-"$KAMUI_BUN" operator.ts check --input /absolute/private/operator-input.json
-"$KAMUI_BUN" operator.ts sign --input /absolute/private/operator-input.json \
+"$KAMUI_BUN" operator.ts check --network sepolia --input /absolute/private/operator-input.json
+"$KAMUI_BUN" operator.ts sign --network sepolia --input /absolute/private/operator-input.json \
   --output /absolute/private/operator-signed.json
 ```
 
 Everything in [OPERATOR.md](OPERATOR.md) applies: `check` reads RPC only and contacts no KMS; `sign` requires a TTY, shows the full review and needs `SIGN <exact hash>` typed before any token is requested or KMS contacted. Deployment of the new account and the paid-test path continue through [SUBMIT.md](SUBMIT.md) with the same input.
 
-The signer still pins the Sepolia chain id; production use on mainnet needs a separate reviewed change.
+Every command now takes an explicit `--network sepolia|mainnet`. A `kamui.kms-operator.v1` input (like the example) means Sepolia. Mainnet needs a `kamui.kms-operator.v2` input with `"network": "mainnet"`, the pinned key ring `kamui-registry-admin-mainnet` (key `registry-admin`, version 1) and the pinned admin account. It is normally built with `operator.ts prepare` from the planner's output. See [Signing C1 and C2 with Cloud KMS](../../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms). Nothing here submits a mainnet transaction.
 
 ## 3. Role handoff (manual, out of scope here)
 

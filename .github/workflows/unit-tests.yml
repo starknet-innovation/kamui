@@ -21,6 +21,7 @@ on:
       - 'services/pepper/**'
       - 'contracts/**'
       - 'presets/**'
+      - 'infra/aws/registry-admin/**'
       - '.github/workflows/unit-tests.yml'
   push:
     branches:
@@ -34,6 +35,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # KmsK1Admin operator tooling (Sepolia and mainnet signing). Synthetic keys, fake KMS and RPC only.
+  # It typechecks against a few backend modules (live-sepolia.ts), so the backend is installed too.
+  registry-admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          for dir in infra/aws/registry-admin services/backend; do (cd "$dir" && bun install --frozen-lockfile); done
+
+      - name: Typecheck
+        working-directory: infra/aws/registry-admin
+        run: bun run typecheck
+
+      - name: Test
+        working-directory: infra/aws/registry-admin
+        run: bun test
+
   sdk:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -22,7 +22,7 @@ function fixture(approve: Config['approve'] = async () => true) {
       return { KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: high.toBytes('der'), $metadata: {} };
     },
   };
-  const config: Config = { keyId, publicKey, accountAddress: '0x123', classHash: '0x456', maxFeeFri: 1000n, approve };
+  const config: Config = { network: 'sepolia', keyId, publicKey, accountAddress: '0x123', classHash: '0x456', maxFeeFri: 1000n, approve };
   const signer = new KmsK1Signer(port, config);
   const details: InvocationsSignerDetails = {
     walletAddress: config.accountAddress, chainId: constants.StarknetChainId.SN_SEPOLIA,

@@ -1,14 +1,18 @@
 /** Manual operator signing. Read-only RPC + KMS (AWS or GCP) signatures; deliberately no broadcast method. */
-import { constants, hash, CallData, type Call, type InvocationsSignerDetails, type DeployAccountSignerDetails } from 'starknet';
+import { hash, CallData, stark, transaction, type Call, type InvocationsSignerDetails, type DeployAccountSignerDetails } from 'starknet';
 import { constants as fsConstants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { KmsK1Signer, awsKmsPort, type K1Provider, type KmsPort, type Review } from './signer';
 import { GCP_KEY_VERSION, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
+import { CHAIN_ID, MAINNET_PINS, assertMainnetCalls, parseNetwork, type MainnetPins, type Network } from './networks';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
+/** v1: Sepolia only, no `network` field (kept so existing private inputs still parse). */
 const SCHEMA = 'kamui.kms-operator.v1';
+/** v2: `network` is required and explicit; the only schema that can express mainnet. */
+const SCHEMA_V2 = 'kamui.kms-operator.v2';
 const LIMIT = 256 * 1024;
 export type ReadMethod = 'starknet_chainId' | 'starknet_getBlockWithTxHashes'
   | 'starknet_getClassHashAt' | 'starknet_getNonce' | 'starknet_call' | 'starknet_getClass';
@@ -20,7 +24,9 @@ type WireBounds = Record<'l1_gas' | 'l2_gas' | 'l1_data_gas', { max_amount: stri
 export type OperatorInvokeDetails = Omit<InvocationsSignerDetails, 'resourceBounds'> & { resourceBounds: WireBounds };
 export type OperatorDeployDetails = Omit<DeployAccountSignerDetails, 'resourceBounds'> & { resourceBounds: WireBounds };
 export interface OperatorInput {
-  schema: typeof SCHEMA;
+  schema: typeof SCHEMA | typeof SCHEMA_V2;
+  /** Always set after parsing: v1 inputs are Sepolia, v2 inputs say which network explicitly. */
+  network: Network;
   /** Omitted or `aws`: AWS KMS (requires `region`, `keyId` is the key ARN). `gcp`: Cloud KMS key version name, no `region`. */
   provider?: 'aws' | 'gcp'; region?: string; keyId: string; publicKey: string;
   accountAddress: string; classHash: string; maxFeeFri: string; rpcUrl: string;
@@ -32,6 +38,19 @@ export interface SignedArtifact {
   schema: 'kamui.kms-signed.v1'; kind: 'invoke' | 'deploy'; transactionHash: string;
   signature: string[]; account: string; classHash: string; chainId: string;
   transaction: OperatorInput['transaction']; observation: Observation;
+}
+/** The exact JSON-RPC request that would submit a signed transaction. This tooling never sends it. */
+export interface BroadcastRequest {
+  jsonrpc: '2.0'; id: 1;
+  method: 'starknet_addInvokeTransaction' | 'starknet_addDeployAccountTransaction';
+  params: Record<string, unknown>;
+}
+/**
+ * Mainnet signature output. A different schema from v1 so the Sepolia submitter (submit.ts) refuses
+ * it outright; `unsentRequest` is for the operator to submit by hand after the checks in the runbook.
+ */
+export interface MainnetSignedArtifact extends Omit<SignedArtifact, 'schema'> {
+  schema: 'kamui.kms-signed.v2'; network: 'mainnet'; unsentRequest: BroadcastRequest;
 }
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('OPERATOR_INPUT_INVALID');
@@ -58,7 +77,7 @@ function calldata(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > 16384) throw new Error('OPERATOR_INPUT_INVALID');
   return value.map(n => numberString(n));
 }
-function details(raw: unknown, kind: 'invoke' | 'deploy'): Record<string, unknown> {
+function details(raw: unknown, kind: 'invoke' | 'deploy', network: Network): Record<string, unknown> {
   const item = object(raw);
   const common = ['chainId', 'version', 'nonce', 'tip', 'resourceBounds', 'paymasterData',
     'accountDeploymentData', 'nonceDataAvailabilityMode', 'feeDataAvailabilityMode'];
@@ -66,7 +85,7 @@ function details(raw: unknown, kind: 'invoke' | 'deploy'): Record<string, unknow
     : ['contractAddress', 'classHash', 'addressSalt', 'constructorCalldata'])]);
   for (const name of ['chainId', 'version', 'nonce']) numberString(item[name]);
   numberString(item.tip, 1n << 64n);
-  if (BigInt(item.chainId as string) !== BigInt(constants.StarknetChainId.SN_SEPOLIA)
+  if (BigInt(item.chainId as string) !== BigInt(CHAIN_ID[network])
     || ![3n, (1n << 128n) + 3n].includes(BigInt(item.version as string)))
     throw new Error('OPERATOR_DOMAIN_INVALID');
   if (item.nonceDataAvailabilityMode !== 'L1' || item.feeDataAvailabilityMode !== 'L1')
@@ -94,16 +113,26 @@ function details(raw: unknown, kind: 'invoke' | 'deploy'): Record<string, unknow
 /** Exact schema rejects secret-key fields and arbitrary RPC/transaction extensions at every level. */
 export function parseOperatorInput(raw: unknown): OperatorInput {
   const data = object(raw);
-  const common = ['schema', 'keyId', 'publicKey', 'accountAddress', 'classHash', 'maxFeeFri', 'rpcUrl', 'transaction'];
+  let network: Network;
+  if (data.schema === SCHEMA) {
+    // v1 predates mainnet: it means Sepolia. A `network` key is tolerated only as 'sepolia' (re-parsing).
+    if (Object.hasOwn(data, 'network') && data.network !== 'sepolia') throw new Error('OPERATOR_INPUT_INVALID');
+    network = 'sepolia';
+  } else if (data.schema === SCHEMA_V2) {
+    try { network = parseNetwork(data.network); } catch { throw new Error('OPERATOR_NETWORK_REQUIRED'); }
+    if (network === 'mainnet' && data.provider !== 'gcp') throw new Error('OPERATOR_INPUT_INVALID');
+  } else throw new Error('OPERATOR_INPUT_INVALID');
+  const common = ['schema', 'keyId', 'publicKey', 'accountAddress', 'classHash', 'maxFeeFri', 'rpcUrl', 'transaction',
+    ...(data.schema === SCHEMA_V2 ? ['network'] : [])];
+  const optional = data.schema === SCHEMA ? ['network'] : [];
   if (data.provider === 'gcp') {
-    keys(data, [...common, 'provider']);
+    keys(data, [...common, 'provider'], optional);
     if (!GCP_KEY_VERSION.test(text(data.keyId))) throw new Error('OPERATOR_INPUT_INVALID');
   } else if (data.provider === undefined || data.provider === 'aws') {
-    keys(data, [...common, 'region'], ['provider']);
+    keys(data, [...common, 'region'], ['provider', ...optional]);
     if (!/^[a-z0-9-]{3,40}$/.test(text(data.region))) throw new Error('OPERATOR_INPUT_INVALID');
     text(data.keyId);
   } else throw new Error('OPERATOR_INPUT_INVALID');
-  if (data.schema !== SCHEMA) throw new Error('OPERATOR_INPUT_INVALID');
   text(data.publicKey);
   numberString(data.accountAddress, FIELD, true); numberString(data.classHash, FIELD, true);
   numberString(data.maxFeeFri, 1n << 256n, true);
@@ -114,7 +143,7 @@ export function parseOperatorInput(raw: unknown): OperatorInput {
   const tx = object(data.transaction);
   if (tx.kind !== 'invoke' && tx.kind !== 'deploy') throw new Error('OPERATOR_INPUT_INVALID');
   keys(tx, tx.kind === 'invoke' ? ['kind', 'calls', 'details'] : ['kind', 'details']);
-  details(tx.details, tx.kind);
+  details(tx.details, tx.kind, network);
   if (tx.kind === 'invoke') {
     if (!Array.isArray(tx.calls) || tx.calls.length < 1 || tx.calls.length > 64) throw new Error('OPERATOR_INPUT_INVALID');
     for (const rawCall of tx.calls) {
@@ -124,7 +153,7 @@ export function parseOperatorInput(raw: unknown): OperatorInput {
       calldata(call.calldata);
     }
   }
-  return structuredClone(data) as unknown as OperatorInput;
+  return { ...structuredClone(data), network } as unknown as OperatorInput;
 }
 export class HttpReadRpc implements ReadRpc {
   private id = 0;
@@ -177,17 +206,20 @@ export function canonicalClassHash(raw: any): string {
   if (!Array.isArray(abi)) throw new Error('OPERATOR_CLASS_MISMATCH');
   return hash.computeContractClassHash({ ...raw, abi });
 }
-export async function preflight(input: OperatorInput, rpc: ReadRpc): Promise<Observation> {
+export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins: MainnetPins = MAINNET_PINS): Promise<Observation> {
   // Offline pin check only: the GCP provider is lazy and this one can never obtain a token.
   const offline = input.provider === 'gcp'
     ? gcpKmsProvider(input.keyId, { tokenSource: async () => { throw new Error('KMS_TOKEN_UNAVAILABLE'); } })
     : {} as KmsPort;
-  const pinned = new KmsK1Signer(offline, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false });
+  const pinned = new KmsK1Signer(offline, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false },
+    { mainnetPins });
+  // The mainnet call allowlist is checked here too, so `check` fails before anyone reviews a hash.
+  if (input.network === 'mainnet' && input.transaction.kind === 'invoke') assertMainnetCalls(input.transaction.calls, mainnetPins);
   const expected = pinned.constructorCalldata();
   if (input.transaction.kind === 'invoke' && !equalNumber(input.transaction.details.walletAddress, input.accountAddress))
     throw new Error('OPERATOR_ACCOUNT_MISMATCH');
   const chainId = await rpc.request('starknet_chainId', {});
-  if (!equalNumber(chainId, constants.StarknetChainId.SN_SEPOLIA)) throw new Error('OPERATOR_CHAIN_MISMATCH');
+  if (!equalNumber(chainId, CHAIN_ID[input.network])) throw new Error('OPERATOR_CHAIN_MISMATCH');
   const block = object(await rpc.request('starknet_getBlockWithTxHashes', { block_id: 'latest' }));
   const blockHash = numberString(block.block_hash, FIELD, true);
   if (!['ACCEPTED_ON_L1', 'ACCEPTED_ON_L2'].includes(String(block.status))) throw new Error('OPERATOR_BLOCK_INVALID');
@@ -227,18 +259,21 @@ export async function preflight(input: OperatorInput, rpc: ReadRpc): Promise<Obs
 }
 export async function reviewAndSign(raw: OperatorInput, dependencies: {
   rpc: ReadRpc; kms: KmsPort | K1Provider; confirm: (review: Review) => Promise<boolean>;
-}): Promise<SignedArtifact> {
+  /** Tests only. */
+  mainnetPins?: MainnetPins;
+}): Promise<SignedArtifact | MainnetSignedArtifact> {
   const input = parseOperatorInput(raw);
-  let observation = await preflight(input, dependencies.rpc);
+  const pins = dependencies.mainnetPins ?? MAINNET_PINS;
+  let observation = await preflight(input, dependencies.rpc, pins);
   let signedReview: Review | undefined;
   const signer = new KmsK1Signer(dependencies.kms, { ...input, maxFeeFri: BigInt(input.maxFeeFri),
     approve: async review => {
       if (await dependencies.confirm(structuredClone(review)) !== true) return false;
       // The operator may have left the prompt open: check again immediately before KMS access.
-      observation = await preflight(input, dependencies.rpc);
+      observation = await preflight(input, dependencies.rpc, pins);
       signedReview = structuredClone(review);
       return true;
-    } });
+    } }, { mainnetPins: pins });
   const tx = input.transaction;
   // JSON fee bounds are strings; starknet.js hash helpers require bigint resource bounds.
   const bounds = tx.details.resourceBounds;
@@ -250,23 +285,127 @@ export async function reviewAndSign(raw: OperatorInput, dependencies: {
   const signature = tx.kind === 'invoke' ? await signer.signTransaction(tx.calls, { ...tx.details, resourceBounds })
     : await signer.signDeployAccountTransaction({ ...tx.details, resourceBounds });
   if (!signedReview || !Array.isArray(signature) || signature.length !== 4) throw new Error('OPERATOR_SIGNATURE_INVALID');
-  return { schema: 'kamui.kms-signed.v1', kind: tx.kind, transactionHash: signedReview.hash,
+  const signed: SignedArtifact = { schema: 'kamui.kms-signed.v1', kind: tx.kind, transactionHash: signedReview.hash,
     signature: signature as string[], account: input.accountAddress, classHash: input.classHash,
     chainId: signedReview.chainId, transaction: tx, observation };
+  if (input.network !== 'mainnet') return signed;
+  return { ...signed, schema: 'kamui.kms-signed.v2', network: 'mainnet',
+    unsentRequest: broadcastRequest(input, signedReview.hash, signature as string[]) };
 }
-export async function readPrivateInput(path: string): Promise<OperatorInput> {
+const hex = (value: string | bigint | number) => `0x${BigInt(value).toString(16)}`;
+/**
+ * Builds (never sends) the JSON-RPC request for a signed transaction, and recomputes the hash from
+ * the request's own fields so the body cannot drift from what KMS signed.
+ */
+export function broadcastRequest(input: OperatorInput, transactionHash: string, signature: string[]): BroadcastRequest {
+  const tx = input.transaction, details = tx.details;
+  const b = details.resourceBounds;
+  const bounds = {
+    l1_gas: { max_amount: BigInt(b.l1_gas.max_amount), max_price_per_unit: BigInt(b.l1_gas.max_price_per_unit) },
+    l2_gas: { max_amount: BigInt(b.l2_gas.max_amount), max_price_per_unit: BigInt(b.l2_gas.max_price_per_unit) },
+    l1_data_gas: { max_amount: BigInt(b.l1_data_gas.max_amount), max_price_per_unit: BigInt(b.l1_data_gas.max_price_per_unit) },
+  };
+  const common = { ...details, resourceBounds: bounds,
+    nonceDataAvailabilityMode: stark.intDAM(details.nonceDataAvailabilityMode),
+    feeDataAvailabilityMode: stark.intDAM(details.feeDataAvailabilityMode) };
+  const resource_bounds = Object.fromEntries(Object.entries(bounds).map(([name, bound]) =>
+    [name, { max_amount: hex(bound.max_amount), max_price_per_unit: hex(bound.max_price_per_unit) }]));
+  const wire = { version: hex(details.version), nonce: hex(details.nonce), signature: signature.map(hex), resource_bounds,
+    tip: hex(details.tip), paymaster_data: [], nonce_data_availability_mode: 'L1', fee_data_availability_mode: 'L1' };
+  let computed: string, request: BroadcastRequest;
+  if (tx.kind === 'invoke') {
+    const compiled = transaction.getExecuteCalldata(tx.calls, '1');
+    computed = hash.calculateInvokeTransactionHash({ ...common, senderAddress: input.accountAddress, compiledCalldata: compiled });
+    request = { jsonrpc: '2.0', id: 1, method: 'starknet_addInvokeTransaction', params: { invoke_transaction: {
+      ...wire, type: 'INVOKE', sender_address: hex(input.accountAddress), calldata: compiled.map(hex), account_deployment_data: [] } } };
+  } else {
+    const compiled = CallData.compile(tx.details.constructorCalldata);
+    computed = hash.calculateDeployAccountTransactionHash({ ...common, contractAddress: tx.details.contractAddress,
+      classHash: tx.details.classHash, salt: tx.details.addressSalt, compiledConstructorCalldata: compiled });
+    request = { jsonrpc: '2.0', id: 1, method: 'starknet_addDeployAccountTransaction', params: { deploy_account_transaction: {
+      ...wire, type: 'DEPLOY_ACCOUNT', class_hash: hex(input.classHash), contract_address_salt: hex(tx.details.addressSalt),
+      constructor_calldata: compiled.map(hex) } } };
+  }
+  if (BigInt(computed) !== BigInt(transactionHash) || signature.length !== 4) throw new Error('OPERATOR_SIGNATURE_INVALID');
+  return request;
+}
+
+/** Private, operator-owned settings that the planner's public output does not carry. */
+export interface MainnetBase {
+  schema: 'kamui.kms-operator-base.v1'; network: 'mainnet'; provider: 'gcp';
+  keyId: string; maxFeeFri: string; rpcUrl: string;
+}
+/**
+ * Turns one KMS-admin step (C1 or C2) of the read-only planner's `--json` output
+ * (services/backend/src/scripts/plan-mainnet-registry.ts) into a v2 mainnet operator input, then
+ * runs the normal preflight against the live chain. The nonce comes from the planner, which read
+ * it from the chain, and preflight re-reads it: a mismatch means the plan is stale
+ * (`OPERATOR_NONCE_MISMATCH`, re-run the planner). The hash this input will sign must equal the
+ * planner's `kmsSignsHash`, so the planner and the signer agree on the digest before KMS is involved.
+ * Reads only; no KMS access, nothing signed or sent.
+ */
+export async function prepareMainnetInput(rawPlan: unknown, rawBase: unknown, step: 'C1' | 'C2', rpc: ReadRpc,
+  mainnetPins: MainnetPins = MAINNET_PINS): Promise<OperatorInput> {
+  const base = object(rawBase);
+  keys(base, ['schema', 'network', 'provider', 'keyId', 'maxFeeFri', 'rpcUrl']);
+  if (base.schema !== 'kamui.kms-operator-base.v1' || base.network !== 'mainnet' || base.provider !== 'gcp')
+    throw new Error('OPERATOR_INPUT_INVALID');
+  if (step !== 'C1' && step !== 'C2') throw new Error('OPERATOR_USAGE');
+  const plan = object(rawPlan);
+  const addresses = object(plan.addresses), network = object(plan.network);
+  if (!equalNumber(network.chainId, CHAIN_ID.mainnet) || !equalNumber(addresses.kmsAdmin, mainnetPins.account)
+    || !equalNumber(addresses.registry, mainnetPins.registry)
+    || String(addresses.kmsAdminPublicKey).toLowerCase() !== mainnetPins.publicKey.toLowerCase())
+    throw new Error('OPERATOR_PLAN_INVALID');
+  if (!Array.isArray(plan.transactions)) throw new Error('OPERATOR_PLAN_INVALID');
+  const matches = plan.transactions.filter(t => object(t).id === step);
+  if (matches.length !== 1) throw new Error('OPERATOR_PLAN_INVALID');
+  const planned = object(matches[0]);
+  if (!equalNumber(planned.sender, mainnetPins.account) || !Array.isArray(planned.calls) || planned.calls.length === 0
+    || !planned.bounds || typeof planned.kmsSignsHash !== 'string' || !/^0x[0-9a-f]+$/i.test(planned.kmsSignsHash))
+    throw new Error('OPERATOR_PLAN_NOT_READY');
+  const bounds = object(planned.bounds);
+  const input = parseOperatorInput({
+    schema: SCHEMA_V2, network: 'mainnet', provider: 'gcp', keyId: base.keyId,
+    publicKey: mainnetPins.publicKey, accountAddress: mainnetPins.account, classHash: mainnetPins.classHash,
+    maxFeeFri: base.maxFeeFri, rpcUrl: base.rpcUrl,
+    transaction: { kind: 'invoke',
+      calls: planned.calls.map(c => { const call = object(c);
+        return { contractAddress: call.contractAddress, entrypoint: call.entrypoint, calldata: calldata(call.calldata).map(String) }; }),
+      details: { walletAddress: mainnetPins.account, cairoVersion: '1', chainId: CHAIN_ID.mainnet, version: '0x3',
+        nonce: numberString(String(planned.nonce)), tip: '0',
+        resourceBounds: Object.fromEntries(['l1_gas', 'l2_gas', 'l1_data_gas'].map(name => { const bound = object(bounds[name]);
+          return [name, { max_amount: String(bound.max_amount), max_price_per_unit: String(bound.max_price_per_unit) }]; })),
+        paymasterData: [], accountDeploymentData: [], nonceDataAvailabilityMode: 'L1', feeDataAvailabilityMode: 'L1' } },
+  });
+  if (input.transaction.kind !== 'invoke') throw new Error('OPERATOR_INPUT_INVALID');
+  const d = input.transaction.details, rb = d.resourceBounds;
+  const digest = hash.calculateInvokeTransactionHash({ ...d, senderAddress: mainnetPins.account,
+    compiledCalldata: transaction.getExecuteCalldata(input.transaction.calls, '1'),
+    resourceBounds: Object.fromEntries(Object.entries(rb).map(([k, v]) => [k, { max_amount: BigInt(v.max_amount), max_price_per_unit: BigInt(v.max_price_per_unit) }])) as never,
+    nonceDataAvailabilityMode: stark.intDAM(d.nonceDataAvailabilityMode), feeDataAvailabilityMode: stark.intDAM(d.feeDataAvailabilityMode) });
+  if (BigInt(digest) !== BigInt(planned.kmsSignsHash)) throw new Error('OPERATOR_PLAN_HASH_MISMATCH');
+  await preflight(input, rpc, mainnetPins);
+  return input;
+}
+/** An operator-owned regular file (no symlink); `private` also requires no group/other permissions. */
+export async function readOwnedJson(path: string, options: { private: boolean; limit: number }): Promise<unknown> {
   if (!isAbsolute(path)) throw new Error('OPERATOR_PRIVATE_FILE_INVALID');
   let file;
   try {
     file = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const info = await file.stat();
-    if (!info.isFile() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.() || info.size > LIMIT)
-      throw new Error();
-    const bytes = Buffer.alloc(LIMIT + 1); const count = await file.read(bytes, 0, bytes.length, 0);
-    if (count.bytesRead > LIMIT) throw new Error();
-    return parseOperatorInput(JSON.parse(bytes.subarray(0, count.bytesRead).toString('utf8')));
+    if (!info.isFile() || (options.private && (info.mode & 0o077) !== 0) || info.uid !== process.getuid?.()
+      || info.size > options.limit) throw new Error();
+    const bytes = Buffer.alloc(options.limit + 1); const count = await file.read(bytes, 0, bytes.length, 0);
+    if (count.bytesRead > options.limit) throw new Error();
+    return JSON.parse(bytes.subarray(0, count.bytesRead).toString('utf8'));
   } catch { throw new Error('OPERATOR_PRIVATE_FILE_INVALID'); }
   finally { await file?.close(); }
+}
+export async function readPrivateInput(path: string): Promise<OperatorInput> {
+  const raw = await readOwnedJson(path, { private: true, limit: LIMIT });
+  try { return parseOperatorInput(raw); } catch { throw new Error('OPERATOR_PRIVATE_FILE_INVALID'); }
 }
 export async function reservePrivateOutput(path: string) {
   if (!isAbsolute(path)) throw new Error('OPERATOR_OUTPUT_INVALID');
@@ -282,6 +421,8 @@ const SAFE_CODES = new Set([
   'OPERATOR_NONCE_MISMATCH', 'OPERATOR_DEPLOYMENT_MISMATCH', 'OPERATOR_ACCOUNT_ALREADY_DEPLOYED',
   'OPERATOR_PRIVATE_FILE_INVALID', 'OPERATOR_OUTPUT_INVALID', 'OPERATOR_SIGNATURE_INVALID',
   'OPERATOR_ACCOUNT_MISMATCH', 'OPERATOR_USAGE', 'OPERATOR_TTY_REQUIRED',
+  'OPERATOR_NETWORK_REQUIRED', 'OPERATOR_NETWORK_MISMATCH', 'OPERATOR_PLAN_INVALID', 'OPERATOR_PLAN_NOT_READY',
+  'OPERATOR_PLAN_HASH_MISMATCH', 'KMS_NETWORK_REQUIRED', 'KMS_NETWORK_KEY_MISMATCH', 'KMS_OPERATION_FORBIDDEN',
   'KMS_CONFIG_INVALID', 'KMS_FEE_INVALID', 'KMS_FEE_LIMIT', 'KMS_TRANSACTION_DOMAIN_INVALID',
   'KMS_ACCOUNT_MISMATCH', 'KMS_DEPLOYMENT_MISMATCH', 'KMS_NOT_APPROVED',
   'KMS_PUBLIC_KEY_UNAVAILABLE', 'KMS_KEY_METADATA_INVALID', 'KMS_PUBLIC_KEY_INVALID',
@@ -297,24 +438,59 @@ export function safeStatus(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
   return SAFE_CODES.has(message) ? message : 'OPERATOR_FAILED';
 }
+/** Fixed `--flag value` pairs in a fixed order; nothing optional, nothing defaulted. */
+export function parseArgs(argv: string[]): { mode: 'check' | 'sign' | 'prepare'; network: Network; values: Record<string, string> } {
+  const [mode, ...rest] = argv;
+  const flags = mode === 'check' ? ['--network', '--input'] : mode === 'sign' ? ['--network', '--input', '--output']
+    : mode === 'prepare' ? ['--network', '--step', '--plan', '--base', '--output'] : undefined;
+  if (!flags || rest.length !== flags.length * 2 || flags.some((flag, i) => rest[i * 2] !== flag))
+    throw new Error('OPERATOR_USAGE');
+  const values = Object.fromEntries(flags.map((flag, i) => [flag.slice(2), rest[i * 2 + 1]]));
+  let network: Network;
+  try { network = parseNetwork(values.network); } catch { throw new Error('OPERATOR_NETWORK_REQUIRED'); }
+  if (mode === 'prepare' && (network !== 'mainnet' || !['C1', 'C2'].includes(values.step))) throw new Error('OPERATOR_USAGE');
+  return { mode: mode as 'check' | 'sign' | 'prepare', network, values };
+}
+/** The command-line network must match the input's: a mainnet input is never run as `--network sepolia`, or back. */
+export function assertNetwork(input: OperatorInput, network: Network): void {
+  if (input.network !== network) throw new Error('OPERATOR_NETWORK_MISMATCH');
+}
+/** Mainnet confirmation names the chain, so a Sepolia habit (`SIGN <hash>`) cannot approve it. */
+export function confirmationPhrase(review: Review): string {
+  return review.network === 'mainnet' ? `SIGN SN_MAIN ${review.hash}` : `SIGN ${review.hash}`;
+}
+const json = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item, 2) + '\n';
 async function main() {
-  const [mode, ...args] = process.argv.slice(2);
-  if (!['check', 'sign'].includes(mode) || args.length !== (mode === 'check' ? 2 : 4)
-    || args[0] !== '--input' || (mode === 'sign' && args[2] !== '--output')) throw new Error('OPERATOR_USAGE');
+  const { mode, network, values } = parseArgs(process.argv.slice(2));
+  if (mode === 'prepare') {
+    const base = await readOwnedJson(values.base, { private: true, limit: LIMIT });
+    const plan = await readOwnedJson(values.plan, { private: false, limit: 16 * 1024 * 1024 });
+    const rpcUrl = typeof (base as { rpcUrl?: unknown })?.rpcUrl === 'string' ? (base as { rpcUrl: string }).rpcUrl : '';
+    const output = await reservePrivateOutput(values.output);
+    try {
+      const input = await prepareMainnetInput(plan, base, values.step as 'C1' | 'C2', new HttpReadRpc(rpcUrl));
+      await output.writeFile(json(input)); await output.sync();
+      console.log('OPERATOR_PREPARED_NOT_SIGNED');
+    } finally { await output.close(); }
+    return;
+  }
   if (mode === 'sign' && (!process.stdin.isTTY || !process.stderr.isTTY)) throw new Error('OPERATOR_TTY_REQUIRED');
-  const input = await readPrivateInput(args[1]);
+  const input = await readPrivateInput(values.input);
+  assertNetwork(input, network);
   const rpc = new HttpReadRpc(input.rpcUrl);
   if (mode === 'check') { await preflight(input, rpc); console.log('OPERATOR_PREFLIGHT_OK'); return; }
   // Reserve the destination before signing. On error keep an empty file: never silently retry/overwrite.
-  const output = await reservePrivateOutput(args[3]);
+  const output = await reservePrivateOutput(values.output);
   try {
     const artifact = await reviewAndSign(input, { rpc, kms: operatorKms(input), confirm: async review => {
-      process.stderr.write(JSON.stringify(review, (_key, value) => typeof value === 'bigint' ? value.toString() : value, 2) + '\n');
+      if (review.network === 'mainnet') process.stderr.write('*** STARKNET MAINNET (SN_MAIN): this signature is valid on mainnet ***\n');
+      process.stderr.write(json(review));
+      const phrase = confirmationPhrase(review);
       const terminal = createInterface({ input: process.stdin, output: process.stderr });
-      try { return (await terminal.question(`Type SIGN ${review.hash} to approve this exact signature: `)) === `SIGN ${review.hash}`; }
+      try { return (await terminal.question(`Type ${phrase} to approve this exact signature: `)) === phrase; }
       finally { terminal.close(); }
     } });
-    await output.writeFile(JSON.stringify(artifact, (_key, value) => typeof value === 'bigint' ? value.toString() : value, 2) + '\n');
+    await output.writeFile(json(artifact));
     await output.sync(); console.log('OPERATOR_SIGNED_NOT_BROADCAST');
   } finally { await output.close(); }
 }

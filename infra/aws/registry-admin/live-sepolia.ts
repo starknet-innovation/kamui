@@ -84,7 +84,7 @@ function details(address: string, nonce: any, resourceBounds: any) {
 async function preflight() {
   await chain(); const built = await artifacts();
   const kms = await readPrivateJson(join(ROOT, 'kms-config/live-check.input.json')) as any;
-  const signer = new KmsK1Signer({} as any, { ...kms, accountAddress: '0x1', classHash: built.classHash,
+  const signer = new KmsK1Signer({} as any, { ...kms, network: 'sepolia', accountAddress: '0x1', classHash: built.classHash,
     maxFeeFri: 5n * STRK, approve: async () => false });
   const constructorCalldata = signer.constructorCalldata();
   const account = hash.calculateContractAddressFromHash(SALT, built.classHash, constructorCalldata, 0);
@@ -181,7 +181,7 @@ async function estimateNative(kind: 'deploy' | 'ping') {
   await chain(); const { plan } = await manifest();
   const kms = await readPrivateJson(join(ROOT, 'kms-config/live-check.input.json')) as any;
   const calls = [{ contractAddress: PING_TARGET, entrypoint: 'ping', calldata: [] }];
-  const signer = new KmsK1Signer(awsKmsPort(kms.region), { ...kms, accountAddress: plan.account,
+  const signer = new KmsK1Signer(awsKmsPort(kms.region), { ...kms, network: 'sepolia', accountAddress: plan.account,
     classHash: plan.classHash, maxFeeFri: 100n * STRK, approve: async review => {
       if (BigInt(review.details.version) !== (1n << 128n) + 3n || review.account !== plan.account) return false;
       if (kind === 'deploy' && review.kind !== 'deploy') return false;

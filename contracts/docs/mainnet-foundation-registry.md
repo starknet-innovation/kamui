@@ -38,7 +38,7 @@ So the KamuiAccount class can be compiled and checked before the registry exists
 
 **Prerequisites before A** (from the independent check of 10 December 2026):
 - **Rebuild and re-check the class before D.** Done after #68 merged (`b354bcd`): rebuilt on main with scarb 2.22.0, the class is `0xbaceb0a5…2aab` (compiled `0x1ec268c1…e1b0`). It was `0x4406cb8e…d20` before #67 and #68 changed `session/component.cairo` and `core.cairo`. Any later change to the contracts on main changes it again: rebuild and compare with the planner's output immediately before D.
-- **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin both roles, and `DEFAULT_ADMIN_ROLE` can also `upgrade` the registry, so one KMS key can replace its code. Until the tooling accepts `SN_MAIN`, the admin cannot sign C1 or C2.
+- **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin both roles, and `DEFAULT_ADMIN_ROLE` can also `upgrade` the registry, so one KMS key can replace its code. The tooling now accepts `SN_MAIN` behind an explicit `--network mainnet` (see [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms)); the review is still open.
 
 | # | Transaction | Signed by | Estimate (STRK) | Max with planner bounds (STRK) |
 |---|---|---|---:|---:|
@@ -181,23 +181,86 @@ The planner's `relayerIsNotAdminOrRevoker` only compares addresses. Once the reg
 
 **Key rotation follows from this.** Neither the API nor a hot rotator holds a role, so on mainnet no service will write Google's (or Apple's) key rotations. Adding a new kid needs a KMS-signed `set_key`. Removing a retired kid needs the `REVOKER_ROLE` holder (`remove_key` is revoker-only). Until the new kid is set, users who sign in with a token under that kid cannot recover. See decision 7.
 
-## Operator tooling: what has to change for mainnet (not done here)
+## Signing C1 and C2 with Cloud KMS
 
-`infra/aws/registry-admin/{operator.ts,signer.ts,submit.ts}` only work on Sepolia, and **this PR leaves that unchanged**. Signing C1 and C2 with Cloud KMS needs a separate, reviewed change. These are the checks it would touch:
+`infra/aws/registry-admin/operator.ts` signs the admin transactions on mainnet. It signs and writes a file; it **sends nothing**. Its RPC transport refuses every `starknet_add*Transaction` method, and the Sepolia submitter (`submit.ts`) refuses any mainnet input (`SUBMIT_NETWORK_FORBIDDEN`). The operator submits each signed transaction by hand, after the checks below.
 
-| File:line | Today | For mainnet |
-|---|---|---|
-| `signer.ts:151` `KmsK1Signer.check` | refuses any `chainId` but `SN_SEPOLIA` (`KMS_TRANSACTION_DOMAIN_INVALID`) | an explicit per-run chain (`SN_SEPOLIA` or `SN_MAIN`), pinned in the reviewed input, never a default |
-| `operator.ts:69` `details()` | input `chainId` must be `SN_SEPOLIA` (`OPERATOR_DOMAIN_INVALID`) | the same explicit chain |
-| `operator.ts:190` `preflight` | the node must report `SN_SEPOLIA` (`OPERATOR_CHAIN_MISMATCH`) | the node must report the input's chain |
-| `submit.ts:63`, `:68` | the signed artifact and its observation must say `SN_SEPOLIA` | the input's chain |
-| `submit.ts:72-75` | an invoke may only be the single `ping()` on the Sepolia `PING_TARGET` (`SUBMIT_OPERATION_FORBIDDEN`) | an allowlist of registry admin operations on the **pinned** mainnet registry only: `initialize`, `set_key`, `add_whitelisted`, `grant_role(REVOKER_ROLE, reviewed holder)`, `renounce_role(REVOKER_ROLE, admin)`. No `upgrade`, no `grant_role(DEFAULT_ADMIN_ROLE, …)` unless separately reviewed. |
-| `submit.ts:84` | 5 STRK per-attempt fee cap | keep it, and make it a per-network constant. C1's maximum is 3.5 STRK today, so a gas spike could push it over the cap. |
-| `submit.ts:190` | the node must report `SN_SEPOLIA` (`SUBMIT_CHAIN_MISMATCH`) | the input's chain |
-| `live-budget.ts:7-8`, `:21-23` | Sepolia run id, Sepolia chain id, Sepolia authorization string | a mainnet budget record, carrying Adrien's explicit mainnet authorization for this run |
-| `GCP.md` §2, `SUBMIT.md`, `LIVE_TEST.md` | describe Sepolia only | a mainnet section |
+### What the tooling enforces on mainnet
 
-The read-method allowlists (`operator.ts:134`, `submit.ts:135`) need no change. Until the tooling change lands, the planner's `--json` output carries everything an operator input needs except `keyId`, the private key-version name.
+The network is an explicit argument everywhere: `--network mainnet` on the command line, `"schema": "kamui.kms-operator.v2"` with `"network": "mainnet"` in the input, and `network: 'mainnet'` in `KmsK1Signer`'s config. A missing or misspelled network is an error (`OPERATOR_NETWORK_REQUIRED`, `KMS_NETWORK_REQUIRED`); nothing defaults to mainnet. The old `kamui.kms-operator.v1` inputs still mean Sepolia and cannot express mainnet. A mainnet input run as `--network sepolia`, or the other way round, stops with `OPERATOR_NETWORK_MISMATCH`.
+
+The pins live in `infra/aws/registry-admin/networks.ts`. With `network: 'mainnet'` the signer refuses (`KMS_NETWORK_KEY_MISMATCH`) unless all of these hold:
+- the key is a **Cloud KMS** key version in key ring `kamui-registry-admin-mainnet`, key `registry-admin` (no AWS key, no Sepolia ring);
+- its public key is exactly the one in [Addresses and classes](#addresses-and-classes), i.e. **key version 1**;
+- the account is `0x47a69bea…5030f` and its class `0x2c3d6c69…aa0`.
+
+With `network: 'sepolia'` the signer refuses the mainnet key ring, the mainnet public key and the mainnet admin address. Each transaction's chain id must equal the configured network's (`KMS_TRANSACTION_DOMAIN_INVALID`), and the node must report it too (`OPERATOR_CHAIN_MISMATCH`), before KMS is contacted.
+
+On mainnet the signer also only signs these calls, all on the registry `0x4d0bad70…f2a` (`KMS_OPERATION_FORBIDDEN` otherwise, before the review prompt):
+- `initialize`, `set_key`, `add_whitelisted`;
+- `grant_role(REVOKER_ROLE, holder)`, where the holder is neither zero nor the admin;
+- `renounce_role(REVOKER_ROLE, admin)`.
+
+No `upgrade`, no `DEFAULT_ADMIN_ROLE` grant or renounce, no `revoke_role`, no `remove_key`, no other contract. Adding one needs its own reviewed change. The per-transaction fee ceiling is 5 STRK, whatever the input says.
+
+Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round. They use synthetic keys and fake KMS/RPC only.
+
+### Who runs it, and with which key
+
+- **Who.** One operator, a member of the Cloud KMS operators group (`roles/cloudkms.signerVerifier`, `publicKeyViewer`, `viewer` on the key; see `infra/aws/registry-admin/GCP.md`). They work from their own workstation with their own `gcloud auth login`. No service account and no hosted service signs.
+- **Which key.** Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, **version 1** (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Its public key is pinned. A different version has a different public key, so it is a different admin address: that needs a new runbook and a code change, not an input change. The full key-version name (project, location) goes only in the private base file.
+- **Which wallet submits.** C1 and C2 are sent **by the KMS admin account itself**. It pays its own fee from the STRK that A2 sent it, so no dev wallet signs or pays for them. Whoever posts the signed request to an RPC node cannot change it. The operator still confirms each submission, one at a time.
+
+### Step by step (C1; C2 is the same with `--step C2`)
+
+Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (the `kms_admin.cairo` review) is settled. For C2, decision 2 is settled and the planner gets `--revoker`.
+
+1. **Run the planner** on a fresh block and keep its JSON:
+   ```sh
+   cd services/backend
+   bun run src/scripts/plan-mainnet-registry.ts --dev-wallet 0x… --relayer 0x… [--revoker 0x…] --json /abs/private/plan.json
+   ```
+2. **Write the private base file** once, mode `0600` in a `0700` directory, from `infra/aws/registry-admin/operator-base.mainnet.example.json`. It holds `keyId` (the full key-version name), `maxFeeFri` (at most 5 STRK) and `rpcUrl` (a mainnet HTTPS endpoint).
+3. **Prepare** the operator input. This reads the chain and does not contact KMS:
+   ```sh
+   cd infra/aws/registry-admin
+   bun operator.ts prepare --network mainnet --step C1 --plan /abs/private/plan.json \
+     --base /abs/private/base.json --output /abs/private/c1-input.json
+   ```
+   It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
+4. **Review the fee bounds** in `c1-input.json`. They are the planner's: a proxy estimate plus an unmeasured 40M L2 gas allowance for `__validate__`. This tooling does not estimate fees. If you have a validation-enabled estimate against the deployed admin, edit the bounds to it; `prepare` will no longer match the planner's hash after such an edit, so go straight to `check`.
+5. **Check, then sign**:
+   ```sh
+   bun operator.ts check --network mainnet --input /abs/private/c1-input.json
+   bun operator.ts sign  --network mainnet --input /abs/private/c1-input.json --output /abs/private/c1-signed.json
+   ```
+   `sign` prints a mainnet banner and the full review, then asks you to type **`SIGN SN_MAIN <hash>`**. The Sepolia phrase `SIGN <hash>` does not work on mainnet. It re-runs the preflight right before Cloud KMS is called and prints `OPERATOR_SIGNED_NOT_BROADCAST`.
+
+### Before submitting
+
+Check all of these in `c1-signed.json`:
+- `schema` is `kamui.kms-signed.v2` and `network` is `mainnet`.
+- `transactionHash` equals the hash you typed and the planner's `kmsSignsHash` (unless you changed the bounds in step 4).
+- `unsentRequest.method` is `starknet_addInvokeTransaction`. In `unsentRequest.params.invoke_transaction`, `sender_address` is `0x47a69bea…5030f` and `nonce` equals `starknet_getNonce(admin)` read now.
+- Every call in `transaction.calls` targets `0x4d0bad70…f2a`, with the entrypoints and arguments you reviewed: the Google audience and kids for C1; for C2, the decided holder and `renounce_role` for the admin.
+- `STRK.balance_of(admin)` is at least the reviewed maximum fee.
+- Nothing else has been signed for this nonce. Two signed transactions with the same nonce can both be valid until one lands.
+- The RPC node you submit to reports `SN_MAIN`.
+
+Then submit that one request yourself, and only after confirming it:
+
+```sh
+jq '.unsentRequest' /abs/private/c1-signed.json \
+  | curl -sS -X POST -H 'content-type: application/json' --data @- "$MAINNET_RPC_URL"
+```
+
+Wait for the receipt (`starknet_getTransactionReceipt`) and run the "Checks after C1" above before preparing C2. A signed artifact can be submitted by anyone who holds it, so keep it private until it is used. Do not keep one you decided not to send: remove it, and move the nonce past it with the next reviewed transaction.
+
+### Still not covered
+
+- **Fee estimation** with validation against the deployed admin. The planner's bounds are proxies.
+- **A KMS-signed `DEPLOY_ACCOUNT`** for the admin. The signer supports it on mainnet (pinned class, key and address), but `prepare` does not build it. The runbook deploys the admin through the UDC in step A instead, which needs no KMS signature.
+- **The Sepolia live-budget journal and paid submitter** (`live-budget.ts`, `submit.ts`) stay Sepolia-only on purpose.
 
 ## The planner
 
@@ -234,7 +297,7 @@ bun run src/scripts/plan-mainnet-registry.ts \
 
    The holder must be able to act quickly, since revocation has no delay. It must not be the relayer.
 3. **Custody/security review of `kms_admin.cairo`.** It is marked unaudited, and its header says registry roles must not be handed over before such a review. Step B hands over both roles at construction, so this has to be decided before B. Related: the registry's constructor comment suggests moving `DEFAULT_ADMIN_ROLE` behind a timelock eventually.
-4. **Whether to unlock the KMS operator tooling for mainnet**, as the separate reviewed change described in the table above. Without it, C1 and C2 cannot be KMS-signed.
+4. **Whether to use the mainnet KMS operator tooling** described in [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms). The change that adds it (behind `--network mainnet`) has not signed anything on mainnet. It still needs its own review, and the `kms_admin.cairo` review (decision 3) still applies.
 5. **Apple's recovery audience.** Initialize with Google only and add Apple later with `add_whitelisted(1, aud)` plus Apple `set_key`s, or include Apple in C1.
 6. **When to add D3, the override-recovery client.** It can be any time after B, with `add_whitelisted(0, <D3 aud>)` from the admin. It does not have to be in `initialize`.
 7. **Who writes Google's key rotations on mainnet.** Under the offline-admin model, no service holds a role. Each new kid needs a KMS-signed `set_key`, and each retired kid a revoker `remove_key`. Users cannot recover with a token under a new kid until it is set.

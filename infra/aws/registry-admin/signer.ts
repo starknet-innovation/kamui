@@ -3,9 +3,11 @@ import { KMSClient, GetPublicKeyCommand, SignCommand,
   type GetPublicKeyCommandOutput, type SignCommandOutput } from '@aws-sdk/client-kms';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { hexToBytes } from '@noble/curves/utils.js';
-import { CallData, constants, hash, stark, transaction,
+import { CallData, hash, stark, transaction,
   type SignerInterface, type Signature, type Call, type InvocationsSignerDetails,
   type DeployAccountSignerDetails, type DeclareSignerDetails, type TypedData } from 'starknet';
+import { CHAIN_ID, MAINNET_PINS, assertKeyBinding, assertMainnetCalls, parseNetwork,
+  type MainnetPins, type Network } from './networks';
 const N = secp256k1.Point.Fn.ORDER;
 const MASK = (1n << 128n) - 1n;
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -27,10 +29,16 @@ export interface K1Provider {
 }
 export const AWS_KEY_ARN = /^arn:[a-z-]+:kms:[a-z0-9-]+:\d{12}:key\/[0-9a-f-]{36}$/;
 export interface Review {
-  kind: 'invoke' | 'deploy'; hash: string; account: string; chainId: string;
+  kind: 'invoke' | 'deploy'; network: Network; hash: string; account: string; chainId: string;
   maxFeeFri: string; details: InvocationsSignerDetails | DeployAccountSignerDetails; calls?: Call[];
 }
 export interface Config {
+  /**
+   * Required, never defaulted: `sepolia` or `mainnet`. Every signature is bound to that network's
+   * chain id, and on mainnet to the pinned Cloud KMS key, account, class and registry call allowlist
+   * (networks.ts). A missing or unknown value is `KMS_NETWORK_REQUIRED`.
+   */
+  network: Network;
   /** Immutable AWS key ARN (never an alias) or GCP key version name; stays in private local configuration. */
   keyId: string;
   /** Uncompressed SEC1 key (0x04 + x + y), independently checked against the account. */
@@ -122,19 +130,38 @@ function felt(value: string): bigint {
   if (n <= 0n || n >= FIELD) throw new Error('KMS_CONFIG_INVALID');
   return n;
 }
+/** KmsK1Admin constructor calldata [x.low, x.high, y.low, y.high] (decimal) for an uncompressed SEC1 key. Offline. */
+export function k1ConstructorCalldata(publicKey: string): string[] {
+  if (!/^0x04[0-9a-f]{128}$/i.test(publicKey)) throw new Error('KMS_CONFIG_INVALID');
+  secp256k1.Point.fromHex(publicKey.slice(2)).assertValidity();
+  const x = BigInt(`0x${publicKey.slice(4, 68)}`);
+  const y = BigInt(`0x${publicKey.slice(68)}`);
+  return [x & MASK, x >> 128n, y & MASK, y >> 128n].map(String);
+}
+export interface SignerOptions {
+  /** Tests only: replaces the mainnet pins so a synthetic key can exercise the mainnet path. */
+  mainnetPins?: MainnetPins;
+}
 export class KmsK1Signer implements SignerInterface {
   private readonly config: Config;
   private readonly provider: K1Provider;
+  private readonly pins: MainnetPins;
   /** An AWS `KmsPort` keeps the original behaviour; any `K1Provider` (e.g. GCP) is also accepted. */
-  constructor(kms: KmsPort | K1Provider, config: Config) {
+  constructor(kms: KmsPort | K1Provider, config: Config, options: SignerOptions = {}) {
+    const network = parseNetwork(config?.network);
     if (!/^0x04[0-9a-f]{128}$/i.test(config.publicKey) || config.maxFeeFri <= 0n)
       throw new Error('KMS_CONFIG_INVALID');
     this.provider = isK1Provider(kms) ? kms : awsK1Provider(kms, config.keyId);
     if (this.provider.keyId !== config.keyId) throw new Error('KMS_CONFIG_INVALID');
     secp256k1.Point.fromHex(config.publicKey.slice(2)).assertValidity();
     felt(config.accountAddress); felt(config.classHash);
-    this.config = { ...config, publicKey: config.publicKey.toLowerCase() };
+    this.pins = options.mainnetPins ?? MAINNET_PINS;
+    assertKeyBinding(network, { kind: this.provider.kind, keyId: config.keyId, publicKey: config.publicKey,
+      accountAddress: config.accountAddress, classHash: config.classHash }, this.pins);
+    if (network === 'mainnet' && config.maxFeeFri > this.pins.maxFeeFri) throw new Error('KMS_CONFIG_INVALID');
+    this.config = { ...config, network, publicKey: config.publicKey.toLowerCase() };
   }
+  get network(): Network { return this.config.network; }
   async getPubKey(): Promise<string> {
     // Providers may return the same SEC1 point in either hex case; compare canonically.
     const point = await this.provider.publicKey();
@@ -142,13 +169,11 @@ export class KmsK1Signer implements SignerInterface {
       throw new Error('KMS_PUBLIC_KEY_MISMATCH');
     return `0x${this.config.publicKey.slice(4)}`;
   }
-  constructorCalldata(): string[] {
-    const x = BigInt(`0x${this.config.publicKey.slice(4, 68)}`);
-    const y = BigInt(`0x${this.config.publicKey.slice(68)}`);
-    return [x & MASK, x >> 128n, y & MASK, y >> 128n].map(String);
-  }
+  constructorCalldata(): string[] { return k1ConstructorCalldata(this.config.publicKey); }
   private check(details: InvocationsSignerDetails | DeployAccountSignerDetails): bigint {
-    if (BigInt(details.chainId) !== BigInt(constants.StarknetChainId.SN_SEPOLIA)
+    let chain: bigint;
+    try { chain = BigInt(details.chainId); } catch { throw new Error('KMS_TRANSACTION_DOMAIN_INVALID'); }
+    if (chain !== BigInt(CHAIN_ID[this.config.network])
       || ![3n, (1n << 128n) + 3n].includes(BigInt(details.version)))
       throw new Error('KMS_TRANSACTION_DOMAIN_INVALID');
     const integer = (value: unknown, bits: bigint) => {
@@ -188,12 +213,13 @@ export class KmsK1Signer implements SignerInterface {
     const maximum = this.check(details);
     if (BigInt(details.walletAddress) !== BigInt(this.config.accountAddress) || details.cairoVersion !== '1')
       throw new Error('KMS_ACCOUNT_MISMATCH');
+    if (this.config.network === 'mainnet') assertMainnetCalls(snapshot, this.pins);
     const txHash = hash.calculateInvokeTransactionHash({ ...details,
       senderAddress: details.walletAddress,
       compiledCalldata: transaction.getExecuteCalldata(snapshot, '1'),
       nonceDataAvailabilityMode: stark.intDAM(details.nonceDataAvailabilityMode),
       feeDataAvailabilityMode: stark.intDAM(details.feeDataAvailabilityMode) });
-    return this.sign({ kind: 'invoke', hash: txHash, account: this.config.accountAddress,
+    return this.sign({ kind: 'invoke', network: this.config.network, hash: txHash, account: this.config.accountAddress,
       chainId: String(details.chainId), maxFeeFri: String(maximum), details, calls: snapshot });
   }
   async signDeployAccountTransaction(input: DeployAccountSignerDetails): Promise<Signature> {
@@ -210,7 +236,7 @@ export class KmsK1Signer implements SignerInterface {
       salt: details.addressSalt, compiledConstructorCalldata: calldata,
       nonceDataAvailabilityMode: stark.intDAM(details.nonceDataAvailabilityMode),
       feeDataAvailabilityMode: stark.intDAM(details.feeDataAvailabilityMode) });
-    return this.sign({ kind: 'deploy', hash: txHash, account: address,
+    return this.sign({ kind: 'deploy', network: this.config.network, hash: txHash, account: address,
       chainId: String(details.chainId), maxFeeFri: String(maximum), details });
   }
   async signMessage(_data: TypedData, _address: string): Promise<Signature> {
