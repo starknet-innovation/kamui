@@ -91,6 +91,7 @@ async function main(): Promise<void> {
   const ctx: RecoverContext = {
     provider,
     assertPaidAvailable: () => assertRestoreReady(process.env),
+    chain,
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: accountClassHash(chain),
     audiences: {

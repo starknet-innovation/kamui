@@ -11,7 +11,7 @@ import { buildApp } from '../api/app';
 import { ProofQueue } from '../prover/queue';
 import { prepareDeployment } from './authenticated-deploy';
 import { RecoveryJobs } from './jobs';
-import { parseRelayRequest, checkRelay, type RelayRequest } from './relay';
+import { parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
 import { signedTransactionHash } from './transaction';
 import type { RecoverContext, RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
@@ -54,7 +54,7 @@ function context() {
       if (seen.reject) throw new HttpError(400, 'REVERTED: SECRET_PROOF_ECHO_MUST_NOT_PERSIST');
       return { ...fixture.transaction, proof: details.proof, proof_facts: details.proofFacts };
     } },
-    classHash: CLASS, audiences: { [ISS]: AUD }, pepper: { mainnet: false }, deploysPerHour: 10,
+    chain: 'SN_SEPOLIA', classHash: CLASS, audiences: { [ISS]: AUD }, pepper: { mainnet: false }, deploysPerHour: 10,
     limiter: new MemoryLimiter(), jwks: { keys: async () => [] }, proofs: new ProofQueue(),
   } as unknown as RecoverContext;
   return { ctx, seen };
@@ -66,7 +66,7 @@ function app(ctx: RecoverContext, jobs: RecoveryJobs) {
 
 describe('client proof validation', () => {
   test('the pinned V2 profile binds the deployed class, audience, key and owners anchor', () => {
-    const request = parseRelayRequest(relay());
+    const request = parseRelayRequest(relay(), 'SN_SEPOLIA');
     const chain = { head: 100, classHash: CLASS, identity: IDENTITY, currentPubkey: ANCHOR };
     const ctx = { classHash: CLASS, audiences: { [ISS]: AUD } };
     expect(checkRelay(request, chain, ctx)).toBe(IDENTITY);
@@ -78,19 +78,26 @@ describe('client proof validation', () => {
   });
   test('old/tampered circuits, invalid facts, noncanonical base64, oversized inputs and non-boolean overrides fail before admission', () => {
     for (const index of [0, 1, 2, 3, 6, 7]) {
-      const r = relay(); r.proofFacts[index] = '0x2'; expect(() => parseRelayRequest(r)).toThrow('BAD_PROOF_FACTS');
+      const r = relay(); r.proofFacts[index] = '0x2'; expect(() => parseRelayRequest(r, 'SN_SEPOLIA')).toThrow('BAD_PROOF_FACTS');
     }
-    for (const proof of [Buffer.from('wrong circuit').toString('base64'), Buffer.from(HEADER, 'hex').toString('base64')]) expect(() => parseRelayRequest({ ...relay(), proof })).toThrow('BAD_PROOF_PROFILE');
-    expect(() => parseRelayRequest({ ...relay(), proof: Buffer.from(HEADER + '0000', 'hex').toString('base64').replace(/A==$/, 'B==') })).toThrow('BAD_PROOF');
-    expect(() => parseRelayRequest({ ...relay(), proof: 'A'.repeat(640_004) })).toThrow('BAD_PROOF');
-    expect(() => parseRelayRequest({ ...relay(), signature: [1, 2] as any })).toThrow('BAD_SIGNATURE_FORMAT');
-    expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) })).toThrow('BAD_ACCOUNT');
-    expect(() => parseRelayRequest({ ...relay(), override: 'true' as any })).toThrow('BAD_OVERRIDE');
+    for (const proof of [Buffer.from('wrong circuit').toString('base64'), Buffer.from(HEADER, 'hex').toString('base64')]) expect(() => parseRelayRequest({ ...relay(), proof }, 'SN_SEPOLIA')).toThrow('BAD_PROOF_PROFILE');
+    expect(() => parseRelayRequest({ ...relay(), proof: Buffer.from(HEADER + '0000', 'hex').toString('base64').replace(/A==$/, 'B==') }, 'SN_SEPOLIA')).toThrow('BAD_PROOF');
+    expect(() => parseRelayRequest({ ...relay(), proof: 'A'.repeat(640_004) }, 'SN_SEPOLIA')).toThrow('BAD_PROOF');
+    expect(() => parseRelayRequest({ ...relay(), signature: [1, 2] as any }, 'SN_SEPOLIA')).toThrow('BAD_SIGNATURE_FORMAT');
+    expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) }, 'SN_SEPOLIA')).toThrow('BAD_ACCOUNT');
+    expect(() => parseRelayRequest({ ...relay(), override: 'true' as any }, 'SN_SEPOLIA')).toThrow('BAD_OVERRIDE');
   });
   test('the proof profile is selected by the configured chain: mainnet has none and refuses every proof', () => {
     expect(parseRelayRequest(relay(), 'SN_SEPOLIA').account).toBe(relay().account);
     expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('PROOF_PROFILE_UNAVAILABLE');
     expect(() => parseRelayRequest(relay(), 'SN_GOERLI')).toThrow('PROOF_PROFILE_UNAVAILABLE');
+  });
+  test('relayProof on an SN_MAIN context refuses before any read or signature', async () => {
+    const { ctx, seen } = context();
+    await expect(relayProof(relay(), '192.0.2.1', { ...ctx, chain: 'SN_MAIN' })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(seen.reads).toBe(0);
+    expect(seen.signed).toBe(0);
+    expect(seen.broadcasts).toBe(0);
   });
 });
 

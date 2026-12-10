@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chainProfile, forwardedFor, frameAncestor, keychainOrigin, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, frameAncestor, keychainOrigin, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -190,5 +190,35 @@ describe('chain profile', () => {
 
   test('any other chain is refused', () => {
     for (const CHAIN_ID of ['SN_GOERLI', 'sn_main', '0x534e5f4d41494e']) expect(() => chainProfile({ CHAIN_ID }, deployments)).toThrow('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
+  });
+
+  test('production requires CHAIN_ID: a container that lost it does not start as Sepolia', () => {
+    for (const CHAIN_ID of [undefined, '']) expect(() => chainProfile({ CHAIN_ID }, deployments, true)).toThrow('CHAIN_ID is required in production');
+    expect(chainProfile({ CHAIN_ID: 'SN_SEPOLIA' }, deployments, true).chain).toBe('SN_SEPOLIA');
+    expect(chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments, true).chain).toBe('SN_MAIN');
+    expect(chainProfile({}, deployments, false).chain).toBe('SN_SEPOLIA');
+  });
+});
+
+describe('public RPC chain check', () => {
+  const node = (result: unknown, status = 200) => (async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status })) as unknown as typeof fetch;
+  test('chain names as felts', () => {
+    expect(chainIdFelt('SN_MAIN')).toBe('0x534e5f4d41494e');
+    expect(chainIdFelt('SN_SEPOLIA')).toBe('0x534e5f5345504f4c4941');
+  });
+  test('the node on the configured chain matches, another chain is a mismatch', async () => {
+    expect(await rpcChainCheck('https://rpc.test', 'SN_MAIN', node('0x534e5f4d41494e'))).toBe('match');
+    expect(await rpcChainCheck('https://rpc.test', 'SN_MAIN', node('0x534e5f5345504f4c4941'))).toBe('mismatch');
+    expect(await rpcChainCheck('https://rpc.test', 'SN_SEPOLIA', node('0x534e5f4d41494e'))).toBe('mismatch');
+  });
+  test('an unreachable node or a malformed answer is unavailable, not a verdict', async () => {
+    expect(await rpcChainCheck('https://rpc.test', 'SN_MAIN', (async () => { throw Error('down'); }) as unknown as typeof fetch)).toBe('unavailable');
+    for (const result of [undefined, null, 'SN_MAIN', 42, '0x']) expect(await rpcChainCheck('https://rpc.test', 'SN_MAIN', node(result))).toBe('unavailable');
+    expect(await rpcChainCheck('https://rpc.test', 'SN_MAIN', (async () => new Response('not json')) as unknown as typeof fetch)).toBe('unavailable');
+  });
+  test('only starknet_chainId is sent, to the given URL', async () => {
+    const seen: { url: string; body: unknown }[] = [];
+    await rpcChainCheck('https://rpc.test/v0_10', 'SN_MAIN', (async (url: string, init: RequestInit) => { seen.push({ url, body: JSON.parse(String(init.body)) }); return new Response(JSON.stringify({ result: '0x534e5f4d41494e' })); }) as unknown as typeof fetch);
+    expect(seen).toEqual([{ url: 'https://rpc.test/v0_10', body: { jsonrpc: '2.0', id: 1, method: 'starknet_chainId', params: [] } }]);
   });
 });

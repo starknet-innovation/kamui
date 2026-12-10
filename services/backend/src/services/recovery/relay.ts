@@ -49,7 +49,7 @@ const MARKERS: [number, bigint][] = [[0, tag('PROOF2')], [1, tag('VIRTUAL_SNOS')
 
 export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };
 
-export function parseRelayRequest(req: RelayRequest, chain = 'SN_SEPOLIA'): ParsedRelay {
+export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay {
   const config = V2_CONFIG_BY_CHAIN[chain];
   if (config === undefined) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
   if (!felt(req.account) || BigInt(req.account) === 0n) {
@@ -119,7 +119,7 @@ const inFlight = new Set<string>();
 
 export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext): Promise<RelayResult> {
   // Validate the request
-  const req = parseRelayRequest(body);
+  const req = parseRelayRequest(body, ctx.chain);
   if (!ctx.journal) await ctx.assertRecoveryAvailable?.(req.account);
   const head = await ctx.provider.getBlockNumber();
 

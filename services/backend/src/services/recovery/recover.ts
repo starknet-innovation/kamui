@@ -22,6 +22,8 @@ export type RecoverContext = {
   assertRecoveryAvailable?: (account: string) => void | Promise<void>;
   /** Funded. Deploys accounts and submits recover. */
   relayer: Account;
+  /** The configured chain name (SN_SEPOLIA, SN_MAIN). Selects the proof profile a relay accepts. */
+  chain: string;
   /** The SNIP-36 prover and the unfunded account that signs its virtual transaction. */
   prover?: { account: Account; url: string };
   classHash: string;

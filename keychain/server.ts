@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
-import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile } from './server-config';
+import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -54,7 +54,7 @@ const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, productio
 const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
-const chain = chainProfile(process.env, deployments);
+const chain = chainProfile(process.env, deployments, production);
 if (chain.ignored.length) console.warn(`${chain.chain} has no browser proving; ignoring ${chain.ignored.join(', ')}`);
 if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
 // Public values only. The environment wins over the backend's files, which is how the browser
@@ -95,6 +95,22 @@ const config = {
   // Raw files; the page checks them with the SDK's rules (sdk/src/presets.ts).
   presets,
 };
+
+// In production, confirm in the background that the page's RPC is on CHAIN_ID, as the API does
+// for its own node: the keychain starts at once, retries while the node is unreachable, and
+// stops if the node is on another chain (a Sepolia keychain against a mainnet node, or the other
+// way round, would show accounts and classes from the wrong network).
+if (production) void (async () => {
+  while (true) {
+    const result = await rpcChainCheck(config.rpcUrl, chain.chain);
+    if (result === 'match') return;
+    if (result === 'mismatch') {
+      console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', event: 'wrong_chain', detail: `CHAIN_ID is ${chain.chain} but PUBLIC_RPC_URL is on another chain` }));
+      process.exit(1);
+    }
+    await Bun.sleep(15_000);
+  }
+})();
 
 const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
 const proverFiles = new Map<string, Uint8Array>();

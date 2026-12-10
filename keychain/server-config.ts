@@ -106,11 +106,14 @@ export type ChainProfile = {
 };
 
 /**
- * CHAIN_ID selects the profile: unset or SN_SEPOLIA is the Sepolia keychain, unchanged; SN_MAIN
- * serves passkey and Starknet-wallet owners and turns browser proving off (no prover executor,
- * no mainnet proving profile). The environment wins over the backend's deployments.env values.
+ * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, unchanged; SN_MAIN serves
+ * passkey and Starknet-wallet owners and turns browser proving off (no prover executor, no
+ * mainnet proving profile). In production CHAIN_ID is required: a mainnet container that lost it
+ * must not start as a Sepolia keychain. Unset means SN_SEPOLIA only in local development and the
+ * browser tests. The environment wins over the backend's deployments.env values.
  */
-export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>): ChainProfile {
+export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, production = false): ChainProfile {
+  if (production && !env.CHAIN_ID) throw new Error('CHAIN_ID is required in production (SN_SEPOLIA or SN_MAIN)');
   const chain = env.CHAIN_ID || 'SN_SEPOLIA';
   if (chain === 'SN_SEPOLIA') return {
     chain,
@@ -137,4 +140,28 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
     ignored: env.PROVER_EXECUTOR_ADDRESS ? ['PROVER_EXECUTOR_ADDRESS'] : [],
   };
   throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
+}
+
+/** A chain name as the felt a node returns: SN_MAIN -> 0x534e5f4d41494e. */
+export function chainIdFelt(chain: string): string {
+  return '0x' + Array.from(new TextEncoder().encode(chain), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Asks the page's public RPC for its chain. 'match' and 'mismatch' are answers; 'unavailable'
+ * means the node could not be asked or answered something that is not a chain id, so the
+ * caller retries. Only the URL the page itself uses is asked, and nothing is sent but the call.
+ */
+export async function rpcChainCheck(rpcUrl: string, chain: string, send: typeof fetch = fetch, timeoutMs = 10_000): Promise<'match' | 'mismatch' | 'unavailable'> {
+  let answer: unknown;
+  try {
+    const response = await send(rpcUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'starknet_chainId', params: [] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    answer = ((await response.json()) as { result?: unknown }).result;
+  } catch { return 'unavailable'; }
+  if (typeof answer !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(answer)) return 'unavailable';
+  return BigInt(answer) === BigInt(chainIdFelt(chain)) ? 'match' : 'mismatch';
 }

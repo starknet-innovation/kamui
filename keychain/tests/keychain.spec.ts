@@ -1317,7 +1317,7 @@ test.describe('signing in with Apple', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.goto('/');
-    await expect(page.locator('#no-browser-proving')).toContainText('not available on Starknet mainnet');
+    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account or add a new device');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
     await expect(page.locator('#recovery-file')).toHaveCount(0);
