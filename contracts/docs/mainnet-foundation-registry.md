@@ -4,7 +4,7 @@ Status: **prepared, nothing sent.** Every transaction below is unsigned. Adrien 
 
 Decided 10 December 2026: production mainnet gets a Foundation-owned `JwkRegistry` and a new `KamuiAccount` class compiled for it. Carlos's registry `0x1c3441b8…f8237` and class `0x10af11fa…52d0` stay proof artifacts (`mainnet-proof.md`, `mainnet-proof-final-class.md`).
 
-The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19293464**, after the registry got its `KEY_WRITER_ROLE`, its delayed upgrade and its delayed key-writer grant (see [Roles](#roles)). The registry class, the registry address and the KamuiAccount class changed again when the registry got its delayed revoker removal: those three were rebuilt with scarb 2.22.0 and recomputed offline, not read on chain, and the fee figures and the C1 hash below still come from the earlier class. Before you sign anything, run the planner again: fees, nonces and Google's keys change.
+The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19293464**, after the registry got its `KEY_WRITER_ROLE`, its delayed upgrade and its delayed key-writer grant (see [Roles](#roles)). The registry class, the registry address and the KamuiAccount class changed again when the registry got its delayed revoker removal. **Everything was read again at block 19298752** (10 December 2026), on main at `e86b0a0` with the class `0x471aadfa…409a`: the addresses, the classes and compiled hashes, Google's kids, the fee table and the C1 hash below. Before you sign anything, run the planner again: fees, nonces and Google's keys change.
 
 ## Addresses and classes
 
@@ -61,19 +61,19 @@ The constructor gives its owner, the KMS admin, all three, so the registry's add
 
 | # | Transaction | Signed by | Estimate (STRK) | Max with planner bounds (STRK) |
 |---|---|---|---:|---:|
-| A | Deploy the KMS admin through the UDC | dev wallet | 0.074382 | 0.223146 |
-| A2 | Send 8 STRK to the KMS admin, for its fees | dev wallet | 0.038805 | 0.116415 |
-| B0 | Declare the JwkRegistry class | dev wallet | 22.194502 | 66.583506 |
+| A | Deploy the KMS admin through the UDC | dev wallet | 0.067378 | 0.202133 |
+| A2 | Send 7 STRK to the KMS admin, for its fees | dev wallet | 0.035148 | 0.105444 |
+| B0 | Declare the JwkRegistry class | dev wallet | 23.415849 | 70.247546 |
 | B | Deploy the JwkRegistry through the UDC | dev wallet | about 0.07: it cannot be estimated until B0 lands | — |
-| C1 | `initialize` + `set_key` for each current Google key | KMS admin | 0.555416 (proxy) | 3.321871 |
-| C2 | Hand `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` to governance; the admin renounces both | KMS admin | 0.062487 (proxy) | 1.843086 |
-| D | Declare the KamuiAccount class | dev wallet | 96.532957 | 289.598870 |
-| E1 | Declare ProverExecutor | dev wallet | 1.773348 | 5.320045 |
+| C1 | `initialize` + `set_key` for each current Google key | KMS admin | 0.530481 (proxy) | 3.174898 |
+| C2 | Hand `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` to governance; the admin renounces both | KMS admin | 0.059688 (proxy) | 1.762518 |
+| D | Declare the KamuiAccount class | dev wallet | 92.325015 | 276.975045 |
+| E1 | Declare ProverExecutor | dev wallet | 1.605924 | 4.817771 |
 | E2 | Deploy ProverExecutor through the UDC | dev wallet | about 0.07, like B: it cannot be estimated until E1 lands | — |
 
-Total estimated: **about 121 STRK**, about 97 of it for D and 22 for B0 (both at block 19293464). Plan to hold about 370 STRK across the two signers, because a wallet usually needs its maximum fee available, not the estimate. For comparison, the 10 December KamuiAccount declaration cost 87.0 STRK.
+Total estimated: **about 118 STRK**, about 92 of it for D and 23 for B0 (block 19298752). Plan to hold about 360 STRK across the two signers, because a wallet usually needs its maximum fee available, not the estimate. For comparison, the 10 December KamuiAccount declaration cost 87.0 STRK, and the Sepolia rehearsal's D cost 84.9 STRK. The C1 and C2 rows are still proxies (below); on Sepolia, with the real registry and validation counted, C1 cost 0.85–0.89 STRK and C2 0.38–0.40 STRK.
 
-How the estimates were made: `starknet_estimateFee` with `SKIP_VALIDATE`, query version `0x1…03`, zero resource bounds, at block 19279844. The l2 gas price was 21,856,783,426 fri.
+How the estimates were made: `starknet_estimateFee` with `SKIP_VALIDATE`, query version `0x1…03`, zero resource bounds, at block 19298752. The l2 gas price was 19,793,179,270 fri (the bounds use twice that).
 - **Dev-wallet rows (A, A2, B, D, E1).** The sender is a stand-in: `0x5dfd1daa…f787`, the mainnet-proof DevAccount. The dev wallet has not been named yet. The wallet's own `__validate__` is not counted; for a standard account it adds roughly 0.01–0.05 STRK. A2 was estimated with a 1-fri transfer, so the stand-in's balance does not matter.
 - **Admin rows (C1, C2).** These are **proxy** estimates, because the admin and the registry do not exist yet. The planner runs the same calls on Carlos's registry, which is still uninitialized, from its `DEFAULT_ADMIN_ROLE` holder `0x22f9d7d5…70a9`. That registry has the class before `KEY_WRITER_ROLE`: `initialize` and `set_key` check a different role there and do the same work. The KMS admin's `__validate__` (one secp256k1 ECDSA verification) is skipped. The bounds therefore add **40,000,000 L2 gas** for it, about 0.87 STRK at today's price. The [Sepolia dress rehearsal](#sepolia-dress-rehearsal-10-december-2026) measured it at **about 18.45M L2 gas** (C1 and C2 both), so the allowance has roughly 2× headroom.
 - **Planner bounds.** Amounts ×1.5, prices ×2, for review only. For the dev-wallet rows the wallet sets the real bounds at signing time. **The operator tooling does not estimate fees** (`infra/aws/registry-admin/OPERATOR.md`), so the C1 and C2 bounds in its input must come from a validation-enabled estimate against the deployed KMS admin (not the proxy, not the 40M allowance), reviewed independently before anything is signed.
@@ -105,9 +105,9 @@ Checks after A:
 
 ### A2. Fund the KMS admin (dev wallet)
 
-`STRK.transfer(0x47a69bea…5030f, 8 STRK)`: calldata `[0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f, 0x6f05b59d3b200000, 0x0]`. The amount is the C1 and C2 maxima plus a 2 STRK buffer, rounded up. The planner recomputes it on every run. The submit tool's per-attempt cap is 5 STRK (see below).
+`STRK.transfer(0x47a69bea…5030f, 7 STRK)` at block 19298752: calldata `[0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f, 0x6124fee993bc0000, 0x0]`. The amount is the C1 and C2 maxima plus a 2 STRK buffer, rounded up. The planner recomputes it on every run. The submit tool's per-attempt cap is 5 STRK (see below).
 
-Check after A2: `STRK.balance_of(admin)` is at least 8 STRK.
+Check after A2: `STRK.balance_of(admin)` is at least the C1 and C2 maxima plus 2 STRK (7 STRK at block 19298752; re-run the planner after B to size it on the real registry).
 
 ### B0. Declare the JwkRegistry class (dev wallet)
 
@@ -140,7 +140,7 @@ Checks after B:
 
 One multicall from the admin, nonce 0:
 1. `initialize([(Issuer::Google = 0, "900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com")])`. Calldata: `[1 (one pair), 0 (Google), <the aud as a ByteArray: 2 full words, pending word, 10>]`, 7 felts in all. The planner prints it in full; it is built with `byteArrayFromString`, like `deploy-registry.ts`.
-2. `set_key(Google, kid, 24 u96 limbs)` for each Google RS256 key, using the limbs from `jwk/modulus.ts` `modulusLimbs`, as the rotator builds them. At block 19279844 (fetched read-only from `https://www.googleapis.com/oauth2/v3/certs`) Google had two keys:
+2. `set_key(Google, kid, 24 u96 limbs)` for each Google RS256 key, using the limbs from `jwk/modulus.ts` `modulusLimbs`, as the rotator builds them. At block 19298752 (fetched read-only from `https://www.googleapis.com/oauth2/v3/certs`) Google had the same two keys as at block 19279844:
    - `943a3a5d7d919625a454e489b75c29adab57acba`, modulus hash `0x3f2391b684125930c3b17aafa4bd9768547af43d6a703ad55abc97a3f3e3129`
    - `9e7b714e8bfb4ef03bac2570eb322bfb7d686ee9`, modulus hash `0x35dbf571e3a66f39ec10e97798ff21908cfd31a5ef2c178096117dfd74145e`
 
@@ -148,7 +148,7 @@ One multicall from the admin, nonce 0:
 
 The operator tooling does not take these calls on trust from the plan file. It decodes each one and shows the issuer, audience, kid and a fingerprint of each modulus before the confirmation phrase. It refuses an `initialize` whose Google audience is not the one above, and it refuses a `set_key` whose modulus is not the key Google publishes under that kid when the tool itself fetches `https://www.googleapis.com/oauth2/v3/certs`. See [What the tooling enforces on mainnet](#what-the-tooling-enforces-on-mainnet). The `KeySet modulus_hash` it prints for each key is the value to compare with the `KeySet` events in the checks below.
 
-What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19279844 (nonce 0, tip 0, L1 DA, no paymaster) that hash was `0x1933e17e…6a9`; for the previous registry address `0x5dbb76de…c7e8`, at block 19293464, it was `0x148c6704f69001dc98af0d55af57024765306e4fc046c5e1c08368c6469393d`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
+What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19298752 (nonce 0, tip 0, L1 DA, no paymaster) and the current registry `0x75c83742…f7f6`, that hash was `0x18176890cf95649c2473f6232a8762af6e48a2271f6884adc496cf3db91ffab`; at block 19279844 it was `0x1933e17e…6a9`; for the previous registry address `0x5dbb76de…c7e8`, at block 19293464, it was `0x148c6704f69001dc98af0d55af57024765306e4fc046c5e1c08368c6469393d`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
 
 Checks after C1:
 - `is_initialized()` returns 1.
@@ -382,7 +382,7 @@ bun run src/scripts/plan-mainnet-registry.ts --network mainnet \
 
 - **Read-only.** It imports no `Account`, holds no key and never contacts KMS. Every chain request goes through one `rpc()` function that refuses any JSON-RPC method outside a fixed read-only list (`starknet_chainId`, `blockNumber`, `getBlockWithTxHashes`, `call`, `estimateFee`, `getClassHashAt`, `getClass`, `getNonce`). `--network` is required: `mainnet` stops unless the node reports `SN_MAIN`; `sepolia` is the dress-rehearsal profile (rehearsal KMS key, the Sepolia Google audience, no proxy registry) and stops unless the node reports `SN_SEPOLIA`. On Sepolia it also refuses a KamuiAccount artifact that pins the hosted Sepolia registry or the mainnet one. Where the KmsK1Admin class is not declared it adds an A0 row to declare it, and landed UDC deploys (A, B, E2) show as done.
 - **What it prints.** The addresses; deployed and declared state; Google's kids; each transaction's signer, calls and full `__execute__` calldata; the estimate, bounds and maximum fee; and, for the admin transactions, the hash KMS would sign.
-- **Compiled class hashes.** Computed for the head block's `starknet_version` (Blake2s on Starknet 0.14.x; Poseidon before 0.14.1), as `infra/aws/registry-admin/live-sepolia.ts` does. On mainnet 0.14.4 the KamuiAccount compiled hash is `0x1d00b871…6f75`; a Poseidon value would be rejected.
+- **Compiled class hashes.** Computed for the head block's `starknet_version` (Blake2s on Starknet 0.14.x; Poseidon before 0.14.1), as `infra/aws/registry-admin/live-sepolia.ts` does. At block 19298752 the KamuiAccount compiled hash is `0x41c94766d2bab340621d9d340a2cd0ca3bedd65ba1c8c4712f243b32cd9e487` and the JwkRegistry's `0x271c10a58b419c6d82230d59e931a98de849869c16585562b9518827a3904a`; a Poseidon value would be rejected.
 - **Safety checks.** It refuses a `--public-key` that is not a valid secp256k1 point. C2 is shown as done, and costs nothing in A2, once the KMS admin holds neither `DEFAULT_ADMIN_ROLE` nor `REVOKER_ROLE`. From then on the KMS admin cannot grant anything, so a change of governance or of the revoker is a governance transaction with its own reviewed plan; the planner stops if `--governance` does not hold the admin role (`HANDOFF_MISMATCH`), if `--revoker` does not hold its role (`REVOKER_MISMATCH`), or if the KMS admin holds one of the two roles without the other (`HANDOFF_PARTIAL`). It refuses B0 unless the local build gives the planned registry class. It refuses D on a deployed registry until C1 and C2 are both done and `--governance` has been read on chain as the holder of `DEFAULT_ADMIN_ROLE`; a run without `--governance` after C2 still plans, but D stays refused. C1 counts as done only when the registry is initialized, the Google recovery audience is whitelisted and every key Google publishes now is stored with the same modulus (`get_key`); on an initialized registry with keys missing it plans the missing `set_key` calls without `initialize`, and a stored key that differs from Google's stops the plan (`REGISTRY_KEY_MISMATCH`). It stops if `--governance` or `--revoker` is not a deployed contract (`HOLDER_NOT_DEPLOYED`), if the KMS admin has lost `KEY_WRITER_ROLE` (`KEY_WRITER_MISSING`), and, after C2 with no `--revoker`, if governance does not hold `REVOKER_ROLE`. It refuses D unless the built KamuiAccount artifact (the CASM it would declare) carries this registry and not the Sepolia one, so a stale or Sepolia build is caught. It checks the proxy registry still has the class it was deployed with before using its estimates. A Google outage blocks C1 only. `--governance` and `--revoker` also need `--dev-wallet` and `--relayer`, so the holders are checked against both; `--revoker` needs `--governance`. The exported JSON omits the RPC URL. It does not plan C1 when no eligible Google key was fetched. It refuses a `--governance` or `--revoker` that is the KMS admin, the dev wallet or the relayer. Without `--governance`, C2 is estimated with a stand-in holder but its calls, calldata and hash are not exported. A2's amount is left pending if either admin maximum is unavailable. The admin nonces come from the chain once the admin exists, and C1 is shown as done once the registry is initialized.
 - **Consistency checks.** It also confirms that the `component.cairo` mainnet constant equals the registry it plans to deploy, and that the local toolchain builds the planned JwkRegistry class and the declared KmsK1Admin class.
 - **Public key.** It uses the public key above. Pass `--public-key` to override it, which you should do only after re-running `gcp-admin-key.ts describe`.
@@ -446,7 +446,7 @@ The rehearsal also confirmed the C-01 caveat: Sepolia CI can still reach the Sep
 
 ## Decisions Adrien still has to make
 
-1. **The dev wallet** that signs A, A2, B0, B, D, E1 and E2. It needs about 121 STRK of estimated fees plus the 8 STRK it sends the admin, or about 370 STRK if it must hold every transaction's maximum fee.
+1. **The dev wallet** that signs A, A2, B0, B, D, E1 and E2. It needs about 118 STRK of estimated fees plus the 7 STRK it sends the admin, or about 360 STRK if it must hold every transaction's maximum fee (block 19298752).
 2. **Who holds `REVOKER_ROLE`**. Not chosen here. Options:
    - a second Cloud KMS key, with its own KmsK1Admin account, separate IAM and a separate operator;
    - a Foundation multisig account (e.g. Argent or Braavos multisig);
@@ -480,7 +480,7 @@ It does not replace the human review below.
 - The mainnet admin-transaction estimates were made on a proxy registry of the earlier class, not the real one. The Sepolia rehearsal ran C1 and C2 on real registries of both the earlier class and the current one.
 - The registry class `0x471aadfa…409a` has never been declared or deployed on mainnet. It was declared and deployed on Sepolia in the rehearsal's re-run.
 - The independent check below predates `KEY_WRITER_ROLE` and the delayed revoker removal: its addresses and class hashes are the earlier ones.
-- The mainnet B0, C1, C2 and D fee figures, and the C1 hash, were not re-read for the class with the delayed revoker removal. On Sepolia that class's B0 was 20.77 STRK, and C1 and C2 cost what they did on the earlier class.
+- The C1 and C2 mainnet estimates are still proxies on the test registry of an earlier class (no real registry exists on mainnet yet). On Sepolia, the current class's C1 and C2 cost what they did on the earlier class.
 - The dev wallet's own validation cost.
 - E2's fee, which cannot be estimated before E1.
 - Sepolia's block time (only mainnet's was measured).
