@@ -173,6 +173,16 @@ Every governance event is an alert, planned or not, and the scheduled watcher ke
 - After a key writer is **proposed** (`KeyWriterProposed`), after the proposal is **cancelled** (`KeyWriterCancelled`), and after it is **granted** (`RoleGranted`), as for any role change.
 - After a revoker's removal is **proposed** (`RevokerRemovalProposed`), after the proposal is **cancelled** (`RevokerRemovalCancelled`), and after it is **executed** (`RoleRevoked`). A removal nobody planned is the warning that an upgrade nobody can cancel may follow: find out before re-baselining.
 
+How to re-baseline at block `B` (rehearsed on Sepolia, see [Watcher state file and re-baseline](#watcher-state-file-and-re-baseline)):
+
+```bash
+B=<block of the step's last planned event>
+curl -s $RPC_URL -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"starknet_getBlockWithTxHashes","params":{"block_id":{"block_number":'$B'}}}' | jq -r .result.block_hash
+curl -s $RPC_URL -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"starknet_getClassHashAt","params":{"block_id":{"block_number":'$B'},"contract_address":"'$REGISTRY'"}}' | jq -r .result
+```
+
+Check the class is `SN_MAIN_REGISTRY_CLASS_HASH`, write `{"version":3,"chain":"SN_MAIN","registry_address":"<registry>","last_checked_block":B,"last_checked_block_hash":"<hash>","registry_class_hash":"<class>"}` over `watcher-state.json` in `kamui-watcher-state-mainnet`, run the job once by hand and check it exits 0 with `governance_alerts: 0`. Its `last_checked_block` then moves to the head.
+
 The Google audience `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com` is the mainnet OAuth client `kamui-keychain-mainnet` (GCP project `kamui`, origin `https://keychain.kamui.page`, redirect `/callback`), created 10 December 2026. It is the same `google_client_id` as in kamui-offchain's mainnet tfvars.
 
 #### Recovery audiences after `initialize`
@@ -417,6 +427,19 @@ Checks that passed: the admin's class and public-key limbs; after B, the admin h
 
 All the checks after B, C1 and C2 passed again, now including `pending_revoker_removal() == (0, 0)`. After C1, `watch:once` (with #77's class-hash and governance checks) reported 4 keys verified, 0 key alerts, 0 governance alerts, class `0x471aadfa…409a`. After C2, the admin held only `KEY_WRITER_ROLE`, governance only `DEFAULT_ADMIN_ROLE`, the revoker only `REVOKER_ROLE`, and the `RoleGranted`/`RoleRevoked` events matched the handoff. #82's delay applies to removing a revoker through governance; the admin's own `renounce_role(REVOKER_ROLE)` in C2 still takes effect at once, as the runbook assumes. A one-shot `watch:once` without a state file logs these role changes as history, not alerts, by design (`governance.ts`); live alerting on them needs the watcher running with a state file from before C2. D and E were not re-run: D needs a KamuiAccount built for this registry, and E does not depend on it.
 
+### Watcher state file and re-baseline
+
+Rehearsed on 10 December 2026 against the re-run registry `0x4a5464ae…a4e`, with `watch:once`, `WATCHER_STATE_FILE`, `SN_SEPOLIA_REGISTRY_BLOCK` set to B's block (19445493) and `SN_SEPOLIA_REGISTRY_CLASS_HASH` set to `0x471aadfa…409a`. Two governance transactions came from the Sepolia stand-ins: the governance account's `propose_key_writer(<revoker stand-in>)` (tx `0x2fbdb7b0…a6d8`, 0.046 STRK), then the revoker's `cancel_key_writer()` (tx `0x4445bf69…84f6`, 0.031 STRK).
+
+| Run | State file before | Exit | What it reported | State file after |
+|---|---|---:|---|---|
+| 1 | none | 0 | B's three `RoleGranted`, C1 and C2 as `registry_governance_history`; 4 keys verified | written, boundary at the head (19446860) |
+| 2 | 19446860 | 1 | `registry_governance_alert` `KEY_WRITER_PROPOSED`, with `ready_at_utc` 48 hours on | unchanged |
+| 3 | 19446860 | 1 | the same alert again, plus `KEY_WRITER_CANCELLED`: an open alert repeats on every run | unchanged |
+| 4 | re-baselined at 19446890 (the cancel's block), as above | 0 | 4 keys verified, 0 key alerts, 0 governance alerts, class matches | advanced to the head (19446900) |
+
+After the cancel, `pending_key_writer()` returned `(0, 0)`. This confirms on chain what [Re-baseline the watcher after each step](#re-baseline-the-watcher-after-each-step) relies on: a planned event fails the job exactly like an unplanned one, the boundary does not move while an alert is open, and a hand-written version 3 file at the step's block clears it. It also shows a revoker that is not governance cancelling a proposed key writer. Not covered: the Cloud Run job, the GCS mount, the webhook and the log-match alert policies (run locally, no webhook).
+
 ### Findings, and what changed
 
 1. **Nothing could be rehearsed on Sepolia.** The planner, `prepare`, the decoded review and the JWKS issuer check were `SN_MAIN` only. *Fixed:* `--network sepolia` on the planner and on `operator.ts prepare`, with every mainnet check active for the pinned rehearsal key, account, registry and audience (`networks.ts`, `rehearsal.test.ts`). Any other Sepolia key keeps the old behaviour.
@@ -484,6 +507,7 @@ It does not replace the human review below.
 - The dev wallet's own validation cost.
 - E2's fee, which cannot be estimated before E1.
 - Sepolia's block time (only mainnet's was measured).
+- The hosted watcher job (Cloud Run, GCS state bucket, alert policies, webhook). The state-file and re-baseline flow was rehearsed locally on Sepolia only; the mainnet job is not set up yet.
 - That Google's keys will be the same at signing time.
 
 ---
