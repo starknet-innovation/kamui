@@ -98,11 +98,11 @@ const config = {
 
 // In production, confirm in the background that every RPC the page may use (PUBLIC_RPC_URL and,
 // if set, PUBLIC_RPC_FALLBACK_URL, which the page switches to when the first fails) is on
-// CHAIN_ID, as the API does for its own node. The keychain starts at once and answers /live, but
-// serves no page, script or config until both are confirmed, and retries while a node is
-// unreachable; it stops if either is on another chain (a Sepolia keychain against a mainnet node,
-// or the other way round, would show accounts and classes from the wrong network).
-let chainConfirmed = !production;
+// CHAIN_ID, as the API does for its own node. The keychain starts and serves at once, retries
+// while a node is unreachable (a deployment whose egress cannot reach the public nodes never
+// confirms, and must keep serving: the browser, not the server, talks to them), and stops if
+// either node is on another chain (a Sepolia keychain against a mainnet node, or the other way
+// round, would show accounts and classes from the wrong network).
 if (production) void (async () => {
   const urls = ([['PUBLIC_RPC_URL', config.rpcUrl], ['PUBLIC_RPC_FALLBACK_URL', config.rpcFallbackUrl]] as const).filter(([, url]) => url);
   const pending = new Set<string>(urls.map(([name]) => name));
@@ -116,7 +116,7 @@ if (production) void (async () => {
         process.exit(1);
       }
     }
-    if (pending.size === 0) { chainConfirmed = true; return; }
+    if (pending.size === 0) return;
     await Bun.sleep(15_000);
   }
 })();
@@ -197,8 +197,6 @@ Bun.serve({
   async fetch(request, server) {
     const url = new URL(request.url);
     if (url.pathname === '/live' && request.method === 'GET') return respond('{"ok":true}', 'application/json');
-    // Nothing else until the page's RPCs are confirmed on CHAIN_ID.
-    if (!chainConfirmed) return new Response('{"error":"CHAIN_UNCONFIRMED"}', { status: 503, headers: { ...security, 'content-type': 'application/json', 'retry-after': '15' } });
     if (url.pathname.startsWith('/prover/v1.0.1/')) {
       if (!proverReady) return new Response('Pinned prover assets unavailable', { status: 503, headers: security });
       // Exact manifest allow-list; no path traversal or directory listing.
