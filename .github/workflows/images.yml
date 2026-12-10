@@ -14,7 +14,10 @@
 # <GCP_ARTIFACT_REGISTRY>/<image>:ci-<first 12 hex characters of the commit> for keychain, backend
 # and pepper, copies them into its immutable release repository and deploys them by digest. A
 # commit has a complete set exactly when the "gcp-images" job of its run succeeded: that job
-# fails if any one of the three builds or pushes did, so a partial set shows as a failed run. Each Dockerfile names its base image as a
+# fails if any one of the three builds or pushes did, so a partial set shows as a failed run.
+# Each pushed GCP digest also gets a signed SLSA build provenance attestation (Sigstore, stored by
+# GitHub). kamui-offchain's deploy promotes a digest only when its attestation verifies: signed by
+# this workflow, for that exact commit on refs/heads/main, on a GitHub-hosted runner. Each Dockerfile names its base image as a
 # build argument defaulting to a version tag; this workflow resolves that tag to its linux/amd64
 # manifest digest once, builds FROM the digest (as release.py does), and writes both the base
 # digest and the pushed image digest to the job summary, so a rerun can be compared with it. Only keychain, backend (API and watcher)
@@ -82,6 +85,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # Build provenance for the pushed GCP digests (Attest provenance below).
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -209,6 +214,7 @@ jobs:
           create_credentials_file: false
 
       - name: Push to Artifact Registry
+        id: push-gcp
         if: env.GCP_PUSH == 'true' && matrix.image != 'postgres'
         env:
           REPOSITORY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
@@ -230,6 +236,23 @@ jobs:
           digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
           echo "Pushed \`${{ matrix.image }}\`: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
           docker logout "$host"
+          name="$REPOSITORY/${{ matrix.image }}"
+          if [[ "${digest%@*}" != "$name" ]] || ! [[ "${digest#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected pushed digest reference: $digest" >&2
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+
+      # Signed SLSA provenance for exactly the digest just pushed. Stored by GitHub (public-good
+      # Sigstore, since this repository is public), not pushed to the registry. kamui-offchain's
+      # deploy verifies it with gh attestation verify before promoting the digest.
+      - name: Attest provenance
+        if: env.GCP_PUSH == 'true' && matrix.image != 'postgres'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push-gcp.outputs.name }}
+          subject-digest: ${{ steps.push-gcp.outputs.digest }}
 
   # One result for the whole GCP set: succeeds only if keychain, backend and pepper all built and
   # pushed. The matrix result is failure if any leg failed (the postgres build included) and
