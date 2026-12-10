@@ -87,6 +87,11 @@ describe('client proof validation', () => {
     expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) })).toThrow('BAD_ACCOUNT');
     expect(() => parseRelayRequest({ ...relay(), override: 'true' as any })).toThrow('BAD_OVERRIDE');
   });
+  test('the proof profile is selected by the configured chain: mainnet has none and refuses every proof', () => {
+    expect(parseRelayRequest(relay(), 'SN_SEPOLIA').account).toBe(relay().account);
+    expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(() => parseRelayRequest(relay(), 'SN_GOERLI')).toThrow('PROOF_PROFILE_UNAVAILABLE');
+  });
 });
 
 test('lost relay response is retried and reconciled after reopen without signing or broadcasting twice; no proof/capability reaches disk', async () => {

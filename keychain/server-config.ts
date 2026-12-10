@@ -81,3 +81,60 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
   }
   return [trust.mode === 'append' ? incoming : undefined, peer].filter(Boolean).join(', ') || undefined;
 }
+
+// src/proving.ts re-exports these as PROVING_RPC_ENDPOINT/PROVING_RPC_FALLBACK_ENDPOINT.
+// The pinned transport fails over to the second endpoint itself, so both must be connectable.
+export const SEPOLIA_PROVER_RPC = 'https://sepolia.nodes.starknet.org/rpc/v0_10';
+export const SEPOLIA_PROVER_RPC_FALLBACK = 'https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
+
+/** The chain-dependent part of the keychain's public settings. */
+export type ChainProfile = {
+  chain: 'SN_SEPOLIA' | 'SN_MAIN';
+  /** Google and Apple sign-in need browser proving, which has a pinned profile on Sepolia only. */
+  browserProving: boolean;
+  /** Empty when browserProving is false: the page then connects to no prover node. */
+  proverRpcUrl: string;
+  proverRpcFallbackUrl: string;
+  proverExecutor: string;
+  jwkRegistry: string;
+  classHash: string | undefined;
+  /** The page's RPC when none is configured. None on mainnet: it must be explicit. */
+  defaultRpcUrl: string | undefined;
+  eip191VerifierClass: string;
+  /** Settings this chain does not use and that were set anyway, for a warning at startup. */
+  ignored: string[];
+};
+
+/**
+ * CHAIN_ID selects the profile: unset or SN_SEPOLIA is the Sepolia keychain, unchanged; SN_MAIN
+ * serves passkey and Starknet-wallet owners and turns browser proving off (no prover executor,
+ * no mainnet proving profile). The environment wins over the backend's deployments.env values.
+ */
+export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>): ChainProfile {
+  const chain = env.CHAIN_ID || 'SN_SEPOLIA';
+  if (chain === 'SN_SEPOLIA') return {
+    chain,
+    browserProving: true,
+    proverRpcUrl: SEPOLIA_PROVER_RPC,
+    proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
+    proverExecutor: env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '',
+    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? deployments.SN_SEPOLIA_REGISTRY_ADDRESS ?? '',
+    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH,
+    defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10',
+    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
+    ignored: [],
+  };
+  if (chain === 'SN_MAIN') return {
+    chain,
+    browserProving: false,
+    proverRpcUrl: '',
+    proverRpcFallbackUrl: '',
+    proverExecutor: '',
+    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? deployments.SN_MAIN_REGISTRY_ADDRESS ?? '',
+    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH,
+    defaultRpcUrl: undefined,
+    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS ?? '',
+    ignored: env.PROVER_EXECUTOR_ADDRESS ? ['PROVER_EXECUTOR_ADDRESS'] : [],
+  };
+  throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
+}

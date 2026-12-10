@@ -40,12 +40,18 @@ const V2_HEADER = Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d
 // independent of block number/hash. V4 applies from Starknet 0.14.3; future
 // network/profile changes must review this pin with the program and circuit.
 const SEPOLIA_V2_CONFIG = BigInt('0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57');
+// The OS config hash a proof must commit to, by the API's configured chain. SN_MAIN has no
+// pinned profile yet (it needs the prover's mainnet config hash: chain id SN_MAIN and the
+// mainnet STRK fee token), so a mainnet API refuses every proof before reading it.
+const V2_CONFIG_BY_CHAIN: Record<string, bigint> = { SN_SEPOLIA: SEPOLIA_V2_CONFIG };
 const tag = (s: string) => BigInt(shortStringFelt(s));
 const MARKERS: [number, bigint][] = [[0, tag('PROOF2')], [1, tag('VIRTUAL_SNOS')], [3, tag('VIRTUAL_SNOS0')], [7, 1n]];
 
 export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };
 
-export function parseRelayRequest(req: RelayRequest): ParsedRelay {
+export function parseRelayRequest(req: RelayRequest, chain = 'SN_SEPOLIA'): ParsedRelay {
+  const config = V2_CONFIG_BY_CHAIN[chain];
+  if (config === undefined) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
   if (!felt(req.account) || BigInt(req.account) === 0n) {
     throw new HttpError(400, 'BAD_ACCOUNT');
   }
@@ -67,7 +73,7 @@ export function parseRelayRequest(req: RelayRequest): ParsedRelay {
   if (bytes.toString('base64') !== req.proof) throw new HttpError(400, 'BAD_PROOF');
   if (bytes.length <= V2_HEADER.length || !bytes.subarray(0, V2_HEADER.length).equals(V2_HEADER)) throw new HttpError(400, 'BAD_PROOF_PROFILE');
   const proofBytes = bytes.length;
-  if (BigInt(req.proofFacts[2]) !== BigInt('0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324') || BigInt(req.proofFacts[6]) !== SEPOLIA_V2_CONFIG) throw new HttpError(400, 'BAD_PROOF_FACTS');
+  if (BigInt(req.proofFacts[2]) !== BigInt('0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324') || BigInt(req.proofFacts[6]) !== config) throw new HttpError(400, 'BAD_PROOF_FACTS');
   if (proofBytes < 1 || proofBytes > MAX_PROOF_BYTES) {
     throw new HttpError(400, 'BAD_PROOF');
   }

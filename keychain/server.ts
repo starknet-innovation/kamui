@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
-//   services/backend/deployments.env  SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH
-import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting } from './server-config';
+//   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
+// CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
+import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -53,28 +54,34 @@ const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, productio
 const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
-// Must stay identical to PROVING_RPC_ENDPOINT/PROVING_RPC_FALLBACK_ENDPOINT in src/proving.ts.
-// The pinned transport fails over to the second endpoint itself, so both must be connectable.
-const PROVER_RPC = 'https://sepolia.nodes.starknet.org/rpc/v0_10';
-const PROVER_RPC_FALLBACK = 'https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
+const chain = chainProfile(process.env, deployments);
+if (chain.ignored.length) console.warn(`${chain.chain} has no browser proving; ignoring ${chain.ignored.join(', ')}`);
+if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
 // Public values only. The environment wins over the backend's files, which is how the browser
 // tests point the keychain at their own fakes.
 const config = {
+  chain: chain.chain,
+  // False on a chain without a pinned proving profile: the page then offers no Google or Apple
+  // sign-in, and says why.
+  browserProving: chain.browserProving,
   proverReady: false,
-  proverExecutor: process.env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '',
-  jwkRegistry: process.env.JWK_REGISTRY_ADDRESS ?? deployments.SN_SEPOLIA_REGISTRY_ADDRESS ?? '',
-  googleClientId: need(process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
+  proverExecutor: chain.proverExecutor,
+  jwkRegistry: chain.jwkRegistry,
+  // Only browser proving uses it, so a chain without proving does not require it.
+  googleClientId: chain.browserProving
+    ? need(process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID')
+    : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId: process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '',
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
-  rpcUrl: (production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? 'https://sepolia.nodes.starknet.org/rpc/v0_10',
+  rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
   rpcFallbackUrl: production
     ? (process.env.PUBLIC_RPC_FALLBACK_URL ? publicHttpsUrl(process.env.PUBLIC_RPC_FALLBACK_URL, 'PUBLIC_RPC_FALLBACK_URL') : '')
     : process.env.PUBLIC_RPC_FALLBACK_URL ?? '',
   // Pinned upstream state acquisition deliberately supports only this public endpoint.
-  proverRpcUrl: PROVER_RPC,
-  classHash: need(process.env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH, 'KAMUI_ACCOUNT_CLASS_HASH'),
+  proverRpcUrl: chain.proverRpcUrl,
+  classHash: need(chain.classHash, 'KAMUI_ACCOUNT_CLASS_HASH'),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,
@@ -83,7 +90,7 @@ const config = {
   pollMs: Number(process.env.POLL_MS ?? 2000),
   // The verifier classes declared on this network that an account may adopt through its registry.
   verifierClasses: {
-    EIP191_SECP256K1: process.env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
+    EIP191_SECP256K1: chain.eip191VerifierClass,
   },
   // Raw files; the page checks them with the SDK's rules (sdk/src/presets.ts).
   presets,
@@ -100,8 +107,10 @@ for (const [path, pin] of Object.entries(manifest.files) as [string, { bytes: nu
   if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
   proverFiles.set(`/prover/v1.0.1/${path}`, new Uint8Array(data));
 }
+// Without browser proving the assets are never served, so they are not required either.
+if (!chain.browserProving) proverReady = false;
 config.proverReady = proverReady;
-if (production && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
+if (production && chain.browserProving && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
 let script: string;
 if (production) script = await Bun.file(`${import.meta.dir}/dist/main.js`).text();
 else {
@@ -120,7 +129,7 @@ const csp = (frameAncestors: string) => [
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self'",
-  `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, config.proverRpcUrl, PROVER_RPC_FALLBACK].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
+  `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
   `frame-ancestors ${frameAncestors}`,

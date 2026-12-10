@@ -132,7 +132,7 @@ export function buildApp(deps: AppDeps) {
       return { jobId: b.jobId };
     } },
     '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }, client) => {
-      parseRelayRequest(b);
+      parseRelayRequest(b, deps.chain);
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);
       if (!jobs.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');

@@ -41,7 +41,12 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
 
+/** Why Google and Apple sign-in are missing on a chain without browser proving. */
+export const NO_BROWSER_PROVING = 'Google and Apple sign-in are not available on Starknet mainnet yet: they need browser proving, which Kamui supports on Sepolia only. Sign in with a passkey that is already an owner of your account, or recover it with a guardian.';
+const browserProving = () => config.browserProving !== false;
+
 function assertProvingAvailable() {
+  if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
   assertBrowserProvingSupported(config.proverRpcUrl);
   if (!config.proverReady) throw new Error('Browser prover assets are unavailable. The wallet operator must install the pinned release before recovery.');
   if (![config.proverExecutor, config.jwkRegistry].every(v => /^0x[0-9a-f]+$/i.test(v) && BigInt(v) !== 0n)) throw new Error('Browser proving is not configured for this network.');
@@ -228,13 +233,19 @@ export function showSignIn(resume: Resume, reason = '') {
     await startLogin(via, file, resume);
   };
 
-  nodes.push(
-    el('p', 'Signing in on a new device adds a key for this device to your account. Proving runs in this browser and may take several minutes; it ends every session your apps have, on all your devices.', 'warn'),
-    el('p', 'New-device recovery currently requires a recent desktop Chromium browser with WebAssembly memory64 and at least 8 GB of device RAM recommended.', 'note'),
-    el('p', 'Browser storage can disappear. Safari may clear it after inactivity; private browsing and clearing website data can also remove this device’s key. If a key is lost, you will need another sign-in. A recovery file replaces the account lookup; it does not restore the lost device key or keep sessions alive.', 'note'),
-    button('Continue with Google', signIn('google'), true),
-  );
-  if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
+  if (browserProving()) {
+    nodes.push(
+      el('p', 'Signing in on a new device adds a key for this device to your account. Proving runs in this browser and may take several minutes; it ends every session your apps have, on all your devices.', 'warn'),
+      el('p', 'New-device recovery currently requires a recent desktop Chromium browser with WebAssembly memory64 and at least 8 GB of device RAM recommended.', 'note'),
+      el('p', 'Browser storage can disappear. Safari may clear it after inactivity; private browsing and clearing website data can also remove this device’s key. If a key is lost, you will need another sign-in. A recovery file replaces the account lookup; it does not restore the lost device key or keep sessions alive.', 'note'),
+      button('Continue with Google', signIn('google'), true),
+    );
+    if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
+  } else {
+    const note = el('p', NO_BROWSER_PROVING, 'note');
+    note.id = 'no-browser-proving';
+    nodes.push(note);
+  }
   const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
   passkeyButton.hidden = !webAuthnAvailable();
   const passkeyNote = el('p', 'If you added a passkey to your account on another device, it signs you in here directly: no proving, and no session is ended.', 'note');
@@ -256,7 +267,8 @@ export function showSignIn(resume: Resume, reason = '') {
     guardianNote.hidden = false;
     guardianButton.textContent = 'Continue the guardian recovery';
   });
-  nodes.push(
+  // A recovery file only serves a Google or Apple sign-in.
+  if (browserProving()) nodes.push(
     el('h2', 'Using a recovery file'),
     el('p', 'If you kept a recovery file, you can choose it here before you continue. You still sign in as usual; the file only replaces Kamui\'s lookup service, in case it cannot be reached.', 'note'),
     label,
@@ -280,6 +292,7 @@ export async function finishLogin() {
 
   const response = parseLoginRedirect(fragment, attempt);
   if (!response) throw new Error('No sign-in answer was found.');
+  if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
   show(el('h2', 'Signing in'), el('p', 'Keep this page open. A new device proves in this browser and may take several minutes.', 'note'));
   status('Looking up your account…');

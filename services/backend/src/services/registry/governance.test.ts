@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { hash } from 'starknet';
-import { assertRegistryAdminOffHost, PINNED_SEPOLIA_REGISTRY, type RegistryGovernanceContext } from './governance';
+import { assertRegistryAdminOffHost, PINNED_SEPOLIA_REGISTRY, pinnedRegistryFor, type RegistryGovernanceContext } from './governance';
 
 const chainId = '0x534e5f5345504f4c4941' as const;
 function fixture() {
@@ -65,4 +65,64 @@ test('provider errors expose only a fixed refusal rather than private RPC error 
   const roles = fixture();roles.ctx.provider.callContract = async () => {throw Error(sensitive);};
   try {await assertRegistryAdminOffHost(roles.ctx);throw Error('UNEXPECTED_SUCCESS');}
   catch(error) {expect((error as Error).message).toBe('REGISTRY_GOVERNANCE_UNAVAILABLE');expect((error as Error).message).not.toContain(sensitive);}
+});
+
+const MAINNET = '0x534e5f4d41494e';
+const MAINNET_REGISTRY = '0x0abc';
+function mainnetFixture(nodeChain: string = MAINNET) {
+  const seen: { contractAddress: string }[] = [];
+  const ctx: RegistryGovernanceContext = {
+    chainId: MAINNET, registryAddress: MAINNET_REGISTRY, relayerAddress: '0x0123', configuredPin: '0xabc',
+    provider: {
+      getChainId: async () => nodeChain as typeof MAINNET,
+      callContract: async (call) => { seen.push(call as typeof seen[number]); return ['0x0']; },
+    },
+  };
+  return { ctx, seen };
+}
+
+test('the pin is selected by the configured chain', () => {
+  expect(pinnedRegistryFor(chainId)).toBe(PINNED_SEPOLIA_REGISTRY);
+  expect(pinnedRegistryFor(chainId, '')).toBe(PINNED_SEPOLIA_REGISTRY);
+  expect(pinnedRegistryFor(chainId, PINNED_SEPOLIA_REGISTRY.replace('0x', '0x0'))).toBe(PINNED_SEPOLIA_REGISTRY);
+  expect(pinnedRegistryFor(MAINNET, '0xabc')).toBe('0xabc');
+});
+
+test('Sepolia keeps its code pin: a different configured pin refuses', () => {
+  expect(() => pinnedRegistryFor(chainId, '0x123')).toThrow('REGISTRY_GOVERNANCE_PIN_MISMATCH');
+});
+
+test('mainnet has no code pin: it needs an explicit, well-formed configured pin', () => {
+  expect(() => pinnedRegistryFor(MAINNET)).toThrow('REGISTRY_GOVERNANCE_PIN_UNSET');
+  expect(() => pinnedRegistryFor(MAINNET, '')).toThrow('REGISTRY_GOVERNANCE_PIN_UNSET');
+  for (const pin of ['0x0', 'abc', '0x' + (1n << 251n).toString(16)]) expect(() => pinnedRegistryFor(MAINNET, pin)).toThrow('REGISTRY_GOVERNANCE_CONFIG_INVALID');
+});
+
+test('other chains are refused', () => {
+  expect(() => pinnedRegistryFor('0x534e5f474f45524c49', '0xabc')).toThrow('REGISTRY_GOVERNANCE_CHAIN_MISMATCH');
+});
+
+test('mainnet passes with the pinned registry and checks the same roles on it', async () => {
+  const { ctx, seen } = mainnetFixture();
+  await assertRegistryAdminOffHost(ctx);
+  expect(seen.map(call => call.contractAddress)).toEqual(['0xabc', '0xabc']);
+});
+
+test('mainnet refuses a registry other than its pin, before any RPC', async () => {
+  const { ctx, seen } = mainnetFixture();
+  await expect(assertRegistryAdminOffHost({ ...ctx, registryAddress: '0xdef' })).rejects.toThrow('REGISTRY_GOVERNANCE_PIN_MISMATCH');
+  await expect(assertRegistryAdminOffHost({ ...ctx, configuredPin: undefined })).rejects.toThrow('REGISTRY_GOVERNANCE_PIN_UNSET');
+  expect(seen).toHaveLength(0);
+});
+
+test('a mainnet config against a Sepolia node refuses before role reads', async () => {
+  const { ctx, seen } = mainnetFixture(chainId);
+  await expect(assertRegistryAdminOffHost(ctx)).rejects.toThrow('REGISTRY_GOVERNANCE_CHAIN_MISMATCH');
+  expect(seen).toHaveLength(0);
+});
+
+test('mainnet admin or revoker authority on the relayer still refuses startup', async () => {
+  const { ctx } = mainnetFixture();
+  ctx.provider.callContract = async () => ['0x1'];
+  await expect(assertRegistryAdminOffHost(ctx)).rejects.toThrow('REGISTRY_ADMIN_STILL_ONLINE');
 });

@@ -72,6 +72,7 @@ async function main(): Promise<void> {
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
   if (governanceFlag === 'true') await assertRegistryAdminOffHost({
     provider, chainId, registryAddress: env(`${chain}_REGISTRY_ADDRESS`), relayerAddress: env('RELAYER_ADDRESS'),
+    configuredPin: process.env[`${chain}_PINNED_REGISTRY_ADDRESS`],
   });
   // Kamui: signing keys come from the secret source (secrets.ts), not straight from the environment.
   // RELAYER_SIGNER=gcp-kms signs in a Cloud KMS HSM instead and reads no relayer key (kms/relayer-signer.ts).

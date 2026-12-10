@@ -1308,6 +1308,22 @@ test.describe('signing in with Apple', () => {
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
   });
+
+  test('without browser proving (mainnet) the page offers no Google or Apple sign-in and says why', async ({ page, context }) => {
+    await setup(context);
+    await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+      const response = await route.fetch();
+      const config = await response.json();
+      await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
+    });
+    await page.goto('/');
+    await expect(page.locator('#no-browser-proving')).toContainText('not available on Starknet mainnet');
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
+    await expect(page.locator('#recovery-file')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Recover with a guardian' })).toBeVisible();
+  });
 });
 
 test.describe('message requests', () => {

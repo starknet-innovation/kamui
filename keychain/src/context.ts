@@ -4,6 +4,10 @@ import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
 
 type Config = {
+  /** SN_SEPOLIA or SN_MAIN, as the server was configured. */
+  chain?: string;
+  /** False where no proving profile is pinned (SN_MAIN): no Google or Apple sign-in. Absent means true. */
+  browserProving?: boolean;
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;

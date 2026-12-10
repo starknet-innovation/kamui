@@ -1,6 +1,6 @@
 # Kamui on Google Cloud
 
-The GCP hosting is defined in **starknet-innovation/kamui-offchain** (Terraform): Cloud Run, Cloud SQL, Secret Manager, Artifact Registry, Cloud KMS, a global external HTTPS load balancer with Cloud Armor, and Cloudflare DNS records. Nothing here creates infrastructure. This page is the contract between this repository's code and that Terraform: the images it deploys and the environment each service reads. Region `europe-west1`; one Terraform root per network (sepolia, mainnet), resource names carry the network suffix. **The API and keychain run on Sepolia only today**: see "Mainnet: not supported yet" before applying a mainnet root with services enabled.
+The GCP hosting is defined in **starknet-innovation/kamui-offchain** (Terraform): Cloud Run, Cloud SQL, Secret Manager, Artifact Registry, Cloud KMS, a global external HTTPS load balancer with Cloud Armor, and Cloudflare DNS records. Nothing here creates infrastructure. This page is the contract between this repository's code and that Terraform: the images it deploys and the environment each service reads. Region `europe-west1`; one Terraform root per network (sepolia, mainnet), resource names carry the network suffix. **The API and keychain start on mainnet with reduced scope**: passkey and Starknet-wallet owners work, Google and Apple sign-in (browser proving) do not. See "Mainnet: what works and what is missing" before applying a mainnet root with services enabled.
 
 The AWS lean hosting (`infra/aws/`) is unchanged and keeps working with the same images.
 
@@ -39,13 +39,14 @@ One instance (min = max = 1), CPU always allocated, ingress `internal`, reached 
 | `DATABASE_CA_FILE` | `/etc/kamui/db-ca/server-ca.pem`: the Cloud SQL instance's server CA certificate(s), PEM, mounted read-only. Required on GCP; see "Cloud SQL TLS". |
 | `FUNDING_POLICY_FILE` | `/etc/kamui/funding/funding-policy.json` (Secret Manager volume) |
 | `RESTORE_GATE_FILE` | `/gate/restore-gate.json` (GCS bucket `kamui-restore-gate-<net>` mounted read-only at `/gate`) |
-| `CHAIN_ID` | `SN_SEPOLIA` (the only chain the API supports today) |
-| `RELAYER_ADDRESS`, `KAMUI_ACCOUNT_CLASS_HASH`, `<CHAIN>_REGISTRY_ADDRESS` | Public chain values |
+| `CHAIN_ID` | `SN_SEPOLIA` or `SN_MAIN` |
+| `RELAYER_ADDRESS`, `KAMUI_ACCOUNT_CLASS_HASH`, `<CHAIN>_REGISTRY_ADDRESS` | Public chain values. Mainnet class: `0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0` (also the image's `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH` default). The mainnet registry is not decided and has no default. |
 | `AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID`, `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` (optional) | OAuth client ids |
 | `PEPPER_SERVICE_URL` | `https://<pepper host>` |
-| `REQUIRE_OFFLINE_REGISTRY_ADMIN` | `true`. The gate accepts only `SN_SEPOLIA` and the pinned registry `PINNED_SEPOLIA_REGISTRY` (`services/backend/src/services/registry/governance.ts`); any other chain or registry fails startup. |
+| `REQUIRE_OFFLINE_REGISTRY_ADMIN` | `true`. The gate (`services/backend/src/services/registry/governance.ts`) selects the pinned registry by `CHAIN_ID`: on Sepolia the code pin `PINNED_SEPOLIA_REGISTRY`; on mainnet, which has no code pin yet, `SN_MAIN_PINNED_REGISTRY_ADDRESS`. `<CHAIN>_REGISTRY_ADDRESS` must equal the pin, the node must report `CHAIN_ID`, and the relayer must hold neither role on the pinned registry; otherwise startup fails. Any other chain fails. |
+| `SN_MAIN_PINNED_REGISTRY_ADDRESS` | Mainnet only, required with the gate on: the production mainnet registry, set to the same value as `SN_MAIN_REGISTRY_ADDRESS` once it is decided. Unset: `REGISTRY_GOVERNANCE_PIN_UNSET`. Leave unset on Sepolia (a different value there fails with `REGISTRY_GOVERNANCE_PIN_MISMATCH`). |
 | `TRUSTED_PROXY_HOPS` | `2` (see "Client addresses") |
-| `PAYMASTER_URL` | AVNU hosted endpoint. Sepolia only: `paymasterFromEnvironment` refuses any other chain when `PAYMASTER_URL` is set, and this branch does not read `PAYMASTER_MAINNET`. |
+| `PAYMASTER_URL` | AVNU hosted endpoint. On mainnet, either leave it unset (no AVNU sponsorship) or also set `PAYMASTER_MAINNET=enabled`, an operator decision taken after the external spending controls in `services/backend/FUNDING.md`; `paymasterFromEnvironment` refuses a mainnet `PAYMASTER_URL` without it, and any value other than `enabled`. |
 | `ROTATOR_URL` | empty |
 
 Notes checked against the code:
@@ -94,16 +95,18 @@ Exit codes: `0` every key in effect verified, `1` at least one alert or a startu
 
 ## Keychain: Cloud Run service `kamui-keychain-<net>` (project `kamui-offchain`)
 
-Public only through the load balancer (ingress `internal-and-cloud-load-balancing`), Direct VPC egress to reach the internal API. Sepolia only: browser recovery proving is pinned to Sepolia (see "Mainnet: not supported yet").
+Public only through the load balancer (ingress `internal-and-cloud-load-balancing`), Direct VPC egress to reach the internal API. On mainnet the keychain serves passkey and Starknet-wallet owners only: browser recovery proving is pinned to Sepolia (see "Mainnet: what works and what is missing").
 
 | Variable | Value |
 |---|---|
-| `KEYCHAIN_PUBLIC_ORIGIN` | `https://<keychain host>` |
+| `CHAIN_ID` | `SN_SEPOLIA` (the default when unset) or `SN_MAIN`. Selects the chain profile in `keychain/server-config.ts` (`chainProfile`); any other value fails startup. |
+| `KEYCHAIN_PUBLIC_ORIGIN` | `https://<keychain host>` (mainnet: `https://keychain.kamui.page`) |
 | `API_URL` | The API's `run.app` URL |
 | `KEYCHAIN_TRUST_PROXY` | `2` (see "Client addresses"). Not `true`. |
-| `GOOGLE_CLIENT_ID`, `APPLE_CLIENT_ID` (optional) | OAuth client ids |
+| `GOOGLE_CLIENT_ID`, `APPLE_CLIENT_ID` (optional) | OAuth client ids. Required on Sepolia; optional and unused on mainnet. |
 | `PUBLIC_RPC_URL`, `PUBLIC_RPC_FALLBACK_URL` (optional) | Public HTTPS RPC URLs, no credentials |
-| `KAMUI_ACCOUNT_CLASS_HASH`, `PROVER_EXECUTOR_ADDRESS`, `JWK_REGISTRY_ADDRESS` | Public chain values |
+| `KAMUI_ACCOUNT_CLASS_HASH`, `PROVER_EXECUTOR_ADDRESS`, `JWK_REGISTRY_ADDRESS` | Public chain values. On mainnet set no `PROVER_EXECUTOR_ADDRESS` (none exists; the keychain ignores it with a warning). |
+| `EIP191_SECP256K1_VERIFIER_CLASS` | The EIP-191 verifier class declared on this network (mainnet: `SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS` in `services/backend/deployments.env`). The production image reads no `deployments.env`, so set it explicitly. |
 | `PEPPER_URL` | `https://<pepper host>` |
 | `PORT` | Set by Cloud Run (the image's default is 5173); `HOST=0.0.0.0` and `NODE_ENV=production` are baked into the image. |
 
@@ -120,22 +123,27 @@ These hop counts hold for the load-balancer path only. Keychain and pepper must 
 
 Steps 2 to 4 assume Cloud Run adds no entry behind a serverless NEG and exactly one on the internal `run.app` hop (Google documents the load balancer's two entries; the Cloud Run behaviour is from observation, not documentation). Check it after the first deployment: send a request with a spoofed `X-Forwarded-For` and confirm that the rate limits do not follow the spoofed value. If the header is shorter than expected, each service falls back to its socket peer: all users then share one bucket, which limits capacity but cannot be spoofed.
 
-## Mainnet: not supported yet
+## Mainnet: what works and what is missing
 
-The API and keychain run on Sepolia only. Changing `CHAIN_ID`, RPC URLs and contract addresses is not enough; with this code a mainnet API fails startup, and browser recovery could not work even if it started. Checked in the code:
+With `CHAIN_ID=SN_MAIN` the API and keychain start and serve passkey and Starknet-wallet owners (sign-in with an existing passkey owner, adding owners, sessions, guardians and guardian recovery). Google and Apple sign-in, and so browser recovery and Google sign-up, are off on mainnet. Checked in the code:
 
-- **Browser proving (keychain).** `keychain/src/proving.ts`: `PROVING_RPC_ENDPOINT`/`PROVING_RPC_FALLBACK_ENDPOINT` are Sepolia nodes, `assertBrowserProvingSupported` refuses any other endpoint, and `createVirtualTransaction` throws `prover: only Sepolia is supported` and hard-codes `chain_id: 'SN_SEPOLIA'` and the Sepolia fee token addresses. `keychain/server.ts` pins `PROVER_RPC`/`PROVER_RPC_FALLBACK` (and the page's connect allow-list) to the same Sepolia nodes and defaults `jwkRegistry` to `SN_SEPOLIA_REGISTRY_ADDRESS`.
-- **Proof profile (SDK and API).** `sdk/src/client-proving.ts` accepts only `V2_SEPOLIA_CONFIG` (the OS config hash committing to the Sepolia chain id and fee token) and `services/backend/src/services/recovery/relay.ts` rejects any proof whose fact 6 is not `SEPOLIA_V2_CONFIG` (`BAD_PROOF_FACTS`). The V2 program hash and header are pinned alongside.
-- **Registry governance gate.** `services/backend/src/services/registry/governance.ts`: with `REQUIRE_OFFLINE_REGISTRY_ADMIN=true` (mandatory here), `assertRegistryAdminOffHost` refuses any chain other than `SN_SEPOLIA` (`REGISTRY_GOVERNANCE_CHAIN_MISMATCH`) and any registry other than `PINNED_SEPOLIA_REGISTRY` (`REGISTRY_GOVERNANCE_PIN_MISMATCH`), before checking roles. A new Sepolia registry fails the same way.
-- **Paymaster.** `services/backend/src/services/sponsor/paymaster.ts`, `paymasterFromEnvironment`: with `PAYMASTER_URL` set, any chain other than `SN_SEPOLIA` throws at startup. `PAYMASTER_MAINNET` is not read on this branch (it arrives with starknet-innovation/kamui#51).
+- **Registry governance gate.** `services/backend/src/services/registry/governance.ts`: the pin is selected by the configured chain (`pinnedRegistryFor`). Sepolia keeps its code pin; mainnet has none yet and reads `SN_MAIN_PINNED_REGISTRY_ADDRESS`, which the operator must set to the production registry once it is decided (unset: `REGISTRY_GOVERNANCE_PIN_UNSET`). The node must report the configured chain, and the same admin and revoker role checks run on the pinned registry. TODO: once the production mainnet registry is decided, pin it in code like Sepolia's.
+- **Paymaster.** `services/backend/src/services/sponsor/paymaster.ts`: a mainnet `PAYMASTER_URL` needs `PAYMASTER_MAINNET=enabled`. Without `PAYMASTER_URL` there is no AVNU sponsorship.
+- **Proof relay (API).** `services/backend/src/services/recovery/relay.ts` selects the proof's OS config hash by the configured chain. Only Sepolia has one, so a mainnet API refuses every `/relay` with `PROOF_PROFILE_UNAVAILABLE` before reading the proof.
+- **Keychain.** `keychain/server-config.ts` (`chainProfile`): on `SN_MAIN` the page gets `browserProving: false`, no prover executor, no prover RPC (the Sepolia prover nodes leave the connect allow-list), and the prover assets are neither required nor served (503). The sign-in page shows no Google or Apple button and no recovery-file input, and says why; a Google redirect that still arrives is refused with the same message. The class hash and registry default to the `SN_MAIN_` values, never the Sepolia ones.
+- **Public values.** `services/backend/deployments.env` carries the mainnet account class and verifier classes. The mainnet registry, its block and the pin are deliberately not there (no default to a test registry). There is no mainnet prover executor.
 
-What mainnet needs in code:
+Not covered here:
 
-1. A mainnet proving profile: the prover's mainnet OS config hash (chain id `SN_MAIN`, mainnet STRK fee token) next to `V2_SEPOLIA_CONFIG` in `sdk/src/client-proving.ts` and `SEPOLIA_V2_CONFIG` in `relay.ts`, selected by the configured chain rather than accepted from either; confirm the V2 program hash and header are chain-independent for the pinned prover release.
-2. `keychain/src/proving.ts`: a per-chain `createVirtualTransaction` (`chain_info.chain_id`, fee token addresses) and per-chain pinned proving RPC endpoints, which the pinned upstream transport must also accept; `keychain/server.ts`: matching `PROVER_RPC`/`PROVER_RPC_FALLBACK`, connect allow-list, and no `SN_SEPOLIA_REGISTRY_ADDRESS` default. A mainnet run of the pinned Wasm prover (memory, state availability) is an acceptance step, not only a code change.
-3. `governance.ts`: a pinned registry per chain (a mainnet registry address alongside `PINNED_SEPOLIA_REGISTRY`) and chain checks against the configured chain, keeping the same role checks.
-4. `paymaster.ts`: the `PAYMASTER_MAINNET=enabled` opt-in from kamui#51 (or leave `PAYMASTER_URL` unset on mainnet), after the external spending controls in `services/backend/FUNDING.md`.
-5. Mainnet values in `services/backend/deployments.env` (or explicit env) for the registry, its block, the prover executor and the account class.
+- **`/deploy/authenticated` on mainnet.** Google sign-up is out of scope on mainnet and the keychain no longer starts it, but the API route still exists. A mainnet deployment should give it no budget (or the operator should confirm it is unreachable) until a mainnet Google flow is reviewed.
+- **The mainnet watcher** needs `SN_MAIN_REGISTRY_ADDRESS` and `SN_MAIN_REGISTRY_BLOCK` set explicitly once the registry exists.
+
+What a mainnet proving profile (Google and Apple sign-in on mainnet) would need:
+
+1. The prover's mainnet OS config hash (chain id `SN_MAIN`, mainnet STRK fee token) added to `V2_CONFIG_BY_CHAIN` in `relay.ts` and next to `V2_SEPOLIA_CONFIG` in `sdk/src/client-proving.ts` (which must also select it by chain rather than accept either), and confirmation that the V2 program hash and header are chain-independent for the pinned prover release.
+2. `keychain/src/proving.ts`: a `PROVING_CHAINS` entry (mainnet fee token addresses) and mainnet proving RPC endpoints that the pinned upstream transport accepts; `keychain/server-config.ts`: a mainnet profile with `browserProving: true` and those endpoints.
+3. A prover executor deployed on mainnet.
+4. A mainnet run of the pinned Wasm prover (memory, state availability): an acceptance step, not only a code change.
 
 The pepper service and the watcher are chain-agnostic.
 
