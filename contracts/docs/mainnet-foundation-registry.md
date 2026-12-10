@@ -36,6 +36,10 @@ So the KamuiAccount class can be compiled and checked before the registry exists
 
 ## Order of operations
 
+**Prerequisites before A** (from the independent check of 10 December 2026):
+- **#68 merged, then this branch rebased and the class rebuilt.** The class hash in D depends on `contracts/src/session/component.cairo` as changed by #68. Building `main` with only this PR's `component.cairo` gives `0xbaceb0a5…2aab`, not `0x4406cb8e…d20`. After any rebase, rebuild and re-check the class hash and compiled class hash before D.
+- **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin both roles, and `DEFAULT_ADMIN_ROLE` can also `upgrade` the registry, so one KMS key can replace its code. Until the tooling accepts `SN_MAIN`, the admin cannot sign C1 or C2.
+
 | # | Transaction | Signed by | Estimate (STRK) | Max with planner bounds (STRK) |
 |---|---|---|---:|---:|
 | A | Deploy the KMS admin through the UDC | dev wallet | 0.074382 | 0.223146 |
@@ -101,7 +105,7 @@ Checks after B:
 - `getClassHashAt(0x4d0bad70…f2a)` returns `0x49d0fdd5…506`.
 - `has_role(0x0, admin)` and `has_role(REVOKER_ROLE, admin)` return 1. `REVOKER_ROLE` is `0x23f34913921da558f105cefb578d87278debbbd073a8d552b5de0d168deee30`.
 - `has_role(·, dev wallet)` returns 0 for both roles.
-- `has_role(·, API relayer)` returns 0 for both roles.
+- `has_role(·, API relayer)` returns 0 for both roles. Read this on chain; the planner's `--relayer` flag only compares addresses.
 - `is_initialized()` returns 0.
 
 ### C1. Initialize and load Google's keys (KMS admin)
@@ -123,6 +127,8 @@ Checks after C1:
 - The `KeySet` events carry the modulus hashes above.
 - `revocation_count()` and `last_revocation_block()` return 0.
 - `bun run watch:once` (the key watcher), pointed at the registry, reports no mismatch.
+
+The Google audience `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com` is the mainnet OAuth client `kamui-keychain-mainnet` (GCP project `kamui`, origin `https://keychain.kamui.page`, redirect `/callback`), created 10 December 2026. It is the same `google_client_id` as in kamui-offchain's mainnet tfvars.
 
 #### Recovery audiences after `initialize`
 
@@ -169,7 +175,9 @@ Checks after C2:
 
 On a fresh registry, only the constructor's owner (the KMS admin) holds any role. Only `DEFAULT_ADMIN_ROLE` can grant a role, and this plan grants only `REVOKER_ROLE`, to the C2 holder. The relayer therefore holds neither role, provided the C2 holder is not the relayer. Pass `--relayer` to the planner to check that.
 
-The API's governance gate enforces this at startup (`services/backend/src/services/registry/governance.ts`, `assertRegistryAdminOffHost`). With `REQUIRE_OFFLINE_REGISTRY_ADMIN=true`, it reads `has_role(0x0, relayer)` and `has_role(REVOKER_ROLE, relayer)` on the pinned registry and refuses to start with `REGISTRY_ADMIN_STILL_ONLINE` if either returns 1. Once B lands, start the API against the registry once and confirm the gate passes.
+The API's governance gate enforces this at startup (`services/backend/src/services/registry/governance.ts`, `assertRegistryAdminOffHost`). With `REQUIRE_OFFLINE_REGISTRY_ADMIN=true`, it reads `has_role(0x0, relayer)` and `has_role(REVOKER_ROLE, relayer)` on the pinned registry and refuses to start with `REGISTRY_ADMIN_STILL_ONLINE` if either returns 1. Once B lands, start the API against the registry once and confirm the gate passes. This needs #68 merged, because the mainnet path of the gate (`SN_MAIN_PINNED_REGISTRY_ADDRESS`) exists only there.
+
+The planner's `--relayer` check only compares addresses. It does not read the chain, so always run the `has_role` reads after B and after C2.
 
 **Key rotation follows from this.** Neither the API nor a hot rotator holds a role, so on mainnet no service will write Google's (or Apple's) key rotations. Adding a new kid needs a KMS-signed `set_key`. Removing a retired kid needs the `REVOKER_ROLE` holder (`remove_key` is revoker-only). Until the new kid is set, users who sign in with a token under that kid cannot recover. See decision 7.
 
@@ -229,6 +237,17 @@ bun run src/scripts/plan-mainnet-registry.ts \
 6. **When to add D3, the override-recovery client.** It can be any time after B, with `add_whitelisted(0, <D3 aud>)` from the admin. It does not have to be in `initialize`.
 7. **Who writes Google's key rotations on mainnet.** Under the offline-admin model, no service holds a role. Each new kid needs a KMS-signed `set_key`, and each retired kid a revoker `remove_key`. Users cannot recover with a token under a new kid until it is set.
 8. **The salts** `'kamui_registry_admin_v1'` and `'jwk_registry_snf_v1'`. Both are proposals. Changing either changes the addresses and needs a rebuild of the class.
+
+## Independent check (10 December 2026, read-only)
+
+A second, read-only pass recomputed the numbers above:
+- The counterfactual addresses of the admin, the registry and the executor match, using the public key quoted here (KMS was not read). The registry equals the value in `component.cairo`, and the same formula reproduces Carlos's registry.
+- A scarb 2.22.0 rebuild reproduces the class, given this branch's base.
+- The calldata argument order and the RSA limbs match the Cairo ABI and the rotator.
+- The fee spot checks were B at 0.06555 STRK and C1 at 0.58390 STRK.
+- The planner imports no account or signer, allows only read-only RPC methods, and refuses any chain but `SN_MAIN`.
+
+It does not replace the human review below.
 
 ## What was not verified
 
