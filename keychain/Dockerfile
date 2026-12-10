@@ -7,6 +7,7 @@ COPY keychain/package.json keychain/bun.lock ./
 RUN bun install --frozen-lockfile && ln -s /workspace/keychain/node_modules /workspace/node_modules
 COPY sdk/src /workspace/sdk/src
 COPY keychain/src ./src
+COPY keychain/server-config.ts ./server-config.ts
 COPY keychain/scripts ./scripts
 COPY keychain/prover ./prover
 RUN bun scripts/prover-assets.ts --check && bun scripts/build-production.ts
