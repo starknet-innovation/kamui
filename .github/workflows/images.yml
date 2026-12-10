@@ -233,16 +233,18 @@ jobs:
           target="$REPOSITORY/${{ matrix.image }}:ci-${GITHUB_SHA:0:12}"
           docker tag 'kamui-${{ matrix.image }}:ci' "$target"
           docker push "$target"
-          digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
-          echo "Pushed \`${{ matrix.image }}\`: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
-          docker logout "$host"
+          # The digest the registry now serves for the tag (what the deploy reads with crane
+          # digest). Not RepoDigests: its first entry can be the local kamui-<image> name.
           name="$REPOSITORY/${{ matrix.image }}"
-          if [[ "${digest%@*}" != "$name" ]] || ! [[ "${digest#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Unexpected pushed digest reference: $digest" >&2
+          digest=$(docker buildx imagetools inspect "$target" --format '{{json .Manifest}}' | jq -r '.digest')
+          docker logout "$host"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Cannot read the pushed digest of $target: $digest" >&2
             exit 1
           fi
+          echo "Pushed \`${{ matrix.image }}\`: \`$name@$digest\`" >> "$GITHUB_STEP_SUMMARY"
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       # Signed SLSA provenance for exactly the digest just pushed. Stored by GitHub (public-good
       # Sigstore, since this repository is public), not pushed to the registry. kamui-offchain's
