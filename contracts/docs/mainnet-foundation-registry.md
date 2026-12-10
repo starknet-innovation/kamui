@@ -222,7 +222,7 @@ The registry's code decides which keys and audiences every pinned account trusts
 1. `propose_upgrade(new_class_hash)`. Emits `UpgradeProposed(class_hash, ready_at)`. A second proposal replaces the first and restarts the delay.
 2. After `ready_at`: `upgrade(new_class_hash)`, with the same class. Any other class fails with `UPGRADE_NOT_PROPOSED`; an early call fails with `UPGRADE_NOT_READY`.
 
-`pending_upgrade()` returns the proposed class and `ready_at`, or zeros. During the 48 hours anyone can read the proposed class and compare it with reviewed source, and the admin or any `REVOKER_ROLE` holder can stop it with `cancel_upgrade()`. The watcher must alert on `UpgradeProposed` and `UpgradeCancelled`: an unexpected proposal is the signal to cancel.
+`pending_upgrade()` returns the proposed class and `ready_at`, or zeros. During the 48 hours anyone can read the proposed class and compare it with reviewed source, and the admin or any `REVOKER_ROLE` holder can stop it with `cancel_upgrade()`. The watcher alerts on both (`UPGRADE_PROPOSED`, with the class and the time from which it can be applied, and `UPGRADE_CANCELLED`): an unexpected proposal is the signal to cancel.
 
 The delay protects against the first upgrade only as far as the new class keeps it: review a proposed class for its own `upgrade` path. There is no emergency upgrade without the delay; removing a bad key or audience is immediate and is the emergency lever.
 
