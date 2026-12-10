@@ -18,10 +18,11 @@ export const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201
 /** Already declared on mainnet (contracts/docs/mainnet-proof.md). */
 export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0';
 /**
- * The JwkRegistry with KEY_WRITER_ROLE (contracts/src/jwt/registry.cairo), as `scarb build`
+ * The JwkRegistry with KEY_WRITER_ROLE and the delayed upgrade, key-writer grant and revoker
+ * removal (contracts/src/jwt/registry.cairo), as `scarb build`
  * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
  */
-export const JWK_REGISTRY_CLASS = '0x5ce15331275cd7a07eb64bb47d917d8a823a86c68982b065048c711a30e19b8';
+export const JWK_REGISTRY_CLASS = '0x471aadfa2d19911f29617e9ee1984e8facb039c708b9a24ed87c68630c9409a';
 /**
  * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
  * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,
@@ -173,8 +174,8 @@ export function c1Plan(registry: string, content: RegistryContent, ownerIsAdmin:
 /**
  * Why D (declaring the account class that pins the registry) is refused on a deployed registry,
  * or undefined when it may go ahead. The class is declared only once the registry it pins works
- * for Google recovery (C1), the KMS admin is reduced to key writer (C2), no upgrade and no key
- * writer is proposed (`pending`), and a named governance
+ * for Google recovery (C1), the KMS admin is reduced to key writer (C2), no upgrade, no key
+ * writer and no revoker's removal is proposed (`pending`), and a named governance
  * account has been read on chain as the holder of DEFAULT_ADMIN_ROLE: without that last read,
  * "the KMS admin holds no admin role" also describes a registry nobody administers.
  */
@@ -183,7 +184,8 @@ export function declareRefusal(s: { registryDeployed: boolean; c1Done: boolean; 
   if (!s.c1Done || !s.c2Done) return 'REFUSED: the registry is deployed but C1 and the governance handoff (C2) are not both done; the account class is declared only once the KMS admin holds KEY_WRITER_ROLE alone';
   if (s.governanceIsAdmin === undefined) return 'REFUSED: C2 is done, but no governance account was named: pass --governance so its DEFAULT_ADMIN_ROLE is read on chain before the account class is declared';
   if (!s.governanceIsAdmin) return 'REFUSED: --governance does not hold DEFAULT_ADMIN_ROLE on the registry';
-  // A registry with an upgrade or a key writer on its way is about to change what it trusts.
+  // A registry with an upgrade, a key writer or a revoker's removal on its way is about to change
+  // what it trusts, or who can stop that.
   if (s.pending?.length) return `REFUSED: the registry has a pending ${s.pending.join(' and a pending ')}; the account class is declared only on a registry with nothing proposed`;
   return undefined;
 }

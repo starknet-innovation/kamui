@@ -556,6 +556,23 @@ describe('registry administration', () => {
     expect(posts[0]!.body.text).toContain(`KEY_WRITER_PROPOSED governance account ${WRITER} ready_at 0x69399a00 ready_at_utc 2025-12-10T16:04:16.000Z tx 0x12d`);
   });
 
+  test('a proposed or cancelled revoker removal is an alert that names the revoker and when it can be removed', async () => {
+    const REVOKER = '0xdef456';
+    const proposed = { keys: [sel('RevokerRemovalProposed'), REVOKER], data: ['0x69399a00'], block_number: 301, transaction_hash: '0x12d' };
+    const cancelled = { keys: [sel('RevokerRemovalCancelled'), REVOKER], data: [], block_number: 302, transaction_hash: '0x12e' };
+    const unkeyed = { keys: [sel('RevokerRemovalProposed')], data: [REVOKER, '0x69399a00'], block_number: 303, transaction_hash: '0x12f' };
+    const { deps, posts } = watcher([proposed, cancelled, unkeyed], {}, 'https://hooks.test/x');
+    const { code, result, lines } = await run(deps, 300);
+    expect(code).toBe(1);
+    expect(result.governance.map((a) => [a.reason, a.detail])).toEqual([
+      ['REVOKER_REMOVAL_PROPOSED', { account: REVOKER, ready_at: '0x69399a00', ready_at_utc: '2025-12-10T16:04:16.000Z' }],
+      ['REVOKER_REMOVAL_CANCELLED', { account: REVOKER }],
+      ['MALFORMED_EVENT', { event_name: 'RevokerRemovalProposed', keys: sel('RevokerRemovalProposed'), data: `${REVOKER},0x69399a00` }],
+    ]);
+    expect(lines.find((l) => l.reason === 'REVOKER_REMOVAL_PROPOSED')).toMatchObject({ event: 'registry_governance_alert', level: 'error', account: REVOKER, ready_at_utc: '2025-12-10T16:04:16.000Z', block: 301 });
+    expect(posts[0]!.body.text).toContain(`REVOKER_REMOVAL_PROPOSED governance account ${REVOKER} ready_at 0x69399a00 ready_at_utc 2025-12-10T16:04:16.000Z tx 0x12d`);
+  });
+
   test('an event the watcher does not know, or one with an unexpected shape, is reported with its raw felts and stops nothing', async () => {
     const proposed = { keys: [sel('SomethingNew'), '0xabc'], data: ['0x1', '0x2'], block_number: 301, transaction_hash: '0x12d' };
     const oddGrant = { keys: [sel('RoleGranted'), '0x0'], data: [ADMIN, DEPLOYER], block_number: 302, transaction_hash: '0x12e' };

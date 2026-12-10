@@ -44,7 +44,7 @@ const noKms: K1Provider = { kind: 'gcp', keyId: MAINNET_RING,
   async publicKey() { throw new Error('must not contact KMS'); }, async signDigest() { throw new Error('must not contact KMS'); } };
 
 // ---- The planner's known-answer vector (services/backend/src/scripts/mainnet-registry-plan.test.ts) ----
-const KAT_INVOKE_HASH = '0x375e89e6af87bb0c4d531201e16115acb6de68e3b875b083de052f8e49cb4d5';
+const KAT_INVOKE_HASH = '0x3e7972319e86c1d947f33f3ee4591cf0e88a1234c7fde45bae6b7e87cb45759';
 const KAT_CALLS: Call[] = [{ contractAddress: MAINNET_PINS.registry, entrypoint: 'initialize',
   calldata: CallData.compile([1, 0, byteArray.byteArrayFromString('aud.apps.googleusercontent.com')]) }];
 const KAT_BOUNDS = {
@@ -250,6 +250,9 @@ describe('mainnet call allowlist', () => {
     ['propose_key_writer', { contractAddress: R, entrypoint: 'propose_key_writer', calldata: [holder] }],
     ['cancel_key_writer', { contractAddress: R, entrypoint: 'cancel_key_writer', calldata: [] }],
     ['grant_key_writer', { contractAddress: R, entrypoint: 'grant_key_writer', calldata: [] }],
+    ['propose_revoker_removal', { contractAddress: R, entrypoint: 'propose_revoker_removal', calldata: [holder] }],
+    ['cancel_revoker_removal', { contractAddress: R, entrypoint: 'cancel_revoker_removal', calldata: [] }],
+    ['remove_revoker', { contractAddress: R, entrypoint: 'remove_revoker', calldata: [] }],
     ['DEFAULT_ADMIN_ROLE grant to the admin', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', A] }],
     ['DEFAULT_ADMIN_ROLE grant to zero', { contractAddress: R, entrypoint: 'grant_role', calldata: ['0x0', '0x0'] }],
     ['DEFAULT_ADMIN_ROLE renounce without a grant', { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }],

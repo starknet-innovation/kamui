@@ -76,6 +76,29 @@ pub trait IDelayedKeyWriter<T> {
     fn pending_key_writer(self: @T) -> (starknet::ContractAddress, u64);
 }
 
+/// Kamui: the only way for `DEFAULT_ADMIN_ROLE` to take `REVOKER_ROLE` from another account.
+/// A revoker can cancel a pending upgrade or key writer; if the admin could remove it at once, a
+/// compromised admin could remove an independent revoker and then propose an upgrade nobody can
+/// cancel. Removal is announced `UPGRADE_DELAY` ahead, and refused while an upgrade or key-writer
+/// proposal is pending, so everything proposed while the revoker holds the role stays cancellable
+/// by it. `revoke_role(REVOKER_ROLE, ..)` is refused; a revoker may still `renounce_role` itself.
+#[starknet::interface]
+pub trait IDelayedRevokerRemoval<T> {
+    /// Announce the removal of `account`'s REVOKER_ROLE. Admin only. Replaces any earlier
+    /// proposal and restarts the delay. Panics with 'NOT_A_REVOKER'.
+    fn propose_revoker_removal(ref self: T, account: starknet::ContractAddress);
+    /// Drop the pending proposal. Admin only: the revoker cannot cancel its own removal, or a
+    /// compromised revoker could never be removed. Panics with 'NO_PENDING_REMOVAL'.
+    fn cancel_revoker_removal(ref self: T);
+    /// Revoke REVOKER_ROLE from the proposed account. Admin only, once the delay has passed, and
+    /// only while no upgrade or key writer is pending. Panics with 'NO_PENDING_REMOVAL',
+    /// 'REMOVAL_NOT_READY' or 'PROPOSAL_PENDING'.
+    fn remove_revoker(ref self: T);
+    /// The account proposed for removal and the timestamp from which `remove_revoker` works;
+    /// (0, 0) if none.
+    fn pending_revoker_removal(self: @T) -> (starknet::ContractAddress, u64);
+}
+
 /// Four u96 limbs of one u384, low to high, widened to felts so storage can hold them.
 #[derive(Copy, Drop, Serde, starknet::Store)]
 struct Chunk {
@@ -133,7 +156,10 @@ pub mod JwkRegistry {
     use starknet::{ClassHash, ContractAddress, get_block_timestamp, get_caller_address};
     use crate::jwt::rec_aud_component::{REVOKER_ROLE, RecoveryAudienceComponent};
     use crate::jwt::types::{Issuer, IssuerTrait, slot};
-    use super::{IDelayedKeyWriter, IDelayedUpgrade, IJwkRegistry, KEY_WRITER_ROLE, UPGRADE_DELAY};
+    use super::{
+        IDelayedKeyWriter, IDelayedRevokerRemoval, IDelayedUpgrade, IJwkRegistry, KEY_WRITER_ROLE,
+        UPGRADE_DELAY,
+    };
 
     component!(path: AccessControlComponent, storage: accesscontrol, event: AccessControlEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);
@@ -178,6 +204,10 @@ pub mod JwkRegistry {
         /// nothing is proposed.
         pending_key_writer: ContractAddress,
         key_writer_ready_at: u64,
+        /// The account `remove_revoker` will take REVOKER_ROLE from, and from when. Zero when
+        /// nothing is proposed.
+        pending_revoker_removal: ContractAddress,
+        revoker_removal_ready_at: u64,
     }
 
     #[event]
@@ -190,6 +220,8 @@ pub mod JwkRegistry {
         UpgradeCancelled: UpgradeCancelled,
         KeyWriterProposed: KeyWriterProposed,
         KeyWriterCancelled: KeyWriterCancelled,
+        RevokerRemovalProposed: RevokerRemovalProposed,
+        RevokerRemovalCancelled: RevokerRemovalCancelled,
         #[flat]
         AccessControlEvent: AccessControlComponent::Event,
         #[flat]
@@ -244,6 +276,20 @@ pub mod JwkRegistry {
 
     #[derive(Drop, starknet::Event)]
     pub struct KeyWriterCancelled {
+        #[key]
+        pub account: ContractAddress,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct RevokerRemovalProposed {
+        #[key]
+        pub account: ContractAddress,
+        /// Block timestamp from which `remove_revoker()` is accepted.
+        pub ready_at: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct RevokerRemovalCancelled {
         #[key]
         pub account: ContractAddress,
     }
@@ -330,10 +376,11 @@ pub mod JwkRegistry {
         poseidon_hash_span(felts.span())
     }
 
-    /// Kamui: the standard AccessControl entrypoints, with two differences from OpenZeppelin's.
+    /// Kamui: the standard AccessControl entrypoints, with three differences from OpenZeppelin's.
     /// Every role's admin is DEFAULT_ADMIN_ROLE, for good: nothing in this contract can change a
-    /// role's admin, so no role can be re-pointed to escape these rules. And KEY_WRITER_ROLE is
-    /// never granted here (see `IDelayedKeyWriter`).
+    /// role's admin, so no role can be re-pointed to escape these rules. KEY_WRITER_ROLE is never
+    /// granted here (see `IDelayedKeyWriter`). And REVOKER_ROLE is never revoked here (see
+    /// `IDelayedRevokerRemoval`).
     #[abi(embed_v0)]
     impl AccessControlImpl of IAccessControl<ContractState> {
         fn has_role(self: @ContractState, role: felt252, account: ContractAddress) -> bool {
@@ -351,9 +398,11 @@ pub mod JwkRegistry {
             self.accesscontrol._grant_role(role, account);
         }
 
-        /// Admin only, any role, at once: removal is the emergency lever.
+        /// Admin only, at once: removal is the emergency lever. Panics with
+        /// 'REVOKER_NEEDS_DELAY' for REVOKER_ROLE, the role that checks the admin.
         fn revoke_role(ref self: ContractState, role: felt252, account: ContractAddress) {
             self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            assert(role != REVOKER_ROLE, 'REVOKER_NEEDS_DELAY');
             self.accesscontrol._revoke_role(role, account);
         }
 
@@ -399,6 +448,46 @@ pub mod JwkRegistry {
     }
 
     #[abi(embed_v0)]
+    impl DelayedRevokerRemovalImpl of IDelayedRevokerRemoval<ContractState> {
+        fn propose_revoker_removal(ref self: ContractState, account: ContractAddress) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            assert(self.accesscontrol.is_role_effective(REVOKER_ROLE, account), 'NOT_A_REVOKER');
+            let ready_at = get_block_timestamp() + UPGRADE_DELAY;
+            self.pending_revoker_removal.write(account);
+            self.revoker_removal_ready_at.write(ready_at);
+            self.emit(RevokerRemovalProposed { account, ready_at });
+        }
+
+        fn cancel_revoker_removal(ref self: ContractState) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            let account = self.pending_revoker_removal.read();
+            assert(account.is_non_zero(), 'NO_PENDING_REMOVAL');
+            self.clear_pending_revoker_removal();
+            self.emit(RevokerRemovalCancelled { account });
+        }
+
+        fn remove_revoker(ref self: ContractState) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            let account = self.pending_revoker_removal.read();
+            assert(account.is_non_zero(), 'NO_PENDING_REMOVAL');
+            assert(
+                get_block_timestamp() >= self.revoker_removal_ready_at.read(), 'REMOVAL_NOT_READY',
+            );
+            // Whatever was proposed while this revoker held the role, it can still cancel.
+            assert(
+                self.pending_upgrade.read().is_zero() && self.pending_key_writer.read().is_zero(),
+                'PROPOSAL_PENDING',
+            );
+            self.clear_pending_revoker_removal();
+            self.accesscontrol._revoke_role(REVOKER_ROLE, account);
+        }
+
+        fn pending_revoker_removal(self: @ContractState) -> (ContractAddress, u64) {
+            (self.pending_revoker_removal.read(), self.revoker_removal_ready_at.read())
+        }
+    }
+
+    #[abi(embed_v0)]
     impl DelayedUpgradeImpl of IDelayedUpgrade<ContractState> {
         fn propose_upgrade(ref self: ContractState, new_class_hash: ClassHash) {
             self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
@@ -432,6 +521,11 @@ pub mod JwkRegistry {
         fn clear_pending_key_writer(ref self: ContractState) {
             self.pending_key_writer.write(Zero::zero());
             self.key_writer_ready_at.write(0);
+        }
+
+        fn clear_pending_revoker_removal(ref self: ContractState) {
+            self.pending_revoker_removal.write(Zero::zero());
+            self.revoker_removal_ready_at.write(0);
         }
 
         /// Who may cancel a pending upgrade or key writer.
@@ -488,6 +582,8 @@ mod tests {
     use super::{
         IDelayedKeyWriterDispatcher, IDelayedKeyWriterDispatcherTrait,
         IDelayedKeyWriterSafeDispatcher, IDelayedKeyWriterSafeDispatcherTrait,
+        IDelayedRevokerRemovalDispatcher, IDelayedRevokerRemovalDispatcherTrait,
+        IDelayedRevokerRemovalSafeDispatcher, IDelayedRevokerRemovalSafeDispatcherTrait,
         IDelayedUpgradeDispatcher, IDelayedUpgradeDispatcherTrait, IDelayedUpgradeSafeDispatcher,
         IDelayedUpgradeSafeDispatcherTrait, IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait,
         IJwkRegistrySafeDispatcher, IJwkRegistrySafeDispatcherTrait, JwkRegistry, KEY_WRITER_ROLE,
@@ -1093,6 +1189,284 @@ mod tests {
             !IAccessControlDispatcher { contract_address: address }
                 .has_role(KEY_WRITER_ROLE, new_writer),
         );
+    }
+
+    fn revoker() -> ContractAddress {
+        'revoker'.try_into().unwrap()
+    }
+
+    /// Handed off, plus an independent revoker next to governance. Caller cheated to governance,
+    /// clock at 1000.
+    fn deploy_with_revoker() -> ContractAddress {
+        let address = deploy_handed_off();
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000);
+        IAccessControlDispatcher { contract_address: address }.grant_role(REVOKER_ROLE, revoker());
+        address
+    }
+
+    /// The bypass this closes: a compromised admin removes the independent revoker at once, then
+    /// proposes an upgrade that nobody can cancel.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoker_role_is_never_revoked_at_once() {
+        let address = deploy_with_revoker();
+        let roles = IAccessControlSafeDispatcher { contract_address: address };
+        match roles.revoke_role(REVOKER_ROLE, revoker()) {
+            Ok(_) => panic!("admin removed a revoker at once"),
+            Err(e) => assert!(*e.at(0) == 'REVOKER_NEEDS_DELAY'),
+        }
+        assert!(roles.has_role(REVOKER_ROLE, revoker()).unwrap());
+        // Nor its own revoker role.
+        match roles.revoke_role(REVOKER_ROLE, governance()) {
+            Ok(_) => panic!("admin removed its own revoker role through revoke_role"),
+            Err(e) => assert!(*e.at(0) == 'REVOKER_NEEDS_DELAY'),
+        }
+        // OpenZeppelin's camelCase revoke is not an entrypoint of this contract.
+        let called = call_contract_syscall(
+            address, selector!("revokeRole"), array![REVOKER_ROLE, revoker().into()].span(),
+        );
+        assert!(called.is_err(), "an instant path to remove a revoker exists");
+        assert!(roles.has_role(REVOKER_ROLE, revoker()).unwrap());
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoking_other_roles_is_still_instant() {
+        let address = deploy_with_revoker();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        let other_admin: ContractAddress = 'other_admin'.try_into().unwrap();
+        roles.grant_role(DEFAULT_ADMIN_ROLE, other_admin);
+        roles.revoke_role(DEFAULT_ADMIN_ROLE, other_admin);
+        assert!(!roles.has_role(DEFAULT_ADMIN_ROLE, other_admin));
+        roles.revoke_role(KEY_WRITER_ROLE, owner());
+        assert!(!roles.has_role(KEY_WRITER_ROLE, owner()));
+    }
+
+    #[test]
+    fn a_revoker_still_renounces_at_once() {
+        let address = deploy_with_revoker();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        start_cheat_caller_address(address, revoker());
+        roles.renounce_role(REVOKER_ROLE, revoker());
+        assert!(!roles.has_role(REVOKER_ROLE, revoker()));
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoker_removal_needs_a_proposal_and_the_delay() {
+        let address = deploy_with_revoker();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        let delayed = IDelayedRevokerRemovalDispatcher { contract_address: address };
+        let safe = IDelayedRevokerRemovalSafeDispatcher { contract_address: address };
+
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed without a proposal"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_REMOVAL'),
+        }
+        match safe.propose_revoker_removal('stranger'.try_into().unwrap()) {
+            Ok(_) => panic!("proposed removing an account that is not a revoker"),
+            Err(e) => assert!(*e.at(0) == 'NOT_A_REVOKER'),
+        }
+        match safe.propose_revoker_removal(0.try_into().unwrap()) {
+            Ok(_) => panic!("proposed removing the zero address"),
+            Err(e) => assert!(*e.at(0) == 'NOT_A_REVOKER'),
+        }
+        let mut spy = spy_events();
+        delayed.propose_revoker_removal(revoker());
+        assert!(delayed.pending_revoker_removal() == (revoker(), 1000 + UPGRADE_DELAY));
+        spy
+            .assert_emitted(
+                @array![
+                    (
+                        address,
+                        JwkRegistry::Event::RevokerRemovalProposed(
+                            JwkRegistry::RevokerRemovalProposed {
+                                account: revoker(), ready_at: 1000 + UPGRADE_DELAY,
+                            },
+                        ),
+                    ),
+                ],
+            );
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed before the delay"),
+            Err(e) => assert!(*e.at(0) == 'REMOVAL_NOT_READY'),
+        }
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY - 1);
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed one second early"),
+            Err(e) => assert!(*e.at(0) == 'REMOVAL_NOT_READY'),
+        }
+        assert!(roles.has_role(REVOKER_ROLE, revoker()));
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        // Only the admin removes, even once the delay has passed.
+        start_cheat_caller_address(address, owner());
+        match safe.remove_revoker() {
+            Ok(_) => panic!("the key writer removed a revoker"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, governance());
+        delayed.remove_revoker();
+        assert!(!roles.has_role(REVOKER_ROLE, revoker()));
+        let (pending, ready_at) = delayed.pending_revoker_removal();
+        assert!(pending.is_zero() && ready_at == 0);
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed twice from one proposal"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_REMOVAL'),
+        }
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn only_the_admin_proposes_a_revoker_removal() {
+        let address = deploy_with_revoker();
+        let safe = IDelayedRevokerRemovalSafeDispatcher { contract_address: address };
+        start_cheat_caller_address(address, owner());
+        match safe.propose_revoker_removal(revoker()) {
+            Ok(_) => panic!("the key writer proposed a revoker removal"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, revoker());
+        match safe.propose_revoker_removal(governance()) {
+            Ok(_) => panic!("a revoker proposed removing another revoker"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+    }
+
+    /// A revoker that holds the role while an upgrade is proposed can still cancel that upgrade:
+    /// governance cannot finish removing it first.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoker_removal_waits_for_a_pending_upgrade() {
+        let address = deploy_with_revoker();
+        let delayed = IDelayedRevokerRemovalDispatcher { contract_address: address };
+        let safe = IDelayedRevokerRemovalSafeDispatcher { contract_address: address };
+        let upgrade = IDelayedUpgradeDispatcher { contract_address: address };
+        delayed.propose_revoker_removal(revoker());
+        upgrade.propose_upgrade(other_class());
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed a revoker while an upgrade was pending"),
+            Err(e) => assert!(*e.at(0) == 'PROPOSAL_PENDING'),
+        }
+        // The revoker it was meant to silence cancels the upgrade; then the removal goes through.
+        start_cheat_caller_address(address, revoker());
+        upgrade.cancel_upgrade();
+        start_cheat_caller_address(address, governance());
+        delayed.remove_revoker();
+        assert!(
+            !IAccessControlDispatcher { contract_address: address }
+                .has_role(REVOKER_ROLE, revoker()),
+        );
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoker_removal_waits_for_a_pending_key_writer() {
+        let address = deploy_with_revoker();
+        let delayed = IDelayedRevokerRemovalDispatcher { contract_address: address };
+        let safe = IDelayedRevokerRemovalSafeDispatcher { contract_address: address };
+        let writer = IDelayedKeyWriterDispatcher { contract_address: address };
+        delayed.propose_revoker_removal(revoker());
+        writer.propose_key_writer('new_writer'.try_into().unwrap());
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed a revoker while a key writer was pending"),
+            Err(e) => assert!(*e.at(0) == 'PROPOSAL_PENDING'),
+        }
+        start_cheat_caller_address(address, revoker());
+        writer.cancel_key_writer();
+        start_cheat_caller_address(address, governance());
+        delayed.remove_revoker();
+        assert!(
+            !IAccessControlDispatcher { contract_address: address }
+                .has_role(REVOKER_ROLE, revoker()),
+        );
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn admin_cancels_a_revoker_removal() {
+        let address = deploy_with_revoker();
+        let delayed = IDelayedRevokerRemovalDispatcher { contract_address: address };
+        let safe = IDelayedRevokerRemovalSafeDispatcher { contract_address: address };
+        match safe.cancel_revoker_removal() {
+            Ok(_) => panic!("cancelled with nothing pending"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_REMOVAL'),
+        }
+        delayed.propose_revoker_removal(revoker());
+        let mut spy = spy_events();
+        delayed.cancel_revoker_removal();
+        spy
+            .assert_emitted(
+                @array![
+                    (
+                        address,
+                        JwkRegistry::Event::RevokerRemovalCancelled(
+                            JwkRegistry::RevokerRemovalCancelled { account: revoker() },
+                        ),
+                    ),
+                ],
+            );
+        let (pending, ready_at) = delayed.pending_revoker_removal();
+        assert!(pending.is_zero() && ready_at == 0);
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match safe.remove_revoker() {
+            Ok(_) => panic!("removed after the proposal was cancelled"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_REMOVAL'),
+        }
+        assert!(
+            IAccessControlDispatcher { contract_address: address }
+                .has_role(REVOKER_ROLE, revoker()),
+        );
+    }
+
+    /// A compromised revoker could otherwise never be removed.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn a_revoker_cannot_cancel_its_own_removal() {
+        let address = deploy_with_revoker();
+        let delayed = IDelayedRevokerRemovalDispatcher { contract_address: address };
+        let safe = IDelayedRevokerRemovalSafeDispatcher { contract_address: address };
+        delayed.propose_revoker_removal(revoker());
+        start_cheat_caller_address(address, revoker());
+        match safe.cancel_revoker_removal() {
+            Ok(_) => panic!("a revoker cancelled its own removal"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, owner());
+        match safe.cancel_revoker_removal() {
+            Ok(_) => panic!("the key writer cancelled a revoker removal"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        delayed.remove_revoker();
+        assert!(
+            !IAccessControlDispatcher { contract_address: address }
+                .has_role(REVOKER_ROLE, revoker()),
+        );
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn a_new_revoker_removal_proposal_restarts_the_delay() {
+        let address = deploy_with_revoker();
+        let delayed = IDelayedRevokerRemovalDispatcher { contract_address: address };
+        delayed.propose_revoker_removal(revoker());
+        // Just before the first proposal is ready, another revoker is put in its place.
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY - 1);
+        delayed.propose_revoker_removal(governance());
+        assert!(delayed.pending_revoker_removal() == (governance(), 1000 + 2 * UPGRADE_DELAY - 1),);
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match (IDelayedRevokerRemovalSafeDispatcher { contract_address: address })
+            .remove_revoker() {
+            Ok(_) => panic!("the first proposal's delay was kept for another account"),
+            Err(e) => assert!(*e.at(0) == 'REMOVAL_NOT_READY'),
+        }
+        let roles = IAccessControlDispatcher { contract_address: address };
+        assert!(roles.has_role(REVOKER_ROLE, revoker()));
+        assert!(roles.has_role(REVOKER_ROLE, governance()));
     }
 
     #[test]
