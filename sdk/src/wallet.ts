@@ -163,9 +163,11 @@ export class KamuiWallet {
   /**
    * A frame renewal that ended with `outcome-unknown` before the chain showed it: the connection
    * it would give. If the watch later sees the session replaced and the chain shows this one, the
-   * wallet carries on with it instead of ending the session.
+   * wallet carries on with it instead of ending the session. `nonceBase` is the session's nonce
+   * base before the renewal: every registration moves it, so it tells the renewal apart from the
+   * session it replaces even when both have the same deadline.
    */
-  private unsettled: Connection | null = null;
+  private unsettled: { connection: Connection; nonceBase: string | null } | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -307,7 +309,13 @@ export class KamuiWallet {
     const options = this.connectOptions();
     if (this.options.mode === 'popup') return this.renewing(this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup)));
     if (this.options.mode === 'frame') {
-      return this.renewing(this.adopt(() => extendWithFrame(connection, options, this.store, this.options.frame).catch((error) => this.renewalOutcome(error, connection, options))));
+      return this.renewing(
+        this.adopt(async () => {
+          // Read before anything is posted, so the renewal cannot have landed yet.
+          const nonceBase = await this.nonceBase(connection);
+          return extendWithFrame(connection, options, this.store, this.options.frame).catch((error) => this.renewalOutcome(error, connection, options, nonceBase));
+        }),
+      );
     }
     this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
@@ -320,7 +328,7 @@ export class KamuiWallet {
    * not (yet), the error stands and the wallet remembers the renewal, so that a `replaced` seen
    * later is taken for it rather than for the session's end.
    */
-  private async renewalOutcome(error: unknown, connection: Connection, options: ConnectOptions): Promise<Connection> {
+  private async renewalOutcome(error: unknown, connection: Connection, options: ConnectOptions, nonceBase: string | null): Promise<Connection> {
     if (!(error instanceof KeychainFrameError) || error.code !== 'outcome-unknown') throw error;
     const renewed: Connection = {
       account: connection.account,
@@ -334,19 +342,34 @@ export class KamuiWallet {
         calls: options.calls,
       },
     };
-    if (await this.onChain(renewed)) {
+    if (await this.landed(renewed, nonceBase)) {
       storeConnection(renewed, this.store);
       return renewed;
     }
-    this.unsettled = renewed;
+    this.unsettled = { connection: renewed, nonceBase };
     throw error;
   }
 
-  /** Whether the account holds `connection`'s session with its deadline. False when the node cannot be asked. */
-  private async onChain(connection: Connection): Promise<boolean> {
+  /** The session's nonce base, or null when the node cannot be asked. */
+  private async nonceBase(connection: Connection): Promise<string | null> {
     try {
-      const data = await new KamuiReader(this.options.provider, connection.account).session(connection.session.publicKey);
-      return data.exists && data.validUntil === connection.session.validUntil;
+      return await new KamuiReader(this.options.provider, connection.account).sessionNonceBase(connection.session.publicKey);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the renewal to `connection` is on chain: the account holds the session with its
+   * deadline, registered again since `before` (its nonce base moved). A deadline alone cannot tell,
+   * since a renewal may keep it. False when the node cannot be asked or `before` is unknown.
+   */
+  private async landed(connection: Connection, before: string | null): Promise<boolean> {
+    if (before === null) return false;
+    try {
+      const reader = new KamuiReader(this.options.provider, connection.account);
+      const [data, base] = await Promise.all([reader.session(connection.session.publicKey), reader.sessionNonceBase(connection.session.publicKey)]);
+      return data.exists && data.validUntil === connection.session.validUntil && BigInt(base) !== BigInt(before);
     } catch {
       return false;
     }
@@ -516,12 +539,12 @@ export class KamuiWallet {
         // This wallet's own renewal whose outcome the keychain could not tell (the app gave up on
         // it after the user approved): if the chain shows it, the session was renewed, not ended.
         const unsettled = renewable ? this.unsettled : null;
-        if (unsettled && sameFelt(unsettled.session.publicKey, connection.session.publicKey)) {
-          return void this.onChain(unsettled).then((renewed) => {
+        if (unsettled && sameFelt(unsettled.connection.session.publicKey, connection.session.publicKey)) {
+          return void this.landed(unsettled.connection, unsettled.nonceBase).then((renewed) => {
             if (stopped || this.current !== connection) return;
             if (!renewed) return finish(end);
-            storeConnection(unsettled, this.store);
-            this.carryOn(unsettled);
+            storeConnection(unsettled.connection, this.store);
+            this.carryOn(unsettled.connection);
           });
         }
         finish(end);

@@ -347,6 +347,7 @@ describe('KamuiWallet modes', () => {
       const renewing = wallet.renew();
       await Bun.sleep(5);
       const land = () => {
+        w.node.state.base += 1000n;
         w.node.state.validUntil = later;
         w.node.state.events.push({
           keys: [hash.getSelectorFromName('SessionKeySet'), connection.session.publicKey],
@@ -386,6 +387,51 @@ describe('KamuiWallet modes', () => {
       stop();
     });
   }
+
+  test('frame mode: an aborted renewal that keeps the deadline is not taken as landed until the session is registered again', async () => {
+    // The renewal asks for the same deadline as the session it replaces, so the deadline alone
+    // cannot tell them apart.
+    const session = () => sessionRequest({ validUntil: FUTURE });
+    const listeners = new Set<(event: { origin: string; source: unknown; data: unknown }) => void>();
+    const frameWindow = {};
+    const deliver = (data: unknown) => { for (const listener of [...listeners]) listener({ origin: KEYCHAIN, source: frameWindow, data }); };
+    let requests = 0;
+    const environment: FrameEnvironment = {
+      origin: APP,
+      mount() {
+        queueMicrotask(() => deliver({ kamui: FRAME_READY }));
+        return {
+          post(data: any) {
+            if (data.kamui === FRAME_CANCEL) return queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: data.id, transactionHash: TX }));
+            if (data.kamui !== FRAME_REQUEST) return;
+            if (requests++ === 0) return queueMicrotask(() => deliver({ kamui: FRAME_RESULT, fragment: keychainAnswers(`${KEYCHAIN}/connect${data.fragment}`) }));
+            queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: fragmentId(data.fragment), transactionHash: TX }));
+          },
+          show() {},
+          hide() {},
+          owns: (source) => source === frameWindow,
+        };
+      },
+      onWindowMessage(listener) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+    const frame: FrameOptions = { environment, outcomeTimeoutMs: 30 };
+    const w = world({ mode: 'frame', session, frame });
+    const wallet = new KamuiWallet(w.options);
+    const connection = await wallet.connect();
+
+    const controller = new AbortController();
+    frame.signal = controller.signal;
+    const renewing = wallet.renew();
+    await Bun.sleep(5);
+    controller.abort();
+    // The old session is still on chain with the same deadline, but was not registered again.
+    const error = await renewing.catch((e) => e);
+    expect(error.code).toBe('outcome-unknown');
+    expect(wallet.connection).toBe(connection);
+  });
 
   test('redirect mode is unchanged: connect navigates and never settles', async () => {
     const w = world();
