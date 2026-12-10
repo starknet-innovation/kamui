@@ -6,7 +6,7 @@ import { hexToBytes } from '@noble/curves/utils.js';
 import { CallData, hash, stark, transaction,
   type SignerInterface, type Signature, type Call, type InvocationsSignerDetails,
   type DeployAccountSignerDetails, type DeclareSignerDetails, type TypedData } from 'starknet';
-import { CHAIN_ID, MAINNET_PINS, assertKeyBinding, decodeMainnetCalls, parseNetwork,
+import { CHAIN_ID, MAINNET_PINS, SEPOLIA_REHEARSAL_PINS, assertKeyBinding, decodeMainnetCalls, parseNetwork, pinsFor,
   type DecodedCall, type MainnetPins, type Network } from './networks';
 const N = secp256k1.Point.Fn.ORDER;
 const MASK = (1n << 128n) - 1n;
@@ -31,7 +31,7 @@ export const AWS_KEY_ARN = /^arn:[a-z-]+:kms:[a-z0-9-]+:\d{12}:key\/[0-9a-f-]{36
 export interface Review {
   kind: 'invoke' | 'deploy'; network: Network; hash: string; account: string; chainId: string;
   maxFeeFri: string; details: InvocationsSignerDetails | DeployAccountSignerDetails; calls?: Call[];
-  /** Mainnet invokes only: every call decoded (issuer, kid, audience, modulus fingerprint, role). */
+  /** Pinned invokes only (mainnet, or the Sepolia rehearsal admin): every call decoded (issuer, kid, audience, modulus fingerprint, role). */
   decoded?: DecodedCall[];
   /** Added by operator.ts: one line per `set_key` whose modulus equalled the issuer's published key. */
   issuerCheck?: string[];
@@ -145,6 +145,8 @@ export function k1ConstructorCalldata(publicKey: string): string[] {
 export interface SignerOptions {
   /** Tests only: replaces the mainnet pins so a synthetic key can exercise the mainnet path. */
   mainnetPins?: MainnetPins;
+  /** Tests only: replaces the Sepolia rehearsal pins (networks.ts `SEPOLIA_REHEARSAL_PINS`). */
+  sepoliaPins?: MainnetPins;
 }
 /**
  * On mainnet this signer decodes every call and applies the allowlist and the pins of networks.ts
@@ -156,7 +158,8 @@ export interface SignerOptions {
 export class KmsK1Signer implements SignerInterface {
   private readonly config: Config;
   private readonly provider: K1Provider;
-  private readonly pins: MainnetPins;
+  /** The pins this signer is bound to: mainnet's, the Sepolia rehearsal's, or none (legacy Sepolia). */
+  private readonly pins: MainnetPins | undefined;
   /** An AWS `KmsPort` keeps the original behaviour; any `K1Provider` (e.g. GCP) is also accepted. */
   constructor(kms: KmsPort | K1Provider, config: Config, options: SignerOptions = {}) {
     const network = parseNetwork(config?.network);
@@ -166,10 +169,11 @@ export class KmsK1Signer implements SignerInterface {
     if (this.provider.keyId !== config.keyId) throw new Error('KMS_CONFIG_INVALID');
     secp256k1.Point.fromHex(config.publicKey.slice(2)).assertValidity();
     felt(config.accountAddress); felt(config.classHash);
-    this.pins = options.mainnetPins ?? MAINNET_PINS;
+    const mainnetPins = options.mainnetPins ?? MAINNET_PINS, sepoliaPins = options.sepoliaPins ?? SEPOLIA_REHEARSAL_PINS;
     assertKeyBinding(network, { kind: this.provider.kind, keyId: config.keyId, publicKey: config.publicKey,
-      accountAddress: config.accountAddress, classHash: config.classHash }, this.pins);
-    if (network === 'mainnet' && config.maxFeeFri > this.pins.maxFeeFri) throw new Error('KMS_CONFIG_INVALID');
+      accountAddress: config.accountAddress, classHash: config.classHash }, mainnetPins, sepoliaPins);
+    this.pins = pinsFor(network, config.accountAddress, mainnetPins, sepoliaPins);
+    if (this.pins && config.maxFeeFri > this.pins.maxFeeFri) throw new Error('KMS_CONFIG_INVALID');
     this.config = { ...config, network, publicKey: config.publicKey.toLowerCase() };
   }
   get network(): Network { return this.config.network; }
@@ -224,7 +228,7 @@ export class KmsK1Signer implements SignerInterface {
     const maximum = this.check(details);
     if (BigInt(details.walletAddress) !== BigInt(this.config.accountAddress) || details.cairoVersion !== '1')
       throw new Error('KMS_ACCOUNT_MISMATCH');
-    const decoded = this.config.network === 'mainnet' ? decodeMainnetCalls(snapshot, this.pins) : undefined;
+    const decoded = this.pins ? decodeMainnetCalls(snapshot, this.pins) : undefined;
     const txHash = hash.calculateInvokeTransactionHash({ ...details,
       senderAddress: details.walletAddress,
       compiledCalldata: transaction.getExecuteCalldata(snapshot, '1'),

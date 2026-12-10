@@ -6,7 +6,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { KmsK1Signer, awsKmsPort, type K1Provider, type KmsPort, type Review } from './signer';
 import { GCP_KEY_VERSION, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
-import { CHAIN_ID, MAINNET_PINS, decodeMainnetCalls, describeMainnetCalls, parseNetwork,
+import { CHAIN_ID, MAINNET_PINS, SEPOLIA_REHEARSAL_PINS, decodeMainnetCalls, describeMainnetCalls, parseNetwork, pinsFor,
   type DecodedCall, type IssuerName, type MainnetPins, type Network } from './networks';
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
@@ -60,7 +60,7 @@ export function isQueryVersion(version: unknown): boolean {
  * `starknet_add*Transaction` for a real signature, a `starknet_estimateFee` for a query-version one.
  */
 export interface MainnetSignedArtifact extends Omit<SignedArtifact, 'schema'> {
-  schema: 'kamui.kms-signed.v2'; network: 'mainnet'; unsentRequest: BroadcastRequest;
+  schema: 'kamui.kms-signed.v2'; network: Network; unsentRequest: BroadcastRequest;
 }
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('OPERATOR_INPUT_INVALID');
@@ -263,17 +263,19 @@ export function canonicalClassHash(raw: any): string {
   return hash.computeContractClassHash({ ...raw, abi });
 }
 export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins: MainnetPins = MAINNET_PINS,
-  issuers?: IssuerKeys): Promise<Observation> {
+  issuers?: IssuerKeys, sepoliaPins: MainnetPins = SEPOLIA_REHEARSAL_PINS): Promise<Observation> {
   // Offline pin check only: the GCP provider is lazy and this one can never obtain a token.
   const offline = input.provider === 'gcp'
     ? gcpKmsProvider(input.keyId, { tokenSource: async () => { throw new Error('KMS_TOKEN_UNAVAILABLE'); } })
     : {} as KmsPort;
   const pinned = new KmsK1Signer(offline, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false },
-    { mainnetPins });
-  // The mainnet call allowlist and decoding are checked here too, so `check` fails before anyone
-  // reviews a hash; then every `set_key` is compared with what its issuer publishes right now.
-  if (input.network === 'mainnet' && input.transaction.kind === 'invoke')
-    await assertIssuerKeys(decodeMainnetCalls(input.transaction.calls, mainnetPins), issuers);
+    { mainnetPins, sepoliaPins });
+  // The pinned call allowlist and decoding (mainnet, or the Sepolia rehearsal admin) are checked here
+  // too, so `check` fails before anyone reviews a hash; then every `set_key` is compared with what its
+  // issuer publishes right now.
+  const pins = pinsFor(input.network, input.accountAddress, mainnetPins, sepoliaPins);
+  if (pins && input.transaction.kind === 'invoke')
+    await assertIssuerKeys(decodeMainnetCalls(input.transaction.calls, pins), issuers);
   const expected = pinned.constructorCalldata();
   if (input.transaction.kind === 'invoke' && !equalNumber(input.transaction.details.walletAddress, input.accountAddress))
     throw new Error('OPERATOR_ACCOUNT_MISMATCH');
@@ -322,10 +324,12 @@ export async function reviewAndSign(raw: OperatorInput, dependencies: {
   issuers?: IssuerKeys;
   /** Tests only. */
   mainnetPins?: MainnetPins;
+  /** Tests only. */
+  sepoliaPins?: MainnetPins;
 }): Promise<SignedArtifact | MainnetSignedArtifact> {
   const input = parseOperatorInput(raw);
-  const pins = dependencies.mainnetPins ?? MAINNET_PINS;
-  let observation = await preflight(input, dependencies.rpc, pins, dependencies.issuers);
+  const pins = dependencies.mainnetPins ?? MAINNET_PINS, sepoliaPins = dependencies.sepoliaPins ?? SEPOLIA_REHEARSAL_PINS;
+  let observation = await preflight(input, dependencies.rpc, pins, dependencies.issuers, sepoliaPins);
   let signedReview: Review | undefined;
   const signer = new KmsK1Signer(dependencies.kms, { ...input, maxFeeFri: BigInt(input.maxFeeFri),
     approve: async review => {
@@ -334,10 +338,10 @@ export async function reviewAndSign(raw: OperatorInput, dependencies: {
         ? await assertIssuerKeys(review.decoded!, dependencies.issuers) : undefined;
       if (await dependencies.confirm({ ...structuredClone(review), ...(issuerCheck ? { issuerCheck } : {}) }) !== true) return false;
       // The operator may have left the prompt open: check again immediately before KMS access.
-      observation = await preflight(input, dependencies.rpc, pins, dependencies.issuers);
+      observation = await preflight(input, dependencies.rpc, pins, dependencies.issuers, sepoliaPins);
       signedReview = structuredClone(review);
       return true;
-    } }, { mainnetPins: pins });
+    } }, { mainnetPins: pins, sepoliaPins });
   const tx = input.transaction;
   // JSON fee bounds are strings; starknet.js hash helpers require bigint resource bounds.
   const bounds = tx.details.resourceBounds;
@@ -352,8 +356,10 @@ export async function reviewAndSign(raw: OperatorInput, dependencies: {
   const signed: SignedArtifact = { schema: 'kamui.kms-signed.v1', kind: tx.kind, transactionHash: signedReview.hash,
     signature: signature as string[], account: input.accountAddress, classHash: input.classHash,
     chainId: signedReview.chainId, transaction: tx, observation };
-  if (input.network !== 'mainnet') return signed;
-  return { ...signed, schema: 'kamui.kms-signed.v2', network: 'mainnet',
+  // A pinned signature (mainnet, or the Sepolia rehearsal admin) is submitted by hand, as the runbook
+  // says: v2, with the unsent request. The legacy Sepolia path keeps v1 for submit.ts.
+  if (!pinsFor(input.network, input.accountAddress, pins, sepoliaPins)) return signed;
+  return { ...signed, schema: 'kamui.kms-signed.v2', network: input.network,
     unsentRequest: broadcastRequest(input, signedReview.hash, signature as string[]) };
 }
 const hex = (value: string | bigint | number) => `0x${BigInt(value).toString(16)}`;
@@ -399,7 +405,7 @@ export function broadcastRequest(input: OperatorInput, transactionHash: string, 
 
 /** Private, operator-owned settings that the planner's public output does not carry. */
 export interface MainnetBase {
-  schema: 'kamui.kms-operator-base.v1'; network: 'mainnet'; provider: 'gcp';
+  schema: 'kamui.kms-operator-base.v1'; network: Network; provider: 'gcp';
   keyId: string; maxFeeFri: string; rpcUrl: string;
 }
 /**
@@ -415,14 +421,26 @@ export interface MainnetBase {
  */
 export async function prepareMainnetInput(rawPlan: unknown, rawBase: unknown, step: 'C1' | 'C2', rpc: ReadRpc,
   mainnetPins: MainnetPins = MAINNET_PINS, issuers?: IssuerKeys): Promise<OperatorInput> {
+  return preparePinnedInput('mainnet', mainnetPins, rawPlan, rawBase, step, rpc, issuers);
+}
+/**
+ * The same for the Sepolia dress rehearsal: the planner run with `--network sepolia`, the rehearsal
+ * pins, and a base file with `"network": "sepolia"`. Every check of `prepareMainnetInput` applies.
+ */
+export async function prepareSepoliaRehearsalInput(rawPlan: unknown, rawBase: unknown, step: 'C1' | 'C2', rpc: ReadRpc,
+  sepoliaPins: MainnetPins = SEPOLIA_REHEARSAL_PINS, issuers?: IssuerKeys): Promise<OperatorInput> {
+  return preparePinnedInput('sepolia', sepoliaPins, rawPlan, rawBase, step, rpc, issuers);
+}
+async function preparePinnedInput(network: Network, mainnetPins: MainnetPins, rawPlan: unknown, rawBase: unknown,
+  step: 'C1' | 'C2', rpc: ReadRpc, issuers?: IssuerKeys): Promise<OperatorInput> {
   const base = object(rawBase);
   keys(base, ['schema', 'network', 'provider', 'keyId', 'maxFeeFri', 'rpcUrl']);
-  if (base.schema !== 'kamui.kms-operator-base.v1' || base.network !== 'mainnet' || base.provider !== 'gcp')
+  if (base.schema !== 'kamui.kms-operator-base.v1' || base.network !== network || base.provider !== 'gcp')
     throw new Error('OPERATOR_INPUT_INVALID');
   if (step !== 'C1' && step !== 'C2') throw new Error('OPERATOR_USAGE');
   const plan = object(rawPlan);
-  const addresses = object(plan.addresses), network = object(plan.network);
-  if (!equalNumber(network.chainId, CHAIN_ID.mainnet) || !equalNumber(addresses.kmsAdmin, mainnetPins.account)
+  const addresses = object(plan.addresses), planNetwork = object(plan.network);
+  if (!equalNumber(planNetwork.chainId, CHAIN_ID[network]) || !equalNumber(addresses.kmsAdmin, mainnetPins.account)
     || !equalNumber(addresses.registry, mainnetPins.registry)
     || String(addresses.kmsAdminPublicKey).toLowerCase() !== mainnetPins.publicKey.toLowerCase())
     throw new Error('OPERATOR_PLAN_INVALID');
@@ -435,13 +453,13 @@ export async function prepareMainnetInput(rawPlan: unknown, rawBase: unknown, st
     throw new Error('OPERATOR_PLAN_NOT_READY');
   const bounds = object(planned.bounds);
   const input = parseOperatorInput({
-    schema: SCHEMA_V2, network: 'mainnet', provider: 'gcp', keyId: base.keyId,
+    schema: SCHEMA_V2, network, provider: 'gcp', keyId: base.keyId,
     publicKey: mainnetPins.publicKey, accountAddress: mainnetPins.account, classHash: mainnetPins.classHash,
     maxFeeFri: base.maxFeeFri, rpcUrl: base.rpcUrl,
     transaction: { kind: 'invoke',
       calls: planned.calls.map(c => { const call = object(c);
         return { contractAddress: call.contractAddress, entrypoint: call.entrypoint, calldata: calldata(call.calldata).map(String) }; }),
-      details: { walletAddress: mainnetPins.account, cairoVersion: '1', chainId: CHAIN_ID.mainnet, version: '0x3',
+      details: { walletAddress: mainnetPins.account, cairoVersion: '1', chainId: CHAIN_ID[network], version: '0x3',
         nonce: numberString(String(planned.nonce)), tip: '0',
         resourceBounds: Object.fromEntries(['l1_gas', 'l2_gas', 'l1_data_gas'].map(name => { const bound = object(bounds[name]);
           return [name, { max_amount: String(bound.max_amount), max_price_per_unit: String(bound.max_price_per_unit) }]; })),
@@ -454,7 +472,8 @@ export async function prepareMainnetInput(rawPlan: unknown, rawBase: unknown, st
     resourceBounds: Object.fromEntries(Object.entries(rb).map(([k, v]) => [k, { max_amount: BigInt(v.max_amount), max_price_per_unit: BigInt(v.max_price_per_unit) }])) as never,
     nonceDataAvailabilityMode: stark.intDAM(d.nonceDataAvailabilityMode), feeDataAvailabilityMode: stark.intDAM(d.feeDataAvailabilityMode) });
   if (BigInt(digest) !== BigInt(planned.kmsSignsHash)) throw new Error('OPERATOR_PLAN_HASH_MISMATCH');
-  await preflight(input, rpc, mainnetPins, issuers);
+  if (network === 'mainnet') await preflight(input, rpc, mainnetPins, issuers);
+  else await preflight(input, rpc, MAINNET_PINS, issuers, mainnetPins);
   return input;
 }
 /** An operator-owned regular file (no symlink); `private` also requires no group/other permissions. */
@@ -522,7 +541,7 @@ export function parseArgs(argv: string[]): { mode: 'check' | 'sign' | 'prepare';
   const values = Object.fromEntries(flags.map((flag, i) => [flag.slice(2), rest[i * 2 + 1]]));
   let network: Network;
   try { network = parseNetwork(values.network); } catch { throw new Error('OPERATOR_NETWORK_REQUIRED'); }
-  if (mode === 'prepare' && (network !== 'mainnet' || !['C1', 'C2'].includes(values.step))) throw new Error('OPERATOR_USAGE');
+  if (mode === 'prepare' && !['C1', 'C2'].includes(values.step)) throw new Error('OPERATOR_USAGE');
   return { mode: mode as 'check' | 'sign' | 'prepare', network, values };
 }
 /** The command-line network must match the input's: a mainnet input is never run as `--network sepolia`, or back. */
@@ -556,7 +575,10 @@ async function main() {
     const rpcUrl = typeof (base as { rpcUrl?: unknown })?.rpcUrl === 'string' ? (base as { rpcUrl: string }).rpcUrl : '';
     // Unlike `sign`, nothing is authorized here: validate first and reserve the output only on success,
     // so a stale plan does not leave an empty file that blocks the retry.
-    const input = await prepareMainnetInput(plan, base, values.step as 'C1' | 'C2', new HttpReadRpc(rpcUrl), MAINNET_PINS, new HttpIssuerKeys());
+    const step = values.step as 'C1' | 'C2', rpc = new HttpReadRpc(rpcUrl);
+    const input = network === 'mainnet'
+      ? await prepareMainnetInput(plan, base, step, rpc, MAINNET_PINS, new HttpIssuerKeys())
+      : await prepareSepoliaRehearsalInput(plan, base, step, rpc, SEPOLIA_REHEARSAL_PINS, new HttpIssuerKeys());
     const output = await reservePrivateOutput(values.output);
     try {
       await output.writeFile(json(input)); await output.sync();

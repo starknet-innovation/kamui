@@ -101,7 +101,8 @@ describe('explicit network', () => {
     expect(() => parseArgs(['check', '--network', 'SN_MAIN', '--input', '/x'])).toThrow('OPERATOR_NETWORK_REQUIRED');
     expect(parseArgs(['check', '--network', 'mainnet', '--input', '/x']).network).toBe('mainnet');
     expect(() => parseArgs(['sign', '--input', '/x', '--network', 'mainnet', '--output', '/y'])).toThrow('OPERATOR_USAGE');
-    expect(() => parseArgs(['prepare', '--network', 'sepolia', '--step', 'C1', '--plan', '/p', '--base', '/b', '--output', '/o'])).toThrow('OPERATOR_USAGE');
+    // The Sepolia dress rehearsal prepares too; the network still has to be named.
+    expect(parseArgs(['prepare', '--network', 'sepolia', '--step', 'C1', '--plan', '/p', '--base', '/b', '--output', '/o']).network).toBe('sepolia');
     expect(() => parseArgs(['prepare', '--network', 'mainnet', '--step', 'B', '--plan', '/p', '--base', '/b', '--output', '/o'])).toThrow('OPERATOR_USAGE');
   });
   test('mainnet confirmation names the chain', () => {
