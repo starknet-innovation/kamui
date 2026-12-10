@@ -122,6 +122,17 @@ if (production) void (async () => {
 })();
 
 const proverFiles = new Map<string, Uint8Array>();
+/** `bytes` as a stream of 1 MiB views, so the response has no Content-Length (see the prover route). */
+function chunked(bytes: Uint8Array, size = 1 << 20): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (offset >= bytes.byteLength) return controller.close();
+      controller.enqueue(bytes.subarray(offset, offset + size));
+      offset += size;
+    },
+  });
+}
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
 // the assets are never served, so neither the manifest nor any asset is read (no ~98 MiB held,
@@ -202,7 +213,10 @@ Bun.serve({
       // Exact manifest allow-list; no path traversal or directory listing.
       const file = proverFiles.get(url.pathname);
       if (!file || request.method !== 'GET') return new Response('not found', { status: 404 });
-      return new Response(file, { headers: { ...security, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
+      // Streamed in 1 MiB chunks without a Content-Length: Cloud Run refuses a fixed-length
+      // response over 32 MiB, and the sequencer prover is ~77 MB. The bytes are the hash-checked
+      // ones loaded above.
+      return new Response(chunked(file), { headers: { ...security, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
     }
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
