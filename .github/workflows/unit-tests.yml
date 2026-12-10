@@ -1,0 +1,109 @@
+# Typechecks and runs the SDK and backend test suites on every pull request that touches them.
+# Before this, CI ran only the SDK's preset-registry test (sdk-package.yml) and the keychain's
+# browser suite (keychain-tests.yml); everything else ran by hand.
+#
+# The suites reach into each other: SDK tests pin the backend's copies of shared code
+# (backend-parity, presets-parity) and use services/pepper/test/helpers; backend tests import
+# sdk/src and read contracts/ fixtures and presets/. So each job installs sdk, backend and pepper.
+#
+# The backend's PostgreSQL suites run against a throwaway service container (POSTGRESQL.md:
+# "a disposable local PostgreSQL instance", with CREATEDB for the migration suite). The TLS
+# suites need certificates this job does not make, and stay skipped. The SDK's devnet suite
+# needs a running starknet-devnet and stays skipped.
+
+name: unit-tests
+
+on:
+  pull_request:
+    paths:
+      - 'sdk/**'
+      - 'services/backend/**'
+      - 'services/pepper/**'
+      - 'contracts/**'
+      - 'presets/**'
+      - '.github/workflows/unit-tests.yml'
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      # Same Bun as the images and keychain-tests.yml.
+      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@v4.3.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('sdk/bun.lock', 'services/backend/bun.lock', 'services/pepper/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
+
+      - name: Typecheck
+        working-directory: sdk
+        run: bun run typecheck
+
+      - name: Test
+        working-directory: sdk
+        run: bun test
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        # The version the lean deployment runs (infra/aws/lean/backup/Dockerfile).
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      KAMUI_TEST_POSTGRES_URL: postgres://postgres:ci-only-throwaway@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@v4.3.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('sdk/bun.lock', 'services/backend/bun.lock', 'services/pepper/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
+
+      - name: Typecheck
+        working-directory: services/backend
+        run: bunx tsc --noEmit
+
+      - name: Test
+        working-directory: services/backend
+        run: bun test
