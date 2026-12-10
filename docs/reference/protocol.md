@@ -122,7 +122,7 @@ The answer comes back through the browser, so verify it where it matters: call `
 
 ## Signing messages with a session
 
-A live session can sign a SNIP-12 message for app authentication without opening the keychain. It signs the Poseidon hash of `[KAMUI_SESSION_MESSAGE_V1, account, snip12_message_hash]` and returns `[session_pubkey, r, s, valid_until]`. Call `is_valid_session_message` with the original SNIP-12 message hash and the signature. SRC-6 `is_valid_signature` accepts owner signatures only. Relying parties should check the intended app domain and a fresh challenge before treating a session message as a sign-in.
+A live session can sign a SNIP-12 message for app authentication without opening the keychain. It signs the Poseidon hash of `[KAMUI_SESSION_MESSAGE_V1, account, snip12_message_hash]` and returns `[session_pubkey, r, s, valid_until]`. Call `is_valid_session_message` with the original SNIP-12 message hash and the signature. SRC-6 `is_valid_signature` accepts owner signatures only. Relying parties should check the intended app domain and a fresh challenge before treating a session message as a sign-in. Transaction scope and spending limits apply only to calls. A session key can sign challenges for other apps, so app-specific user consent requires an owner signature.
 
 ## Popup mode
 

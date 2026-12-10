@@ -1,5 +1,6 @@
 // Self-paid session transactions: a starknet.js Account that signs with a session key.
-import { Account, Signer, type AccountOptions, type AllowArray, type Call, type Signature, type UniversalDetails } from 'starknet';
+import { Account, Signer, type AccountOptions, type AllowArray, type Call, type Signature, type TypedData, type UniversalDetails } from 'starknet';
+import { sessionSignTypedData } from './messages.js';
 import { sessionSignature } from './sessions.js';
 import { keyPairFromPrivateKey } from './utils.js';
 
@@ -10,6 +11,10 @@ export class SessionSigner extends Signer {
   constructor(sessionPrivateKey: string, validUntil: number) {
     super(sessionPrivateKey);
     this.session = { ...keyPairFromPrivateKey(sessionPrivateKey), validUntil };
+  }
+
+  override async signMessage(data: TypedData, accountAddress: string): Promise<Signature> {
+    return sessionSignTypedData({ account: accountAddress, session: this.session }, data);
   }
 
   protected override async signRaw(msgHash: string): Promise<Signature> {

@@ -1,4 +1,5 @@
-import { useAccount, useConnect, useDisconnect, useSendTransaction, useSignTypedData } from '@starknetfoundation/starknet-start-react';
+import { useState } from 'react';
+import { useAccount, useConnect, useDisconnect, useSendTransaction } from '@starknetfoundation/starknet-start-react';
 import { uint256, type TypedData } from 'starknet';
 import { KamuiWalletError } from '@kamui/sdk/starknet-start';
 import { GAME, STRK, kamui } from './kamui';
@@ -11,7 +12,7 @@ const u256 = (value: bigint) => {
 
 const approveSpender = [{ contractAddress: STRK, entrypoint: 'approve', calldata: [GAME, ...u256(15n * 10n ** 17n)] }];
 
-/** A sign-in message. Your server checks the signature with `verifySessionMessageSignature`. */
+/** Sample typed data. For sign-in, replace the nonce with a fresh server challenge. */
 const signIn: TypedData = {
   types: {
     StarknetDomain: [
@@ -50,8 +51,14 @@ export function Game() {
   const ping = useSendTransaction({ calls: [{ contractAddress: GAME, entrypoint: 'ping', calldata: [] }] });
   // Outside the session: refused with OUT_OF_SCOPE before anything is sent.
   const approve = useSendTransaction({ calls: approveSpender });
-  // Signed with the session key, no prompt: [session_pubkey, r, s, valid_until].
-  const sign = useSignTypedData({ params: signIn });
+  const [signed, setSigned] = useState<{ signature: string[] } | { error: Error }>();
+  const signMessage = () => {
+    try {
+      setSigned({ signature: kamui.wallet.signTypedData(signIn) });
+    } catch (error) {
+      setSigned({ error: error as Error });
+    }
+  };
 
   if (status !== 'connected') {
     // Leaves the page. The session is picked up by useKamuiReconnect when the user is back.
@@ -74,8 +81,9 @@ export function Game() {
       {ping.data && <p>Sent {ping.data.transaction_hash}</p>}
       {ping.error && <p role="alert">{explain(ping.error)}</p>}
 
-      <button onClick={() => sign.signTypedData()}>Sign in</button>
-      {sign.data && <p>Signed: {sign.data.length} felts</p>}
+      <button onClick={signMessage}>Sign a sample message</button>
+      {signed && 'signature' in signed && <p>Signed: {signed.signature.length} felts</p>}
+      {signed && 'error' in signed && <p role="alert">{explain(signed.error)}</p>}
 
       <button onClick={() => approve.send()}>Approve 1.5 STRK</button>
       {approve.error instanceof KamuiWalletError && approve.error.code === 'OUT_OF_SCOPE' && (

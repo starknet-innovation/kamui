@@ -237,7 +237,7 @@ An indexer or a backend can watch the same events without the SDK. They are emit
 | `kamui.pending.execute` | The id of a one-off transaction request in flight |
 | `kamui.pending.sign` | The id of a sign-message request in flight |
 
-- `localStorage` keeps the session across reloads and tabs. Any script running on your origin can read it, so it is only as safe as your page. The session's scope and limits cap the damage.
+- `localStorage` keeps the session across reloads and tabs. Any script running on your origin can read it, so it is only as safe as your page. The session's scope and limits cap the damage to on-chain calls.
 - `sessionStorage` forgets it when the tab closes. The user approves a new session in each tab.
 
 ## Signing messages
@@ -253,7 +253,7 @@ const signature = sessionSignTypedData(connection, typedData); // [session_pubke
 const ok = await verifySessionMessageSignature(provider, connection.account, typedData, signature);
 ```
 
-These signatures are for app authentication and use a separate verifier from owner signatures. The signature stops verifying when the session expires, is revoked, or the user adds or removes a device. Check the app domain and include a fresh nonce and expiry in the message.
+These signatures prove that a live session key signed the message. Transaction scopes and spending limits apply only to calls. A session key can sign challenges for other app domains, even if your server verifies its own domain and a fresh challenge. Require owner approval to establish the user's consent for your app. Session signatures stop verifying when the session expires, is revoked, or the user adds or removes a device.
 
 Without a session, or when the user themself must sign (a sign-in), send them to the keychain with `beginSignMessage`. They see your origin, the domain and every value of the message, and sign with their account's owner key:
 

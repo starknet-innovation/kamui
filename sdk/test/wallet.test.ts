@@ -453,7 +453,10 @@ describe('signing messages', () => {
     expect(signature).toHaveLength(4);
     expect(signature[0]).toBe(session.publicKey);
     expect(BigInt(signature[3]!)).toBe(BigInt(FUTURE));
-    expect(await wallet.request({ type: 'wallet_signTypedData', params: signInMessage() })).toEqual(signature);
+    expect(await wallet.account().signMessage(signInMessage())).toEqual(signature);
+    const error = await refusal(() => wallet.request({ type: 'wallet_signTypedData', params: signInMessage() }));
+    expect(error.code).toBe('UNSUPPORTED');
+    expect(error.message).toContain('owner approval');
   });
 
   test('a message for another chain is refused', async () => {

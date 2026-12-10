@@ -147,7 +147,7 @@ Verifies owner signatures through SRC-6 `is_valid_signature`.
 
 ### `verifySessionMessageSignature(provider, account, typedData, signature): Promise<boolean>`
 
-Verifies app authentication through `is_valid_session_message`. This requires an account class with the dedicated entry point. Check the app domain and challenge on your server before trusting a sign-in.
+Verifies app authentication through `is_valid_session_message`. This requires an account class with the dedicated entry point. Check the app domain and challenge on your server. Verification confirms the signature of a live session key. A session key can sign challenges for any app domain, so use owner approval to establish app-specific user consent.
 
 ### `typedDataHash(typedData, account): string`
 
@@ -168,11 +168,11 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 | `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup or frame mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
 | `disconnect(): void` | Forgets the session key and emits `accountsChanged` with `[]`. |
 | `execute(calls): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. |
-| `signTypedData(typedData): string[]` | Signs a SNIP-12 message with the session key (`sessionSignTypedData`), no prompt. Refuses a message whose domain names another chain. |
+| `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
 | `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then fills `lastApproved`. In popup or frame mode it settles with the hash. |
 | `account(provider?)` | A starknet.js account whose `execute` is the wallet's. |
-| `request({ type, params })` | The wallet API. See the walkthrough for what is answered. |
+| `request({ type, params })` | The wallet API. `wallet_signTypedData` returns `UNSUPPORTED` because it requires owner approval. |
 | `connection`, `error`, `lastApproved`, `lastEnd` | The live session, why the last trip to the keychain failed, the hash of a one-off transaction just approved, and how a watched session ended. |
 
 `page` replaces how the wallet reads the URL fragment and navigates (`fragment`, `clearFragment`, `redirectUri`, `navigate`); the default uses `window`. Tests pass their own.

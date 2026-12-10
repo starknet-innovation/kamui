@@ -1,6 +1,6 @@
 # Starknet Start
 
-`KamuiStandardWallet` puts a Kamui session behind [Starknet Start](https://github.com/starknet-innovation/starknet-start), the React hooks for Starknet built on get-starknet 6: `useAccount`, `useConnect`, `useDisconnect`, `useSendTransaction` and `useSignTypedData` work as they do with an extension wallet. Calls inside the session are signed in the browser and sent through your [sponsor route](/guide/sponsorship#your-sponsor-route) without a prompt.
+`KamuiStandardWallet` puts a Kamui session behind [Starknet Start](https://github.com/starknet-innovation/starknet-start), the React hooks for Starknet built on get-starknet 6: `useAccount`, `useConnect`, `useDisconnect` and `useSendTransaction` work with the Kamui session. Calls inside the session are signed in the browser and sent through your [sponsor route](/guide/sponsorship#your-sponsor-route) without a prompt.
 
 The code on this page is type-checked against the SDK in CI. The full files are in [`docs/snippets/starknet-start`](https://github.com/starknet-innovation/kamui/tree/main/docs/snippets/starknet-start).
 
@@ -81,7 +81,7 @@ In Next.js, mark the providers file `'use client'`. On the server the wallet fin
 
 <<< @/snippets/starknet-start/Game.tsx
 
-`useSignTypedData` signs a SNIP-12 message with the session key: `[session_pubkey, r, s, valid_until]`, no prompt. The account accepts that signature for as long as the session lives; check it with [`verifySessionMessageSignature`](/reference/sdk#signing-messages). It is not an owner signature: it stops verifying when the session ends.
+Call `kamui.wallet.signTypedData` for session authentication. It returns `[session_pubkey, r, s, valid_until]`, which your server verifies with [`verifySessionMessageSignature`](/reference/sdk#signing-messages). Use a fresh server challenge in place of the sample nonce. For an owner signature, open the keychain's [message approval flow](/guide/sessions#signing-messages).
 
 ## What is refused
 
@@ -126,7 +126,7 @@ new KamuiStandardWallet(options, { watch: false });
 
 <<< @/snippets/starknet-start/get-starknet.ts
 
-Both answer `wallet_getPermissions`, `wallet_requestAccounts` (with `silent_mode` it never redirects; without, it connects), `wallet_requestChainId`, `wallet_switchStarknetChain` (to the session's own chain only), `wallet_addInvokeTransaction`, `wallet_signTypedData` and `wallet_supportedWalletApi`. Everything else is refused with `UNSUPPORTED`.
+Both answer `wallet_getPermissions`, `wallet_requestAccounts`, `wallet_requestChainId`, `wallet_switchStarknetChain`, `wallet_addInvokeTransaction` and `wallet_supportedWalletApi`. A silent account request stays on the page, and the wallet serves only the session's chain. Both return `UNSUPPORTED` for `wallet_signTypedData` and other operations outside the session wallet API.
 
 With another get-starknet 6 app, pass the `KamuiStandardWallet` wherever it takes extra wallets, or use it with starknet.js's `WalletAccountV6`. To have it listed without being passed, `registerKamuiStandardWallet(kamui)` announces it through wallet-standard discovery: it dispatches `wallet-standard:register-wallet` for the apps already listening and answers `wallet-standard:app-ready` from the ones that start later, the protocol of `@wallet-standard/wallet`'s `registerWallet`, without that dependency. Wallet pickers built for extensions expect `connect` to return rather than leave the page: in redirect mode it does not, so give the wallet `mode: 'popup'` or `mode: 'frame'` for a picker, or test the picker you use.
 
@@ -144,5 +144,5 @@ An app still on `@starknet-react/core` 5 lists Kamui with its `injected({ id: 'k
 | `<StarknetConfig connectors={[kamui]}>` | `<StarknetConfig extraWallets={[kamui]}>` |
 | `useKamuiReconnect(connector)` | `useKamuiReconnect(wallet)`, same result |
 | `connector.id`, `connector.available()`, `connector.ready()` | `wallet.features['starknet:walletApi'].id`, `wallet.wallet.available()`, `wallet.wallet.resume()` |
-| `useSignTypedData` refused | signs with the session key |
+| `useSignTypedData` refused | Call `kamui.wallet.signTypedData` for session authentication or open the keychain for an owner signature. |
 | a session that ended stayed "connected" until a call failed | `useAccount` goes to `disconnected` |

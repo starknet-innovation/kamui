@@ -6,9 +6,8 @@
 //   const kamui = new KamuiStandardWallet({ keychainUrl, provider, session, sponsor: '/api/kamui/sponsor' });
 //   <StarknetConfig extraWallets={[kamui]} …>
 //
-// `useAccount`, `useSendTransaction`, `useSignTypedData` and the other hooks then see the
-// session. Connecting leaves the page (see ./wallet), so the connection has to be picked up
-// again on the next page load: call `useKamuiReconnect(kamui)` once under `<StarknetConfig>`.
+// `useAccount` and `useSendTransaction` then see the session. Redirect mode picks up the
+// connection on the next page load through `useKamuiReconnect(kamui)` under `<StarknetConfig>`.
 import { useEffect, useState } from 'react';
 import type { WalletWithStarknetFeatures } from '@starknet-io/get-starknet-core';
 import { useAccount, useConnect } from '@starknetfoundation/starknet-start-react';
@@ -138,8 +137,8 @@ export class KamuiStandardWallet implements WalletWithStarknetFeatures {
   }) as Features[typeof StandardEvents]['on'];
 
   /**
-   * The wallet API. Accounts, permissions, the chain, invoke and typed-data signing are served
-   * from the session; a request a session cannot serve is refused with a `KamuiWalletError`.
+   * The wallet API serves accounts, permissions, chain selection and invokes from the session.
+   * The wallet refuses standard typed-data requests because they require an owner signature.
    */
   private request = (async (call: { type: string; params?: unknown }) => {
     switch (call.type) {

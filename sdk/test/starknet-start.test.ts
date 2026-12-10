@@ -165,7 +165,7 @@ describe('wallet-standard wallet', () => {
       transaction_hash: TX,
     });
     expect(w.relayed).toHaveLength(1);
-    expect(await request({ type: 'wallet_signTypedData', params: signInMessage() })).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
+    expect(wallet.wallet.signTypedData(signInMessage())).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
   });
 
   test('what a session cannot do is refused with a typed error', async () => {
@@ -189,7 +189,7 @@ describe('wallet-standard wallet', () => {
     expect((await refusal(() => request({ type: 'wallet_switchStarknetChain', params: { chainId: '0x534e5f4d41494e' } }))).code).toBe('UNSUPPORTED');
     const outside = await refusal(() => request({ type: 'wallet_addInvokeTransaction', params: { calls: [{ contract_address: TOKEN, entry_point: 'transfer' }] } }));
     expect(outside.code).toBe('OUT_OF_SCOPE');
-    expect((await refusal(() => request({ type: 'wallet_signTypedData', params: signInMessage('SN_MAIN') }))).code).toBe('UNSUPPORTED');
+    expect((await refusal(() => request({ type: 'wallet_signTypedData', params: signInMessage() }))).code).toBe('UNSUPPORTED');
     expect(w.relayed).toHaveLength(0);
   });
 
@@ -199,7 +199,7 @@ describe('wallet-standard wallet', () => {
     await connectOf(wallet)();
     const account = new WalletAccountV6({ address: ACCOUNT, provider: w.node.provider, walletProvider: wallet });
     expect(await account.execute(move)).toEqual({ transaction_hash: TX });
-    expect(await account.signMessage(signInMessage())).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
+    await expect(account.signMessage(signInMessage())).rejects.toMatchObject({ code: 'UNSUPPORTED' });
     expect(account.execute(transfer)).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
   });
 });
@@ -348,20 +348,14 @@ describe('under <StarknetConfig>', () => {
     await unmount();
   });
 
-  test('useSignTypedData signs with the session key, and refuses a message for another chain', async () => {
+  test('useSignTypedData surfaces that owner approval is required', async () => {
     const w = await backFromKeychain();
-    const { seen, wallet, unmount } = await mount(w);
-    let signature: unknown;
-    await act(async () => {
-      signature = await seen.sign.signTypedDataAsync(signInMessage());
-    });
-    expect(signature).toEqual(sessionSignTypedData(wallet.wallet.connection!, signInMessage()));
-
+    const { seen, unmount } = await mount(w);
     let error: unknown;
     await act(async () => {
-      error = await seen.sign.signTypedDataAsync(signInMessage('SN_MAIN')).catch((e) => e);
+      error = await seen.sign.signTypedDataAsync(signInMessage()).catch((e) => e);
     });
-    expect((error as KamuiWalletError).code).toBe('UNSUPPORTED');
+    expect(error).toMatchObject({ code: 'UNSUPPORTED', message: expect.stringContaining('owner approval') });
     await unmount();
   });
 

@@ -56,6 +56,7 @@ import {
   revokeSessionCall,
   sessionCall,
   sessionOutsideExecution,
+  sessionSignature,
   sessionSignTypedData,
   signNewOwner,
   type Connection,
@@ -272,13 +273,19 @@ describe.skipIf(!devnetUp)('devnet', () => {
     const bySession = sessionSignTypedData(connection(), signIn());
     expect(bySession).toHaveLength(4);
     expect(await accepts(bySession)).toBe(true);
-    // SRC-6 remains reserved for owner signatures.
+    const sessionAccount = createSessionAccount({ provider, address: account, sessionPrivateKey: session.privateKey, validUntil: session.validUntil });
+    expect(await sessionAccount.signMessage(signIn())).toEqual(bySession);
+
+    // Check the legacy shape over the actual message hash at the owner-only entry point.
+    const messageHash = typedDataHash(signIn(), account);
+    const rawSignature = sessionSignature(messageHash, session);
     const raw = await provider.callContract({
       contractAddress: account,
       entrypoint: 'is_valid_signature',
-      calldata: [typedDataHash(signIn(), account), '0x4', ...bySession],
+      calldata: [messageHash, '0x4', ...rawSignature],
     });
     expect(BigInt(raw[0]!)).toBe(0n);
+    expect(await accepts(rawSignature)).toBe(false);
 
     // Not for another message, not with another expiry, not from a key that is no session.
     expect(await accepts(bySession, signIn('0x9999'))).toBe(false);

@@ -750,7 +750,7 @@ fn src6_accepts_owners_and_session_messages_have_a_separate_domain() {
     let signature = array![session_key().public_key, r, s, VALID_UNTIL.into()];
     assert_eq!(account.is_valid_session_message(0x77, signature.clone()), 0);
     add_session(env, 5, FEE_CAP, array![]);
-    assert_eq!(account.is_valid_signature(0x77, signature.clone()), 0);
+    assert_eq!(account.is_valid_signature(digest, signature.clone()), 0);
     assert_eq!(account.is_valid_session_message(0x78, signature.clone()), 0);
     assert_eq!(account.is_valid_session_message(0x77, signature.clone()), starknet::VALIDATED);
     start_cheat_block_timestamp_global(VALID_UNTIL + 1);

@@ -87,4 +87,4 @@ With Vite only, run any small server for it, or use Vite's `server.proxy` during
 
 ## Starknet Start
 
-If your app uses [Starknet Start](https://github.com/starknet-innovation/starknet-start) (`@starknetfoundation/starknet-start-react`), skip the provider above and pass Kamui as a wallet: `useAccount`, `useConnect`, `useSendTransaction` and `useSignTypedData` then see the Kamui session. See [Starknet Start](/examples/starknet-start).
+If your app uses [Starknet Start](https://github.com/starknet-innovation/starknet-start) (`@starknetfoundation/starknet-start-react`), skip the provider above and pass Kamui as a wallet: `useAccount`, `useConnect` and `useSendTransaction` then see the Kamui session. See [Starknet Start](/examples/starknet-start).

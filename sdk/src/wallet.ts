@@ -516,9 +516,9 @@ export class KamuiWallet {
   }
 
   /**
-   * Signs a SNIP-12 message as the account, with the session key: `[session_pubkey, r, s,
-   * valid_until]`. No prompt and no trip to the keychain. The account accepts it
-   * (`is_valid_session_message`) for as long as the session lives. Refused with `SESSION_EXPIRED` once
+   * Signs an app authentication message with the session key: `[session_pubkey, r, s,
+   * valid_until]`. The account accepts it through `is_valid_session_message`.
+   * Refused with `SESSION_EXPIRED` once
    * the session is past its deadline, and with `UNSUPPORTED` for a message whose domain names
    * another chain or that cannot be hashed.
    */
@@ -658,7 +658,7 @@ export class KamuiWallet {
         return this.execute(calls.map((c) => ({ contractAddress: c.contract_address, entrypoint: c.entry_point, calldata: c.calldata ?? [] })));
       }
       case 'wallet_signTypedData':
-        return this.signTypedData(call.params as TypedData);
+        throw new KamuiWalletError('UNSUPPORTED', 'kamui: wallet_signTypedData requires owner approval in the keychain');
       case 'wallet_supportedWalletApi':
         return ['0.7'];
       default:
