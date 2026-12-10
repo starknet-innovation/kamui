@@ -37,6 +37,9 @@ function fakeKey(keyId: string, kind: 'gcp' | 'aws' = 'gcp') {
 const KAT_PINS: MainnetPins = { ...MAINNET_PINS, googleRecoveryAud: 'aud.apps.googleusercontent.com' };
 /** And with the synthetic key in place of the real one (the real private key is in an HSM). */
 const testPins = (publicKey: string): MainnetPins => ({ ...KAT_PINS, publicKey });
+/** Synthetic governance and revoker accounts: production pins name none yet (runbook decisions 9 and 2). */
+const GOVERNANCE = '0xdef', REVOKER = '0xabc';
+const HANDOFF_PINS: MainnetPins = { ...MAINNET_PINS, governance: GOVERNANCE, revoker: REVOKER };
 const noKms: K1Provider = { kind: 'gcp', keyId: MAINNET_RING,
   async publicKey() { throw new Error('must not contact KMS'); }, async signDigest() { throw new Error('must not contact KMS'); } };
 
@@ -209,17 +212,36 @@ describe('mainnet call allowlist', () => {
     { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }];
   test('runbook C1 and C2 calls pass', () => {
     expect(() => assertMainnetCalls([...KAT_CALLS, setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N)),
-      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([1, byteArray.byteArrayFromString('page.kamui.signin')]) }],
+      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([0, byteArray.byteArrayFromString(KAT_PINS.googleRecoveryAud)]) }],
       KAT_PINS)).not.toThrow();
     expect(() => assertMainnetCalls([
       { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, holder] },
-      { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }])).not.toThrow();
+      { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }], HANDOFF_PINS)).not.toThrow();
     // C2: governance gets the admin role and the admin gives it up, in one transaction.
-    expect(() => assertMainnetCalls(handoff)).not.toThrow();
+    expect(() => assertMainnetCalls(handoff, HANDOFF_PINS)).not.toThrow();
+  });
+  test('a role is granted only to the pinned holder, and to nobody while governance is not pinned', () => {
+    const grant = (role: string, to: string): Call => ({ contractAddress: R, entrypoint: 'grant_role', calldata: [role, to] });
+    // The production pins name no governance account yet: C2 cannot be signed, whoever it names.
+    expect(MAINNET_PINS.governance).toBeUndefined();
+    expect(() => assertMainnetCalls(handoff)).toThrow('KMS_GOVERNANCE_UNPINNED');
+    expect(() => assertMainnetCalls([grant(REVOKER_ROLE, holder)])).toThrow('KMS_GOVERNANCE_UNPINNED');
+    // C1 does not wait for that pin.
+    expect(() => assertMainnetCalls([...KAT_CALLS, setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N))], KAT_PINS)).not.toThrow();
+    // With the pins set, each role goes to its own holder and to no other address.
+    expect(() => assertMainnetCalls([grant('0x0', '0xbad'), ...handoff.slice(1)], HANDOFF_PINS)).toThrow('KMS_HOLDER_MISMATCH');
+    expect(() => assertMainnetCalls([handoff[0]!, grant(REVOKER_ROLE, '0xbad'), ...handoff.slice(2)], HANDOFF_PINS)).toThrow('KMS_HOLDER_MISMATCH');
+    expect(() => assertMainnetCalls([grant('0x0', REVOKER)], HANDOFF_PINS)).toThrow('KMS_HOLDER_MISMATCH');
+    expect(() => assertMainnetCalls([grant(REVOKER_ROLE, GOVERNANCE)], HANDOFF_PINS)).toThrow('KMS_HOLDER_MISMATCH');
+    // Without a separate revoker pin, the revoker is the governance account.
+    const one: MainnetPins = { ...MAINNET_PINS, governance: GOVERNANCE };
+    expect(() => assertMainnetCalls([grant('0x0', GOVERNANCE), grant(REVOKER_ROLE, GOVERNANCE)], one)).not.toThrow();
+    expect(() => assertMainnetCalls([grant(REVOKER_ROLE, REVOKER)], one)).toThrow('KMS_HOLDER_MISMATCH');
+    for (const code of ['KMS_HOLDER_MISMATCH', 'KMS_GOVERNANCE_UNPINNED']) expect(safeStatus(new Error(code))).toBe(code);
   });
   test('the admin role is renounced only after it was granted in the same transaction', () => {
-    expect(() => assertMainnetCalls([handoff[3]!, handoff[0]!])).toThrow('KMS_OPERATION_FORBIDDEN');
-    expect(() => assertMainnetCalls([handoff[1]!, handoff[2]!, handoff[3]!])).toThrow('KMS_OPERATION_FORBIDDEN');
+    expect(() => assertMainnetCalls([handoff[3]!, handoff[0]!], HANDOFF_PINS)).toThrow('KMS_OPERATION_FORBIDDEN');
+    expect(() => assertMainnetCalls([handoff[1]!, handoff[2]!, handoff[3]!], HANDOFF_PINS)).toThrow('KMS_OPERATION_FORBIDDEN');
   });
   for (const [name, call] of [
     ['upgrade', { contractAddress: R, entrypoint: 'upgrade', calldata: ['0x1'] }],
@@ -448,12 +470,12 @@ describe('mainnet calls are decoded exactly, or refused', () => {
     expect(decodeMainnetCalls([setKey(1, 'GNCf4J83Oh', limbsOf(OTHER_N))])[0]).toMatchObject({ issuer: 'Apple', kid: 'GNCf4J83Oh', modulus: { n: OTHER_N } });
   });
   test('initialize, add_whitelisted and the role calls decode to names and strings', () => {
-    expect(decodeMainnetCalls([init([0, aud], [1, 'page.kamui.signin']),
-      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([1, byteArray.byteArrayFromString('page.kamui.other')]) },
+    expect(decodeMainnetCalls([init([0, aud]),
+      { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([0, byteArray.byteArrayFromString(aud)]) },
       { contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc'] },
-      { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }])).toEqual([
-      { entrypoint: 'initialize', audiences: [{ issuer: 'Google', audience: aud }, { issuer: 'Apple', audience: 'page.kamui.signin' }] },
-      { entrypoint: 'add_whitelisted', issuer: 'Apple', audience: 'page.kamui.other' },
+      { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] }], HANDOFF_PINS)).toEqual([
+      { entrypoint: 'initialize', audiences: [{ issuer: 'Google', audience: aud }] },
+      { entrypoint: 'add_whitelisted', issuer: 'Google', audience: aud },
       { entrypoint: 'grant_role', role: 'REVOKER_ROLE', holder: '0xabc' },
       { entrypoint: 'renounce_role', role: 'REVOKER_ROLE', holder: A },
     ]);
@@ -461,6 +483,18 @@ describe('mainnet calls are decoded exactly, or refused', () => {
   test('initialize may whitelist only the pinned Google audience', () => {
     refused(init([0, 'aud.apps.googleusercontent.com']), 'KMS_AUDIENCE_MISMATCH');
     refused(init([1, 'page.kamui.signin'], [0, `${aud}x`]), 'KMS_AUDIENCE_MISMATCH');
+  });
+  test('add_whitelisted takes the same pin, and an Apple audience is refused everywhere', () => {
+    const add = (issuer: number, audience: string): Call => ({ contractAddress: R, entrypoint: 'add_whitelisted',
+      calldata: CallData.compile([issuer, byteArray.byteArrayFromString(audience)]) });
+    // The audit case: between B and C2 the KMS admin could whitelist any OAuth client.
+    refused(add(0, 'attacker.apps.googleusercontent.com'), 'KMS_AUDIENCE_MISMATCH');
+    refused(add(0, `${aud}x`), 'KMS_AUDIENCE_MISMATCH');
+    expect(decodeMainnetCalls([add(0, aud)])).toEqual([{ entrypoint: 'add_whitelisted', issuer: 'Google', audience: aud }]);
+    // No Apple audience is pinned, so none can be signed, alone or beside the Google one.
+    refused(add(1, 'page.kamui.signin'), 'KMS_AUDIENCE_MISMATCH');
+    refused(add(1, aud), 'KMS_AUDIENCE_MISMATCH');
+    refused(init([0, aud], [1, 'page.kamui.signin']), 'KMS_AUDIENCE_MISMATCH');
     expect(safeStatus(new Error('KMS_AUDIENCE_MISMATCH'))).toBe('KMS_AUDIENCE_MISMATCH');
   });
   test('the audit case: set_key with 24 arbitrary limbs is refused before review and before KMS', async () => {
@@ -505,14 +539,15 @@ describe('mainnet calls are decoded exactly, or refused', () => {
     refused({ ...ok, calldata: ['0', '0', '0x6b0a64', '3', ...good] });    // a line feed
     refused({ ...ok, calldata: ['0', '0', '0x6bc364', '3', ...good] });    // not ASCII
     expect(decodeMainnetCalls([{ ...ok, calldata: ['0', '0', '0x6b6964', '3', ...good] }])[0]).toMatchObject({ kid: 'kid' });
-    const whitelist: Call = { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([1, byteArray.byteArrayFromString('page.kamui.signin')]) };
+    const whitelist: Call = { contractAddress: R, entrypoint: 'add_whitelisted', calldata: CallData.compile([0, byteArray.byteArrayFromString(aud)]) };
+    expect(() => decodeMainnetCalls([whitelist])).not.toThrow();
     refused({ ...whitelist, calldata: [...data(whitelist), '0'] });
     refused({ ...whitelist, calldata: data(whitelist).slice(0, -1) });
     refused({ ...whitelist, calldata: ['1', '0', '0', '0'] });
     refused({ ...init([0, aud]), calldata: [...data(init([0, aud])), '0'] });
     refused({ ...init([0, aud]), calldata: ['2', ...data(init([0, aud])).slice(1)] });
     refused({ contractAddress: R, entrypoint: 'initialize', calldata: ['0'] });
-    refused({ contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc', '0'] });
+    expect(() => decodeMainnetCalls([{ contractAddress: R, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc', '0'] }], HANDOFF_PINS)).toThrow('KMS_OPERATION_FORBIDDEN');
     // An entrypoint is looked up as an own entry of the table, never through a prototype.
     for (const entrypoint of ['constructor', 'toString', '__proto__', 'hasOwnProperty'])
       refused({ contractAddress: R, entrypoint, calldata: [] });
@@ -631,7 +666,7 @@ describe('a mainnet set_key must carry the key its issuer publishes', () => {
   test('the decoded text for C2 names the role and the holder', () => {
     expect(describeMainnetCalls(decodeMainnetCalls([
       { contractAddress: MAINNET_PINS.registry, entrypoint: 'grant_role', calldata: [REVOKER_ROLE, '0xabc'] },
-      { contractAddress: MAINNET_PINS.registry, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, MAINNET_PINS.account] }])))
+      { contractAddress: MAINNET_PINS.registry, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, MAINNET_PINS.account] }], HANDOFF_PINS)))
       .toEqual(['1. grant_role: REVOKER_ROLE to 0xabc', `2. renounce_role: REVOKER_ROLE by ${MAINNET_PINS.account}`]);
   });
 });

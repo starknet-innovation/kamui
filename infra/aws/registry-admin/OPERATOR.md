@@ -28,10 +28,10 @@ The only success messages are `OPERATOR_PREFLIGHT_OK`, `OPERATOR_PREPARED_NOT_SI
 
 A list of felts cannot be reviewed by eye, and `prepare` comparing a plan's hash with the `kmsSignsHash` in the same plan file only shows that the file agrees with itself. So on mainnet every call is decoded strictly, and anything that does not decode exactly is refused with `KMS_OPERATION_FORBIDDEN` before the review is shown and before Cloud KMS is contacted:
 
-- `initialize(Array<(Issuer, ByteArray)>)` becomes a list of issuer names and audience strings. A Google audience must equal the one pinned in `networks.ts` (`googleRecoveryAud`, the planner's `GOOGLE_RECOVERY_AUD`); any other is `KMS_AUDIENCE_MISMATCH`.
+- `initialize(Array<(Issuer, ByteArray)>)` becomes a list of issuer names and audience strings. Every audience must be the Google one pinned in `networks.ts` (`googleRecoveryAud`, the planner's `GOOGLE_RECOVERY_AUD`); any other Google audience, and every Apple audience (none is pinned yet), is `KMS_AUDIENCE_MISMATCH`.
 - `set_key(Issuer, kid, 24 limbs)` becomes the issuer name, the kid and the modulus. Each limb must be below 2^96 and the modulus must be odd and exactly 2048 bits. The limbs are least significant first, as `modulusLimbs` in `services/backend/src/jwk/modulus.ts` builds them and as the registry stores them.
-- `add_whitelisted(Issuer, ByteArray)` becomes the issuer name and the audience.
-- `grant_role` and `renounce_role` become the role name (`REVOKER_ROLE` or `DEFAULT_ADMIN_ROLE`; the admin role can only be renounced after the same transaction has granted it to another account) and the holder, with the same restrictions as before.
+- `add_whitelisted(Issuer, ByteArray)` becomes the issuer name and the audience, under the same pin as `initialize`.
+- `grant_role` and `renounce_role` become the role name (`REVOKER_ROLE` or `DEFAULT_ADMIN_ROLE`; the admin role can only be renounced after the same transaction has granted it to another account) and the holder. A grant must name the pinned account: `MAINNET_PINS.governance` for `DEFAULT_ADMIN_ROLE`, `MAINNET_PINS.revoker` (or governance when unset) for `REVOKER_ROLE`; another address is `KMS_HOLDER_MISMATCH`. While no governance account is pinned, which is the case today, every grant is `KMS_GOVERNANCE_UNPINNED`: pin the address in `networks.ts` through a reviewed change before C2.
 
 The issuer index must be 0 (Google) or 1 (Apple), as in `contracts/src/jwt/types.cairo`. A kid or audience must be a well-formed ByteArray of printable ASCII without spaces, and not empty. No felt may be missing or left over. The decoders are one table in `networks.ts` (`MAINNET_ENTRYPOINTS`): an entrypoint without an entry cannot be signed.
 
@@ -56,7 +56,7 @@ What this does not cover:
 
 - **A principal that calls Cloud KMS directly.** The allowlist, the decoding, the audience pin and the issuer check are all in this tool. They constrain signatures made through it. Anyone who holds `cloudkms.signerVerifier` on the key can ask Cloud KMS to sign any 32-byte digest without running this tool, and none of these checks apply. IAM on the key, and the Cloud KMS audit log, are the controls there (see [GCP.md](GCP.md)).
 - **`KmsK1Signer` used without `operator.ts`.** The signer decodes the calls and applies the audience pin, but it makes no network request, so it does not run the issuer check.
-- **Audiences other than the Google one in `initialize`.** No issuer publishes a list of audiences. An Apple audience, and any audience passed to `add_whitelisted`, is shown decoded and is not compared with anything.
+- **Audiences against an issuer.** No issuer publishes a list of audiences, so an audience is compared only with the pin in `networks.ts`. Apple audiences are refused until one is pinned.
 - **Simulation and fee estimation.** The tool does not simulate the transaction or estimate its fee. The validation-enabled estimate is still made by hand, as the runbook describes.
 - **The issuer's endpoint itself.** The check trusts TLS to the two URLs above at the moment it runs.
 
