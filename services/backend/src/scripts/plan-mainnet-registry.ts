@@ -108,7 +108,7 @@ if (BigInt(chainId) !== BigInt(SN_MAIN_CHAIN_ID)) {
 }
 const head = await rpc<number>('starknet_blockNumber', []);
 const block_id = { block_number: head };
-const headBlock = await rpc<{ timestamp: number }>('starknet_getBlockWithTxHashes', { block_id });
+const headBlock = await rpc<{ timestamp: number; starknet_version: string }>('starknet_getBlockWithTxHashes', { block_id });
 
 /** Deployed class hash, or null on the protocol's CONTRACT_NOT_FOUND (20) only. */
 async function classAt(contract: string): Promise<string | null> {
@@ -163,7 +163,9 @@ async function tryEstimate(f: () => Promise<FeeEstimate>): Promise<FeeEstimate |
 async function classHashes(name: string) {
   const sierra = json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.contract_class.json`).text());
   const casm = json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.compiled_contract_class.json`).text());
-  return { classHash: hash.computeContractClassHash(sierra), compiledClassHash: hash.computeCompiledClassHash(casm) };
+  // The compiled class hash a declaration commits to depends on the network's Starknet version
+  // (Blake2s from 0.14.1, Poseidon before), as in infra/aws/registry-admin/live-sepolia.ts.
+  return { classHash: hash.computeContractClassHash(sierra), compiledClassHash: hash.computeCompiledClassHash(casm, headBlock.starknet_version) };
 }
 const built = {
   account: await classHashes('KamuiAccount'),

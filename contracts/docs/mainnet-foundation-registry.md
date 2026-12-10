@@ -210,6 +210,7 @@ bun run src/scripts/plan-mainnet-registry.ts \
 
 - **Read-only.** It imports no `Account`, holds no key and never contacts KMS. Every chain request goes through one `rpc()` function that refuses any JSON-RPC method outside a fixed read-only list (`starknet_chainId`, `blockNumber`, `getBlockWithTxHashes`, `call`, `estimateFee`, `getClassHashAt`, `getClass`, `getNonce`). It stops unless the node reports `SN_MAIN`.
 - **What it prints.** The addresses; deployed and declared state; Google's kids; each transaction's signer, calls and full `__execute__` calldata; the estimate, bounds and maximum fee; and, for the admin transactions, the hash KMS would sign.
+- **Compiled class hashes.** Computed for the head block's `starknet_version` (Blake2s on Starknet 0.14.x; Poseidon before 0.14.1), as `infra/aws/registry-admin/live-sepolia.ts` does. On mainnet 0.14.4 the KamuiAccount compiled hash is `0x1ec268c1…e1b0`; the Poseidon value would be `0x5fa0ea40…6344` and would be rejected.
 - **Consistency checks.** It also confirms that the `component.cairo` mainnet constant equals the registry it plans to deploy, and that the local toolchain reproduces the declared JwkRegistry and KmsK1Admin classes.
 - **Public key.** It uses the public key above. Pass `--public-key` to override it, which you should do only after re-running `gcp-admin-key.ts describe`.
 - **Tests.** Its pure helpers are covered by `src/scripts/mainnet-registry-plan.test.ts`.
