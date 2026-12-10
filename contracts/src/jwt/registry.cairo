@@ -13,7 +13,9 @@ use crate::jwt::types::Issuer;
 /// else: no role administration, no upgrade, no audience policy after `initialize`, no removal.
 /// Kamui: split from `DEFAULT_ADMIN_ROLE` so the key that follows the issuers' rotations (an
 /// operational, single-signer key) is not the key that governs the registry. `DEFAULT_ADMIN_ROLE`
-/// administers this role, so governance can replace a lost or compromised key writer.
+/// can revoke this role at once, and can grant it only through `IDelayedKeyWriter`: a key writer
+/// decides which keys every account trusts, so a new one is announced `UPGRADE_DELAY` ahead, like
+/// an upgrade. `grant_role(KEY_WRITER_ROLE, ..)` is refused.
 pub const KEY_WRITER_ROLE: felt252 = selector!("KEY_WRITER_ROLE");
 
 #[starknet::interface]
@@ -55,6 +57,23 @@ pub trait IDelayedUpgrade<T> {
     fn cancel_upgrade(ref self: T);
     /// The proposed class and the timestamp from which `upgrade` accepts it; (0, 0) if none.
     fn pending_upgrade(self: @T) -> (starknet::ClassHash, u64);
+}
+
+/// Kamui: the only way to give an account `KEY_WRITER_ROLE` after construction. Without it the
+/// admin could grant itself the role and write a forged key in one transaction, which would make
+/// the upgrade delay pointless. The delay is `UPGRADE_DELAY`. Revoking the role is not delayed.
+#[starknet::interface]
+pub trait IDelayedKeyWriter<T> {
+    /// Announce `account` as a future key writer. Admin only. Replaces any earlier proposal and
+    /// restarts the delay. Panics with 'ZERO_KEY_WRITER'.
+    fn propose_key_writer(ref self: T, account: starknet::ContractAddress);
+    /// Drop the pending proposal. Admin or revoker. Panics with 'NO_PENDING_KEY_WRITER'.
+    fn cancel_key_writer(ref self: T);
+    /// Grant `KEY_WRITER_ROLE` to the proposed account. Admin only, once the delay has passed.
+    /// Panics with 'NO_PENDING_KEY_WRITER' or 'KEY_WRITER_NOT_READY'.
+    fn grant_key_writer(ref self: T);
+    /// The proposed account and the timestamp from which `grant_key_writer` works; (0, 0) if none.
+    fn pending_key_writer(self: @T) -> (starknet::ContractAddress, u64);
 }
 
 /// Four u96 limbs of one u384, low to high, widened to felts so storage can hold them.
@@ -103,6 +122,7 @@ pub mod JwkRegistry {
     use core::poseidon::poseidon_hash_span;
     use garaga::signatures::rsa::RSA2048PublicKey;
     use openzeppelin_access::accesscontrol::{AccessControlComponent, DEFAULT_ADMIN_ROLE};
+    use openzeppelin_interfaces::accesscontrol::IAccessControl;
     use openzeppelin_interfaces::upgrades::IUpgradeable;
     use openzeppelin_introspection::src5::SRC5Component;
     use openzeppelin_upgrades::UpgradeableComponent;
@@ -113,7 +133,7 @@ pub mod JwkRegistry {
     use starknet::{ClassHash, ContractAddress, get_block_timestamp, get_caller_address};
     use crate::jwt::rec_aud_component::{REVOKER_ROLE, RecoveryAudienceComponent};
     use crate::jwt::types::{Issuer, IssuerTrait, slot};
-    use super::{IDelayedUpgrade, IJwkRegistry, KEY_WRITER_ROLE, UPGRADE_DELAY};
+    use super::{IDelayedKeyWriter, IDelayedUpgrade, IJwkRegistry, KEY_WRITER_ROLE, UPGRADE_DELAY};
 
     component!(path: AccessControlComponent, storage: accesscontrol, event: AccessControlEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);
@@ -122,9 +142,12 @@ pub mod JwkRegistry {
         path: RecoveryAudienceComponent, storage: recovery_audience, event: RecoveryAudienceEvent,
     );
 
+    // Kamui: OpenZeppelin's AccessControl entrypoints are not embedded. Its `grant_role`,
+    // `grantRole` and `grant_role_with_delay` (whose delay the caller picks) would each give
+    // KEY_WRITER_ROLE at once. `AccessControlImpl` below exposes the five standard snake_case
+    // entrypoints and refuses that one grant.
     #[abi(embed_v0)]
-    impl AccessControlMixinImpl =
-        AccessControlComponent::AccessControlMixinImpl<ContractState>;
+    impl SRC5Impl = SRC5Component::SRC5Impl<ContractState>;
     impl AccessControlInternalImpl = AccessControlComponent::InternalImpl<ContractState>;
     impl UpgradeableInternalImpl = UpgradeableComponent::InternalImpl<ContractState>;
     #[abi(embed_v0)]
@@ -151,6 +174,10 @@ pub mod JwkRegistry {
         /// The class `upgrade` will accept, and from when. Zero when nothing is proposed.
         pending_upgrade: ClassHash,
         upgrade_ready_at: u64,
+        /// The account `grant_key_writer` will give KEY_WRITER_ROLE, and from when. Zero when
+        /// nothing is proposed.
+        pending_key_writer: ContractAddress,
+        key_writer_ready_at: u64,
     }
 
     #[event]
@@ -161,6 +188,8 @@ pub mod JwkRegistry {
         KeyRemoved: KeyRemoved,
         UpgradeProposed: UpgradeProposed,
         UpgradeCancelled: UpgradeCancelled,
+        KeyWriterProposed: KeyWriterProposed,
+        KeyWriterCancelled: KeyWriterCancelled,
         #[flat]
         AccessControlEvent: AccessControlComponent::Event,
         #[flat]
@@ -205,13 +234,28 @@ pub mod JwkRegistry {
         pub class_hash: ClassHash,
     }
 
+    #[derive(Drop, starknet::Event)]
+    pub struct KeyWriterProposed {
+        #[key]
+        pub account: ContractAddress,
+        /// Block timestamp from which `grant_key_writer()` is accepted.
+        pub ready_at: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct KeyWriterCancelled {
+        #[key]
+        pub account: ContractAddress,
+    }
+
     #[constructor]
     /// `owner` starts with all three roles, so the address depends only on the owner. Before
     /// anything relies on the registry, the owner hands DEFAULT_ADMIN_ROLE (role administration,
     /// audience additions, upgrade) to the governance account and REVOKER_ROLE to its holder
     /// through `grant_role` / `renounce_role`, and keeps KEY_WRITER_ROLE only. From then on the
-    /// loss of the key writer's key is repaired by governance (`grant_role(KEY_WRITER_ROLE, new)`),
-    /// and the key writer cannot upgrade the registry or change who holds a role.
+    /// loss of the key writer's key is repaired by governance (`propose_key_writer(new)`, then
+    /// `grant_key_writer()` after the delay), and the key writer cannot upgrade the registry or
+    /// change who holds a role. This is the only grant of KEY_WRITER_ROLE that is not delayed.
     fn constructor(ref self: ContractState, owner: ContractAddress) {
         assert(owner.is_non_zero(), 'ZERO_OWNER');
         self.accesscontrol.initializer();
@@ -286,6 +330,74 @@ pub mod JwkRegistry {
         poseidon_hash_span(felts.span())
     }
 
+    /// Kamui: the standard AccessControl entrypoints, with two differences from OpenZeppelin's.
+    /// Every role's admin is DEFAULT_ADMIN_ROLE, for good: nothing in this contract can change a
+    /// role's admin, so no role can be re-pointed to escape these rules. And KEY_WRITER_ROLE is
+    /// never granted here (see `IDelayedKeyWriter`).
+    #[abi(embed_v0)]
+    impl AccessControlImpl of IAccessControl<ContractState> {
+        fn has_role(self: @ContractState, role: felt252, account: ContractAddress) -> bool {
+            self.accesscontrol.is_role_effective(role, account)
+        }
+
+        fn get_role_admin(self: @ContractState, role: felt252) -> felt252 {
+            DEFAULT_ADMIN_ROLE
+        }
+
+        /// Admin only. Panics with 'KEY_WRITER_NEEDS_DELAY' for KEY_WRITER_ROLE.
+        fn grant_role(ref self: ContractState, role: felt252, account: ContractAddress) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            assert(role != KEY_WRITER_ROLE, 'KEY_WRITER_NEEDS_DELAY');
+            self.accesscontrol._grant_role(role, account);
+        }
+
+        /// Admin only, any role, at once: removal is the emergency lever.
+        fn revoke_role(ref self: ContractState, role: felt252, account: ContractAddress) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            self.accesscontrol._revoke_role(role, account);
+        }
+
+        fn renounce_role(ref self: ContractState, role: felt252, account: ContractAddress) {
+            assert(get_caller_address() == account, 'Can only renounce role for self');
+            self.accesscontrol._revoke_role(role, account);
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl DelayedKeyWriterImpl of IDelayedKeyWriter<ContractState> {
+        fn propose_key_writer(ref self: ContractState, account: ContractAddress) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            assert(account.is_non_zero(), 'ZERO_KEY_WRITER');
+            let ready_at = get_block_timestamp() + UPGRADE_DELAY;
+            self.pending_key_writer.write(account);
+            self.key_writer_ready_at.write(ready_at);
+            self.emit(KeyWriterProposed { account, ready_at });
+        }
+
+        fn cancel_key_writer(ref self: ContractState) {
+            self.assert_admin_or_revoker();
+            let account = self.pending_key_writer.read();
+            assert(account.is_non_zero(), 'NO_PENDING_KEY_WRITER');
+            self.clear_pending_key_writer();
+            self.emit(KeyWriterCancelled { account });
+        }
+
+        fn grant_key_writer(ref self: ContractState) {
+            self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
+            let account = self.pending_key_writer.read();
+            assert(account.is_non_zero(), 'NO_PENDING_KEY_WRITER');
+            assert(
+                get_block_timestamp() >= self.key_writer_ready_at.read(), 'KEY_WRITER_NOT_READY',
+            );
+            self.clear_pending_key_writer();
+            self.accesscontrol._grant_role(KEY_WRITER_ROLE, account);
+        }
+
+        fn pending_key_writer(self: @ContractState) -> (ContractAddress, u64) {
+            (self.pending_key_writer.read(), self.key_writer_ready_at.read())
+        }
+    }
+
     #[abi(embed_v0)]
     impl DelayedUpgradeImpl of IDelayedUpgrade<ContractState> {
         fn propose_upgrade(ref self: ContractState, new_class_hash: ClassHash) {
@@ -298,12 +410,7 @@ pub mod JwkRegistry {
         }
 
         fn cancel_upgrade(ref self: ContractState) {
-            let caller = get_caller_address();
-            assert(
-                self.accesscontrol.has_role(DEFAULT_ADMIN_ROLE, caller)
-                    || self.accesscontrol.has_role(REVOKER_ROLE, caller),
-                'Caller is missing role',
-            );
+            self.assert_admin_or_revoker();
             let class_hash = self.pending_upgrade.read();
             assert(class_hash.is_non_zero(), 'NO_PENDING_UPGRADE');
             self.clear_pending_upgrade();
@@ -320,6 +427,21 @@ pub mod JwkRegistry {
         fn clear_pending_upgrade(ref self: ContractState) {
             self.pending_upgrade.write(Zero::zero());
             self.upgrade_ready_at.write(0);
+        }
+
+        fn clear_pending_key_writer(ref self: ContractState) {
+            self.pending_key_writer.write(Zero::zero());
+            self.key_writer_ready_at.write(0);
+        }
+
+        /// Who may cancel a pending upgrade or key writer.
+        fn assert_admin_or_revoker(self: @ContractState) {
+            let caller = get_caller_address();
+            assert(
+                self.accesscontrol.is_role_effective(DEFAULT_ADMIN_ROLE, caller)
+                    || self.accesscontrol.is_role_effective(REVOKER_ROLE, caller),
+                'Caller is missing role',
+            );
         }
     }
 
@@ -364,6 +486,8 @@ mod tests {
     };
     use crate::jwt::types::Issuer;
     use super::{
+        IDelayedKeyWriterDispatcher, IDelayedKeyWriterDispatcherTrait,
+        IDelayedKeyWriterSafeDispatcher, IDelayedKeyWriterSafeDispatcherTrait,
         IDelayedUpgradeDispatcher, IDelayedUpgradeDispatcherTrait, IDelayedUpgradeSafeDispatcher,
         IDelayedUpgradeSafeDispatcherTrait, IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait,
         IJwkRegistrySafeDispatcher, IJwkRegistrySafeDispatcherTrait, JwkRegistry, KEY_WRITER_ROLE,
@@ -571,6 +695,11 @@ mod tests {
             Ok(_) => panic!("key writer named another key writer"),
             Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
         }
+        match (IDelayedKeyWriterSafeDispatcher { contract_address: address })
+            .propose_key_writer('other'.try_into().unwrap()) {
+            Ok(_) => panic!("key writer proposed another key writer"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
         match roles.grant_role(REVOKER_ROLE, owner()) {
             Ok(_) => panic!("key writer granted itself the revoker role"),
             Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
@@ -610,9 +739,15 @@ mod tests {
         let roles = IAccessControlDispatcher { contract_address: address };
         let replacement: ContractAddress = 'replacement'.try_into().unwrap();
 
+        // The old writer is withdrawn at once; the new one is announced and waits out the delay.
+        let delayed = IDelayedKeyWriterDispatcher { contract_address: address };
         start_cheat_caller_address(address, governance());
-        roles.grant_role(KEY_WRITER_ROLE, replacement);
+        start_cheat_block_timestamp(address, 1000);
         roles.revoke_role(KEY_WRITER_ROLE, owner());
+        delayed.propose_key_writer(replacement);
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        delayed.grant_key_writer();
+        assert!(roles.has_role(KEY_WRITER_ROLE, replacement));
 
         start_cheat_caller_address(address, owner());
         match safe.set_key(Issuer::Google, "kid-1", key()) {
@@ -774,6 +909,190 @@ mod tests {
             Ok(_) => panic!("zero class proposed"),
             Err(e) => assert!(*e.at(0) == 'ZERO_CLASS_HASH'),
         }
+    }
+
+    /// The bypass this closes: an admin that grants itself KEY_WRITER_ROLE and writes a key in
+    /// one transaction. Every instant path to the role is refused or absent.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn key_writer_role_is_never_granted_at_once() {
+        let address = deploy_handed_off();
+        let roles = IAccessControlSafeDispatcher { contract_address: address };
+        start_cheat_caller_address(address, governance());
+        match roles.grant_role(KEY_WRITER_ROLE, governance()) {
+            Ok(_) => panic!("admin granted itself the key writer role at once"),
+            Err(e) => assert!(*e.at(0) == 'KEY_WRITER_NEEDS_DELAY'),
+        }
+        assert!(!roles.has_role(KEY_WRITER_ROLE, governance()).unwrap());
+        match (IJwkRegistrySafeDispatcher { contract_address: address })
+            .set_key(Issuer::Google, "kid-1", key()) {
+            Ok(_) => panic!("admin wrote a key"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        // OpenZeppelin's other ways to grant a role, and the one way to change a role's admin,
+        // are not entrypoints of this contract. With the role as first argument each would have
+        // given the role, or the power to give it.
+        let me: felt252 = governance().into();
+        for name in array![
+            selector!("grantRole"), selector!("grant_role_with_delay"), selector!("set_role_admin"),
+            selector!("setRoleAdmin"), selector!("_grant_role"),
+        ] {
+            let called = call_contract_syscall(
+                address, name, array![KEY_WRITER_ROLE, me, 0].span(),
+            );
+            assert!(called.is_err(), "an instant path to the key writer role exists");
+        }
+        assert!(!roles.has_role(KEY_WRITER_ROLE, governance()).unwrap());
+        // The role's admin is fixed, so no RoleAdminChanged can move it to another role.
+        assert!(roles.get_role_admin(KEY_WRITER_ROLE).unwrap() == DEFAULT_ADMIN_ROLE);
+        // Other roles are still granted at once.
+        roles.grant_role(REVOKER_ROLE, 'revoker'.try_into().unwrap()).unwrap();
+        assert!(roles.has_role(REVOKER_ROLE, 'revoker'.try_into().unwrap()).unwrap());
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn key_writer_grant_needs_a_proposal_and_the_delay() {
+        let address = deploy_handed_off();
+        let roles = IAccessControlDispatcher { contract_address: address };
+        let delayed = IDelayedKeyWriterDispatcher { contract_address: address };
+        let safe = IDelayedKeyWriterSafeDispatcher { contract_address: address };
+        let new_writer: ContractAddress = 'new_writer'.try_into().unwrap();
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000);
+
+        match safe.grant_key_writer() {
+            Ok(_) => panic!("granted without a proposal"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_KEY_WRITER'),
+        }
+        match safe.propose_key_writer(0.try_into().unwrap()) {
+            Ok(_) => panic!("zero key writer proposed"),
+            Err(e) => assert!(*e.at(0) == 'ZERO_KEY_WRITER'),
+        }
+        let mut spy = spy_events();
+        delayed.propose_key_writer(new_writer);
+        assert!(delayed.pending_key_writer() == (new_writer, 1000 + UPGRADE_DELAY));
+        spy
+            .assert_emitted(
+                @array![
+                    (
+                        address,
+                        JwkRegistry::Event::KeyWriterProposed(
+                            JwkRegistry::KeyWriterProposed {
+                                account: new_writer, ready_at: 1000 + UPGRADE_DELAY,
+                            },
+                        ),
+                    ),
+                ],
+            );
+        match safe.grant_key_writer() {
+            Ok(_) => panic!("granted before the delay"),
+            Err(e) => assert!(*e.at(0) == 'KEY_WRITER_NOT_READY'),
+        }
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY - 1);
+        match safe.grant_key_writer() {
+            Ok(_) => panic!("granted one second early"),
+            Err(e) => assert!(*e.at(0) == 'KEY_WRITER_NOT_READY'),
+        }
+        assert!(!roles.has_role(KEY_WRITER_ROLE, new_writer));
+        // The proposed account cannot take the role itself, whenever it calls.
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        start_cheat_caller_address(address, new_writer);
+        match safe.grant_key_writer() {
+            Ok(_) => panic!("the proposed account granted itself the role"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, governance());
+        delayed.grant_key_writer();
+        assert!(roles.has_role(KEY_WRITER_ROLE, new_writer));
+        let (pending, ready_at) = delayed.pending_key_writer();
+        assert!(pending.is_zero() && ready_at == 0);
+        // One proposal, one grant.
+        match safe.grant_key_writer() {
+            Ok(_) => panic!("granted twice from one proposal"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_KEY_WRITER'),
+        }
+        // Withdrawing a key writer is not delayed.
+        roles.revoke_role(KEY_WRITER_ROLE, new_writer);
+        assert!(!roles.has_role(KEY_WRITER_ROLE, new_writer));
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn a_new_key_writer_proposal_restarts_the_delay() {
+        let address = deploy_handed_off();
+        let delayed = IDelayedKeyWriterDispatcher { contract_address: address };
+        let first: ContractAddress = 'first'.try_into().unwrap();
+        let second: ContractAddress = 'second'.try_into().unwrap();
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000);
+        delayed.propose_key_writer(first);
+        // Just before the first proposal is ready, another account is put in its place.
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY - 1);
+        delayed.propose_key_writer(second);
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match (IDelayedKeyWriterSafeDispatcher { contract_address: address }).grant_key_writer() {
+            Ok(_) => panic!("the first proposal's delay was kept for another account"),
+            Err(e) => assert!(*e.at(0) == 'KEY_WRITER_NOT_READY'),
+        }
+        let roles = IAccessControlDispatcher { contract_address: address };
+        assert!(!roles.has_role(KEY_WRITER_ROLE, first));
+        assert!(!roles.has_role(KEY_WRITER_ROLE, second));
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn revoker_cancels_a_key_writer_proposal_without_the_admin() {
+        let address = deploy_handed_off();
+        let delayed = IDelayedKeyWriterDispatcher { contract_address: address };
+        let safe = IDelayedKeyWriterSafeDispatcher { contract_address: address };
+        let revoker: ContractAddress = 'revoker'.try_into().unwrap();
+        let new_writer: ContractAddress = 'new_writer'.try_into().unwrap();
+        start_cheat_caller_address(address, governance());
+        IAccessControlDispatcher { contract_address: address }.grant_role(REVOKER_ROLE, revoker);
+        start_cheat_block_timestamp(address, 1000);
+        delayed.propose_key_writer(new_writer);
+
+        // The current key writer cannot cancel; a revoker cannot propose or grant.
+        start_cheat_caller_address(address, owner());
+        match safe.cancel_key_writer() {
+            Ok(_) => panic!("key writer cancelled a proposal"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        start_cheat_caller_address(address, revoker);
+        match safe.propose_key_writer(revoker) {
+            Ok(_) => panic!("revoker proposed a key writer"),
+            Err(e) => assert!(*e.at(0) == 'Caller is missing role'),
+        }
+        let mut spy = spy_events();
+        delayed.cancel_key_writer();
+        spy
+            .assert_emitted(
+                @array![
+                    (
+                        address,
+                        JwkRegistry::Event::KeyWriterCancelled(
+                            JwkRegistry::KeyWriterCancelled { account: new_writer },
+                        ),
+                    ),
+                ],
+            );
+        let (pending, ready_at) = delayed.pending_key_writer();
+        assert!(pending.is_zero() && ready_at == 0);
+        match safe.cancel_key_writer() {
+            Ok(_) => panic!("cancelled twice"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_KEY_WRITER'),
+        }
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000 + UPGRADE_DELAY);
+        match safe.grant_key_writer() {
+            Ok(_) => panic!("granted a cancelled proposal"),
+            Err(e) => assert!(*e.at(0) == 'NO_PENDING_KEY_WRITER'),
+        }
+        assert!(
+            !IAccessControlDispatcher { contract_address: address }
+                .has_role(KEY_WRITER_ROLE, new_writer),
+        );
     }
 
     #[test]
