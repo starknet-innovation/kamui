@@ -649,6 +649,17 @@ describe('registry administration', () => {
       expect(blind.posts).toHaveLength(1);
       expect(blind.posts[0]!.body.alerts.map((a: any) => a.reason)).toEqual(['CLASS_HASH_MISMATCH']);
 
+      // The other way round: a failed class-hash read does not hide a key alert the same pass found.
+      const missing = watcher([], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x');
+      missing.deps.publishedIssuers = [GOOGLE];
+      missing.deps.provider.getClassHashAt = async () => { throw new Error('RPC_SOCKET_UNAVAILABLE'); };
+      const partial = await watchOnce(missing.deps).catch((e) => e);
+      expect(partial).toBeInstanceOf(IncompletePassError);
+      expect(partial.alerts.map((a: any) => a.reason)).toEqual(['REGISTRY_KEY_MISSING']);
+      expect(lines.filter((l) => l.event === 'registry_key_alert').map((l) => l.reason)).toEqual(['REGISTRY_KEY_MISSING']);
+      expect(missing.posts).toHaveLength(1);
+      expect(missing.posts[0]!.body.alerts.map((a: any) => a.reason)).toEqual(['REGISTRY_KEY_MISSING']);
+
       // A pass that fails with nothing found raises nothing.
       classHash = CLASS;
       const quiet = watcher([], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x', broken);

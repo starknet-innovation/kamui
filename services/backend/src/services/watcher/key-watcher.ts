@@ -256,10 +256,10 @@ export function baselineIssuers(deps: Pick<WatcherDeps, 'publishedIssuers' | 'pu
 }
 
 /**
- * A pass whose key checks could not finish. It carries the governance alerts the same pass did
- * collect, so the caller can raise them before reporting the failure: an upgrade to a class whose
- * `get_key` reverts or has another layout breaks the key checks, and is exactly the change that
- * must still be reported.
+ * A pass in which some check could not finish. It carries the alerts the checks that did finish
+ * collected, key and governance alike, so the caller can raise them before reporting the failure.
+ * An upgrade to a class whose `get_key` reverts breaks the key checks and is exactly the change
+ * that must still be reported; a failed class-hash read must not hide a bad key write either.
  */
 /** The log label of a failed pass: the class of what went wrong, never its message. */
 const failureName = (e: unknown): string => {
@@ -268,7 +268,7 @@ const failureName = (e: unknown): string => {
 };
 
 export class IncompletePassError extends Error {
-  constructor(readonly governance: GovernanceAlert[], readonly reason: unknown) {
+  constructor(readonly governance: GovernanceAlert[], readonly reason: unknown, readonly alerts: Alert[] = []) {
     super(reason instanceof Error ? reason.message : 'WATCHER_PASS_INCOMPLETE');
   }
 }
@@ -290,7 +290,7 @@ async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: nu
 /**
  * The governance checks run first and separately from each other and from the key checks, so a
  * failure in one does not hide what another found. If anything failed, the pass throws
- * IncompletePassError with the governance alerts that were collected; it never returns a partial
+ * IncompletePassError with the key and governance alerts that were collected; it never returns a partial
  * result as if it were complete.
  */
 async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string): Promise<PassResult> {
@@ -302,7 +302,7 @@ async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?:
   const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
   const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
   const keys = await attempt(() => checkKeys(deps, liveAfterBlock, toBlock));
-  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0]);
+  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? []);
   return {
     ...keys,
     governance,
@@ -355,7 +355,7 @@ export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, to
   try { result = await checkPass(deps, liveAfterBlock, toBlock, rememberedClassHash); }
   catch (e) {
     // The pass still fails (the caller exits 2 and no boundary is written), but what it did find is raised first.
-    if (e instanceof IncompletePassError) await raise([], deps, e.governance);
+    if (e instanceof IncompletePassError) await raise(e.alerts, deps, e.governance);
     throw e;
   }
   report(result);
@@ -527,7 +527,7 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
       await raise(fresh, deps, freshGovernance);
     } catch (e) {
       if (e instanceof IncompletePassError) {
-        await raise([], deps, e.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect)));
+        await raise(e.alerts.filter((alert) => isFresh(alertIdentity(alert), alert.inEffect)), deps, e.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect)));
       }
       log('error', 'watcher_poll_failed', { error: failureName(e) });
     }
