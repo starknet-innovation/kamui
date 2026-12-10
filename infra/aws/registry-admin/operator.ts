@@ -504,14 +504,21 @@ export async function reservePrivateOutput(path: string) {
   const directory = await lstat(dirname(path));
   if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid?.()
     || (directory.mode & 0o077) !== 0) throw new Error('OPERATOR_OUTPUT_INVALID');
-  return open(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+  try {
+    return await open(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+  } catch (error) {
+    // Never overwrite: an earlier run may have left a signature, or the empty file a refused or
+    // failed run keeps. Say so, so the operator inspects it instead of guessing.
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') throw new Error('OPERATOR_OUTPUT_EXISTS');
+    throw error;
+  }
 }
 const SAFE_CODES = new Set([
   'OPERATOR_INPUT_INVALID', 'OPERATOR_DOMAIN_INVALID', 'OPERATOR_RPC_URL_INVALID',
   'OPERATOR_RPC_FAILED', 'OPERATOR_RPC_METHOD_FORBIDDEN', 'OPERATOR_CHAIN_MISMATCH',
   'OPERATOR_BLOCK_INVALID', 'OPERATOR_CLASS_MISMATCH', 'OPERATOR_PUBLIC_KEY_MISMATCH',
   'OPERATOR_NONCE_MISMATCH', 'OPERATOR_DEPLOYMENT_MISMATCH', 'OPERATOR_ACCOUNT_ALREADY_DEPLOYED',
-  'OPERATOR_PRIVATE_FILE_INVALID', 'OPERATOR_OUTPUT_INVALID', 'OPERATOR_SIGNATURE_INVALID',
+  'OPERATOR_PRIVATE_FILE_INVALID', 'OPERATOR_OUTPUT_INVALID', 'OPERATOR_OUTPUT_EXISTS', 'OPERATOR_SIGNATURE_INVALID',
   'OPERATOR_ACCOUNT_MISMATCH', 'OPERATOR_USAGE', 'OPERATOR_TTY_REQUIRED',
   'OPERATOR_NETWORK_REQUIRED', 'OPERATOR_NETWORK_MISMATCH', 'OPERATOR_PLAN_INVALID', 'OPERATOR_PLAN_NOT_READY',
   'OPERATOR_PLAN_HASH_MISMATCH', 'OPERATOR_JWK_UNAVAILABLE', 'OPERATOR_JWK_MISMATCH', 'KMS_AUDIENCE_MISMATCH', 'KMS_HOLDER_MISMATCH', 'KMS_GOVERNANCE_UNPINNED',
@@ -553,8 +560,11 @@ export function assertNetwork(input: OperatorInput, network: Network): void {
  * says when the signature is a fee-estimation query, which can never be submitted.
  */
 export function confirmationPhrase(review: Review): string {
-  if (review.network !== 'mainnet') return `SIGN ${review.hash}`;
-  return isQueryVersion(review.details.version) ? `SIGN SN_MAIN ESTIMATE ${review.hash}` : `SIGN SN_MAIN ${review.hash}`;
+  // Legacy Sepolia keeps its short phrase. The pinned rehearsal profile (decoded calls) types the
+  // same shape as mainnet, ESTIMATE included, so the rehearsal practises the real phrase.
+  if (review.network !== 'mainnet' && !review.decoded) return `SIGN ${review.hash}`;
+  const chain = review.network === 'mainnet' ? 'SN_MAIN' : 'SN_SEPOLIA';
+  return isQueryVersion(review.details.version) ? `SIGN ${chain} ESTIMATE ${review.hash}` : `SIGN ${chain} ${review.hash}`;
 }
 /**
  * What `sign` shows before the confirmation phrase: the raw review as JSON, then on mainnet every
@@ -607,4 +617,14 @@ async function main() {
     await output.sync(); console.log('OPERATOR_SIGNED_NOT_BROADCAST');
   } finally { await output.close(); }
 }
-if (import.meta.main) main().catch(error => { console.error(safeStatus(error)); process.exitCode = 1; });
+/** What the operator does next, for the statuses a rehearsal showed are easy to misread. */
+export const STATUS_HINTS: Readonly<Record<string, string>> = {
+  OPERATOR_OUTPUT_EXISTS: 'The --output file already exists and is never overwritten. If it is empty (a refused or failed run), delete it and run again; if it holds a signature, review or submit that one instead.',
+  KMS_NOT_APPROVED: 'Nothing was signed: the typed phrase did not match. Paste the whole phrase on one line (some terminals cut long pastes), delete the empty --output file, and run again.',
+};
+if (import.meta.main) main().catch(error => {
+  const status = safeStatus(error);
+  console.error(status);
+  if (STATUS_HINTS[status]) console.error(STATUS_HINTS[status]);
+  process.exitCode = 1;
+});

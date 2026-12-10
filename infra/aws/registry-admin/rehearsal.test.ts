@@ -100,7 +100,8 @@ describe('a rehearsal signature goes through every mainnet check', () => {
         confirm: async review => { shown = review; return true; } }) as MainnetSignedArtifact;
     expect(shown?.decoded?.map(c => c.entrypoint)).toEqual(['initialize', 'set_key']);
     expect(shown?.issuerCheck).toHaveLength(1);
-    expect(confirmationPhrase(shown!)).toBe(`SIGN ${shown!.hash}`);
+    expect(confirmationPhrase(shown!)).toBe(`SIGN SN_SEPOLIA ${shown!.hash}`);
+    expect(confirmationPhrase({ ...shown!, details: { ...shown!.details, version: '0x100000000000000000000000000000003' } })).toBe(`SIGN SN_SEPOLIA ESTIMATE ${shown!.hash}`);
     expect(artifact.schema).toBe('kamui.kms-signed.v2');
     expect(artifact.network).toBe('sepolia');
     expect(artifact.unsentRequest.method).toBe('starknet_addInvokeTransaction');

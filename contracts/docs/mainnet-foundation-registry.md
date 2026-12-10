@@ -73,8 +73,9 @@ Total estimated: **about 121 STRK**, about 97 of it for D and 22 for B0 (both at
 
 How the estimates were made: `starknet_estimateFee` with `SKIP_VALIDATE`, query version `0x1…03`, zero resource bounds, at block 19279844. The l2 gas price was 21,856,783,426 fri.
 - **Dev-wallet rows (A, A2, B, D, E1).** The sender is a stand-in: `0x5dfd1daa…f787`, the mainnet-proof DevAccount. The dev wallet has not been named yet. The wallet's own `__validate__` is not counted; for a standard account it adds roughly 0.01–0.05 STRK. A2 was estimated with a 1-fri transfer, so the stand-in's balance does not matter.
-- **Admin rows (C1, C2).** These are **proxy** estimates, because the admin and the registry do not exist yet. The planner runs the same calls on Carlos's registry, which is still uninitialized, from its `DEFAULT_ADMIN_ROLE` holder `0x22f9d7d5…70a9`. That registry has the class before `KEY_WRITER_ROLE`: `initialize` and `set_key` check a different role there and do the same work. The KMS admin's `__validate__` (one secp256k1 ECDSA verification) is skipped. The bounds therefore add **40,000,000 L2 gas, an allowance that was never measured**, about 0.87 STRK at today's price.
+- **Admin rows (C1, C2).** These are **proxy** estimates, because the admin and the registry do not exist yet. The planner runs the same calls on Carlos's registry, which is still uninitialized, from its `DEFAULT_ADMIN_ROLE` holder `0x22f9d7d5…70a9`. That registry has the class before `KEY_WRITER_ROLE`: `initialize` and `set_key` check a different role there and do the same work. The KMS admin's `__validate__` (one secp256k1 ECDSA verification) is skipped. The bounds therefore add **40,000,000 L2 gas** for it, about 0.87 STRK at today's price. The [Sepolia dress rehearsal](#sepolia-dress-rehearsal-10-december-2026) measured it at **about 18.45M L2 gas** (C1 and C2 both), so the allowance has roughly 2× headroom.
 - **Planner bounds.** Amounts ×1.5, prices ×2, for review only. For the dev-wallet rows the wallet sets the real bounds at signing time. **The operator tooling does not estimate fees** (`infra/aws/registry-admin/OPERATOR.md`), so the C1 and C2 bounds in its input must come from a validation-enabled estimate against the deployed KMS admin (not the proxy, not the 40M allowance), reviewed independently before anything is signed.
+- **A2 after B.** The planner sizes A2 from the C1 and C2 maxima. Before B these are proxy figures; once B has landed it estimates C1 and C2 on the real registry from the admin, which is what the rehearsal did. Prefer running A2 after B. The planner subtracts the admin's balance, so a re-run after funding shows A2 as not needed instead of asking for the same transfer again.
 
 Do D after C1 and C2 on purpose. That way the ~100 STRK declaration happens only once the registry it pins exists, is initialized and is governed by the governance account, with the KMS admin reduced to key writer. The planner refuses D on a deployed registry until then. E1 and E2 do not depend on the registry and can go at any point.
 
@@ -205,6 +206,8 @@ E1 declares `target/dev/kamui_ProverExecutor.contract_class.json`: class `0x7cd7
 
 Check after E2: `getClassHashAt(0xd17ddd1b…e67)` returns `0x7cd70481…31a`.
 
+> **Blocker for browser sign-in (found in the Sepolia rehearsal).** scarb 2.22.0 emits **Sierra 1.10.0**. The keychain pins the SNIP-36 browser prover **v1.0.2**, whose executor compiles classes with Cairo 2.19.6 and cannot load Sierra 1.10.0. So a KamuiAccount and ProverExecutor built per D and E1 cannot be proved in the browser, and Google/Apple sign-in on a new device fails with "Browser proving failed". The hosted Sepolia classes that do prove are Sierra 1.9.3. Upstream [v1.1.0](https://github.com/starknet-innovation/snip-36-prover-wasm/releases/tag/v1.1.0) added "Classes declared as Sierra 1.10.0 now load"; v1.1.2 is the current release. The virtual OS program (`0x1c7be3…fd324`, `V2_PROGRAM` in `sdk/src/client-proving.ts`) and the proof version `PROOF2` are unchanged through v1.1.2, so proofs verify on chain as before. **Bump the keychain's prover pin to v1.1.x and re-run its proving tests before the keychain serves these classes.** D and E can still be declared first; nothing on chain depends on the prover version.
+
 ## Upgrading the registry
 
 The registry's code decides which keys and audiences every pinned account trusts, so an upgrade is the most powerful thing its admin can do. It takes two governance transactions, 48 hours apart:
@@ -288,7 +291,7 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
 1. **Run the planner** on a fresh block and keep its JSON:
    ```sh
    cd services/backend
-   bun run src/scripts/plan-mainnet-registry.ts --dev-wallet 0x… --relayer 0x… [--governance 0x…] [--revoker 0x…] --json /abs/private/plan.json
+   bun run src/scripts/plan-mainnet-registry.ts --network mainnet --dev-wallet 0x… --relayer 0x… [--governance 0x…] [--revoker 0x…] --json /abs/private/plan.json
    ```
 2. **Write the private base file** once, mode `0600` in a `0700` directory, from `infra/aws/registry-admin/operator-base.mainnet.example.json`. It holds `keyId` (the full key-version name), `maxFeeFri` (at most 5 STRK) and `rpcUrl` (a mainnet HTTPS endpoint).
 3. **Prepare** the operator input. This reads the chain and does not contact KMS:
@@ -298,9 +301,9 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
      --base /abs/private/base.json --output /abs/private/c1-input.json
    ```
    It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It decodes every call and compares each `set_key` with the key Google publishes now (`OPERATOR_JWK_MISMATCH`; if Google has rotated since the planner ran, run the planner again). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
-4. **Replace the fee bounds with a validation-enabled estimate. This is required before step 5.** The bounds `prepare` copied are the planner's: a proxy estimate plus an unmeasured 40M L2 gas allowance for `__validate__`. Do not sign a real transaction with them. Instead:
+4. **Replace the fee bounds with a validation-enabled estimate. This is required before step 5.** The bounds `prepare` copied are the planner's: a proxy estimate plus a 40M L2 gas allowance for `__validate__` (measured at about 18.45M on Sepolia). Do not sign a real transaction with them. Instead:
    1. Copy `c1-input.json` to `c1-estimate-input.json`. Set `version` to the query version `"0x100000000000000000000000000000003"` and all six resource-bound values to `"0"`.
-   2. Run `bun operator.ts sign --network mainnet --input …/c1-estimate-input.json --output …/c1-estimate-signed.json`, and type **`SIGN SN_MAIN ESTIMATE <hash>`**. A query-version signature can never be submitted. Its `unsentRequest` is a `starknet_estimateFee` request with validation enabled (`simulation_flags: []`), so the KMS admin's real secp256k1 `__validate__` is counted.
+   2. Run `bun operator.ts sign --network mainnet --input …/c1-estimate-input.json --output …/c1-estimate-signed.json`, and type **`SIGN SN_MAIN ESTIMATE <hash>`**. Paste the phrase on one line: some terminals cut long pastes, and a short phrase is refused (`KMS_NOT_APPROVED`, nothing signed). A refused or failed run keeps its empty `--output` file and the next run stops with `OPERATOR_OUTPUT_EXISTS`: check that the file is empty, delete it, and run again. A query-version signature can never be submitted. Its `unsentRequest` is a `starknet_estimateFee` request with validation enabled (`simulation_flags: []`), so the KMS admin's real secp256k1 `__validate__` is counted.
    3. Send that request by hand (read-only; it costs nothing and uses no nonce): `jq '.unsentRequest' …/c1-estimate-signed.json | curl -sS -X POST -H 'content-type: application/json' --data @- "$MAINNET_RPC_URL"`.
    4. Put bounds derived from the result into `c1-input.json` (amounts ×1.5, prices ×2, as the planner does). Check that the maximum fee stays under 5 STRK and under the admin's balance. A second person reviews the estimate and the new bounds.
 
@@ -331,7 +334,7 @@ jq '.unsentRequest' /abs/private/c1-signed.json \
   | curl -sS -X POST -H 'content-type: application/json' --data @- "$MAINNET_RPC_URL"
 ```
 
-Wait for the receipt (`starknet_getTransactionReceipt`) and run the "Checks after C1" above before preparing C2. A signed artifact can be submitted by anyone who holds it, so keep it private until it is used. Do not keep one you decided not to send: remove it, and move the nonce past it with the next reviewed transaction.
+Wait for the receipt (`starknet_getTransactionReceipt`) until `finality_status` is `ACCEPTED_ON_L2`; reads made while it is still `PRE_CONFIRMED` can disagree with it (a declared class answered "not found" for a few seconds in the rehearsal). Then run the "Checks after C1" above before preparing C2. A signed artifact can be submitted by anyone who holds it, so keep it private until it is used. Do not keep one you decided not to send: remove it, and move the nonce past it with the next reviewed transaction.
 
 ### Still not covered
 
@@ -347,17 +350,56 @@ Wait for the receipt (`starknet_getTransactionReceipt`) and run the "Checks afte
 ```sh
 cd contracts && scarb build
 cd ../services/backend
-bun run src/scripts/plan-mainnet-registry.ts \
+bun run src/scripts/plan-mainnet-registry.ts --network mainnet \
   [--dev-wallet 0x…] [--governance 0x…] [--revoker 0x…] [--relayer 0x…] [--json /abs/path/plan.json]
 ```
 
-- **Read-only.** It imports no `Account`, holds no key and never contacts KMS. Every chain request goes through one `rpc()` function that refuses any JSON-RPC method outside a fixed read-only list (`starknet_chainId`, `blockNumber`, `getBlockWithTxHashes`, `call`, `estimateFee`, `getClassHashAt`, `getClass`, `getNonce`). It stops unless the node reports `SN_MAIN`.
+- **Read-only.** It imports no `Account`, holds no key and never contacts KMS. Every chain request goes through one `rpc()` function that refuses any JSON-RPC method outside a fixed read-only list (`starknet_chainId`, `blockNumber`, `getBlockWithTxHashes`, `call`, `estimateFee`, `getClassHashAt`, `getClass`, `getNonce`). `--network` is required: `mainnet` stops unless the node reports `SN_MAIN`; `sepolia` is the dress-rehearsal profile (rehearsal KMS key, the Sepolia Google audience, no proxy registry) and stops unless the node reports `SN_SEPOLIA`. On Sepolia it also refuses a KamuiAccount artifact that pins the hosted Sepolia registry or the mainnet one. Where the KmsK1Admin class is not declared it adds an A0 row to declare it, and landed UDC deploys (A, B, E2) show as done.
 - **What it prints.** The addresses; deployed and declared state; Google's kids; each transaction's signer, calls and full `__execute__` calldata; the estimate, bounds and maximum fee; and, for the admin transactions, the hash KMS would sign.
 - **Compiled class hashes.** Computed for the head block's `starknet_version` (Blake2s on Starknet 0.14.x; Poseidon before 0.14.1), as `infra/aws/registry-admin/live-sepolia.ts` does. On mainnet 0.14.4 the KamuiAccount compiled hash is `0x1d00b871…6f75`; a Poseidon value would be rejected.
 - **Safety checks.** It refuses a `--public-key` that is not a valid secp256k1 point. C2 is shown as done, and costs nothing in A2, once the KMS admin holds neither `DEFAULT_ADMIN_ROLE` nor `REVOKER_ROLE`. From then on the KMS admin cannot grant anything, so a change of governance or of the revoker is a governance transaction with its own reviewed plan; the planner stops if `--governance` does not hold the admin role (`HANDOFF_MISMATCH`), if `--revoker` does not hold its role (`REVOKER_MISMATCH`), or if the KMS admin holds one of the two roles without the other (`HANDOFF_PARTIAL`). It refuses B0 unless the local build gives the planned registry class. It refuses D on a deployed registry until C1 and C2 are both done and `--governance` has been read on chain as the holder of `DEFAULT_ADMIN_ROLE`; a run without `--governance` after C2 still plans, but D stays refused. C1 counts as done only when the registry is initialized, the Google recovery audience is whitelisted and every key Google publishes now is stored with the same modulus (`get_key`); on an initialized registry with keys missing it plans the missing `set_key` calls without `initialize`, and a stored key that differs from Google's stops the plan (`REGISTRY_KEY_MISMATCH`). It stops if `--governance` or `--revoker` is not a deployed contract (`HOLDER_NOT_DEPLOYED`), if the KMS admin has lost `KEY_WRITER_ROLE` (`KEY_WRITER_MISSING`), and, after C2 with no `--revoker`, if governance does not hold `REVOKER_ROLE`. It refuses D unless the built KamuiAccount artifact (the CASM it would declare) carries this registry and not the Sepolia one, so a stale or Sepolia build is caught. It checks the proxy registry still has the class it was deployed with before using its estimates. A Google outage blocks C1 only. `--governance` and `--revoker` also need `--dev-wallet` and `--relayer`, so the holders are checked against both; `--revoker` needs `--governance`. The exported JSON omits the RPC URL. It does not plan C1 when no eligible Google key was fetched. It refuses a `--governance` or `--revoker` that is the KMS admin, the dev wallet or the relayer. Without `--governance`, C2 is estimated with a stand-in holder but its calls, calldata and hash are not exported. A2's amount is left pending if either admin maximum is unavailable. The admin nonces come from the chain once the admin exists, and C1 is shown as done once the registry is initialized.
 - **Consistency checks.** It also confirms that the `component.cairo` mainnet constant equals the registry it plans to deploy, and that the local toolchain builds the planned JwkRegistry class and the declared KmsK1Admin class.
 - **Public key.** It uses the public key above. Pass `--public-key` to override it, which you should do only after re-running `gcp-admin-key.ts describe`.
 - **Tests.** Its pure helpers are covered by `src/scripts/mainnet-registry-plan.test.ts`.
+
+## Sepolia dress rehearsal (10 December 2026)
+
+The whole runbook, A to E2, was run once on Sepolia with the same tooling, to find what the mainnet run would trip on. Every transaction was shown decoded, with its fee and network, and approved before it was signed. Every "Checks after" list was run against the chain.
+
+### What was deployed (Sepolia only)
+
+| | Address or class | Notes |
+|---|---|---|
+| KMS admin (KmsK1Admin) | `0x5d5d1ed8392e874352c450af58f2009b503b7dba4f237e8100af10c039c106d` | Dedicated Sepolia Cloud KMS key (ring `kamui-registry-admin-sepolia`, key `registry-admin`, v1), never the mainnet ring. Pinned in `networks.ts` as `SEPOLIA_REHEARSAL_PINS`. |
+| JwkRegistry | `0x7652fd1837b208338b8d64ba1915be18d33b0c4d7fea40a690f2a9ce9cfe761` | Class `0x5ce15331…19b8`, deployed at block 19442467. Sepolia Google audience whitelisted; both current Google kids stored. |
+| Governance stand-in | `0x66fb4e0de0cc19a658c014bcc6e15d26e3dc1d53357b7762b0ffe12dedf8573` | A Sepolia dev account; holds `DEFAULT_ADMIN_ROLE` after C2. |
+| Revoker stand-in | `0x2e96e6e563f18dfdfa0cd4db57e7ba948037bd9bf9033b43c018f3ad2710384` | A Sepolia dev account; holds `REVOKER_ROLE` after C2. |
+| KamuiAccount (rehearsal build) | `0x416c0795a0139a46aa48d3395f52aa2d8d133ca6e42f00b6eb18bd41bf3c5e` | `scarb build` with the mainnet constant in `component.cairo` replaced, locally, by the rehearsal registry. Not committed. |
+| ProverExecutor | `0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67` | Class `0x7cd70481…31a`: the same address and class as the mainnet plan. |
+
+Fees paid (STRK): A0 4.71, A 0.068, B0 19.62, B ≈0.07, A2 0.037, C1 0.891, C2 0.395, D 84.94, E1 1.480, E2 0.025. The C1 and C2 maxima with ×1.5/×2 bounds were 2.909 and 1.304 STRK, under the 5 STRK cap.
+
+Checks that passed: the admin's class and public-key limbs; after B, the admin held all three roles and nobody else (dev wallet, both Sepolia relayers, governance, revoker) held any; after C1, `is_initialized`, the audience whitelisted, `get_key` and the `KeySet` events for both kids, revocation counters zero, and `watch:once` with 4 keys verified and 0 alerts; after C2, the admin held only `KEY_WRITER_ROLE`, governance only `DEFAULT_ADMIN_ROLE`, the revoker only `REVOKER_ROLE`, and the `RoleGranted`/`RoleRevoked` events matched. The planner accepted D only after C2 and confirmed the artifact carries the rehearsal registry. The API's `REQUIRE_OFFLINE_REGISTRY_ADMIN` gate logic passed for both relayers and refused the admin and governance accounts (run through the `SN_MAIN` code path; see finding 11). A local keychain, API and pepper service pointed at these contracts deployed a KamuiAccount for a real Google sign-in (`0x6c2bd403…d718`, 0.147 STRK, relayer-paid). With the keychain's pinned prover (v1.0.2), browser proving then failed (finding 15). With the v1.1.2 executor module swapped in locally (not committed; the prover module and the virtual OS program unchanged), the same sign-in proved in the browser (Chrome, Incognito) and the relayer submitted `recover`: tx `0x5633c0f2…88b7`, `SUCCEEDED`, 1.65 STRK, recovery job `succeeded`. So the classes built per D and E work end to end once the prover pin moves.
+
+### Findings, and what changed
+
+1. **Nothing could be rehearsed on Sepolia.** The planner, `prepare`, the decoded review and the JWKS issuer check were `SN_MAIN` only. *Fixed:* `--network sepolia` on the planner and on `operator.ts prepare`, with every mainnet check active for the pinned rehearsal key, account, registry and audience (`networks.ts`, `rehearsal.test.ts`). Any other Sepolia key keeps the old behaviour.
+2. **The planner defaulted to mainnet.** *Fixed:* `--network mainnet|sepolia` is now required.
+3. **The KmsK1Admin class is not declared on Sepolia.** The runbook assumes it is. *Fixed:* the planner adds an A0 row (declare, 4.71 STRK on Sepolia).
+4. **The planner crashed once the registry existed.** `starknet_call` calldata was sent as decimals ("felt: expected hex string"), which mainnet never hit because its registry does not exist yet. *Fixed:* calldata is sent as `0x` hex.
+5. **Landed A and B showed as estimate errors**, and A2 asked for the same transfer again after funding. *Fixed:* landed UDC deploys show as done, and A2 subtracts the admin's balance.
+6. **The C1/C2 estimates are proxies until B lands.** *Fixed:* once the registry exists, the planner estimates C1 and C2 on it from the admin. Run A2 after B.
+7. **The secp256k1 `__validate__` cost was unmeasured.** *Measured:* about 18.45M L2 gas (C1: 48.94M validated against 30.50M skip-validate; C2 the same). The 40M allowance stays as headroom.
+8. **The confirmation phrase is easy to paste short** (about 70 characters). The first estimate signature received only `SIGN`: it was refused correctly and nothing was signed, but the retry then failed with a generic `OPERATOR_FAILED` because the empty output file was still there. *Fixed:* `OPERATOR_OUTPUT_EXISTS`, plus a one-line hint for it and for `KMS_NOT_APPROVED`.
+9. **On Sepolia the estimate phrase did not say ESTIMATE.** *Fixed:* the rehearsal profile types `SIGN SN_SEPOLIA [ESTIMATE] <hash>`, the same shape as mainnet. Legacy Sepolia keeps `SIGN <hash>`.
+10. **Reads right after a receipt can disagree.** B0's class answered "not found" while its receipt was `PRE_CONFIRMED`. *Runbook:* wait for `ACCEPTED_ON_L2` before each "Checks after".
+11. **The API governance gate cannot point at a second Sepolia registry.** Sepolia is pinned in code to the hosted registry (`governance.ts`), so `REQUIRE_OFFLINE_REGISTRY_ADMIN=true` refuses the rehearsal registry with `REGISTRY_GOVERNANCE_PIN_MISMATCH`. That is by design, and the code was not changed. The gate's role checks were run through the `SN_MAIN` path instead, with a configured pin.
+12. **Wallet metadata can be stale.** Two sncast accounts marked `deployed = true` were not deployed on Sepolia. The planner caught it (`HOLDER_NOT_DEPLOYED`). *Runbook:* read the governance and revoker accounts on chain before C2.
+13. **D for a non-mainnet registry needs a source edit.** Only the `mainnet` and `sepolia` features exist, and each pins one registry. The rehearsal replaced the mainnet constant locally and reverted it afterwards. That is acceptable for a rehearsal, but it must never be committed.
+14. **D's ×1.5/×2 bounds (255 STRK) exceeded the dev wallet's balance**, even though the estimate was 85 STRK. The dev wallet set explicit bounds (max ≈150 STRK). On mainnet, either fund for the planner's maximum or have the wallet set reviewed bounds.
+15. **Browser proving fails for scarb 2.22.0 classes.** This is the blocker under [E1, E2](#e1-e2-proverexecutor-dev-wallet): the keychain's prover pin must move to SNIP-36 v1.1.x.
+
+The rehearsal also confirmed the C-01 caveat: Sepolia CI can still reach the Sepolia key, which is why the rehearsal key is not the mainnet one.
 
 ## After it lands (document only; not done in this PR)
 
@@ -398,9 +440,9 @@ It does not replace the human review below.
 
 ## What was not verified
 
-- The secp256k1 `__validate__` cost of the KMS admin. The 40M L2 gas allowance is a guess with headroom, not a measurement.
-- The admin-transaction estimates were made on a proxy registry of the earlier class, not the real one.
-- The registry class `0x5ce15331…19b8` has never been declared or deployed on any network; its tests are the snforge suite only.
+- On mainnet, the secp256k1 `__validate__` cost of the KMS admin. It was measured on Sepolia (about 18.45M L2 gas), not on mainnet.
+- The mainnet admin-transaction estimates were made on a proxy registry of the earlier class, not the real one. The Sepolia rehearsal ran C1 and C2 on the real class.
+- The registry class `0x5ce15331…19b8` has never been declared or deployed on mainnet. It was declared and deployed on Sepolia in the rehearsal.
 - The independent check below predates `KEY_WRITER_ROLE`: its addresses and class hashes are the earlier ones.
 - The dev wallet's own validation cost.
 - E2's fee, which cannot be estimated before E1.

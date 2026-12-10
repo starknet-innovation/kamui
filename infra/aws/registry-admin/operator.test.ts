@@ -174,7 +174,7 @@ test('private files reject symlinks/public mode and signed output cannot overwri
     await chmod(input, 0o644); await expect(readPrivateInput(input)).rejects.toThrow('OPERATOR_PRIVATE_FILE_INVALID');
     const handle = await reservePrivateOutput(output); await handle.writeFile('test'); await handle.close();
     expect((await stat(output)).mode & 0o777).toBe(0o600);
-    await expect(reservePrivateOutput(output)).rejects.toThrow(); expect(await readFile(output, 'utf8')).toBe('test');
+    await expect(reservePrivateOutput(output)).rejects.toThrow('OPERATOR_OUTPUT_EXISTS'); expect(await readFile(output, 'utf8')).toBe('test');
     await chmod(directory, 0o755); await expect(reservePrivateOutput(join(directory, 'other.json'))).rejects.toThrow('OPERATOR_OUTPUT_INVALID');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

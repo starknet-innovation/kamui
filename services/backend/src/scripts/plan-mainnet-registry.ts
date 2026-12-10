@@ -26,7 +26,7 @@ import { fetchJwks } from '../jwk/verification';
 import {
   ADMIN_SALT, DEFAULT_ADMIN_ROLE, EXECUTOR_SALT, GOOGLE_ISS, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE,
   KMS_K1_ADMIN_CLASS, PREVIOUS_JWK_REGISTRY_CLASS, REGISTRY_SALT, REVOKER_ROLE, SEPOLIA_REHEARSAL_GOOGLE_AUD, SN_MAIN_CHAIN_ID,
-  SN_SEPOLIA_CHAIN_ID, UDC_ADDRESS,
+  SN_SEPOLIA_CHAIN_ID, STRK_TOKEN, UDC_ADDRESS,
   assertReadOnlyMethod, boundsFromEstimate, c1Plan, declareRefusal, executeCalldata, governanceHandoffCalls, initializeCall, invokeV3Hash,
   kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri, setKeyCall, strk, strkTransferCall, udcDeploy,
   type Bounds, type FeeEstimate,
@@ -155,6 +155,12 @@ async function declared(classHash: string): Promise<boolean> {
   try { await rpc('starknet_getClass', { block_id, class_hash: classHash }); return true; }
   catch (e) { if (e instanceof RpcError && e.code === 28) return false; throw e; }
 }
+/** The STRK balance in fri, or undefined when the node cannot say (then nothing is subtracted). */
+async function tryBalance(address: string): Promise<bigint | undefined> {
+  try { const [low, high] = await call(STRK_TOKEN, 'balance_of', [address]); return BigInt(low!) + (BigInt(high!) << 128n); }
+  catch { return undefined; }
+}
+
 async function call(contract: string, entrypoint: string, calldata: string[] = []): Promise<string[]> {
   // JSON-RPC felts are 0x-hex; CallData.compile gives decimal strings (is_whitelisted's ByteArrays).
   const felts = calldata.map((value) => '0x' + BigInt(value).toString(16));
@@ -390,7 +396,7 @@ const a1Estimate = realC1 ? (adminCalls1.length ? await tryEstimate(() => estima
   : proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(fullC1))) : noProxy;
 const a2Estimate = realC2 ? await tryEstimate(() => estimateInvoke(admin, adminCalls2))
   : proxyUsable ? await tryEstimate(() => estimateInvoke(PROXY_REGISTRY_ADMIN, proxied(adminCalls2))) : noProxy;
-const validateNote = `bounds add ${KMS_VALIDATE_L2_GAS_ALLOWANCE} L2 gas for the KMS secp256k1 __validate__ (unmeasured allowance)`;
+const validateNote = `bounds add ${KMS_VALIDATE_L2_GAS_ALLOWANCE} L2 gas for the KMS secp256k1 __validate__ (allowance; measured at about 18.45M on Sepolia)`;
 const realNote = `the calls on the deployed registry from the deployed KMS admin, SKIP_VALIDATE; ${validateNote}`;
 const proxyNote = `proxy: same calls on the test registry ${PROXY_REGISTRY} (the JwkRegistry class before KEY_WRITER_ROLE) from its admin ${PROXY_REGISTRY_ADMIN}, SKIP_VALIDATE; ${validateNote}`;
 const noteFor = (real: boolean) => real ? realNote : proxyUsable ? proxyNote : `no estimate yet; once estimable, ${validateNote}`;
@@ -421,9 +427,14 @@ if (!c2Done && a2.bounds && governance) a2.kmsHash = invokeV3Hash(admin, adminCa
 // done needs no funding.
 const c1Max = c1Done ? 0n : a1.maxFee;
 const c2Max = c2Done ? 0n : a2.maxFee;
-const fundRounded = c1Max !== undefined && c2Max !== undefined
+const fundTarget = c1Max !== undefined && c2Max !== undefined
   ? (((c1Max + c2Max) + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n // whole STRK, +2 STRK buffer
   : undefined;
+// What the admin already holds counts: a re-run after funding must not ask for the same transfer again.
+const adminBalance = state.adminDeployed ? await tryBalance(admin) : 0n;
+const fundRounded = fundTarget === undefined || adminBalance === undefined ? undefined
+  : fundTarget <= adminBalance ? 0n
+  : ((fundTarget - adminBalance + 10n ** 18n - 1n) / 10n ** 18n) * 10n ** 18n;
 
 // The runbook assumes the KmsK1Admin class is declared (it is on mainnet). Where it is not (Sepolia),
 // A cannot land until it is: A0 declares it.
@@ -431,7 +442,7 @@ if (!state.adminClassDeclared) plan.push(withBounds({ id: 'A0', title: `declare 
 // A deployed contract makes its UDC deploy revert, so a landed A or B is shown as done, not as an estimate error.
 const deployedRow = (id: string, what: string, at: string): Planned => ({ id, title: `${what}: done (deployed, class ${at})`, signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' });
 plan.push(state.adminDeployed ? deployedRow('A', 'deploy KmsK1Admin', state.adminDeployed) : withBounds({ id: 'A', title: 'deploy KmsK1Admin through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [adminDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [adminDeploy.call])), estimateNote: devNote }));
-plan.push(c1Done && c2Done ? { id: 'A2', title: 'fund the KMS admin: not needed (C1 and C2 are done)', signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
+plan.push(fundRounded === 0n && !(c1Done && c2Done) ? { id: 'A2', title: `fund the KMS admin: not needed (it holds ${strk(adminBalance!)} STRK, the C1 + C2 maxima + 2 STRK need ${strk(fundTarget!)})`, signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : c1Done && c2Done ? { id: 'A2', title: 'fund the KMS admin: not needed (C1 and C2 are done)', signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee, or the admin balance, is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (C1 + C2 maxima + 2 STRK = ${strk(fundTarget!)}, less the ${strk(adminBalance!)} STRK it holds)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
 plan.push(withBounds({ id: 'B0', title: `declare JwkRegistry ${built.registry.classHash} (compiled ${built.registry.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: !toolchainMatches ? 'REFUSED: the built JwkRegistry is not the class this plan deploys: build contracts/ at this commit with scarb 2.22.0' : state.registryClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_JwkRegistry', built.registry.compiledClassHash)), estimateNote: devNote }));
 plan.push(state.registryDeployed ? deployedRow('B', 'deploy JwkRegistry', state.registryDeployed) : withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: state.registryClassDeclared ? await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])) : 'not estimable before B0 lands (class not declared)', estimateNote: devNote }));
 plan.push(a1);
