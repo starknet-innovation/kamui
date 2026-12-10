@@ -35,7 +35,7 @@ import { ask, button, code, el, sameFelt, short, show, status, table } from './u
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
 const RETURN_WITHOUT_KEY = config.browserProving === false
-  ? 'getting back in needs a passkey or Starknet wallet that owns the account, or guardian recovery (Google and Apple sign-in are not available on this network yet)'
+  ? 'getting back in needs a passkey added to the account, or guardian recovery (Google and Apple sign-in are not available on this network yet)'
   : 'signing in again means proving again';
 
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
@@ -461,12 +461,12 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
 
   const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
   // Without browser proving (mainnet today) Google and Apple sign-in are not offered, so a lost
-  // device key comes back only through another owner or guardian recovery.
+  // device key comes back only through a passkey owner or guardian recovery.
   const otherOwners = owners.filter((owner) => !isSameOwner(signing.owner, owner.kind, owner.pubkey)).length;
   const keyOnlyWarning = config.browserProving === false
     ? otherOwners > 0
-      ? ' Google and Apple sign-in are not available on this network yet: to sign in again, use a passkey or Starknet wallet that owns this account, or ask your guardians for recovery.'
-      : ' This key is your account\'s only owner, and Google and Apple sign-in are not available on this network yet: without it, only guardian recovery gets you back in. Add a passkey or a wallet owner first.'
+      ? ' Google and Apple sign-in are not available on this network yet: to sign in here again, use a passkey added to this account, or ask your guardians for recovery. Another device that is still signed in keeps working.'
+      : ' This key is your account\'s only owner, and Google and Apple sign-in are not available on this network yet: without it, only guardian recovery gets you back in. Add a passkey first.'
     : '';
   nodes.push(
     el('h2', 'This device'),

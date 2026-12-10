@@ -254,7 +254,7 @@ test.describe('key storage', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.reload();
-    await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey or Starknet wallet')).toBeVisible();
+    await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
     await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
     await page.getByRole('button', { name: 'Forget this device' }).click();
     // This device's key is the account's only owner here.
