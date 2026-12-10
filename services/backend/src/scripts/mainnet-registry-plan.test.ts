@@ -132,3 +132,10 @@ describe('invokeV3Hash, the digest the KMS admin signs', () => {
 });
 // Computed once from the inputs above; a change in nonce, bounds, DA mode or calldata encoding breaks it.
 const KAT_INVOKE_HASH = '0x7fd0bb81059f95644f674d3c1a96c4d4868cd2e81da3688290f0d6d4ecb030a';
+
+test('kmsAdminConstructorCalldata refuses an off-curve public key', () => {
+  // Same length and prefix as a real key, y changed by one: not on secp256k1.
+  const offCurve = PUBLIC_KEY.slice(0, -1) + (PUBLIC_KEY.endsWith('d') ? 'e' : 'd');
+  expect(() => kmsAdminConstructorCalldata(offCurve)).toThrow('KMS_PUBLIC_KEY_INVALID');
+  expect(() => kmsAdminConstructorCalldata(PUBLIC_KEY)).not.toThrow();
+});

@@ -3,6 +3,7 @@
 // Nothing here talks to a network, holds a key or signs: it builds calls, calldata, addresses and
 // transaction hashes for review. The planner sends them nowhere.
 
+import { assertSec1Point } from '../kms/gcp-kms-signer';
 import { CallData, ETransactionVersion, byteArray, hash, transaction, type Call } from 'starknet';
 
 export const SN_MAIN_CHAIN_ID = '0x534e5f4d41494e';
@@ -48,6 +49,8 @@ const hex = (value: bigint | string | number) => '0x' + BigInt(value).toString(1
  */
 export function kmsAdminConstructorCalldata(publicKey: string): string[] {
   if (!/^0x04[0-9a-f]{128}$/.test(publicKey)) throw new Error('public key must be 0x04 + 64 bytes, lowercase hex');
+  // An off-curve point would make the KmsK1Admin constructor revert: refuse before any address or call is derived.
+  assertSec1Point(publicKey);
   const x = BigInt('0x' + publicKey.slice(4, 68));
   const y = BigInt('0x' + publicKey.slice(68));
   const mask = (1n << 128n) - 1n;

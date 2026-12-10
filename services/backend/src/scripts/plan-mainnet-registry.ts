@@ -242,6 +242,13 @@ const adminNonce = state.adminDeployed ? await nonceOf(admin) : 0n;
 const registryInitialized = state.registryDeployed ? (await call(registry, 'is_initialized'))[0] === '0x1' : false;
 const c1Nonce = adminNonce;
 const c2Nonce = registryInitialized ? adminNonce : adminNonce + 1n;
+// C2 is done once the deployed registry's admin no longer holds REVOKER_ROLE. A second grant then
+// would add a revoker, not hand the role over: a new holder needs a separately reviewed rotation.
+const c2Done = state.registryDeployed ? (await call(registry, 'has_role', [REVOKER_ROLE, admin]))[0] === '0x0' : false;
+if (c2Done && revoker) {
+  console.error('REVOKER_ALREADY_HANDED_OFF: the KMS admin no longer holds REVOKER_ROLE, so C2 already ran. Granting it to another holder would add a revoker, not replace one; a rotation (revoke the current holder, grant the new one) needs its own reviewed plan.');
+  process.exit(1);
+}
 
 // ---------- transactions ----------
 
@@ -294,18 +301,21 @@ const a1 = registryInitialized
     ? { id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key: BLOCKED', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: [], estimate: c1Blocked, estimateNote: 'retry once Google publishes an eligible key' } as Planned
     : withBounds({ id: 'C1', title: 'initialize([(Google, recovery aud)]) + set_key for each current Google RS256 key', signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c1Nonce), calls: adminCalls1, estimate: a1Estimate, estimateNote: adminEstimateNote }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
 if (a1.bounds && a1.calls.length) a1.kmsHash = invokeV3Hash(admin, adminCalls1, c1Nonce, a1.bounds);
-const a2 = withBounds({ id: 'C2', title: `grant_role(REVOKER_ROLE, ${revoker ?? '<REVOKER holder: decision pending>'}) + renounce_role(REVOKER_ROLE, admin)`, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c2Nonce), calls: revoker ? adminCalls2 : [], estimate: a2Estimate, estimateNote: adminEstimateNote + (revoker ? '' : `; estimated with ${revokerHolder} as a stand-in holder, whose calls are not exported`) }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
-if (a2.bounds && revoker) a2.kmsHash = invokeV3Hash(admin, adminCalls2, c2Nonce, a2.bounds);
+const a2 = c2Done
+  ? { id: 'C2', title: 'grant_role(REVOKER_ROLE, holder) + renounce_role: done (the KMS admin no longer holds REVOKER_ROLE)', signer: 'KMS admin', sender: admin, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned
+  : withBounds({ id: 'C2', title: `grant_role(REVOKER_ROLE, ${revoker ?? '<REVOKER holder: decision pending>'}) + renounce_role(REVOKER_ROLE, admin)`, signer: 'KMS admin (Cloud KMS, via the operator tooling)', sender: admin, nonce: String(c2Nonce), calls: revoker ? adminCalls2 : [], estimate: a2Estimate, estimateNote: adminEstimateNote + (revoker ? '' : `; estimated with ${revokerHolder} as a stand-in holder, whose calls are not exported`) }, KMS_VALIDATE_L2_GAS_ALLOWANCE);
+if (!c2Done && a2.bounds && revoker) a2.kmsHash = invokeV3Hash(admin, adminCalls2, c2Nonce, a2.bounds);
 
 // Fund only from known maxima: an unavailable admin estimate must not count as zero. A C1 already
 // done needs no funding.
 const c1Max = registryInitialized ? 0n : a1.maxFee;
-const fundRounded = c1Max !== undefined && a2.maxFee !== undefined
-  ? (((c1Max + a2.maxFee) + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n // whole STRK, +2 STRK buffer
+const c2Max = c2Done ? 0n : a2.maxFee;
+const fundRounded = c1Max !== undefined && c2Max !== undefined
+  ? (((c1Max + c2Max) + 10n ** 18n - 1n) / 10n ** 18n + 2n) * 10n ** 18n // whole STRK, +2 STRK buffer
   : undefined;
 
 plan.push(withBounds({ id: 'A', title: 'deploy KmsK1Admin through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [adminDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [adminDeploy.call])), estimateNote: devNote }));
-plan.push(withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
+plan.push(registryInitialized && c2Done ? { id: 'A2', title: 'fund the KMS admin: not needed (C1 and C2 are done)', signer: 'dev wallet', sender: dev, nonce: '-', calls: [], estimate: 'done', estimateNote: 'nothing to sign' } as Planned : withBounds({ id: 'A2', title: fundRounded === undefined ? 'fund the KMS admin: amount PENDING (a C1 or C2 maximum fee is unavailable)' : `fund the KMS admin with ${strk(fundRounded)} STRK (covers C1 + C2 maxima + 2 STRK)`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: fundRounded === undefined ? [] : [strkTransferCall(admin, fundRounded)], estimate: await tryEstimate(() => estimateInvoke(dev, [strkTransferCall(admin, 1n)])), estimateNote: devNote + '; estimated with a 1 fri transfer so the placeholder balance does not matter' }));
 plan.push(withBounds({ id: 'B', title: 'deploy JwkRegistry(owner = KMS admin) through the UDC (unique = false)', signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [registryDeploy.call], estimate: await tryEstimate(() => estimateInvoke(dev, [registryDeploy.call])), estimateNote: devNote }));
 plan.push(a1);
 plan.push(withBounds({ id: 'D', title: `declare KamuiAccount ${built.account.classHash} (compiled ${built.account.compiledClassHash})`, signer: 'dev wallet', sender: dev, nonce: 'wallet', calls: [], estimate: !artifactPinsRegistry || artifactCarriesSepoliaPin ? 'REFUSED: the built KamuiAccount does not carry this registry (stale or Sepolia build): run `scarb build` with the mainnet feature and re-run' : state.accountClassDeclared ? 'already declared' : await tryEstimate(() => estimateDeclare(dev, 'kamui_KamuiAccount', built.account.compiledClassHash)), estimateNote: devNote }));
