@@ -541,12 +541,18 @@ export const ONCE_CHAIN_CONFIRM_MS = 30_000;
 const GOOGLE_ISS = 'https://accounts.google.com';
 const APPLE_ISS = 'https://appleid.apple.com';
 
-/** The watcher's optional settings, read from `vars`. Throws WATCHER_CONFIG_INVALID on a value it cannot use. */
+/**
+ * The watcher's optional settings, read from `vars`. Throws WATCHER_CONFIG_INVALID on a value it
+ * cannot use. On SN_MAIN the class hash is not optional (WATCHER_CLASS_HASH_REQUIRED): a class
+ * remembered from the first read would make a planned, confirmed upgrade an alert until the next
+ * restart, and would accept whatever class the registry had when the watcher first started.
+ */
 export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHash' | 'knownAudiences'> {
   const apple = vars.WATCHER_APPLE_KEYS || 'auto';
   if (!['auto', 'on', 'off'].includes(apple)) throw new Error('WATCHER_CONFIG_INVALID');
   const classHash = vars[`${chain}_REGISTRY_CLASS_HASH`] || undefined;
   if (classHash !== undefined && !FELT.test(classHash)) throw new Error('WATCHER_CONFIG_INVALID');
+  if (classHash === undefined && chain === 'SN_MAIN') throw new Error('WATCHER_CLASS_HASH_REQUIRED');
   const audiences = (iss: string, value: string | undefined) => (value ?? '').split(',').map((aud) => aud.trim()).filter(Boolean).map((aud) => ({ iss, aud }));
   return {
     publishedIssuers: apple === 'on' ? [GOOGLE_ISS, APPLE_ISS] : [GOOGLE_ISS],
@@ -593,4 +599,9 @@ async function main(): Promise<void> {
   await watchForever(deps, Number(process.env.WATCHER_POLL_SECONDS ?? 60) * 1000);
 }
 
-if (import.meta.main) void main().catch(() => { log('error', 'watcher_startup_failed'); process.exit(1); });
+if (import.meta.main) void main().catch((e) => {
+  const message = e instanceof Error ? e.message : '';
+  // Only the watcher's own fixed codes are logged; any other message could carry a URL or a value.
+  log('error', 'watcher_startup_failed', /^WATCHER_[A-Z_]+$/.test(message) ? { error: message } : {});
+  process.exit(1);
+});

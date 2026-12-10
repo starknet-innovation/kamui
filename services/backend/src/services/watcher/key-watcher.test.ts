@@ -733,7 +733,11 @@ describe('Apple in the published-key baseline', () => {
   });
 
   test('configuration: defaults, the per-chain class hash, known audiences, and refused values', () => {
-    expect(watcherConfig('SN_MAIN', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE], expectedClassHash: undefined, knownAudiences: [] });
+    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE], expectedClassHash: undefined, knownAudiences: [] });
+    // Mainnet has no remembered-hash fallback: the class the registry must have is configuration.
+    expect(() => watcherConfig('SN_MAIN', {})).toThrow('WATCHER_CLASS_HASH_REQUIRED');
+    expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '', SN_SEPOLIA_REGISTRY_CLASS_HASH: '0x1' })).toThrow('WATCHER_CLASS_HASH_REQUIRED');
+    expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '0x1' }).expectedClassHash).toBe('0x1');
     expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '0x00Ab', SN_SEPOLIA_REGISTRY_CLASS_HASH: '0x1', AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g-1, g-2', AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a-1' }))
       .toMatchObject({ expectedClassHash: '0xab', knownAudiences: [{ iss: GOOGLE, aud: 'g-1' }, { iss: GOOGLE, aud: 'g-2' }, { iss: APPLE, aud: 'a-1' }] });
     expect(() => watcherConfig('SN_MAIN', { WATCHER_APPLE_KEYS: 'yes' })).toThrow('WATCHER_CONFIG_INVALID');
