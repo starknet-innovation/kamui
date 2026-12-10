@@ -26,7 +26,7 @@ type SpendingLimit = {
 };
 ```
 
-The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages as their account while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
+The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages for app authentication while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
 
 ## Rules the keychain enforces
 
@@ -242,18 +242,18 @@ An indexer or a backend can watch the same events without the SDK. They are emit
 
 ## Signing messages
 
-A session can sign SNIP-12 typed data as the account, for example to prove to your server who is playing. `sessionSignTypedData` returns the signature in the format the account accepts, with no prompt:
+A session can sign a domain-separated SNIP-12 message, for example to prove to your server who is playing. `sessionSignTypedData` returns the signature in the format the account accepts, with no prompt:
 
 ```ts
-import { sessionSignTypedData, verifyMessageSignature } from '@kamui/sdk';
+import { sessionSignTypedData, verifySessionMessageSignature } from '@kamui/sdk';
 
 const signature = sessionSignTypedData(connection, typedData); // [session_pubkey, r, s, valid_until]
 
 // on your server:
-const ok = await verifyMessageSignature(provider, connection.account, typedData, signature);
+const ok = await verifySessionMessageSignature(provider, connection.account, typedData, signature);
 ```
 
-The session's scope and limits do not apply to messages: while the session lasts it can sign any message. The signature stops verifying when the session expires, is revoked, or the user adds or removes a device. Put a nonce and an expiry in the message, and do not treat a session signature as the user's own consent to anything the session could not do.
+These signatures are for app authentication and use a separate verifier from owner signatures. The signature stops verifying when the session expires, is revoked, or the user adds or removes a device. Check the app domain and include a fresh nonce and expiry in the message.
 
 Without a session, or when the user themself must sign (a sign-in), send them to the keychain with `beginSignMessage`. They see your origin, the domain and every value of the message, and sign with their account's owner key:
 

@@ -11,7 +11,7 @@ const u256 = (value: bigint) => {
 
 const approveSpender = [{ contractAddress: STRK, entrypoint: 'approve', calldata: [GAME, ...u256(15n * 10n ** 17n)] }];
 
-/** A sign-in message. Your server checks the signature with `verifyMessageSignature`. */
+/** A sign-in message. Your server checks the signature with `verifySessionMessageSignature`. */
 const signIn: TypedData = {
   types: {
     StarknetDomain: [

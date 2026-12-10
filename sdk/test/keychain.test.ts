@@ -1,7 +1,7 @@
 // The keychain protocol: what an app may ask, what the keychain refuses, and that an answer
 // only reaches the request it belongs to.
 import { describe, expect, test } from 'bun:test';
-import { ec, outsideExecution, OutsideExecutionVersion, type TypedData } from 'starknet';
+import { ec, hash as starkHash, outsideExecution, OutsideExecutionVersion, type TypedData } from 'starknet';
 import {
   MAX_EXECUTE_CALLDATA,
   MAX_EXECUTE_CALLS,
@@ -438,7 +438,8 @@ describe('message requests', () => {
     expect(signature).toHaveLength(4);
     expect(signature[0]).toBe(session.publicKey);
     expect(BigInt(signature[3]!)).toBe(BigInt(FUTURE));
-    expect(verifies(hash, signature[1]!, signature[2]!, session)).toBe(true);
+    const sessionHash = starkHash.computePoseidonHashOnElements([shortStringFelt('KAMUI_SESSION_MESSAGE_V1'), ACCOUNT, hash]);
+    expect(verifies(sessionHash, signature[1]!, signature[2]!, session)).toBe(true);
   });
 
   test('an approval returns the signature to the request it belongs to', () => {

@@ -131,7 +131,7 @@ Reads the answer. Throws if the user denied or the keychain reported an error.
 
 ### `sessionSignTypedData(connection, typedData): string[]`
 
-Signs SNIP-12 typed data with the session key, as the connected account: `[session_pubkey, r, s, valid_until]`. No prompt and no transaction. The account's `is_valid_signature` accepts it while the session exists and has not expired; the session's scope and limits do not apply to messages.
+Signs SNIP-12 typed data with the session key, as the connected account: `[session_pubkey, r, s, valid_until]`. No prompt and no transaction. The account's `is_valid_session_message` accepts it while the session exists and has not expired.
 
 ### `beginSignMessage({ keychainUrl, redirectUri, appName?, typedData }, store): string`
 
@@ -143,7 +143,11 @@ Reads the answer. `signature` is `[r, s]` from a device key, or an owner envelop
 
 ### `verifyMessageSignature(provider, account, typedData, signature): Promise<boolean>`
 
-Asks the account whether it accepts the signature for that message (`is_valid_signature`). Works for owner and session signatures. Run it on your server before trusting a sign-in.
+Verifies owner signatures through SRC-6 `is_valid_signature`.
+
+### `verifySessionMessageSignature(provider, account, typedData, signature): Promise<boolean>`
+
+Verifies app authentication through `is_valid_session_message`. This requires an account class with the dedicated entry point. Check the app domain and challenge on your server before trusting a sign-in.
 
 ### `typedDataHash(typedData, account): string`
 

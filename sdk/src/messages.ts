@@ -1,13 +1,5 @@
-// Off-chain messages (SNIP-12 typed data) signed as a Kamui account, in the two formats its
-// `is_valid_signature` accepts (contracts/src/core.cairo):
-//
-//   [r, s]                                  an owner key
-//   [session_pubkey, r, s, valid_until]     a live session (SNIP-41)
-//
-// A session's signature is accepted for any message while the session exists and has not
-// expired: there are no calls to check a scope or a limit against. It stops being accepted when
-// the session expires, is revoked, or the account's owners change.
-import { typedData as snip12, type ProviderInterface, type TypedData } from 'starknet';
+// SNIP-12 owner signatures use SRC-6. Session messages use a separate account entry point and digest.
+import { hash, typedData as snip12, type ProviderInterface, type TypedData } from 'starknet';
 import { sessionSignature } from './sessions.js';
 import { ownerEnvelope, type OwnerSigner } from './signers.js';
 import { sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
@@ -17,15 +9,19 @@ export function typedDataHash(data: TypedData, account: string): string {
   return snip12.getMessageHash(data, account);
 }
 
+function sessionMessageHash(data: TypedData, account: string): string {
+  return hash.computePoseidonHashOnElements([shortStringFelt('KAMUI_SESSION_MESSAGE_V1'), account, typedDataHash(data, account)]);
+}
+
 /**
- * Signs typed data with a session key, as the connected account: `[session_pubkey, r, s,
- * valid_until]`. No trip to the keychain and no transaction; the session key never leaves the app.
+ * Signs typed data with a session key in the app-authentication domain.
+ * Returns `[session_pubkey, r, s, valid_until]`, without opening the keychain.
  */
 export function sessionSignTypedData(
   connection: { account: string; session: { privateKey: string; publicKey: string; validUntil: number } },
   data: TypedData,
 ): string[] {
-  return sessionSignature(typedDataHash(data, connection.account), connection.session);
+  return sessionSignature(sessionMessageHash(data, connection.account), connection.session);
 }
 
 /** Signs typed data with an owner key: `[r, s]`. The keychain does this for a sign-message request. */
@@ -44,20 +40,28 @@ export async function ownerSignTypedDataWith(data: TypedData, account: string, s
 /** `starknet::VALIDATED`, what `is_valid_signature` returns for a signature it accepts. */
 const VALIDATED = shortStringFelt('VALID');
 
-/**
- * Asks the account whether it accepts `signature` for `data` (`is_valid_signature`). This is the
- * check a verifier runs, for example a server reading a sign-in message. It reads the chain as
- * it is now: a session's signature stops verifying once the session ends.
- */
+/** Verifies owner authorization through SRC-6. */
 export async function verifyMessageSignature(
-  provider: ProviderInterface,
-  account: string,
-  data: TypedData,
-  signature: string[],
+  provider: ProviderInterface, account: string, data: TypedData, signature: string[],
+): Promise<boolean> {
+  if (signature.length === 4) return false;
+  return verifyTypedDataSignature(provider, account, data, signature, 'is_valid_signature');
+}
+
+/** Verifies app authentication through the account's dedicated session-message entry point. */
+export async function verifySessionMessageSignature(
+  provider: ProviderInterface, account: string, data: TypedData, signature: string[],
+): Promise<boolean> {
+  if (signature.length !== 4) return false;
+  return verifyTypedDataSignature(provider, account, data, signature, 'is_valid_session_message');
+}
+
+async function verifyTypedDataSignature(
+  provider: ProviderInterface, account: string, data: TypedData, signature: string[], entrypoint: string,
 ): Promise<boolean> {
   const answer = await provider.callContract({
     contractAddress: account,
-    entrypoint: 'is_valid_signature',
+    entrypoint,
     calldata: [typedDataHash(data, account), toHex(signature.length), ...signature],
   });
   return answer.length === 1 && sameFelt(answer[0]!, VALIDATED);

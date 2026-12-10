@@ -81,7 +81,7 @@ In Next.js, mark the providers file `'use client'`. On the server the wallet fin
 
 <<< @/snippets/starknet-start/Game.tsx
 
-`useSignTypedData` signs a SNIP-12 message with the session key: `[session_pubkey, r, s, valid_until]`, no prompt. The account accepts that signature for as long as the session lives; check it with [`verifyMessageSignature`](/reference/sdk#signing-messages). It is not an owner signature: it stops verifying when the session ends.
+`useSignTypedData` signs a SNIP-12 message with the session key: `[session_pubkey, r, s, valid_until]`, no prompt. The account accepts that signature for as long as the session lives; check it with [`verifySessionMessageSignature`](/reference/sdk#signing-messages). It is not an owner signature: it stops verifying when the session ends.
 
 ## What is refused
 

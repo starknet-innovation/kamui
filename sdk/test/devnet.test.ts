@@ -61,6 +61,7 @@ import {
   type Connection,
   typedDataHash,
   verifyMessageSignature,
+  verifySessionMessageSignature,
   type KeyPair,
   type SessionParams,
 } from '../src';
@@ -264,20 +265,20 @@ describe.skipIf(!devnetUp)('devnet', () => {
     await expect(sessionAccount.estimateInvokeFee(removeOwnerCall(account, owner.publicKey))).rejects.toThrow();
   }, TIMEOUT);
 
-  test('the account accepts typed data signed by a live session and by an owner (is_valid_signature)', async () => {
-    const accepts = (signature: string[], data = signIn()) => verifyMessageSignature(provider, account, data, signature);
+  test('the account verifies owner and session messages through separate methods', async () => {
+    const accepts = (signature: string[], data = signIn()) => verifySessionMessageSignature(provider, account, data, signature);
 
     // The session, in the format `sessionSignTypedData` produces.
     const bySession = sessionSignTypedData(connection(), signIn());
     expect(bySession).toHaveLength(4);
     expect(await accepts(bySession)).toBe(true);
-    // The raw entry point answers 'VALID', as SNIP-6 says.
+    // SRC-6 remains reserved for owner signatures.
     const raw = await provider.callContract({
       contractAddress: account,
       entrypoint: 'is_valid_signature',
       calldata: [typedDataHash(signIn(), account), '0x4', ...bySession],
     });
-    expect(BigInt(raw[0]!)).toBe(BigInt('0x56414c4944'));
+    expect(BigInt(raw[0]!)).toBe(0n);
 
     // Not for another message, not with another expiry, not from a key that is no session.
     expect(await accepts(bySession, signIn('0x9999'))).toBe(false);
@@ -288,8 +289,9 @@ describe.skipIf(!devnetUp)('devnet', () => {
     expect(await accepts(sessionSignTypedData({ account: target, session }, signIn()))).toBe(false);
 
     // An owner, as the keychain signs a sign-message request.
-    expect(await accepts(ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
-    expect(await accepts(ownerSignTypedData(signIn(), account, newKeyPair().privateKey))).toBe(false);
+    expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
+    expect(await verifyMessageSignature(provider, account, signIn(), bySession)).toBe(false);
+    expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, newKeyPair().privateKey))).toBe(false);
   }, TIMEOUT);
 
   test('nonces used out of order are never handed out again', async () => {
@@ -344,15 +346,15 @@ describe.skipIf(!devnetUp)('devnet', () => {
     // The session was renewed above: its signatures carry the renewed deadline, and one made
     // with the deadline from before the renewal is already refused.
     const renewed = { ...session, validUntil: session.validUntil + 3600 };
-    expect(await verifyMessageSignature(provider, account, signIn(), sessionSignTypedData(connection(), signIn()))).toBe(false);
+    expect(await verifySessionMessageSignature(provider, account, signIn(), sessionSignTypedData(connection(), signIn()))).toBe(false);
     const stillValid = sessionSignTypedData({ account, session: renewed }, signIn());
-    expect(await verifyMessageSignature(provider, account, signIn(), stillValid)).toBe(true);
+    expect(await verifySessionMessageSignature(provider, account, signIn(), stillValid)).toBe(true);
     const third = newKeyPair();
     await asOwner([addOwnerCall(account, third.publicKey, signNewOwner(account, await reader.ownersAnchor(), third.privateKey))]);
     expect((await reader.session(session.publicKey)).exists).toBe(false);
     expect(await refusal(await sponsored([ping()], 2))).toContain('Kamui: invalid session');
     // Its message signatures stop verifying too; the owner's still do.
-    expect(await verifyMessageSignature(provider, account, signIn(), stillValid)).toBe(false);
+    expect(await verifySessionMessageSignature(provider, account, signIn(), stillValid)).toBe(false);
     expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
   }, TIMEOUT);
 

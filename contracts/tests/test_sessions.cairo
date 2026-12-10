@@ -737,19 +737,24 @@ fn revoke_all_sessions_kills_every_session() {
 //
 
 #[test]
-fn is_valid_signature_accepts_owner_and_live_session() {
+fn src6_accepts_owners_and_session_messages_have_a_separate_domain() {
     let env = setup();
     let account = IKamuiAccountDispatcher { contract_address: env.account };
     let (r, s) = owner_key().sign(0x77).unwrap();
     assert_eq!(account.is_valid_signature(0x77, array![r, s]), starknet::VALIDATED);
 
-    let (r, s) = session_key().sign(0x77).unwrap();
+    let digest = core::poseidon::poseidon_hash_span(
+        ['KAMUI_SESSION_MESSAGE_V1', env.account.into(), 0x77].span(),
+    );
+    let (r, s) = session_key().sign(digest).unwrap();
     let signature = array![session_key().public_key, r, s, VALID_UNTIL.into()];
-    assert_eq!(account.is_valid_signature(0x77, signature.clone()), 0);
+    assert_eq!(account.is_valid_session_message(0x77, signature.clone()), 0);
     add_session(env, 5, FEE_CAP, array![]);
-    assert_eq!(account.is_valid_signature(0x77, signature.clone()), starknet::VALIDATED);
+    assert_eq!(account.is_valid_signature(0x77, signature.clone()), 0);
+    assert_eq!(account.is_valid_session_message(0x78, signature.clone()), 0);
+    assert_eq!(account.is_valid_session_message(0x77, signature.clone()), starknet::VALIDATED);
     start_cheat_block_timestamp_global(VALID_UNTIL + 1);
-    assert_eq!(account.is_valid_signature(0x77, signature), 0);
+    assert_eq!(account.is_valid_session_message(0x77, signature), 0);
 }
 
 #[test]

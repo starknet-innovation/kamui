@@ -342,15 +342,17 @@ pub mod SessionKeyComponent {
             check_ecdsa_signature(message_hash, session_key, r, s)
         }
 
-        /// For `is_valid_signature`: session exists, is not expired, and signed `hash`.
-        /// There is no call context here, so whitelists and limits cannot be enforced.
-        fn is_valid_session_signature(
+        /// A live session may authenticate to an app using this distinct message domain.
+        fn is_valid_session_message(
             self: @ComponentState<TContractState>, hash: felt252, signature: Span<felt252>,
         ) -> bool {
             match self._open_session(signature) {
-                Option::Some((
-                    session_key, r, s, _, _,
-                )) => check_ecdsa_signature(hash, session_key, r, s),
+                Option::Some((session_key, r, s, _, _)) => {
+                    let digest = poseidon_hash_span(
+                        ['KAMUI_SESSION_MESSAGE_V1', get_contract_address().into(), hash].span(),
+                    );
+                    check_ecdsa_signature(digest, session_key, r, s)
+                },
                 Option::None => false,
             }
         }
