@@ -28,13 +28,15 @@ import {
   saveConnection,
   sessionCall,
   sponsor,
+  storeConnection,
   type ConnectOptions,
   type Connection,
   type KeyValueStore,
 } from './keychain.js';
-import { connectWithFrame, executeWithFrame, extendWithFrame, prepareFrame, type FrameOptions } from './frame.js';
+import { KeychainFrameError, connectWithFrame, executeWithFrame, extendWithFrame, prepareFrame, type FrameOptions } from './frame.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
 import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
+import { KamuiReader } from './reader.js';
 import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
 import { sameFelt } from './utils.js';
 import { renewedConnection, watchSession, type SessionEnd, type WatchSessionOptions } from './watch.js';
@@ -158,6 +160,12 @@ export class KamuiWallet {
   private readonly watches = new Map<(connection: Connection) => void, () => void>();
   /** A popup or frame renewal in flight (`renew`), until it settles. */
   private renewal: Promise<Connection> | null = null;
+  /**
+   * A frame renewal that ended with `outcome-unknown` before the chain showed it: the connection
+   * it would give. If the watch later sees the session replaced and the chain shows this one, the
+   * wallet carries on with it instead of ending the session.
+   */
+  private unsettled: Connection | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -298,9 +306,50 @@ export class KamuiWallet {
     const connection = this.connected();
     const options = this.connectOptions();
     if (this.options.mode === 'popup') return this.renewing(this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup)));
-    if (this.options.mode === 'frame') return this.renewing(this.adopt(() => extendWithFrame(connection, options, this.store, this.options.frame)));
+    if (this.options.mode === 'frame') {
+      return this.renewing(this.adopt(() => extendWithFrame(connection, options, this.store, this.options.frame).catch((error) => this.renewalOutcome(error, connection, options))));
+    }
     this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
+  }
+
+  /**
+   * A frame renewal the app aborted or timed out after the user approved it, with no answer from
+   * the keychain (`outcome-unknown`). The renewal keeps the session key, so the chain tells
+   * whether it landed: if it did, the renewed connection is stored and taken as the answer; if
+   * not (yet), the error stands and the wallet remembers the renewal, so that a `replaced` seen
+   * later is taken for it rather than for the session's end.
+   */
+  private async renewalOutcome(error: unknown, connection: Connection, options: ConnectOptions): Promise<Connection> {
+    if (!(error instanceof KeychainFrameError) || error.code !== 'outcome-unknown') throw error;
+    const renewed: Connection = {
+      account: connection.account,
+      chainId: connection.chainId,
+      classHash: connection.classHash,
+      session: {
+        privateKey: connection.session.privateKey,
+        publicKey: connection.session.publicKey,
+        validUntil: options.validUntil,
+        maxCalls: options.maxCalls,
+        calls: options.calls,
+      },
+    };
+    if (await this.onChain(renewed)) {
+      storeConnection(renewed, this.store);
+      return renewed;
+    }
+    this.unsettled = renewed;
+    throw error;
+  }
+
+  /** Whether the account holds `connection`'s session with its deadline. False when the node cannot be asked. */
+  private async onChain(connection: Connection): Promise<boolean> {
+    try {
+      const data = await new KamuiReader(this.options.provider, connection.account).session(connection.session.publicKey);
+      return data.exists && data.validUntil === connection.session.validUntil;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -329,6 +378,7 @@ export class KamuiWallet {
    */
   private carryOn(connection: Connection): void {
     this.current = connection;
+    this.unsettled = null;
     this.resuming = Promise.resolve(connection);
     for (const restart of [...this.watches.keys()]) restart(connection);
   }
@@ -339,6 +389,7 @@ export class KamuiWallet {
     this.watches.clear();
     if (this.available()) forgetConnection(this.store);
     this.current = null;
+    this.unsettled = null;
     this.resuming = Promise.resolve(null);
     this.ended = end;
     this.emit('accountsChanged', []);
@@ -452,13 +503,30 @@ export class KamuiWallet {
         const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
         // Moves this watch, and any other, onto the renewed session.
         if (renewed) return this.carryOn(renewed);
-        // This wallet's own renewal, seen on chain before the keychain answered. The watch stays
-        // listed: a renewal that is adopted moves it (and `current` changes, so this returns);
-        // one that is refused or cancelled leaves the session replaced, and it ends here.
-        if (end.reason === 'replaced' && this.renewal) {
+        // This wallet's own renewal is in flight: seen on chain before the keychain answered
+        // (`replaced`), or still waiting for the user when the old deadline passed (`expired`).
+        // The watch stays listed: a renewal that is adopted moves it (and `current` changes, so
+        // this returns); one that is refused or cancelled leaves the session replaced or expired,
+        // and it ends here.
+        const renewable = end.reason === 'replaced' || end.reason === 'expired';
+        if (renewable && this.renewal) {
           const again = () => ended(end);
           return void this.renewal.then(again, again);
         }
+        // This wallet's own renewal whose outcome the keychain could not tell (the app gave up on
+        // it after the user approved): if the chain shows it, the session was renewed, not ended.
+        const unsettled = renewable ? this.unsettled : null;
+        if (unsettled && sameFelt(unsettled.session.publicKey, connection.session.publicKey)) {
+          return void this.onChain(unsettled).then((renewed) => {
+            if (stopped || this.current !== connection) return;
+            if (!renewed) return finish(end);
+            storeConnection(unsettled, this.store);
+            this.carryOn(unsettled);
+          });
+        }
+        finish(end);
+      };
+      const finish = (end: SessionEnd): void => {
         this.watches.delete(start);
         this.drop(end);
         onEnded(end);

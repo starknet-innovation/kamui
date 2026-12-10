@@ -8,7 +8,7 @@
 //
 // Settings come from the backend's local files, so nothing is configured twice:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID
-//   services/backend/deployments.env  KAMUI_ACCOUNT_CLASS_HASH
+//   services/backend/deployments.env  SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH
 const ROOT = `${import.meta.dir}/../..`;
 
 async function envFile(path: string): Promise<Record<string, string>> {
@@ -34,7 +34,7 @@ const API = process.env.API_URL ?? 'http://localhost:3000';
 const config = {
   googleClientId: need(secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
   rpcUrl: need(secrets.RPC_URL, 'RPC_URL'),
-  classHash: need(deployments.KAMUI_ACCOUNT_CLASS_HASH, 'KAMUI_ACCOUNT_CLASS_HASH'),
+  classHash: need(process.env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH, 'KAMUI_ACCOUNT_CLASS_HASH'),
   pepperUrl: process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri: `http://localhost:${PORT}/callback`,

@@ -224,11 +224,13 @@ def load_metadata(root, source_paths=None):
     pepper = fields(Path(source_paths.get('pepper_env', REPO/'services/pepper/.env.local')),
                     {'KMS_KEY_ID', 'PEPPER_KEY_CHECK', 'GOOGLE_AUDIENCES'})
     deployments = fields(Path(source_paths.get('deployments', REPO/'services/backend/deployments.env')),
-                         {'KAMUI_ACCOUNT_CLASS_HASH', 'SN_SEPOLIA_REGISTRY_ADDRESS', 'SN_SEPOLIA_REGISTRY_BLOCK', 'PROVER_EXECUTOR_ADDRESS'}, private=False)
+                         {'SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH', 'KAMUI_ACCOUNT_CLASS_HASH', 'SN_SEPOLIA_REGISTRY_ADDRESS', 'SN_SEPOLIA_REGISTRY_BLOCK', 'PROVER_EXECUTOR_ADDRESS'}, private=False)
     selected = json.loads(read(Path(root)/'aws-input.json'))
     return {'googleClientId': backend.get('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID', ''),
             'relayerAddress': backend.get('RELAYER_ADDRESS', ''),
-            'classHash': deployments.get('KAMUI_ACCOUNT_CLASS_HASH', ''),
+            # The account class is kept per chain (declare-account.ts); this target runs on Sepolia.
+            # The unprefixed key is what deployments.env held before.
+            'classHash': deployments.get('SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH') or deployments.get('KAMUI_ACCOUNT_CLASS_HASH', ''),
             'registryAddress': deployments.get('SN_SEPOLIA_REGISTRY_ADDRESS', ''),
             'registryBlock': deployments.get('SN_SEPOLIA_REGISTRY_BLOCK', ''),
             'executorAddress': deployments.get('PROVER_EXECUTOR_ADDRESS', ''),

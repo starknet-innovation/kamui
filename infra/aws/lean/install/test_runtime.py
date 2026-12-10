@@ -27,6 +27,15 @@ class RuntimeTests(unittest.TestCase):
         root = Path(d.name).resolve();root.chmod(0o700)
         return root
 
+    def test_metadata_reads_the_sepolia_class_hash_from_the_repository_deployments_file(self):
+        root = self.fixture()
+        backend = root/'backend.env'; backend.write_text('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID=123-test.apps.googleusercontent.com\nRELAYER_ADDRESS=0x123\n'); backend.chmod(0o600)
+        pepper = root/'pepper.env'; pepper.write_text('KMS_KEY_ID=k\nPEPPER_KEY_CHECK=c\nGOOGLE_AUDIENCES=a\n'); pepper.chmod(0o600)
+        (root/'aws-input.json').write_text(json.dumps({'pepper': {'pepper_key_id': 'k'}, 'backend': {'backup_bucket': 'b'}})); (root/'aws-input.json').chmod(0o600)
+        data = runtime.load_metadata(root, {'backend_env': backend, 'pepper_env': pepper})
+        self.assertEqual(data['classHash'], runtime.CLASS)
+        self.assertEqual(data['registryAddress'], runtime.REGISTRY)
+
     def test_prepare_is_private_idempotent_and_never_startup_ready(self):
         root = self.fixture()
         first = runtime.prepare(root, metadata())

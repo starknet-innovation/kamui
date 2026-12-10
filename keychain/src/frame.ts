@@ -12,10 +12,11 @@
 //     partitioned), the page's storage through the Storage Access API where the browser grants
 //     it, or a window to sign in as usual.
 //   - The embedding page could cover or hide the frame and lead the user to click where the
-//     approval button is (clickjacking). A consent button is armed only after a pause, only
-//     while the browser reports the button as actually visible (where it can tell), and only when
-//     the frame is large enough to show the request.
-import { FRAME_CANCEL, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, isLoopbackHost, toFragment } from '../../sdk/src';
+//     approval button is (clickjacking), or paint its own text over the request's details. A
+//     consent button is armed only after a pause that starts again whenever it comes back into
+//     view, only while it and the whole request card are in view and, where the browser can
+//     tell, actually visible, and only when the frame is large enough to show the request.
+import { FRAME_CANCEL, FRAME_CANCELLED, FRAME_COMMITTED, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, isLoopbackHost, toFragment } from '../../sdk/src';
 import { useIndexedDb } from './vault';
 import { CONSENT_RECHECK } from './ui';
 
@@ -94,6 +95,20 @@ export function postFrameResult(redirectOrigin: string, result: Parameters<typeo
   window.parent.postMessage({ kamui: FRAME_RESULT, fragment: toFragment(result) }, to);
 }
 
+/**
+ * Tells the app that request `id` is committed: the user approved it and the keychain is sending
+ * its transaction (with its hash once the relayer has returned it), so a cancel can no longer
+ * withdraw it and the answer will come. Carries only the id the app gave and the hash.
+ */
+export function postFrameCommitted(id: string, transactionHash?: string): void {
+  window.parent.postMessage({ kamui: FRAME_COMMITTED, id, ...(transactionHash ? { transactionHash } : {}) }, frameApp());
+}
+
+/** Tells the app that its cancel of request `id` was honoured: nothing was or will be sent for it. */
+export function postFrameCancelled(id: string): void {
+  window.parent.postMessage({ kamui: FRAME_CANCELLED, id }, frameApp());
+}
+
 type StorageAccessDocument = Document & {
   hasStorageAccess?: () => Promise<boolean>;
   requestStorageAccess?: (types?: Record<string, boolean>) => Promise<unknown>;
@@ -129,57 +144,101 @@ export async function requestPageStorage(): Promise<void> {
 }
 
 /**
- * Protects a consent button against clickjacking while framed: disabled for `CONSENT_DELAY_MS`
- * after it appears, disabled while the frame is too small to show the request, disabled until the
- * whole button is in view, and, where the browser reports it (`IntersectionObserver` with
- * `trackVisibility`), disabled while the button is covered, transparent or otherwise not actually
- * visible. It never re-enables the button while its own action runs. `note` gets the reason, when
- * there is one worth telling the user.
+ * Protects a consent button against clickjacking while framed. The button is disabled:
+ *   - while the frame is too small to show the request;
+ *   - until the whole button is in view, and until the whole of `card` (the element that shows
+ *     the request's details and holds the button) is in view;
+ *   - where the browser reports it (`IntersectionObserver` with `trackVisibility`), while the
+ *     button or any part of `card` is covered, transparent or otherwise not actually visible, so
+ *     the page cannot paint its own text over the request's origin, calls or amounts while
+ *     leaving the button clear;
+ *   - for `CONSENT_DELAY_MS` each time all of that comes to hold: when the button first appears,
+ *     and again whenever it comes back after the page hid, moved, shrank or covered the frame.
+ * It never re-enables the button while its own action runs. `note` gets the reason, when there
+ * is one worth telling the user.
  */
-export function guardConsent(node: HTMLButtonElement, note: HTMLElement): void {
+export function guardConsent(node: HTMLButtonElement, note: HTMLElement, card: Element): void {
   if (!framed()) return;
   node.disabled = true;
   node.dataset.consent = 'held';
+  /** Whether the button has been showable for a whole `CONSENT_DELAY_MS`, without a break. */
   let armed = false;
-  /** How much of the button is in view: 0 none, 1 all of it. */
+  /** Counts the delay down while the button is showable and not yet armed. */
+  let arming: ReturnType<typeof setTimeout> | null = null;
+  /** How much of the button, and of the card, is in view: 0 none, 1 all of it. */
   let shown = 0;
-  /** What the browser says about the button being really visible; null where it cannot tell. */
+  let cardShown = 0;
+  /** What the browser says about the button and the card being really visible; null where it cannot tell. */
   let visible: boolean | null = null;
+  let cardVisible: boolean | null = null;
   const roomy = () => window.innerWidth >= MIN_FRAME_WIDTH && window.innerHeight >= MIN_FRAME_HEIGHT;
+  /** Everything but the delay and the button's own action. */
+  const showable = () => roomy() && shown >= 1 && visible !== false && cardShown >= 1 && cardVisible !== false;
+  let observer: IntersectionObserver | null = null;
+  /** Once the button has been drawn and then taken away (another page), the guard stops. */
+  let drawn = false;
   const update = () => {
+    if (node.isConnected) drawn = true;
+    else if (drawn) return stop();
+    if (!showable()) {
+      // Hidden, moved away, shrunk or covered: when it is back, the delay starts again.
+      armed = false;
+      if (arming !== null) clearTimeout(arming);
+      arming = null;
+    } else if (!armed && arming === null) {
+      arming = setTimeout(() => {
+        arming = null;
+        armed = true;
+        update();
+      }, CONSENT_DELAY_MS);
+    }
     // A button whose action is still running (src/ui.ts) stays disabled whatever the frame does.
-    const ok = armed && roomy() && shown >= 1 && visible !== false && node.dataset.running !== 'true';
+    const ok = armed && showable() && node.dataset.running !== 'true';
     node.disabled = !ok;
     node.dataset.consent = ok ? 'ready' : 'held';
     note.textContent = !roomy()
       ? 'Kamui needs more room to show this request. Make the window larger, or ask the site to open Kamui in a window.'
-      : shown > 0 && shown < 1
-        ? 'Scroll until the whole button is in view.'
-        : shown >= 1 && visible === false
-          ? 'Kamui cannot see that this button is fully visible. Something may be covering it.'
-          : '';
+      : cardShown < 1
+        ? 'The whole request is not in view, so Kamui will not take your approval. Make the window larger, or ask the site to show Kamui in full.'
+        : cardVisible === false
+          ? 'Something on the page may be covering this request, so Kamui will not take your approval until it can see all of it.'
+          : shown > 0 && shown < 1
+            ? 'Scroll until the whole button is in view.'
+            : shown >= 1 && visible === false
+              ? 'Kamui cannot see that this button is fully visible. Something may be covering it.'
+              : '';
   };
-  setTimeout(() => {
-    armed = true;
-    update();
-  }, CONSENT_DELAY_MS);
+  const stop = () => {
+    observer?.disconnect();
+    window.removeEventListener('resize', update);
+    if (arming !== null) clearTimeout(arming);
+  };
   window.addEventListener('resize', update);
   node.addEventListener(CONSENT_RECHECK, update);
   if (typeof IntersectionObserver !== 'undefined') {
     const tracks = 'isVisible' in IntersectionObserverEntry.prototype;
-    const observer = new IntersectionObserver(
+    observer = new IntersectionObserver(
       (entries) => {
-        const last = entries[entries.length - 1] as (IntersectionObserverEntry & { isVisible?: boolean }) | undefined;
-        if (!last) return;
-        shown = last.intersectionRatio >= 0.999 ? 1 : last.intersectionRatio;
-        if (tracks) visible = last.isVisible === true;
+        for (const entry of entries as (IntersectionObserverEntry & { isVisible?: boolean })[]) {
+          const ratio = entry.intersectionRatio >= 0.999 ? 1 : entry.intersectionRatio;
+          const seen = tracks ? entry.isVisible === true : null;
+          if (entry.target === node) {
+            shown = ratio;
+            visible = seen;
+          } else {
+            cardShown = ratio;
+            cardVisible = seen;
+          }
+        }
         update();
       },
       { threshold: [0, 0.5, 0.999], ...(tracks ? { trackVisibility: true, delay: 100 } : {}) } as IntersectionObserverInit,
     );
     observer.observe(node);
+    observer.observe(card);
   } else {
     shown = 1;
+    cardShown = 1;
   }
   update();
 }

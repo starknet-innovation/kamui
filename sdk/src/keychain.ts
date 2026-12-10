@@ -145,6 +145,20 @@ export function fragmentId(fragment: string): string | null {
 }
 
 /**
+ * The keychain's reason when `fragment` is an answer that did not succeed, null otherwise (a
+ * successful answer, or no answer at all). Reads without consuming the pending request.
+ */
+export function fragmentFailure(fragment: string): string | null {
+  try {
+    const data = fromFragment(fragment) as any;
+    if (typeof data !== 'object' || data === null || data.ok === true) return null;
+    return typeof data.error === 'string' ? data.error : 'refused';
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What every request must get right before the keychain looks at what it asks for: the version,
  * the id, where the answer goes, and that it came from a page on that same origin.
  */
@@ -530,8 +544,13 @@ export function finishConnect(fragment: string, store: KeyValueStore): Connectio
       ...(pending.calls ? { calls: pending.calls } : {}),
     },
   };
-  store.setItem(CONNECTION, JSON.stringify(connection));
+  storeConnection(connection, store);
   return connection;
+}
+
+/** Stores `connection` as the app's connection, as `finishConnect` does with the one it reads. */
+export function storeConnection(connection: Connection, store: KeyValueStore): void {
+  store.setItem(CONNECTION, JSON.stringify(connection));
 }
 
 export function loadConnection(store: KeyValueStore): Connection | null {

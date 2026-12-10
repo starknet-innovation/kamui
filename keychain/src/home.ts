@@ -336,9 +336,9 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
       const label = `${wallet.name} (Starknet wallet)`;
       if (isPending(label) || remembered.some((c) => c.label === label && isGuardian(c))) continue;
       nodes.push(button(`Add ${label} as a guardian`, async () => {
-        if (!(await ask(`Add ${label} as a guardian? It will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
+        if (!(await ask(`Add ${label} as a guardian? It signs one message now to show it can approve a recovery, and will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
         status(`${wallet.name} shares its account…`);
-        await propose(await starknetWalletGuardian(wallet, record.chainId));
+        await propose(await starknetWalletGuardian(wallet, record.chainId, record.account));
       }));
     }
     if (ethereumProvider() && (await eip191Status(reader)).state === 'accepted') {

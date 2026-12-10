@@ -4,6 +4,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   FRAME_CANCEL,
+  FRAME_CANCELLED,
+  FRAME_COMMITTED,
   FRAME_READY,
   FRAME_REQUEST,
   FRAME_RESULT,
@@ -53,13 +55,22 @@ function fakeBrowser() {
   const frameWindow = { name: 'the keychain frame' };
   const posted: { data: any; targetOrigin: string }[] = [];
   const mounted: string[] = [];
-  const state = { visible: false, shows: 0, hides: 0 };
+  /**
+   * What the keychain replies to a cancel: `cancelled` (it put the request away), `committed`
+   * (the user approved and it is sending the transaction), or nothing.
+   */
+  const state = { visible: false, shows: 0, hides: 0, cancelReply: 'cancelled' as 'cancelled' | 'committed' | 'none' };
   const environment: FrameEnvironment = {
     origin: APP,
     mount(url) {
       mounted.push(url);
       return {
-        post: (data, targetOrigin) => void posted.push({ data, targetOrigin }),
+        post(data: any, targetOrigin) {
+          posted.push({ data, targetOrigin });
+          if (data.kamui !== FRAME_CANCEL || state.cancelReply === 'none') return;
+          const kamui = state.cancelReply === 'cancelled' ? FRAME_CANCELLED : FRAME_COMMITTED;
+          queueMicrotask(() => deliver({ kamui, id: data.id }));
+        },
         show() {
           state.visible = true;
           state.shows += 1;
@@ -239,6 +250,103 @@ describe('frame mode', () => {
     await expect(result).rejects.toMatchObject({ code: 'timeout' });
     expect(browser.cancels()).toHaveLength(1);
     expect(browser.state.visible).toBe(false);
+  });
+
+  test('a keychain that never confirms a cancel: the request still rejects, after `cancelReplyTimeoutMs`', async () => {
+    const browser = fakeBrowser();
+    browser.state.cancelReply = 'none';
+    const controller = new AbortController();
+    const result = connectWithFrame(options, memoryStore(), { environment: browser.environment, signal: controller.signal, cancelReplyTimeoutMs: 20 });
+    browser.ready();
+    await tick();
+    controller.abort();
+    expect(browser.state.visible).toBe(false);
+    await expect(result).rejects.toMatchObject({ code: 'aborted' });
+  });
+
+  for (const how of ['aborted', 'timeout'] as const) {
+    test(`a request ${how === 'aborted' ? 'aborted' : 'timed out'} after the user approved it waits for the keychain's answer and settles with it`, async () => {
+      const browser = fakeBrowser();
+      const controller = new AbortController();
+      const store = memoryStore();
+      const result = connectWithFrame(options, store, how === 'aborted' ? { environment: browser.environment, signal: controller.signal } : { environment: browser.environment, timeoutMs: 20 });
+      browser.ready();
+      await tick();
+      const fragment = browser.requests()[0]!.data.fragment;
+      const id = fragmentId(fragment);
+      // The user approved: the keychain says so just before it sends the transaction.
+      browser.deliver({ kamui: FRAME_COMMITTED, id });
+      browser.state.cancelReply = 'committed';
+      if (how === 'aborted') controller.abort();
+      else await Bun.sleep(40);
+      expect(browser.cancels()).toEqual([{ data: { kamui: FRAME_CANCEL, id }, targetOrigin: KEYCHAIN }]);
+      expect(browser.state.visible).toBe(false);
+      let settled = false;
+      void result.then(() => (settled = true), () => (settled = true));
+      await Bun.sleep(20);
+      expect(settled).toBe(false);
+      // The keychain finishes: the app gets the session the chain now holds, not `aborted`.
+      browser.deliver({ kamui: FRAME_RESULT, fragment: connectAnswer(fragment) });
+      expect((await result).account).toBe(ACCOUNT);
+      expect(loadConnection(store)?.account).toBe(ACCOUNT);
+    });
+  }
+
+  test('a cancel that reaches the keychain after the user approved is answered `committed`, and the answer follows', async () => {
+    const browser = fakeBrowser();
+    const controller = new AbortController();
+    const result = executeWithFrame({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, calls: [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }] }, { environment: browser.environment, signal: controller.signal });
+    browser.ready();
+    await tick();
+    const fragment = browser.requests()[0]!.data.fragment;
+    const request = parseExecuteRequest(fragment, APP)!;
+    // The app aborts before the keychain's note that the request is committed has reached it.
+    browser.state.cancelReply = 'committed';
+    controller.abort();
+    await tick();
+    await tick();
+    browser.deliver({ kamui: FRAME_RESULT, fragment: toFragment({ v: 1, id: request.id, ok: true, transactionHash: '0xabc' } as any) });
+    expect(await result).toEqual({ transactionHash: '0xabc' });
+  });
+
+  test('a committed request with no answer in time rejects with `outcome-unknown` and the transaction hash', async () => {
+    const browser = fakeBrowser();
+    const controller = new AbortController();
+    const result = executeWithFrame(
+      { keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, calls: [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }] },
+      { environment: browser.environment, signal: controller.signal, outcomeTimeoutMs: 20 },
+    );
+    browser.ready();
+    await tick();
+    const id = fragmentId(browser.requests()[0]!.data.fragment);
+    browser.deliver({ kamui: FRAME_COMMITTED, id });
+    browser.deliver({ kamui: FRAME_COMMITTED, id, transactionHash: '0xfeed' });
+    // A note for another request, or from another window, is not this request's.
+    browser.deliver({ kamui: FRAME_COMMITTED, id: '0x99', transactionHash: '0xbad' });
+    browser.deliver({ kamui: FRAME_COMMITTED, id, transactionHash: '0xbad' }, { source: { name: 'elsewhere' } });
+    browser.state.cancelReply = 'committed';
+    controller.abort();
+    const error = (await result.catch((e) => e)) as KeychainFrameError;
+    expect(error).toBeInstanceOf(KeychainFrameError);
+    expect(error.code).toBe('outcome-unknown');
+    expect(error.transactionHash).toBe('0xfeed');
+    expect(error.message).toContain('0xfeed');
+  });
+
+  test('a committed request the keychain could not finish after the abort rejects with `outcome-unknown`, not with a refusal', async () => {
+    const browser = fakeBrowser();
+    const controller = new AbortController();
+    const result = connectWithFrame(options, memoryStore(), { environment: browser.environment, signal: controller.signal });
+    browser.ready();
+    await tick();
+    const fragment = browser.requests()[0]!.data.fragment;
+    const id = fragmentId(fragment);
+    browser.deliver({ kamui: FRAME_COMMITTED, id, transactionHash: '0xfeed' });
+    browser.state.cancelReply = 'committed';
+    controller.abort();
+    await tick();
+    browser.deliver({ kamui: FRAME_RESULT, fragment: toFragment({ v: 1, id, ok: false, error: 'the relayer did not answer' } as any) });
+    await expect(result).rejects.toMatchObject({ code: 'outcome-unknown', transactionHash: '0xfeed' });
   });
 
   test('a frame that never says it is ready fails with `unavailable` and is mounted again next time', async () => {

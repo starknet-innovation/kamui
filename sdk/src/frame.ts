@@ -27,6 +27,7 @@ import {
   finishConnect,
   finishExecute,
   finishSignMessage,
+  fragmentFailure,
   fragmentId,
   type ConnectOptions,
   type Connection,
@@ -43,6 +44,19 @@ export const FRAME_REQUEST = 'frame-request';
 export const FRAME_RESULT = 'frame-result';
 /** `kamui` field of the note that withdraws a request: `{ kamui, id }`. */
 export const FRAME_CANCEL = 'frame-cancel';
+/**
+ * `kamui` field of the keychain's reply to a cancel it honoured: `{ kamui, id }`. The request is
+ * put away, and nothing was or will be sent for it.
+ */
+export const FRAME_CANCELLED = 'frame-cancelled';
+/**
+ * `kamui` field of the keychain's note that a request is committed: `{ kamui, id, transactionHash? }`.
+ * The user approved it and the keychain is sending its transaction, so a cancel can no longer
+ * withdraw it; the keychain answers it when it is done. Posted just before the transaction is
+ * handed to the relayer, again with `transactionHash` once the relayer returns it, and in reply
+ * to a cancel that came too late.
+ */
+export const FRAME_COMMITTED = 'frame-committed';
 
 /** The address of the framed keychain for an app on `appOrigin`. */
 export function frameUrl(keychainUrl: string, appOrigin: string): string {
@@ -55,15 +69,25 @@ export type FrameFailure =
   /** No answer within `timeoutMs`. */
   | 'timeout'
   /** The app's `signal` was aborted. */
-  | 'aborted';
+  | 'aborted'
+  /**
+   * The app aborted or timed out after the user had approved and the keychain had begun sending
+   * the transaction, and no answer came within `outcomeTimeoutMs` (or the keychain reported that
+   * it could not finish). The transaction may be on chain: `transactionHash` names it when the
+   * keychain got that far. Check it before asking again.
+   */
+  | 'outcome-unknown';
 
 /** Why a framed request ended without an answer from the keychain. */
 export class KeychainFrameError extends Error {
   readonly code: FrameFailure;
-  constructor(code: FrameFailure, message: string) {
+  /** With `outcome-unknown`: the transaction the keychain sent, when it knew its hash. */
+  readonly transactionHash?: string;
+  constructor(code: FrameFailure, message: string, transactionHash?: string) {
     super(message);
     this.name = 'KeychainFrameError';
     this.code = code;
+    if (transactionHash !== undefined) this.transactionHash = transactionHash;
   }
 }
 
@@ -94,8 +118,23 @@ export type FrameOptions = {
   timeoutMs?: number;
   /** How long to wait for the keychain to load in the frame. Default: 20 seconds. */
   readyTimeoutMs?: number;
-  /** Aborting it hides the frame, withdraws the request and rejects with `aborted`. */
+  /**
+   * Aborting it hides the frame and withdraws the request, and rejects with `aborted` once the
+   * keychain confirms that nothing was sent. If the user had already approved and the keychain is
+   * sending the transaction, the request cannot be withdrawn: the promise then settles with the
+   * keychain's answer after all, or with `outcome-unknown`. The same holds for `timeoutMs`.
+   */
   signal?: AbortSignal;
+  /**
+   * After an abort or a timeout, how long to wait for the keychain to confirm the cancel before
+   * rejecting anyway (a keychain that never replies). Default: 3 seconds.
+   */
+  cancelReplyTimeoutMs?: number;
+  /**
+   * After an abort or a timeout of a committed request, how long to wait for its real answer
+   * before rejecting with `outcome-unknown`. Default: 3 minutes.
+   */
+  outcomeTimeoutMs?: number;
   environment?: FrameEnvironment;
 };
 
@@ -198,6 +237,14 @@ function frameFor(keychainUrl: string, environment: FrameEnvironment, options: F
 /**
  * One request in the frame: posts it once the keychain is ready, shows the frame, and waits for
  * the answer with that request's id from the keychain's origin.
+ *
+ * An abort or a timeout hides the frame and sends a cancel. The keychain replies that it put the
+ * request away (`frame-cancelled`: the promise rejects with `aborted` or `timeout`), or that the
+ * request is committed (`frame-committed`: the user approved it and its transaction is being sent).
+ * A committed request is not dropped on the app's side either: the promise waits, for at most
+ * `outcomeTimeoutMs`, for the keychain's answer and settles with it, so the app learns whether
+ * the transaction went through instead of guessing and perhaps sending it twice. A committed
+ * request that ends without a successful answer rejects with `outcome-unknown`.
  */
 function awaitFrame(frame: Frame, kind: 'connect' | 'execute' | 'signMessage', fragment: string, options: FrameOptions, environment: FrameEnvironment): Promise<string> {
   const id = fragmentId(fragment)!;
@@ -205,6 +252,13 @@ function awaitFrame(frame: Frame, kind: 'connect' | 'execute' | 'signMessage', f
     const cleanups: (() => void)[] = [];
     let posted = false;
     let settled = false;
+    /** The keychain said the user approved and it is sending the transaction. */
+    let committed = false;
+    let transactionHash: string | undefined;
+    /** Why the app gave up on the request (abort or timeout), once it has. */
+    let cancelled: { code: FrameFailure; message: string } | null = null;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    cleanups.push(() => clearTimeout(wait));
     const settle = (act: () => void) => {
       if (settled) return;
       settled = true;
@@ -212,20 +266,61 @@ function awaitFrame(frame: Frame, kind: 'connect' | 'execute' | 'signMessage', f
       frame.handle.hide();
       act();
     };
-    const fail = (code: FrameFailure, message: string) =>
-      settle(() => {
-        // The keychain may still be showing the request: tell it to put it away.
-        if (posted) frame.handle.post({ kamui: FRAME_CANCEL, id }, frame.keychainOrigin);
-        reject(new KeychainFrameError(code, message));
-      });
+    const unknown = (detail: string) =>
+      settle(() =>
+        reject(
+          new KeychainFrameError(
+            'outcome-unknown',
+            `keychain: the request was approved and its transaction was being sent when it was cancelled, and ${detail}${transactionHash ? ` (transaction ${transactionHash})` : ''}`,
+            transactionHash,
+          ),
+        ),
+      );
+    /** Waits for the answer of a committed request the app gave up on. */
+    const awaitOutcome = () => {
+      clearTimeout(wait);
+      wait = setTimeout(() => unknown('no answer came in time'), options.outcomeTimeoutMs ?? 3 * 60_000);
+    };
+    const fail = (code: FrameFailure, message: string) => {
+      if (settled || cancelled) return;
+      if (!posted) return settle(() => reject(new KeychainFrameError(code, message)));
+      cancelled = { code, message };
+      clearTimeout(timeout);
+      frame.handle.hide();
+      // The keychain may still be showing the request: tell it to put it away, and hear whether it could.
+      frame.handle.post({ kamui: FRAME_CANCEL, id }, frame.keychainOrigin);
+      if (committed) return awaitOutcome();
+      // A keychain that never replies: the request is taken as withdrawn, as it was before replies.
+      wait = setTimeout(() => {
+        if (!committed) settle(() => reject(new KeychainFrameError(code, message)));
+      }, options.cancelReplyTimeoutMs ?? 3_000);
+    };
 
     cleanups.push(
       environment.onWindowMessage((event) => {
         if (event.origin !== frame.keychainOrigin || !frame.handle.owns(event.source)) return;
-        const message = event.data as { kamui?: unknown; fragment?: unknown } | null;
-        if (typeof message !== 'object' || message === null || message.kamui !== FRAME_RESULT || typeof message.fragment !== 'string') return;
+        const message = event.data as { kamui?: unknown; fragment?: unknown; id?: unknown; transactionHash?: unknown } | null;
+        if (typeof message !== 'object' || message === null) return;
+        if (message.kamui === FRAME_COMMITTED && message.id === id) {
+          committed = true;
+          if (typeof message.transactionHash === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(message.transactionHash)) transactionHash = message.transactionHash;
+          if (cancelled) awaitOutcome();
+          return;
+        }
+        if (message.kamui === FRAME_CANCELLED && message.id === id) {
+          const why = cancelled;
+          if (why && !committed) settle(() => reject(new KeychainFrameError(why.code, why.message)));
+          return;
+        }
+        if (message.kamui !== FRAME_RESULT || typeof message.fragment !== 'string') return;
         if (fragmentId(message.fragment) !== id) return;
         const answer = message.fragment;
+        // A committed request the app gave up on, that the keychain could not finish: it may
+        // still have reached the chain.
+        if (cancelled && committed) {
+          const failure = fragmentFailure(answer);
+          if (failure !== null) return unknown(`the keychain could not finish it: ${failure}`);
+        }
         settle(() => resolve(answer));
       }),
     );
@@ -243,7 +338,7 @@ function awaitFrame(frame: Frame, kind: 'connect' | 'execute' | 'signMessage', f
 
     frame.ready.then(
       () => {
-        if (settled) return;
+        if (settled || cancelled) return;
         frame.handle.show();
         frame.handle.post({ kamui: FRAME_REQUEST, kind, fragment }, frame.keychainOrigin);
         posted = true;

@@ -1,22 +1,38 @@
 // Guardians from the account page, in a real browser: a Starknet wallet extension becomes a
 // guardian through the 48-hour proposal, the threshold is shown, a recovery in flight can be
-// vetoed. The wallet is the same fake object the wallets test uses; it never signs here, since a
-// guardian is proposed by the owner and only reveals its key.
+// vetoed. The wallet is the same fake object the wallets test uses. It signs one probe message
+// before it is proposed, checked here against its key, so a wallet whose approval a recovery would
+// refuse (several signers) is never proposed; the account itself is not asked to check anything.
 import { expect, test, type Page } from '@playwright/test';
-import { ec } from 'starknet';
+import { ec, typedData as snip12 } from 'starknet';
 import { OWNER_KINDS, guardianOpId, ownerCommitment } from '../../sdk/src';
-import { CHAIN_ID, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { CHAIN_ID, KEYCHAIN, installFakes, newWorld, selectorOf, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
 const WALLET_PUB = ec.starkCurve.getStarkKey(WALLET_KEY);
+// The second signer of a multi-signer wallet (an Argent Shield guardian, a hardware signer).
+const SHIELD_KEY = '0x02a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647';
+const SHIELD_PUB = ec.starkCurve.getStarkKey(SHIELD_KEY);
 
 test.describe('guardians', () => {
-  /** `locked`: the wallet holds `wallet_requestAccounts` open until `window.unlockWallet()`, as a locked extension's prompt does. */
-  async function setup(page: Page, { locked = false } = {}): Promise<World> {
+  /**
+   * `locked`: the wallet holds `wallet_requestAccounts` open until `window.unlockWallet()`, as a
+   * locked extension's prompt does. `multiSigner`: it signs with its owner key and a second signer,
+   * as Argent with Shield does (`get_owner` still answers the owner key alone).
+   */
+  async function setup(page: Page, { locked = false, multiSigner = false } = {}): Promise<World> {
     const world = newWorld();
     world.walletContracts.set(BigInt(WALLET_ADDRESS), WALLET_PUB);
     await installFakes(page.context(), world);
+    await page.context().route(`${KEYCHAIN}/__fake/stark-sign`, async (route) => {
+      const hash = snip12.getMessageHash(route.request().postDataJSON(), WALLET_ADDRESS);
+      const own = ec.starkCurve.sign(hash, WALLET_KEY);
+      const felt = (n: bigint) => '0x' + n.toString(16);
+      if (!multiSigner) return route.fulfill({ json: ['0x1', '0x0', WALLET_PUB, felt(own.r), felt(own.s)] });
+      const shield = ec.starkCurve.sign(hash, SHIELD_KEY);
+      await route.fulfill({ json: ['0x2', '0x0', WALLET_PUB, felt(own.r), felt(own.s), '0x0', SHIELD_PUB, felt(shield.r), felt(shield.s)] });
+    });
     await page.context().addInitScript(
       ({ walletAddress, walletChain, locked }) => {
         let unlock: () => void = () => {};
@@ -25,13 +41,17 @@ test.describe('guardians', () => {
         (window as any).walletAccountRequests = 0;
         const wallet = {
           id: 'fakewallet', name: 'Fake Wallet', version: '1',
-          async request({ type }: { type: string; params?: unknown }) {
+          async request({ type, params }: { type: string; params?: unknown }) {
             if (type === 'wallet_requestAccounts') {
               (window as any).walletAccountRequests++;
               await unlocked;
               return [walletAddress];
             }
             if (type === 'wallet_requestChainId') return walletChain;
+            if (type === 'wallet_signTypedData') {
+              (window as any).walletSignRequests = ((window as any).walletSignRequests ?? 0) + 1;
+              return (await fetch('/__fake/stark-sign', { method: 'POST', body: JSON.stringify(params) })).json();
+            }
             throw new Error(`unsupported ${type}`);
           },
         };
@@ -76,6 +96,20 @@ test.describe('guardians', () => {
     expect(await page.evaluate(() => (window as any).walletAccountRequests)).toBe(0);
   });
 
+  test('a wallet that signs with several keys is not proposed: its recovery approval would be refused', async ({ page }) => {
+    const world = await setup(page, { multiSigner: true });
+    const add = page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' });
+    await expect(add).toBeVisible();
+    // Drawing the page did not ask the wallet to sign.
+    expect(await page.evaluate(() => (window as any).walletSignRequests ?? 0)).toBe(0);
+    await add.click();
+    await confirm(page);
+    await expect(page.getByText('Fake Wallet did not sign with its account\'s one signing key, so it could not approve a recovery and cannot be a guardian.', { exact: false })).toBeVisible();
+    expect(await page.evaluate(() => (window as any).walletSignRequests)).toBe(1);
+    expect(world.sponsorRequests).toHaveLength(0);
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed', { exact: false })).toHaveCount(0);
+  });
+
   test('a Starknet wallet becomes a guardian after the timelock, the threshold is shown, and the owner vetoes a recovery', async ({ page }) => {
     const world = await setup(page);
     await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
@@ -88,7 +122,8 @@ test.describe('guardians', () => {
     expect(proposal.endpoint).toBe('/api/wallet/sponsor');
     expect(proposal.calls[0]!.selector).toBe(selectorOf('propose_add_guardian'));
     expect(proposal.calls[0]!.data.map(BigInt)).toEqual([BigInt(OWNER_KINDS.STARK_SNIP12), 2n, BigInt(WALLET_PUB), BigInt(WALLET_ADDRESS), 1n]);
-    // The wallet revealed its key without signing anything.
+    // The wallet signed its probe in the page, checked against its key; the account checked nothing.
+    expect(await page.evaluate(() => (window as any).walletSignRequests)).toBe(1);
     expect(world.signatureChecks).toHaveLength(0);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toHaveCount(0);
 

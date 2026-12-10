@@ -18,6 +18,8 @@ Most apps never touch owners: they hold a session key and let the keychain deal 
 | `ED25519` | A Solana wallet (Phantom, Solflare) through `signMessage` | `[key_low, key_high]` | `R`, `s`, the 64 hex characters of the hash and the verifier's hints |
 | `JWT_ES256`, `JWT_ES256_APPLE_SUB` | An Apple ID token whose `nonce` is the hash | the token's P-256 key, plus a hash of `sub` for the second | the token's header, payload and signature |
 
+`JWT_ES256` does not bind the token to a user: anyone the same key issues tokens to can sign as this owner or guardian. Use `JWT_ES256_APPLE_SUB`, which also binds one `sub`, unless the key issues tokens to one person only. Both trust the holder of the stored key, not Apple, which signs its ID tokens with RS256 (see `contracts/docs/security/signers-and-guardians.md`, section 8a).
+
 The verifier for each kind is a separate class the account calls; `KamuiReader.verifierClass(kind)` returns it, `0` for a kind the account does not accept. The first three kinds are seeded when the account is deployed. The others enter an account through a timelocked proposal by the account itself: `proposeVerifierClassCall(account, kind, classHash)`, then 48 hours (`VERIFIER_TIMELOCK_SECONDS`), then `executeVerifierClassCall` with the op id the proposal's `OpProposed` event carried (`proposedOps(account, receipt)`). `OWNER_KINDS` holds the ten short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet", "Ethereum wallet", "Solana wallet", "P-256 key", "Apple ID".
 
 ## The envelope

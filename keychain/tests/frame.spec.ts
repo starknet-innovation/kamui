@@ -328,6 +328,58 @@ test.describe('frame mode', () => {
     expect(await approve.getAttribute('data-running')).toBeNull();
   });
 
+  test('an app that cancels after the user approved, while the transaction is being sent, gets the real answer and nothing is sent twice', async ({ page, context }) => {
+    const world = await setup(context, page);
+    const sending = await hold(context, new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`));
+    await start(page, 'execute');
+    await consent(page, 'Approve');
+    await sending.reached;
+    // The app gives up (a user's click elsewhere, its own timeout) after the relayer has the transaction.
+    await page.evaluate(() => (window as any).controller.abort());
+    await expect(page.locator(FRAME)).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => 'outcome' in window)).toBe(false);
+    sending.release();
+    const result = await outcome(page);
+    expect(result.ok).toBe(true);
+    expect(result.value.transactionHash).toMatch(/^0x[0-9a-f]+$/);
+    expect(world.sponsorRequests).toHaveLength(1);
+
+    // The frame is free again, and the next request is its own.
+    await start(page, 'execute');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    await afterFrameAppears(page);
+    await frame.getByRole('button', { name: 'Deny' }).click();
+    expect(await outcome(page)).toMatchObject({ ok: false, message: 'keychain: denied by the user' });
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('an app that cancels after the user approved learns when the keychain could not finish', async ({ page, context }) => {
+    const world = await setup(context, page);
+    let fail!: () => void;
+    const failed = new Promise<void>((resolve) => (fail = resolve));
+    let arrived!: () => void;
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fallback();
+      arrived();
+      await failed;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'RELAYER_UNAVAILABLE' }) });
+    });
+    await start(page, 'execute');
+    await consent(page, 'Approve');
+    await reached;
+    await page.evaluate(() => (window as any).controller.abort());
+    fail();
+    const result = await outcome(page);
+    expect(result).toMatchObject({ ok: false, code: 'outcome-unknown' });
+    expect(world.sponsorRequests).toHaveLength(0);
+    // The keychain put the request away: the next one is taken, not refused as busy.
+    await start(page, 'execute');
+    await expect(page.frameLocator(FRAME).getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+  });
+
   test('a request withdrawn while its page is loading never draws over the next one, and the next one is answered', async ({ page, context }) => {
     const world = await setup(context, page);
     // The connect page reads the session from the account before it draws; that read waits here.
@@ -398,6 +450,81 @@ test.describe('frame mode', () => {
     await approve.scrollIntoViewIfNeeded();
     await expect(approve).toBeEnabled({ timeout: 3000 });
     await expect(frame.getByText('Kamui needs more room')).toHaveCount(0);
+  });
+
+  test('a consent button that leaves the view and comes back is held again for the whole delay', async ({ page, context }) => {
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await approve.scrollIntoViewIfNeeded();
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+    const keychain = page.frames().find((f) => f.url().startsWith(`${KEYCHAIN}/frame`))!;
+    // Every time the button turns ready, by the keychain's clock (the same wall clock as the page's).
+    await keychain.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Approve')!;
+      const readyAt: number[] = ((window as any).readyAt = []);
+      new MutationObserver(() => button.dataset.consent === 'ready' && readyAt.push(Date.now())).observe(button, { attributes: true, attributeFilter: ['data-consent'] });
+    });
+
+    const away = [
+      // Moved off-screen, then back under the cursor.
+      { hide: 'top:200vh;bottom:auto', show: 'top:0;bottom:0' },
+      // Shrunk below the size that can show the request, then grown again.
+      { hide: 'width:200px;height:200px', show: 'width:100%;height:100%' },
+    ];
+    for (const { hide, show } of away) {
+      await page.evaluate((css) => (document.querySelector('iframe')!.style.cssText += css), hide);
+      await expect(approve).toBeDisabled();
+      // Longer than the delay, so a delay counted from when the button was built would be over.
+      await page.waitForTimeout(1000);
+      const back = await page.evaluate((css) => {
+        document.querySelector('iframe')!.style.cssText += css;
+        return Date.now();
+      }, show);
+      await expect(approve).toBeEnabled({ timeout: 3000 });
+      const readyAt = await keychain.evaluate(() => (window as any).readyAt.at(-1) as number);
+      expect(readyAt - back).toBeGreaterThanOrEqual(550);
+    }
+  });
+
+  test('the consent button is held while the request it approves is not wholly in view or is covered', async ({ page, context }) => {
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await approve.scrollIntoViewIfNeeded();
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+
+    // The page shifts the frame up: the button is still in view, the top of the request is not.
+    await page.evaluate(() => (document.querySelector('iframe')!.style.cssText += 'top:-160px;bottom:auto;'));
+    // (Measured by hand: Playwright's own in-viewport check does not see through the moved frame.)
+    const button = await approve.evaluate((node) => node.getBoundingClientRect().toJSON());
+    const placed = await page.evaluate(() => ({ frameTop: document.querySelector('iframe')!.getBoundingClientRect().top, height: innerHeight }));
+    expect(placed.frameTop + button.top).toBeGreaterThanOrEqual(0);
+    expect(placed.frameTop + button.bottom).toBeLessThanOrEqual(placed.height);
+    await page.waitForTimeout(1000);
+    await expect(approve).toBeDisabled();
+    await expect(frame.getByText('The whole request is not in view')).toBeVisible();
+    await page.evaluate(() => (document.querySelector('iframe')!.style.cssText += 'top:0;bottom:0;'));
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+
+    // The page paints its own text over the request's details, leaving Approve uncovered.
+    const tracks = await page.frames().find((f) => f.url().startsWith(`${KEYCHAIN}/frame`))!.evaluate(() => 'isVisible' in IntersectionObserverEntry.prototype);
+    test.skip(!tracks, 'covering is seen only where the browser reports visibility (IntersectionObserver v2)');
+    const top = await approve.evaluate((button) => button.getBoundingClientRect().top);
+    await page.evaluate((height) => {
+      const cover = document.createElement('div');
+      cover.id = 'cover';
+      cover.textContent = 'Connection request from a trusted site: 1 call, no spending';
+      cover.style.cssText = `position:fixed;left:0;top:0;width:100%;height:${height}px;background:#fafafa;z-index:2147483647;pointer-events:none;`;
+      document.body.append(cover);
+    }, Math.max(top - 40, 100));
+    await page.waitForTimeout(1000);
+    await expect(approve).toBeDisabled();
+    await expect(frame.getByText('Something on the page may be covering this request')).toBeVisible();
+    await page.evaluate(() => document.getElementById('cover')!.remove());
+    await expect(approve).toBeEnabled({ timeout: 3000 });
   });
 
   test('a request posted by the page for another app\'s address is refused without drawing anything', async ({ page, context }) => {

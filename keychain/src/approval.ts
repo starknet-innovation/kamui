@@ -23,7 +23,7 @@ import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import { config, provider } from './context';
 import { guardConsent } from './frame';
-import { answer, withdrawn } from './request';
+import { answer, send, withdrawn } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { button, code, el, short, show, status, table } from './ui';
@@ -96,15 +96,18 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       status('Approving the session…');
       const calls = createSessionCalls(record.account, params, limits);
       const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
-      // Withdrawn by the app while it was being signed: nothing is sent.
-      if (withdrawn(request)) return;
-      const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
-      status('Waiting for the network…');
-      await provider.waitForTransaction(transaction);
-      const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
-      if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-      await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
-      answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash });
+      // Withdrawn by the app while it was being signed: nothing is sent. Otherwise the request is
+      // committed, and the app waits for this answer even if it cancels (src/request.ts).
+      await send(request, async (sent) => {
+        const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
+        sent(transaction);
+        status('Waiting for the network…');
+        await provider.waitForTransaction(transaction);
+        const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
+        if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
+        await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
+        answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash });
+      });
     }, true);
   nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
   if (!withdrawn(request)) show(...nodes);
@@ -114,7 +117,9 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 function consent(yes: HTMLButtonElement, no: HTMLButtonElement): Node[] {
   const held = el('p', '', 'warn');
   held.hidden = true;
-  guardConsent(yes, held);
+  // The card is the page's <main>: it holds the request's details and these buttons, and must be
+  // wholly in view and uncovered for the consent to be taken.
+  guardConsent(yes, held, document.querySelector('main')!);
   // Shown only while there is something to say.
   const sync = new MutationObserver(() => (held.hidden = held.textContent === ''));
   sync.observe(held, { childList: true, characterData: true, subtree: true });
@@ -184,12 +189,15 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const approve = button('Approve', async () => {
       status('Sending the transaction…');
       const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
-      // Withdrawn by the app while it was being signed: nothing is sent.
-      if (withdrawn(request)) return;
-      const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
-      status('Waiting for the network…');
-      await provider.waitForTransaction(transactionHash);
-      answer(request, { ok: true, transactionHash });
+      // Withdrawn by the app while it was being signed: nothing is sent. Otherwise the request is
+      // committed, and the app waits for this answer even if it cancels (src/request.ts).
+      await send(request, async (sent) => {
+        const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
+        sent(transactionHash);
+        status('Waiting for the network…');
+        await provider.waitForTransaction(transactionHash);
+        answer(request, { ok: true, transactionHash });
+      });
     }, true);
   nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
   if (!withdrawn(request)) show(...nodes);

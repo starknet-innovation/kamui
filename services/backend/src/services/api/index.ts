@@ -19,7 +19,7 @@
 // Run: bun run service:api. Settings: .env.example.
 
 import { Account } from 'starknet';
-import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
+import { accountClassHash, env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
 import { JwksCache } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
 import { log } from '../../log';
@@ -73,7 +73,7 @@ async function main(): Promise<void> {
     provider,
     assertPaidAvailable: () => assertRestoreReady(process.env),
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
-    classHash: env('KAMUI_ACCOUNT_CLASS_HASH'),
+    classHash: accountClassHash(chain),
     audiences: {
       'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
       ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID } : {}),

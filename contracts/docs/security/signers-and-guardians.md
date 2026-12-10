@@ -231,7 +231,7 @@ point is checked on its curve before it is stored.
 | `JWT_ES256` | `JwtES256AppleVerifier` | an ES256 id token whose `nonce` is the hash, under the Apple issuer | r and s range and low-s, size bounds, offsets checked before indexing, anchored `nonce` and `iss` members, `alg` checked on the decoded header |
 | `JWT_ES256_APPLE_SUB` | `JwtES256AppleSubVerifier` | the same, bound to one `sub` through a poseidon commitment in the fifth key felt | the same, plus a non-zero `sub_hash` |
 
-Three facts for the auditor:
+Four facts for the auditor:
 
 - garaga 1.1.0 panics rather than returning false on a hint that does not match its scalar or
   point (`Wrong FakeGLV decomposition`, `point not on curve`). A tampered Ed25519 envelope
@@ -239,6 +239,14 @@ Three facts for the auditor:
   refusal, and `tests/test_signers_ed25519.cairo` covers that path through the account.
 - Apple signs id tokens with RS256 today; the two ES256 classes need an ES256 key published
   under the Apple issuer. They are shipped for parity with SHHH and tested with a synthetic key.
+  Because the account stores the signing key itself, these classes trust whoever holds that key,
+  not Apple: any token it signs with the right `iss` string verifies.
+- `JWT_ES256` binds no subject. It checks the token's signature, `alg`, `iss` and that `nonce`
+  is the hash, but not `sub` or `aud`. Every user the stored key issues tokens to can therefore
+  sign for every account that stores that key, as owner or as guardian (a guardian approval is
+  just a token whose nonce is the approval hash). Neither the owner set nor the guardian set
+  refuses the kind. Use it only with a key that issues tokens to one person;
+  `JWT_ES256_APPLE_SUB` is the kind for a shared issuer, since it also binds one `sub`.
   Google tokens use the SNIP-36 path, not these classes.
 - MetaMask refuses an EIP-712 domain whose `chainId` is not the EVM chain it is connected to,
   and the Starknet chain id never is; the SDK defaults to the EIP-191 kind for browser wallets.

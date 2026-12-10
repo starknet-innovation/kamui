@@ -19,11 +19,12 @@ import {
   proposeGuardianThresholdCall,
   proposeRemoveGuardianCall,
   readStarkPublicKey,
+  walletOwnerSigner,
   type GuardianRecord,
   type PendingGuardianRecovery,
   type PendingOp,
 } from '../../sdk/src';
-import type { Call } from 'starknet';
+import { hash, shortString, type Call, type TypedData } from 'starknet';
 import { provider } from './context';
 import { sameFelt } from './ui';
 import { eip191Status, ethereumProvider, inWords, starknetWallets, type InjectedStarknetWallet } from './wallets';
@@ -78,13 +79,42 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
   return { guardians, threshold, recovery, pending };
 }
 
-/** A wallet extension as a guardian candidate: its kind and key, read without asking it to sign. */
-export async function starknetWalletGuardian(wallet: InjectedStarknetWallet, chainId: string): Promise<{ kind: string; pubkey: string[]; label: string }> {
+/**
+ * What a wallet signs before it is proposed as a guardian: a hash no transaction, ownership
+ * acceptance or recovery can have, bound to the account it would guard.
+ */
+export const guardianProbeHash = (account: string) => hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui-guardian-probe'), account]);
+
+/**
+ * A wallet extension as a guardian candidate: its kind and key, read from its account, and a
+ * probe signature that shows it can approve a recovery. At recovery its approval goes through
+ * `walletOwnerSigner`, which accepts exactly one Stark signature from that key; a wallet that signs
+ * with several (a guardian such as Argent Shield, a hardware signer) would be a guardian whose
+ * approval is always refused, so it is refused here, with the same check, before it is proposed.
+ */
+export async function starknetWalletGuardian(wallet: InjectedStarknetWallet, chainId: string, account: string): Promise<{ kind: string; pubkey: string[]; label: string }> {
   const [address] = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
   if (!address) throw new Error(`${wallet.name} gave no account.`);
   if (!sameFelt((await wallet.request({ type: 'wallet_requestChainId' })) as string, chainId)) throw new Error(`${wallet.name} is on another network.`);
   const starkPublicKey = await readStarkPublicKey(provider, address);
   if (!starkPublicKey) throw new Error(`${wallet.name}'s account does not expose a single signing key, so it cannot be a guardian.`);
+  const signer = walletOwnerSigner({
+    account,
+    chainId,
+    starkPublicKey,
+    walletAddress: address,
+    signTypedData: (data: TypedData) => wallet.request({ type: 'wallet_signTypedData', params: data }) as Promise<string[]>,
+    selectedAddress: async () => ((await wallet.request({ type: 'wallet_requestAccounts' })) as string[])[0]!,
+  });
+  try {
+    await signer.sign(guardianProbeHash(account));
+  } catch (error) {
+    const message = (error as Error).message ?? '';
+    if (/not supported|does not verify|out of range/.test(message)) {
+      throw new Error(`${wallet.name} did not sign with its account's one signing key, so it could not approve a recovery and cannot be a guardian. A wallet with a guardian (such as Argent Shield), a hardware signer or several signers is not supported.`);
+    }
+    throw error;
+  }
   return { kind: OWNER_KINDS.STARK_SNIP12, pubkey: [starkPublicKey, address], label: `${wallet.name} (Starknet wallet)` };
 }
 

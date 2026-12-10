@@ -13,6 +13,18 @@ if (existsSync(DEPLOYMENTS)) {
   }
 }
 
+/**
+ * The KamuiAccount class hash for `chain`. The class differs per network (each build pins that
+ * network's JwkRegistry), so deployments.env keeps one per chain, `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH`,
+ * written by scripts/declare-account.ts. An explicit KAMUI_ACCOUNT_CLASS_HASH in the environment
+ * (how deployed services are configured) wins.
+ */
+export function accountClassHash(chain: string, vars: Record<string, string | undefined> = process.env): string {
+  const value = vars.KAMUI_ACCOUNT_CLASS_HASH || vars[`${chain}_KAMUI_ACCOUNT_CLASS_HASH`];
+  if (!value) throw new Error(`KAMUI_ACCOUNT_CLASS_HASH is not set, nor ${chain}_KAMUI_ACCOUNT_CLASS_HASH`);
+  return value;
+}
+
 export function env(name: string): string {
   const v = process.env[name];
   if (!v) throw new Error(`${name} is not set`);

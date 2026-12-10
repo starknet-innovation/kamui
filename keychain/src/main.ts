@@ -27,7 +27,7 @@ import { fragmentId, parseConnectRequest, parseExecuteRequest, parseSignMessageR
 import { enterFrameMode, framed, postFrameResult, type FrameRequest } from './frame';
 import { loadLogin, saveSignCount } from './vault';
 import { signingFor } from './owner';
-import { REQUEST, answer, pendingRequest, type Pending } from './request';
+import { REQUEST, answer, cancelFramed, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
 import { showHome } from './home';
 import { button, el, show, status } from './ui';
@@ -94,13 +94,8 @@ async function main() {
     sessionStorage.removeItem(REQUEST);
     enterFrameMode({
       onRequest: (request, origin) => void takeFrameRequest(request, origin).catch(fail),
-      onCancel: (id) => {
-        const pending = pendingRequest();
-        if (!pending || pending.request.id !== id) return;
-        sessionStorage.removeItem(REQUEST);
-        status('');
-        show();
-      },
+      // Withdraws the request, unless the user approved it and its transaction is being sent.
+      onCancel: cancelFramed,
     });
     return resume();
   }

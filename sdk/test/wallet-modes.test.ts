@@ -3,7 +3,7 @@
 // answering through a fake popup or a fake frame.
 import { describe, expect, test } from 'bun:test';
 import { hash } from 'starknet';
-import { FRAME_READY, FRAME_REQUEST, FRAME_RESULT, KamuiWallet, type FrameEnvironment, type PopupEnvironment, type SessionEnd } from '../src';
+import { FRAME_CANCEL, FRAME_COMMITTED, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, KamuiWallet, fragmentId, type FrameEnvironment, type FrameOptions, type PopupEnvironment, type SessionEnd } from '../src';
 
 // The popup relay's message, as popup.ts spells it (not exported: apps never post it themselves).
 const POPUP_RESULT = 'popup-result';
@@ -231,6 +231,160 @@ describe('KamuiWallet modes', () => {
         stop();
       });
     }
+  }
+
+  for (const mode of ['frame', 'popup'] as const) {
+    for (const outcome of ['approved', 'refused'] as const) {
+      test(`${mode} mode: the old deadline passing while a renewal waits for the user is not an end until it is refused (${outcome})`, async () => {
+        const later = FUTURE + 3600;
+        let asked = 0;
+        const session = () => sessionRequest({ validUntil: asked++ === 0 ? FUTURE : later });
+        let answer: 'approve' | { error: string } = 'approve';
+        const gate: Gate = {};
+        const env = mode === 'frame'
+          ? { frame: { environment: fakeFrame(() => answer, gate).environment } }
+          : { popup: { environment: fakePopup(() => answer, gate).environment } };
+        const w = world({ mode, session, ...env });
+        const wallet = new KamuiWallet(w.options);
+        const connection = await wallet.connect();
+        const accounts: string[][] = [];
+        wallet.on('accountsChanged', (list: string[]) => accounts.push(list));
+        // The watch's clock, and its expiry timer, which the test fires.
+        let clock = Math.floor(Date.now() / 1000);
+        const expiries: (() => void)[] = [];
+        const timers = {
+          setTimeout: (run: () => void, ms: number) => (ms > 1000 ? expiries.push(run) : setTimeout(run, ms)),
+          clearTimeout: (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+        };
+        const ends: SessionEnd[] = [];
+        const stop = wallet.watch((end) => ends.push(end), { pollIntervalMs: 5, now: () => clock, timers });
+        await Bun.sleep(20);
+
+        // The user is still approving (a passkey prompt) when the old session's deadline passes.
+        let release = () => {};
+        gate.hold = new Promise<void>((resolve) => (release = resolve));
+        const renewing = wallet.renew();
+        clock = FUTURE + 1;
+        for (const expire of expiries.splice(0)) expire();
+        await Bun.sleep(20);
+        expect(ends).toEqual([]);
+        expect(accounts).toEqual([]);
+        expect(wallet.connection).toBe(connection);
+
+        if (outcome === 'refused') {
+          answer = { error: 'denied by the user' };
+          release();
+          await expect(renewing).rejects.toThrow('denied by the user');
+          await Bun.sleep(10);
+          expect(ends.map((end) => end.reason)).toEqual(['expired']);
+          expect(accounts).toEqual([[]]);
+          expect(wallet.connection).toBeNull();
+          return stop();
+        }
+
+        w.node.state.validUntil = later;
+        release();
+        const renewed = await renewing;
+        expect(renewed.session.validUntil).toBe(later);
+        await Bun.sleep(20);
+        expect(ends).toEqual([]);
+        expect(accounts).toEqual([[ACCOUNT]]);
+        expect(wallet.connection).toBe(renewed);
+
+        // The watch moved onto the renewed session: its own deadline still ends it.
+        clock = later + 1;
+        for (const expire of expiries.splice(0)) expire();
+        await Bun.sleep(10);
+        expect(ends.map((end) => end.reason)).toEqual(['expired']);
+        expect(wallet.connection).toBeNull();
+        stop();
+      });
+    }
+  }
+
+  for (const seen of ['before', 'after'] as const) {
+    test(`frame mode: a renewal the app aborts after the user approved it is kept when the chain shows it (${seen} the request ends)`, async () => {
+      const later = FUTURE + 3600;
+      let asked = 0;
+      const session = () => sessionRequest({ validUntil: asked++ === 0 ? FUTURE : later });
+      // A keychain that answers the first request, and for the renewal says it is committed,
+      // sends it, and never answers (the app gives up first).
+      const listeners = new Set<(event: { origin: string; source: unknown; data: unknown }) => void>();
+      const frameWindow = {};
+      const deliver = (data: unknown) => { for (const listener of [...listeners]) listener({ origin: KEYCHAIN, source: frameWindow, data }); };
+      let requests = 0;
+      const environment: FrameEnvironment = {
+        origin: APP,
+        mount() {
+          queueMicrotask(() => deliver({ kamui: FRAME_READY }));
+          return {
+            post(data: any) {
+              if (data.kamui === FRAME_CANCEL) return queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: data.id, transactionHash: TX }));
+              if (data.kamui !== FRAME_REQUEST) return;
+              if (requests++ === 0) return queueMicrotask(() => deliver({ kamui: FRAME_RESULT, fragment: keychainAnswers(`${KEYCHAIN}/connect${data.fragment}`) }));
+              queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: fragmentId(data.fragment), transactionHash: TX }));
+            },
+            show() {},
+            hide() {},
+            owns: (source) => source === frameWindow,
+          };
+        },
+        onWindowMessage(listener) {
+          listeners.add(listener);
+          return () => void listeners.delete(listener);
+        },
+      };
+      const frame: FrameOptions = { environment, outcomeTimeoutMs: 30 };
+      const w = world({ mode: 'frame', session, frame });
+      const wallet = new KamuiWallet(w.options);
+      const connection = await wallet.connect();
+      const ends: SessionEnd[] = [];
+      const stop = wallet.watch((end) => ends.push(end), { pollIntervalMs: 5 });
+      await Bun.sleep(20);
+
+      const controller = new AbortController();
+      frame.signal = controller.signal;
+      const renewing = wallet.renew();
+      await Bun.sleep(5);
+      const land = () => {
+        w.node.state.validUntil = later;
+        w.node.state.events.push({
+          keys: [hash.getSelectorFromName('SessionKeySet'), connection.session.publicKey],
+          data: [`0x${later.toString(16)}`, '0x3', '0x0', '0x1', '0x1', '0x2'],
+          block_number: 101,
+        });
+        w.node.state.block = 101;
+      };
+      if (seen === 'before') land();
+      controller.abort();
+
+      if (seen === 'before') {
+        // The chain holds the renewal: the app gets it, as if the keychain had answered.
+        const renewed = await renewing;
+        expect(renewed.session.validUntil).toBe(later);
+      } else {
+        // Not on chain yet: the outcome is unknown, and the session is left as it was.
+        const error = await renewing.catch((e) => e);
+        expect(error.code).toBe('outcome-unknown');
+        expect(error.transactionHash).toBe(TX);
+        expect(wallet.connection).toBe(connection);
+        // It lands: the watch takes it for this wallet's renewal, not for the session's end.
+        land();
+      }
+      await Bun.sleep(40);
+      expect(ends).toEqual([]);
+      expect(wallet.connection?.session.validUntil).toBe(later);
+      expect(wallet.connection?.session.publicKey).toBe(connection.session.publicKey);
+      expect(JSON.parse(w.store.getItem('kamui.connection')!).session.validUntil).toBe(later);
+
+      // The watch moved onto the renewed session: revoking it still ends it.
+      w.node.state.events.push({ keys: [hash.getSelectorFromName('SessionKeyRevoked'), connection.session.publicKey], data: [], block_number: 102 });
+      w.node.state.block = 102;
+      await Bun.sleep(30);
+      expect(ends.map((end) => end.reason)).toEqual(['revoked']);
+      expect(wallet.connection).toBeNull();
+      stop();
+    });
   }
 
   test('redirect mode is unchanged: connect navigates and never settles', async () => {

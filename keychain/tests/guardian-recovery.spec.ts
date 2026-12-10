@@ -82,6 +82,35 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
   });
 
+  test('once the key made here is an owner, it is never deleted: giving up is refused and then not offered', async ({ page }) => {
+    const world = await setup(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    const newKey = world.guardianRecoveryRequests[0]!.newPubkey[0] as string;
+
+    // Completed from another tab while this page still shows it in flight: the key made here is
+    // now the account's only owner.
+    world.pendingRecovery!.active = false;
+    world.recoveryNonce += 1;
+    world.owners = ['0x' + BigInt(newKey).toString(16)];
+    await page.getByRole('button', { name: 'Give up this recovery' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Yes, give it up' }).click();
+    await expect(page.getByText('The recovery is complete: the key made here is now an owner of the account, so it is kept.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Give up this recovery' })).toHaveCount(0);
+
+    // The key is still here, and a completed recovery offers only opening the account.
+    await page.reload();
+    await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
+    await expect(page.getByText('The recovery is complete: this device\'s key is an owner of the account.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Give up this recovery' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open the account' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
+  });
+
   test('an account without guardians, or with guardians elsewhere, is told so and nothing is sent', async ({ page }) => {
     const world = await setup(page);
     world.guardians = [{ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 }];

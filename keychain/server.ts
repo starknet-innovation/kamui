@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
-//   services/backend/deployments.env  KAMUI_ACCOUNT_CLASS_HASH
+//   services/backend/deployments.env  SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH
 import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
@@ -57,7 +57,7 @@ const config = {
     : process.env.PUBLIC_RPC_FALLBACK_URL ?? '',
   // Pinned upstream state acquisition deliberately supports only this public endpoint.
   proverRpcUrl: PROVER_RPC,
-  classHash: need(process.env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.KAMUI_ACCOUNT_CLASS_HASH, 'KAMUI_ACCOUNT_CLASS_HASH'),
+  classHash: need(process.env.KAMUI_ACCOUNT_CLASS_HASH ?? deployments.SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH, 'KAMUI_ACCOUNT_CLASS_HASH'),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,

@@ -270,11 +270,21 @@ export async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, 
       }, true),
     );
   }
-  nodes.push(button('Give up this recovery', async () => {
-    if (!alreadyOwner && !(await ask('Give up this recovery? The new key made here is deleted. If the recovery is in flight or still starts, nothing else can complete it, and it blocks another until an owner cancels it or it expires.', 'Yes, give it up'))) return false;
-    await clearPendingGuardianRecovery();
-    await resume();
-  }));
+  // Once the key made here is an owner it is never deleted: after a guardian recovery it is
+  // usually the account's only owner. The page then offers only "Open the account", which keeps it
+  // as this device's login.
+  if (!alreadyOwner) {
+    nodes.push(button('Give up this recovery', async () => {
+      if (!(await ask('Give up this recovery? The new key made here is deleted. If the recovery is in flight or still starts, nothing else can complete it, and it blocks another until an owner cancels it or it expires.', 'Yes, give it up'))) return false;
+      // The recovery may have completed since this page was drawn (from another tab): read again.
+      if (await reader.isOwner(record.device.publicKey)) {
+        await showRecoveryStatus(record, resume);
+        throw new Error('The recovery is complete: the key made here is now an owner of the account, so it is kept. Open the account to sign in with it.');
+      }
+      await clearPendingGuardianRecovery();
+      await resume();
+    }));
+  }
   show(...nodes);
   void code;
 }

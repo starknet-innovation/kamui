@@ -26,5 +26,7 @@ input[type="file"] { font: inherit; max-width: 100%; }
 .confirm { background: #f4f4f7; border: 1px solid #b9b9c4; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
 .confirm p { margin: 0 0 4px; }
 /* Framed (/frame): the page sits over the app's page, in a transparent full-window iframe. */
-body.framed { background: rgba(27, 27, 31, 0.55); min-height: 100vh; }
-body.framed main { background: #fafafa; border-radius: 10px; margin: 24px auto; padding: 4px 20px 20px; max-width: 520px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3); }
+body.framed { background: rgba(27, 27, 31, 0.55); min-height: 100vh; display: flow-root; }
+/* The card scrolls inside the window, so that it is always wholly in view: frame.ts takes a consent only
+   while the whole card, the request's details with the button, is in view and uncovered. */
+body.framed main { background: #fafafa; border-radius: 10px; margin: 24px auto; padding: 4px 20px 20px; max-width: 520px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3); box-sizing: border-box; max-height: calc(100vh - 48px); overflow-y: auto; }

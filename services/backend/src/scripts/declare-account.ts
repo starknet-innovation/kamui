@@ -1,5 +1,5 @@
 // Declares the KamuiAccount class
-// Stores KAMUI_ACCOUNT_CLASS_HASH in backend/deployments.env.
+// Stores <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH in backend/deployments.env.
 
 import { Account, config, json } from 'starknet';
 import { chainName, env, makeProvider, upsertEnv } from '../env';
@@ -39,5 +39,6 @@ if (transaction_hash) {
 }
 
 // The class hash differs per network: each variant pins that network's JwkRegistry.
-const vars = { KAMUI_ACCOUNT_CLASS_HASH: class_hash };
+// Keyed by chain, so declaring on one network never overwrites another's.
+const vars = { [`${chain}_KAMUI_ACCOUNT_CLASS_HASH`]: class_hash };
 await Bun.write(ENV_FILE, upsertEnv(await Bun.file(ENV_FILE).text().catch(() => ''), vars));
