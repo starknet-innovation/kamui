@@ -30,8 +30,20 @@ export interface MainnetPins {
   /** Cloud KMS key ring and key; the version is implied by `publicKey`. */
   keyRing: string; cryptoKey: string;
   publicKey: string; account: string; classHash: string; registry: string;
-  /** The only Google audience `initialize` may whitelist (the planner's `GOOGLE_RECOVERY_AUD`). */
+  /**
+   * The only Google audience `initialize` or `add_whitelisted` may whitelist (the planner's
+   * `GOOGLE_RECOVERY_AUD`). There is no Apple audience pin: until one is decided and added here,
+   * an Apple audience is refused on mainnet.
+   */
   googleRecoveryAud: string;
+  /**
+   * The only account `grant_role(DEFAULT_ADMIN_ROLE, ..)` may name: the governance multisig
+   * (runbook decision 9). While it is unset, no role grant can be signed on mainnet, so C2 waits
+   * for this pin; C1 does not.
+   */
+  governance?: string;
+  /** The only account `grant_role(REVOKER_ROLE, ..)` may name (decision 2). Defaults to `governance`. */
+  revoker?: string;
   /** Hard per-transaction ceiling, whatever the operator input says. */
   maxFeeFri: bigint;
 }
@@ -135,6 +147,13 @@ function role(next: Felts): RoleName {
 }
 const address = (value: bigint) => `0x${value.toString(16)}`;
 /**
+ * No issuer publishes its audiences, so an audience is compared with a pin and nothing else. Google's
+ * is pinned; Apple has no pin yet, so an Apple audience is refused. Both: `KMS_AUDIENCE_MISMATCH`.
+ */
+function assertAudience(item: { issuer: IssuerName; audience: string }, pins: MainnetPins): void {
+  if (item.issuer !== 'Google' || item.audience !== pins.googleRecoveryAud) throw new Error('KMS_AUDIENCE_MISMATCH');
+}
+/**
  * One strict decoder per entrypoint the KMS admin may sign on mainnet. An entrypoint without an
  * entry here cannot be signed; to allow or withdraw one, add or remove its entry.
  */
@@ -143,16 +162,22 @@ const MAINNET_ENTRYPOINTS: Readonly<Record<string, (next: Felts, pins: MainnetPi
     const count = next();
     if (count < 1n || count > 16n) forbidden();
     const audiences = Array.from({ length: Number(count) }, () => ({ issuer: issuer(next), audience: ascii(next) }));
-    // There is no issuer endpoint to check an audience against, so Google's is pinned.
-    if (audiences.some(item => item.issuer === 'Google' && item.audience !== pins.googleRecoveryAud))
-      throw new Error('KMS_AUDIENCE_MISMATCH');
+    audiences.forEach(item => assertAudience(item, pins));
     return { entrypoint: 'initialize', audiences };
   },
-  add_whitelisted: next => ({ entrypoint: 'add_whitelisted', issuer: issuer(next), audience: ascii(next) }),
+  add_whitelisted(next, pins) {
+    const item = { issuer: issuer(next), audience: ascii(next) };
+    assertAudience(item, pins);
+    return { entrypoint: 'add_whitelisted', ...item };
+  },
   set_key: next => ({ entrypoint: 'set_key', issuer: issuer(next), kid: ascii(next), modulus: modulus(next) }),
   grant_role(next, pins) {
     const granted = role(next), holder = next();
     if (holder === 0n || holder === BigInt(pins.account)) forbidden();
+    // A role handed to a wrong address cannot be taken back by this account once it renounces.
+    if (pins.governance === undefined) throw new Error('KMS_GOVERNANCE_UNPINNED');
+    const expected = granted === 'DEFAULT_ADMIN_ROLE' ? pins.governance : pins.revoker ?? pins.governance;
+    if (!same(address(holder), expected)) throw new Error('KMS_HOLDER_MISMATCH');
     return { entrypoint: 'grant_role', role: granted, holder: address(holder) };
   },
   renounce_role(next, pins) {
@@ -165,11 +190,13 @@ const MAINNET_ENTRYPOINTS: Readonly<Record<string, (next: Felts, pins: MainnetPi
 /**
  * The only mainnet calls the KMS admin may sign (runbook steps C1, C2 and later key additions),
  * all on the pinned registry, each decoded exactly or refused:
- * - `initialize(Array<(Issuer, ByteArray)>)`, where a Google audience must be the pinned one
- *   (`KMS_AUDIENCE_MISMATCH` otherwise);
- * - `set_key(Issuer, kid, 24 limbs)` with an odd 2048-bit modulus, and `add_whitelisted(Issuer, aud)`;
- * - `grant_role(REVOKER_ROLE | DEFAULT_ADMIN_ROLE, holder)` with a holder that is neither zero
- *   nor the admin;
+ * - `initialize(Array<(Issuer, ByteArray)>)` and `add_whitelisted(Issuer, aud)`, where every audience
+ *   must be the pinned Google one; an Apple audience is refused until one is pinned
+ *   (`KMS_AUDIENCE_MISMATCH` either way);
+ * - `set_key(Issuer, kid, 24 limbs)` with an odd 2048-bit modulus;
+ * - `grant_role(DEFAULT_ADMIN_ROLE, pins.governance)` and `grant_role(REVOKER_ROLE, pins.revoker ??
+ *   pins.governance)`: any other holder is `KMS_HOLDER_MISMATCH`, and while `pins.governance` is
+ *   unset every grant is `KMS_GOVERNANCE_UNPINNED`;
  * - `renounce_role(REVOKER_ROLE, admin)`;
  * - `renounce_role(DEFAULT_ADMIN_ROLE, admin)`, only after a `grant_role(DEFAULT_ADMIN_ROLE, holder)`
  *   earlier in the same transaction: the handoff to the governance account (C2) is atomic, so the

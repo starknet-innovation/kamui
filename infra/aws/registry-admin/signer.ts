@@ -146,6 +146,13 @@ export interface SignerOptions {
   /** Tests only: replaces the mainnet pins so a synthetic key can exercise the mainnet path. */
   mainnetPins?: MainnetPins;
 }
+/**
+ * On mainnet this signer decodes every call and applies the allowlist and the pins of networks.ts
+ * (registry, audiences, role holders). It does NOT check a `set_key` modulus against the issuer's
+ * published keys: that check makes network requests and lives in operator.ts (`assertIssuerKeys`).
+ * A mainnet `set_key` must therefore be signed through operator.ts, never by using this class
+ * directly.
+ */
 export class KmsK1Signer implements SignerInterface {
   private readonly config: Config;
   private readonly provider: K1Provider;
