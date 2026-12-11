@@ -7,8 +7,14 @@ import { TEST_JWK, cairoFixture } from '../../test-fixtures';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_MISSING_KEY_GRACE_SECONDS, IncompletePassError, alertIdentity, failureCode, checkPublishedKeys, formatDuration, missingKeyId, poller, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
+import { alertIdentity, failureCode, formatDuration } from './alerts';
+import { DEFAULT_MISSING_KEY_GRACE_SECONDS, watcherConfig } from './config';
 import { slot } from './governance';
+import { watchOnce, watchOnceWithState } from './once';
+import { poller } from './poller';
+import { readWatcherState, writeWatcherState } from './state';
+import { missingKeyId, type WatcherDeps } from './types';
+import { baselineIssuers, checkEvents, checkPublishedKeys, IncompletePassError } from './verification';
 
 const GOOGLE = 'https://accounts.google.com';
 const APPLE = 'https://appleid.apple.com';
@@ -395,7 +401,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
   test('overlapping writers never publish an empty or partial checkpoint', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kamui-watcher-'));
     const path = join(dir, 'watcher-state.json');
-    const module = join(import.meta.dir, 'key-watcher.ts');
+    const module = join(import.meta.dir, 'state.ts');
     const writer = (offset: number) => Bun.spawn([process.execPath, '-e',
       `const { writeWatcherState } = await import(${JSON.stringify(module)});
        for (let i = 0; i < 300; i++) writeWatcherState(${JSON.stringify(path)}, { chain: 'SN_SEPOLIA', registryAddress: '0x1' }, ${offset} + i, '0x' + (${offset} + i).toString(16), '0xdef');`],

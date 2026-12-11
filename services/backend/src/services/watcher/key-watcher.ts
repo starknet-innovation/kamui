@@ -93,16 +93,6 @@ import { watchOnce, watchOnceWithState } from './once';
 import { watchForever } from './poller';
 import type { WatcherDeps } from './types';
 
-// Preserve the entry point's existing exports for callers and tests.
-export { alertIdentity, failureCode, formatDuration, raise } from './alerts';
-export { DEFAULT_MISSING_KEY_GRACE_SECONDS, ONCE_CHAIN_CONFIRM_MS, watcherConfig } from './config';
-export { watchOnce, watchOnceWithState } from './once';
-export { poller, watchForever } from './poller';
-export { missingKeysFromState, readWatcherState, writeWatcherState, type WatcherBinding, type WatcherState,
-  type WatcherStateV1, type WatcherStateV2, type WatcherStateV3, type WatcherStateV4 } from './state';
-export * from './types';
-export { baselineIssuers, checkEvents, checkPublishedKeys, fillMissingHashes, IncompletePassError } from './verification';
-
 async function main(): Promise<void> {
   const once = process.argv.includes('--once');
   const provider = makeProvider();
