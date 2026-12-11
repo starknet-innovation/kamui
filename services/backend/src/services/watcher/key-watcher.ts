@@ -74,11 +74,11 @@
 // run checks the same writes again. A missing file is a first run; a malformed file, or one
 // written for another chain or registry, stops the job with exit code 1.
 //
-// The state file also holds the registry's class hash as of the boundary (version 3 of the file;
-// versions 1 and 2 are still read and are rewritten by the next successful run). Version 4 adds
-// `missing_keys`, when each published key not yet in the registry was first seen missing; it is
-// written only while there is such a key, otherwise the file stays version 3. Like the boundary,
-// it is written only by a run that exits 0.
+// The state file also holds the registry's class hash as of the boundary and `missing_keys`,
+// when each published key not yet in the registry was first seen missing (version 4; existing
+// version 3 files are still read and upgraded to version 4 on the next write). Like the boundary,
+// it is written only by a run that exits 0 (except that `missing_keys` updates are persisted even
+// on a non-zero exit so an unrelated open alert cannot restart the grace period).
 //
 // The boundary also records the hash of its block. The next run first checks that the node still
 // has that block at that height; if not, the chain was reorganized under the boundary (writes the
@@ -89,11 +89,11 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { confirmChainWithin, env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
-import { filterEligibleKeys, modulusHash, registryEvents, storedKey, type RegistryEvent } from '../../jwk/modulus';
+import { filterEligibleKeys, modulusHash, parseRegistryEvent, storedKey, type RegistryEvent } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
 import { log } from '../../log';
 import { fetchWithTimeout, type Fetch } from '../../net';
-import { checkClassHash, governanceAlertIdentity, governanceEvents, type ClassHashProvider, type GovernanceAlert, type KnownAudience } from './governance';
+import { checkClassHash, fetchRegistryEvents, governanceAlertIdentity, parseGovernanceEvent, type ClassHashProvider, type EventsProvider, type GovernanceAlert, type KnownAudience } from './governance';
 
 export type AlertReason = 'MODULUS_MISMATCH' | 'KID_NOT_PUBLISHED' | 'UNKNOWN_ISSUER' | 'NO_MODULUS_HASH' | 'REGISTRY_KEY_MISSING';
 export type Alert = {
@@ -189,7 +189,7 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
 }
 
 export type WatcherDeps = {
-  provider: Parameters<typeof registryEvents>[0] & Parameters<typeof storedKey>[0]['provider'] & ClassHashProvider & {
+  provider: EventsProvider & Parameters<typeof storedKey>[0]['provider'] & ClassHashProvider & {
     getBlockNumber(): Promise<number>;
     /** Used by `--once` with a state file to pin the boundary to a block hash. */
     getBlock(blockNumber: number): Promise<{ block_hash?: string }>;
@@ -334,8 +334,8 @@ export class IncompletePassError extends Error {
 }
 
 /** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
-async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
-  const events = await history(deps, toBlock);
+async function checkKeys(deps: WatcherDeps, events: RegistryEvent[], liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
+  await fillMissingHashes(events, deps, toBlock);
   const publishedIssuers = baselineIssuers(deps, events);
   const wanted = new Set([...events.map(event => event.iss), ...publishedIssuers]);
   const jwks = await issuerKeys(deps, wanted);
@@ -350,20 +350,34 @@ async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: nu
 }
 
 /**
- * The governance checks run first and separately from each other and from the key checks, so a
- * failure in one does not hide what another found. If anything failed, the pass throws
- * IncompletePassError with the key and governance alerts that were collected; it never returns a partial
- * result as if it were complete.
+ * Fetches all registry events once and partitions them in memory into governance and key events.
+ * The event scan, class-hash read and key checks run separately so a failure in one does not hide
+ * what another found. If anything failed, the pass throws IncompletePassError with the key and
+ * governance alerts that were collected; it never returns a partial result as if it were complete.
  */
 async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>): Promise<PassResult> {
   const failures: unknown[] = [];
   const attempt = async <T>(check: () => Promise<T>): Promise<T | undefined> => {
     try { return await check(); } catch (e) { failures.push(e); return undefined; }
   };
-  const administration = await attempt(() => governanceEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest', deps.knownAudiences));
+  const rawEvents = await attempt(() => fetchRegistryEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest'));
+  let administration: GovernanceAlert[] | undefined;
+  let keyEvents: RegistryEvent[] | undefined;
+  if (rawEvents) {
+    administration = [];
+    keyEvents = [];
+    for (const event of rawEvents) {
+      const gov = parseGovernanceEvent(event, deps.knownAudiences);
+      if (gov) administration.push(gov);
+      else {
+        const key = parseRegistryEvent(event);
+        if (key) keyEvents.push(key);
+      }
+    }
+  }
   const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
   const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
-  const keys = await attempt(() => checkKeys(deps, liveAfterBlock, toBlock, previousMissing));
+  const keys = keyEvents ? await attempt(() => checkKeys(deps, keyEvents, liveAfterBlock, toBlock, previousMissing)) : undefined;
   if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
   return {
     ...keys,
@@ -376,12 +390,6 @@ async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?:
 /** Include source and comparison material so a changed issuer key is a new incident. */
 export function alertIdentity(alert: Alert): string {
   return JSON.stringify([alert.source, alert.reason, alert.transactionHash ?? null, alert.iss, alert.kid, alert.onChainHash ?? null, alert.issuerHash ?? null]);
-}
-
-async function history(deps: WatcherDeps, toBlock?: number): Promise<RegistryEvent[]> {
-  const events = await registryEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest');
-  await fillMissingHashes(events, deps, toBlock);
-  return events;
 }
 
 /** `2h 5m`, `45m`, `30s`. */
@@ -431,18 +439,13 @@ export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, to
   return { code: result.alerts.length || result.governance.length ? 1 : result.issuersUnavailable.length ? 2 : 0, result };
 }
 
-/** What `--once` remembers between runs: the last block a successful run fully checked, its hash, and
- * the registry's class hash as of that block. Version 2 (no class hash) and version 1 (no block hash
- * either) are still read; the next successful run rewrites either as version 3. A version 1 file is
- * accepted once without a reorg check, and a file without a class hash once without a class comparison
- * (unless <CHAIN>_REGISTRY_CLASS_HASH is set). */
+/** What `--once` remembers between runs: the last block a successful run fully checked, its hash,
+ * the registry's class hash as of that block, and (version 4) when each published key not yet in
+ * the registry was first seen missing (ISO 8601). Existing version 3 files are still read and
+ * upgraded to version 4 on the next write. */
 export type WatcherStateV3 = { version: 3; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string; registry_class_hash: string };
-/** Version 3 plus when each published key not yet in the registry was first seen missing (ISO 8601).
- * Written only while there is such a key; otherwise the file is version 3, which older images read. */
 export type WatcherStateV4 = Omit<WatcherStateV3, 'version'> & { version: 4; missing_keys: { iss: string; kid: string; first_seen: string }[] };
 export type WatcherState = WatcherStateV4 | WatcherStateV3;
-export type WatcherStateV2 = { version: 2; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string };
-export type WatcherStateV1 = { version: 1; chain: string; registry_address: string; last_checked_block: number };
 export type WatcherBinding = { chain: string; registryAddress: string };
 
 const FELT = /^0x[0-9a-fA-F]{1,64}$/;
@@ -454,7 +457,7 @@ const normalizeAddress = (address: string) => {
 
 /** Null when the file does not exist (first run). Throws WATCHER_STATE_INVALID on anything malformed
  * and WATCHER_STATE_MISMATCH on a file written for another chain or registry. */
-export async function readWatcherState(path: string, binding: WatcherBinding): Promise<WatcherState | WatcherStateV2 | WatcherStateV1 | null> {
+export async function readWatcherState(path: string, binding: WatcherBinding): Promise<WatcherState | null> {
   let text: string;
   try { text = await readFile(path, 'utf8'); }
   catch (e) {
@@ -463,26 +466,23 @@ export async function readWatcherState(path: string, binding: WatcherBinding): P
   }
   let state: unknown;
   try { state = JSON.parse(text); } catch { throw new Error('WATCHER_STATE_INVALID'); }
-  const s = state as Partial<WatcherStateV4> | Partial<WatcherStateV3> | Partial<WatcherStateV2> | Partial<WatcherStateV1> | null;
+  const s = state as Partial<WatcherStateV4> | Partial<WatcherStateV3> | null;
   if (!s || typeof s !== 'object' || Array.isArray(s) || typeof s.chain !== 'string' || typeof s.registry_address !== 'string'
     || !Number.isSafeInteger(s.last_checked_block) || s.last_checked_block! < 0) throw new Error('WATCHER_STATE_INVALID');
-  if (s.version === 1) {
-    if (Object.keys(s).length !== 4) throw new Error('WATCHER_STATE_INVALID');
-  } else if (s.version === 2 || s.version === 3 || s.version === 4) {
-    const hash = s.last_checked_block_hash;
-    if (typeof hash !== 'string' || !FELT.test(hash) || Object.keys(s).length !== { 2: 5, 3: 6, 4: 7 }[s.version]) throw new Error('WATCHER_STATE_INVALID');
-    const classHash = (s as Partial<WatcherStateV3>).registry_class_hash;
-    if (s.version !== 2 && (typeof classHash !== 'string' || !FELT.test(classHash))) throw new Error('WATCHER_STATE_INVALID');
-    if (s.version === 4) missingKeysFromState(s as WatcherStateV4);
-  } else throw new Error('WATCHER_STATE_INVALID');
+  if (s.version !== 3 && s.version !== 4) throw new Error('WATCHER_STATE_INVALID');
+  const hash = s.last_checked_block_hash;
+  const classHash = s.registry_class_hash;
+  if (typeof hash !== 'string' || !FELT.test(hash) || typeof classHash !== 'string' || !FELT.test(classHash)
+    || Object.keys(s).length !== (s.version === 3 ? 6 : 7)) throw new Error('WATCHER_STATE_INVALID');
+  if (s.version === 4) missingKeysFromState(s as WatcherStateV4);
   let address: string;
   try { address = normalizeAddress(s.registry_address); } catch { throw new Error('WATCHER_STATE_INVALID'); }
   if (s.chain !== binding.chain || address !== normalizeAddress(binding.registryAddress)) throw new Error('WATCHER_STATE_MISMATCH');
-  return s as WatcherState | WatcherStateV2 | WatcherStateV1;
+  return s as WatcherState;
 }
 
-/** The first sightings a version 4 file holds (empty for older versions). Throws WATCHER_STATE_INVALID on a malformed list. */
-export function missingKeysFromState(state: WatcherState | WatcherStateV2 | WatcherStateV1 | null): MissingKeys {
+/** The first sightings a version 4 file holds (empty for version 3). Throws WATCHER_STATE_INVALID on a malformed list. */
+export function missingKeysFromState(state: WatcherState | null): MissingKeys {
   const out: MissingKeys = new Map();
   if (!state || state.version !== 4) return out;
   if (!Array.isArray(state.missing_keys)) throw new Error('WATCHER_STATE_INVALID');
@@ -505,16 +505,16 @@ export function missingKeysFromState(state: WatcherState | WatcherStateV2 | Watc
  * close and the rename replaces the target object, which is likewise all-or-nothing. */
 export function writeWatcherState(path: string, binding: WatcherBinding, lastCheckedBlock: number, lastCheckedBlockHash: string, registryClassHash: string, missingKeys: ReadonlyMap<string, number> = new Map()): void {
   if (!FELT.test(lastCheckedBlockHash) || !FELT.test(registryClassHash)) throw new Error('WATCHER_STATE_HASH_INVALID');
-  const v3: WatcherStateV3 = {
-    version: 3, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress),
-    last_checked_block: lastCheckedBlock, last_checked_block_hash: normalizeFelt(lastCheckedBlockHash),
-    registry_class_hash: normalizeFelt(registryClassHash),
-  };
   const missing_keys = [...missingKeys].map(([id, since]) => {
     const [iss, kid] = id.split('\n') as [string, string];
     return { iss, kid, first_seen: new Date(since).toISOString() };
   });
-  const state: WatcherState = missing_keys.length ? { ...v3, version: 4, missing_keys } : v3;
+  const state: WatcherStateV4 = {
+    version: 4, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress),
+    last_checked_block: lastCheckedBlock, last_checked_block_hash: normalizeFelt(lastCheckedBlockHash),
+    registry_class_hash: normalizeFelt(registryClassHash),
+    missing_keys,
+  };
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const fd = openSync(tmp, 'wx', 0o600);
@@ -557,32 +557,30 @@ export async function watchOnceWithState(deps: WatcherDeps, statePath: string, b
     log('error', 'watcher_node_behind_state', { head, last_checked_block: previous.last_checked_block });
     return { code: 2 };
   }
-  if (previous && previous.version !== 1) {
+  if (previous) {
     const current = await blockHash(deps, previous.last_checked_block);
     const expected = normalizeFelt(previous.last_checked_block_hash);
     if (current !== expected) {
       log('error', 'watcher_boundary_reorged', { last_checked_block: previous.last_checked_block, expected_hash: expected, node_hash: current });
       return { code: 1 };
     }
-  } else if (previous) {
-    log('warn', 'watcher_boundary_unverified', { last_checked_block: previous.last_checked_block, reason: 'state file version 1 has no block hash' });
   }
   const headHash = await blockHash(deps, head);
   if (!headHash) throw new Error('WATCHER_HEAD_INVALID');
   const liveAfterBlock = previous ? previous.last_checked_block : Infinity;
   log('info', 'watcher_once_started', { from_block: deps.fromBlock, live_after_block: previous ? previous.last_checked_block : null, to_block: head });
   // The class hash an earlier run recorded is what this run's reading is compared with, unless one is configured.
-  // First sightings of missing keys come from the previous successful run; a first run (or an older file) starts the clock now.
+  // First sightings of missing keys come from the previous successful run; a first run (or a version 3 file) starts the clock now.
   const previousMissing = missingKeysFromState(previous);
-  const remembered = previous?.version === 3 || previous?.version === 4 ? normalizeFelt(previous.registry_class_hash) : undefined;
+  const remembered = previous ? normalizeFelt(previous.registry_class_hash) : undefined;
   const { code, result } = await watchOnce(deps, liveAfterBlock, head, remembered, previousMissing);
   if (code !== 0) {
     // The boundary does not move, but the first sightings of missing keys must still be kept:
     // otherwise an unrelated alert that stays open (a retired kid awaiting the revoker, say) would
     // restart every missing key's grace period on each run, and REGISTRY_KEY_MISSING would never
     // fire. The previous boundary, block hash and class hash are written back unchanged. A first
-    // run, or a version 1 file, has no verified boundary to keep, so nothing is written.
-    if (result?.missingKeys && previous && previous.version !== 1 && remembered && !sameMissing(previousMissing, result.missingKeys)) {
+    // run has no verified boundary to keep, so nothing is written.
+    if (result?.missingKeys && previous && remembered && !sameMissing(previousMissing, result.missingKeys)) {
       writeWatcherState(statePath, binding, previous.last_checked_block, previous.last_checked_block_hash, remembered, result.missingKeys);
       log('info', 'watcher_missing_keys_written', { last_checked_block: previous.last_checked_block, missing_keys: result.missingKeys.size });
     }

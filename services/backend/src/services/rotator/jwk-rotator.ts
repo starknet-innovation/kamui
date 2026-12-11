@@ -260,7 +260,7 @@ async function syncForever(ctx: Ctx, iss: string, once: boolean) {
 
 // MAIN SCRIPT
 async function main(): Promise<void> {
-  try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
+  try { await assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   const provider = makeProvider();
   const { chain, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);

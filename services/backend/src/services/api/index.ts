@@ -65,7 +65,7 @@ function loadPresetsFor(policy: FundingPolicy, chain: string): SponsoredPresets 
 
 async function main(): Promise<void> {
   try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
-  try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
+  try { await assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
   const provider = makeProvider();
   // Kamui: with CHAIN_ID set the api starts without the RPC and checks the chain in the background.

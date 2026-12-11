@@ -140,7 +140,6 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
   const parsed=parseWalletManagement(body,ctx.chainId,now());
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
-  await ctx.assertPaidAvailable?.();
   return withRelayerLock(ctx.relayer as Account,async()=>{
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
@@ -159,7 +158,6 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     const estimate=await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});
     requireSignedFeeBounds(estimate);
     assertWindow(parsed.execution,now());
-    await ctx.assertPaidAvailable?.();
     await ctx.funding!.debit({kind:'wallet',account:parsed.request.account,maxFee:maxFee(estimate),id:parsed.debitId,external:Boolean(ctx.paymaster)});
     await ctx.assertPaidAvailable?.();
     assertWindow(parsed.execution,now());
