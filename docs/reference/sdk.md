@@ -292,6 +292,8 @@ Reads the `OpProposed` events emitted by `account` in a transaction receipt (op 
 
 A starknet.js `Account` that signs the envelope for `owner` in `slot`. Its fee estimate uses a placeholder signature with validation skipped and adds `validateGas` (default `OWNER_VALIDATE_GAS[kind]`) to the L2 gas bounds, so the owner is asked to sign once, at `execute`.
 
+For a custom signer kind on an older account, supply `validateGas` based on that verifier's measured validation cost. The SDK provides built-in bounds only for the four supported owner kinds.
+
 ### `registerPasskey({ rpId, rpName, account, label, excludeCredentialIds?, timeoutMs? }): Promise<PasskeyRecord>`
 
 Registers a passkey for `account`: ES256 only, resident, user-verified, no attestation, the account address as user handle. Returns `{ credentialId, publicKey, discoverable, transports }`. Nothing is sent to the chain.

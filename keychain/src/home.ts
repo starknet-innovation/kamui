@@ -190,8 +190,10 @@ function passkeysToExclude(signing: Signing, record: AccountRecord, owners: Owne
   return [...new Set(ids)];
 }
 
+type EthereumSupport = 'supported' | 'unavailable' | 'lookup-failed';
+
 /** The "Wallets" part of the account page: a Starknet or an Ethereum wallet as an owner. */
-async function walletsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, resume: Resume, canAddEthereum: boolean): Promise<Node[]> {
+async function walletsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, resume: Resume, ethereumSupport: EthereumSupport | undefined): Promise<Node[]> {
   const nodes: Node[] = [el('h2', 'Wallets')];
   const room = owners.length < MAX_OWNERS;
   const [wallets, ethereum] = [await starknetWallets(), ethereumProvider()];
@@ -219,9 +221,11 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
       }),
     );
   }
-  if (ethereum && !canAddEthereum) {
-    nodes.push(el('p', 'Ethereum wallets are currently unavailable as owners or guardians for this account.', 'note'));
-  } else if (ethereum && room) {
+  if (ethereumSupport === 'lookup-failed') {
+    nodes.push(el('p', 'Could not check Ethereum wallet support. Reload this page to try again.', 'note'));
+  } else if (ethereumSupport === 'unavailable') {
+    nodes.push(el('p', 'This account has no EIP-191 verifier. To add an Ethereum wallet as an owner or guardian in the keychain, move to a new Kamui account with EIP-191 support.', 'note'));
+  } else if (ethereumSupport === 'supported' && ethereum && room) {
     nodes.push(
       button('Add an Ethereum wallet', async () => {
         if (!(await ask('Add your Ethereum wallet as an owner of your account? It will ask you to sign a message once. Every session on your account will end.', 'Yes, add it'))) return false;
@@ -348,12 +352,14 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
   const reader = new KamuiReader(provider, record.account);
   // Older accounts may still use the runtime registry. A failed lookup must leave the rest of the page usable.
-  const [owners, anchor, canAddEthereum] = await Promise.all([
+  const [owners, anchor, ethereumSupport] = await Promise.all([
     reader.ownersDetailed(),
     reader.ownersAnchor(),
     ethereumProvider()
-      ? reader.verifierClass(OWNER_KINDS.EIP191_SECP256K1).then((classHash) => BigInt(classHash) !== 0n).catch(() => false)
-      : false,
+      ? reader.verifierClass(OWNER_KINDS.EIP191_SECP256K1)
+        .then((classHash): EthereumSupport => BigInt(classHash) === 0n ? 'unavailable' : 'supported')
+        .catch((): EthereumSupport => 'lookup-failed')
+      : undefined,
   ]);
   // Any WebAuthn browser can register a passkey: on this device, a security key, a phone or a
   // password manager, which a platform-authenticator check does not see.
@@ -416,8 +422,8 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       );
     }
   }
-  nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume, canAddEthereum)));
-  nodes.push(...(await guardiansSection(signing, record, reader, resume, canAddEthereum)));
+  nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume, ethereumSupport)));
+  nodes.push(...(await guardiansSection(signing, record, reader, resume, ethereumSupport === 'supported')));
   nodes.push(...(await sessionsSection(signing, record, reader, resume)));
 
   nodes.push(el('h2', 'Recovery file'));

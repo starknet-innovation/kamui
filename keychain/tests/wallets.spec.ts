@@ -17,9 +17,9 @@ const ETH_ADDRESS = '0x' + Buffer.from(keccak_256(ETH_PUB.subarray(1)).subarray(
 const ETH_POINT = { x: BigInt('0x' + Buffer.from(ETH_PUB.subarray(1, 33)).toString('hex')), y: BigInt('0x' + Buffer.from(ETH_PUB.subarray(33)).toString('hex')) };
 
 test.describe('wallets as owners', () => {
-  async function setup(page: Page, options: { starknet?: boolean; ethereum?: boolean; walletChain?: string; eip191Unavailable?: boolean } = {}): Promise<World> {
+  async function setup(page: Page, options: { starknet?: boolean; ethereum?: boolean; walletChain?: string; eip191Lookup?: World['eip191Lookup'] } = {}): Promise<World> {
     const world = newWorld();
-    world.eip191Unavailable = options.eip191Unavailable;
+    world.eip191Lookup = options.eip191Lookup;
     world.walletContracts.set(BigInt(WALLET_ADDRESS), WALLET_PUB);
     await installFakes(page.context(), world);
     // The wallets sign in the test process: the page's fake objects post what to sign.
@@ -108,13 +108,30 @@ test.describe('wallets as owners', () => {
   });
 
   test('an account without an EIP-191 verifier offers only Starknet wallets', async ({ page }) => {
-    const world = await setup(page, { eip191Unavailable: true });
-    await expect(page.getByText('Ethereum wallets are currently unavailable as owners or guardians for this account.')).toBeVisible();
+    const world = await setup(page, { eip191Lookup: 'unavailable' });
+    await expect(page.getByText(/move to a new Kamui account with EIP-191 support/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian', exact: true })).toBeVisible();
     expect(world.sponsorRequests).toHaveLength(0);
+  });
+
+  test('an EIP-191 lookup failure leaves account management available and can be retried', async ({ page }) => {
+    const world = await setup(page, { eip191Lookup: 'failed' });
+    await expect(page.getByText('Could not check Ethereum wallet support. Reload this page to try again.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian', exact: true })).toHaveCount(0);
+    expect(world.sponsorRequests).toHaveLength(0);
+
+    world.eip191Lookup = undefined;
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian', exact: true })).toBeVisible();
   });
 
   test('a signed-in device adds an Ethereum wallet directly as a co-owner', async ({ page }) => {

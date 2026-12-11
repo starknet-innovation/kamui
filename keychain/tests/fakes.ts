@@ -76,8 +76,8 @@ export type World = {
   registryFull?: boolean;
   /** The registry answers 503. */
   registryDown?: boolean;
-  /** An older account that has no EIP-191 verifier configured. */
-  eip191Unavailable?: boolean;
+  /** Override the EIP-191 lookup for a legacy account or an RPC failure. */
+  eip191Lookup?: 'unavailable' | 'failed';
   /** Timelocked proposals by op id (hex), as `get_pending_op` answers. */
   pendingOps: Map<string, FakePendingOp>;
   proposalCount: number;
@@ -244,7 +244,10 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
     }
     case selector('get_verifier_class'): {
       const kind = hex(BigInt(calldata[0]!));
-      if (world.eip191Unavailable && same(OWNER_KINDS.EIP191_SECP256K1, kind)) return ['0x0'];
+      if (same(OWNER_KINDS.EIP191_SECP256K1, kind)) {
+        if (world.eip191Lookup === 'failed') throw new Error('EIP-191 verifier lookup failed');
+        if (world.eip191Lookup === 'unavailable') return ['0x0'];
+      }
       const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12, OWNER_KINDS.EIP191_SECP256K1].some((k) => same(k, kind));
       return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : '0x0'];
     }
