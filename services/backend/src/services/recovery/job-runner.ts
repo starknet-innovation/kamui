@@ -5,16 +5,13 @@ import { metrics } from '../../metrics';
 import { errorCode, log } from '../../log';
 import { ConfirmedInvalidProof, ConfirmedTransactionReverted } from './transaction';
 import type { RecoverResult } from './recover';
-import type { RecoveryJournal, RecoveryStatus, TransactionIntent } from './jobs';
+import type { RecoveryJournal, TransactionIntent } from './jobs';
+import { jobState, transition, type Transition, type TerminalStatus, type NoFeeStatus } from './job-state';
 
 export type Awaitable<T> = T | Promise<T>;
 /** A provider bound to one RPC endpoint, with no per-request fallback. */
 export type DropCheckProvider = Pick<RpcProvider, 'getTransactionReceipt' | 'getNonceForAddress'>;
 export type RecoveryRow = { id: string; fingerprint: string; account: string; state: string; finished_at: number | null; intent: string | null };
-/** A transaction that provably paid no fee: its recovery funding debit is released with the job. */
-type NoFeeStatus =
-  | { status: 'failed'; error: 'RECOVERY_INVALID_PROOF'; httpStatus: 400; transaction_hash: string }
-  | { status: 'failed'; error: 'RECOVERY_INTERRUPTED'; httpStatus: 409; transaction_hash: string };
 /** How long a transaction must keep looking dropped before its job is finished. */
 export const DROP_CONFIRM_MS = 10 * 60_000;
 /** Minimum time between two drop checks of the same job. */
@@ -23,12 +20,11 @@ export const DROP_CHECK_INTERVAL_MS = 60_000;
 export interface RecoveryPersistence {
   row(key: string): Awaitable<RecoveryRow | null>;
   unfinished(): Awaitable<RecoveryRow[]>;
-  finish(key: string, state: RecoveryStatus, now: number): Awaitable<boolean>;
   setIntent(key: string, intent: TransactionIntent): Awaitable<void>;
   markReconciling(row: RecoveryRow, hash: string): Awaitable<boolean>;
   recordProofRejection(row: RecoveryRow, intent: string): Awaitable<boolean>;
   finishWithoutFee(row: RecoveryRow, state: NoFeeStatus, now: number): Awaitable<boolean>;
-  finishExpected(row: RecoveryRow, state: RecoveryStatus, now: number): Awaitable<boolean>;
+  finishExpected(row: RecoveryRow, state: TerminalStatus, now: number): Awaitable<boolean>;
 }
 export type RecoveryWork = (journal: RecoveryJournal) => Promise<RecoverResult>;
 export type RecoveryFailure = (error: unknown) => { status: number; error: string };
@@ -54,30 +50,28 @@ export class RecoveryJobRunner {
     };
     void Promise.resolve().then(() => work(journal)).then(
       async (result) => {
-        if (await this.store.finish(key, { status: 'succeeded', result }, this.now())) metrics.recoveryJobs.inc({ result: 'succeeded' });
+        const row = await this.store.row(key);
+        if (row) await this.apply(row, transition(jobState(row), { type: 'completed', result }));
       },
       async (error) => {
         const row = await this.store.row(key);
-        if (!row || row.finished_at !== null) return;
-        const intent: TransactionIntent | undefined = row.intent ? JSON.parse(row.intent) : undefined;
-        if (intent && error instanceof ConfirmedInvalidProof && intent.kind === 'recover'
-          && BigInt(error.transactionHash) === BigInt(intent.transaction_hash)) {
-          const refused = JSON.stringify({ ...intent, verdict: 'invalid_proof' });
-          if (await this.store.recordProofRejection(row, refused)) {
-            await this.settleInvalidProof({ ...row, intent: refused }, intent.transaction_hash);
-          }
-        } else if (intent && error instanceof ConfirmedTransactionReverted
-          && BigInt(error.transactionHash) === BigInt(intent.transaction_hash)) {
-          if (await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_REVERTED', httpStatus: 400, transaction_hash: intent.transaction_hash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
-        } else if (intent) {
-          // Missing/timeout/rejection does not prove that this hash was never accepted. Log why the
-          // send failed (code only, never upstream text), or a rejected send is invisible.
-          log('warn', 'recovery_send_uncertain', { tx: intent.transaction_hash, error: errorCode(error), rpc_code: typeof (error as { code?: unknown })?.code === 'number' ? (error as { code: number }).code : undefined });
-          await this.store.markReconciling(row, intent.transaction_hash);
-        } else {
+        if (!row) return;
+        const state = jobState(row);
+        if (state.phase === 'finished' || state.phase === 'proofRejected') return;
+        if (state.phase === 'admitted') {
           const described = failure(error);
-          if (await this.store.finish(key, { status: 'failed', error: described.error, httpStatus: described.status }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
+          await this.apply(row, transition(state, { type: 'failedBeforeSend', error: described.error, httpStatus: described.status }));
+          return;
         }
+        const { intent } = state;
+        if ((error instanceof ConfirmedInvalidProof || error instanceof ConfirmedTransactionReverted)
+          && BigInt(error.transactionHash) === BigInt(intent.transaction_hash)) {
+          await this.apply(row, transition(state, { type: error instanceof ConfirmedInvalidProof ? 'invalidProof' : 'reverted' }));
+          return;
+        }
+        // Missing/timeout/rejection does not prove that this hash was never accepted.
+        log('warn', 'recovery_send_uncertain', { tx: intent.transaction_hash, error: errorCode(error), rpc_code: typeof (error as { code?: unknown })?.code === 'number' ? (error as { code: number }).code : undefined });
+        await this.apply(row, transition(state, { type: 'uncertain' }));
       },
     ).catch(() => {
       // No payload/error text: a driver error may contain connection credentials or values.
@@ -85,11 +79,26 @@ export class RecoveryJobRunner {
     }).finally(() => { this.active.delete(key); });
   }
 
-  private async settleInvalidProof(row: RecoveryRow, transactionHash: string): Promise<void> {
-    const status: NoFeeStatus = {
-      status: 'failed', error: 'RECOVERY_INVALID_PROOF', httpStatus: 400, transaction_hash: transactionHash,
-    };
-    if (await this.store.finishWithoutFee(row, status, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
+  private async apply(row: RecoveryRow, step: Transition): Promise<boolean> {
+    switch (step.action) {
+      case 'ignore': return false;
+      case 'reconcile': return this.store.markReconciling(row, step.intent.transaction_hash);
+      case 'recordRefusal': {
+        const intent = JSON.stringify(step.intent);
+        if (!await this.store.recordProofRejection(row, intent)) return false;
+        // A crash between writes resumes from the durable verdict.
+        const refused = { ...row, intent };
+        return this.apply(refused, transition(jobState(refused), { type: 'settleRefusal' }));
+      }
+      case 'finish':
+      case 'releaseAndFinish': {
+        const changed = step.action === 'releaseAndFinish'
+          ? await this.store.finishWithoutFee(row, step.status, this.now())
+          : await this.store.finishExpected(row, step.status, this.now());
+        if (changed) metrics.recoveryJobs.inc({ result: step.status.status });
+        return changed;
+      }
+    }
   }
 
   /**
@@ -116,16 +125,10 @@ export class RecoveryJobRunner {
       if (this.active.has(row.id) || this.pendingAdmissions.has(row.id) || this.reconciling.has(row.id)) return;
       this.reconciling.add(row.id);
       try {
-        if (!row.intent) {
-          await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409 }, this.now());
-          return;
-        }
-        const intent = JSON.parse(row.intent) as TransactionIntent;
-        if (intent.kind === 'recover' && intent.verdict === 'invalid_proof') {
-          await this.settleInvalidProof(row, intent.transaction_hash);
-          return;
-        }
-        if (!await this.store.markReconciling(row, intent.transaction_hash)) return;
+        const step = transition(jobState(row), { type: 'orphaned' });
+        if (!await this.apply(row, step) || step.action !== 'reconcile') return;
+        const { intent } = step;
+        const state = { phase: 'reconciling', intent } as const;
         let receipt;
         try {
           receipt = await provider.getTransactionReceipt(intent.transaction_hash);
@@ -141,25 +144,26 @@ export class RecoveryJobRunner {
             return;
           }
           const now = this.now();
-          const watch = this.dropWatch.get(row.id);
+          const previous = this.dropWatch.get(row.id);
+          const watch = previous?.hash === intent.transaction_hash ? previous : undefined;
           if (watch && now - watch.lastChecked < DROP_CHECK_INTERVAL_MS) return;
           const dropped = await this.checkDropped(intent, dropCheck);
           if (dropped.state === 'found') {
             this.dropWatch.delete(row.id);
             receipt = dropped.receipt;
           } else if (dropped.state === 'dropped') {
-            const firstSeen = watch?.firstSeen ?? now;
+            const firstSeen = watch?.phase === 'suspected' ? watch.firstSeen : now;
             if (now - firstSeen < DROP_CONFIRM_MS) {
-              this.dropWatch.set(row.id, { firstSeen, lastChecked: now });
+              this.dropWatch.set(row.id, { phase: 'suspected', hash: intent.transaction_hash, firstSeen, lastChecked: now });
               this.noteWaiting(row.id, intent, dropped.senderNonce, 'DROP_SUSPECTED');
               return;
             }
             this.dropWatch.delete(row.id);
             log('warn', 'recovery_transaction_dropped', { tx: intent.transaction_hash });
-            if (await this.store.finishWithoutFee(row, { status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409, transaction_hash: intent.transaction_hash }, now)) metrics.recoveryJobs.inc({ result: 'failed' });
+            await this.apply(row, transition(state, { type: 'dropConfirmed' }));
             return;
           } else {
-            this.dropWatch.set(row.id, { lastChecked: now });
+            this.dropWatch.set(row.id, { phase: 'unknown', hash: intent.transaction_hash, lastChecked: now });
             this.noteWaiting(row.id, intent, dropped.senderNonce, errorCode(error));
             return;
           }
@@ -169,14 +173,9 @@ export class RecoveryJobRunner {
           return;
         }
         if ('execution_status' in receipt && receipt.execution_status === 'SUCCEEDED') {
-          if (intent.kind === 'recover' || intent.kind === 'prepare') {
-            const result = { address: intent.address, identity: intent.identity, transaction_hash: intent.transaction_hash };
-            await this.store.finishExpected(row, { status: 'succeeded', result }, this.now());
-          } else {
-            await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409, transaction_hash: intent.transaction_hash }, this.now());
-          }
+          await this.apply(row, transition(state, { type: 'accepted' }));
         } else if ('execution_status' in receipt && receipt.execution_status === 'REVERTED') {
-          await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_REVERTED', httpStatus: 400, transaction_hash: intent.transaction_hash }, this.now());
+          await this.apply(row, transition(state, { type: 'reverted' }));
         }
       } finally { this.reconciling.delete(row.id); }
     }));
@@ -202,7 +201,10 @@ export class RecoveryJobRunner {
   }
 
   /** Unfinished jobs whose transaction looked dropped (firstSeen) and when each was last checked. */
-  private readonly dropWatch = new Map<string, { firstSeen?: number; lastChecked: number }>();
+  private readonly dropWatch = new Map<string,
+    | { phase: 'unknown'; hash: string; lastChecked: number }
+    | { phase: 'suspected'; hash: string; firstSeen: number; lastChecked: number }
+  >();
   private readonly waitingReason = new Map<string, string>();
 
   /**
@@ -222,12 +224,14 @@ export class RecoveryJobRunner {
     const row = (await this.store.unfinished()).find((row) => row.intent && BigInt((JSON.parse(row.intent) as TransactionIntent).transaction_hash) === BigInt(originalHash));
     if (!row) throw new Error('RECOVERY_INTENT_NOT_FOUND');
     if (this.active.has(row.id)) throw new Error('RECOVERY_STILL_ACTIVE');
-    const intent = JSON.parse(row.intent!) as TransactionIntent;
-    if (intent.verdict === 'invalid_proof') throw new Error('RECOVERY_REFUSAL_PENDING_SETTLEMENT');
+    const state = jobState(row);
+    if (state.phase === 'proofRejected') throw new Error('RECOVERY_REFUSAL_PENDING_SETTLEMENT');
+    if (!('intent' in state)) throw new Error('RECOVERY_INTENT_NOT_FOUND');
+    const { intent } = state;
     if (!intent.sender_address || intent.nonce === undefined) throw new Error('RECOVERY_INTENT_MISSING_NONCE');
     const [receipt, transaction] = await Promise.all([provider.getTransactionReceipt(replacementHash), provider.getTransactionByHash(replacementHash)]);
     if (!('finality_status' in receipt) || receipt.finality_status !== 'ACCEPTED_ON_L1') throw new Error('REPLACEMENT_NOT_FINAL');
     if (!('sender_address' in transaction) || !('nonce' in transaction) || BigInt(transaction.sender_address) !== BigInt(intent.sender_address) || BigInt(transaction.nonce) !== BigInt(intent.nonce)) throw new Error('REPLACEMENT_NONCE_MISMATCH');
-    if (!await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_SUPERSEDED', httpStatus: 409, transaction_hash: originalHash }, this.now())) throw new Error('RECOVERY_INTENT_CHANGED');
+    if (!await this.apply(row, transition(state, { type: 'superseded' }))) throw new Error('RECOVERY_INTENT_CHANGED');
   }
 }

@@ -28,7 +28,6 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
     const store: RecoveryPersistence = {
       row: (key) => this.row(key),
       unfinished: async () => (await sql`SELECT * FROM recovery_jobs WHERE finished_at IS NULL`).map((row: RecoveryRow) => rowValue(row)!),
-      finish: async (key, state, now) => (await sql`UPDATE recovery_jobs SET state = ${JSON.stringify(state)}, finished_at = ${now}, intent = NULL WHERE id = ${key} AND finished_at IS NULL RETURNING id`).length === 1,
       setIntent: async (key, intent) => {
         if ((await sql`UPDATE recovery_jobs SET intent = ${JSON.stringify(intent)} WHERE id = ${key} AND finished_at IS NULL AND intent IS NULL RETURNING id`).length !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
       },
