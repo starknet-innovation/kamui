@@ -220,7 +220,10 @@ describe('P-256 signatures', () => {
   const { r, s } = full.assertion.signature;
 
   test('normalization refuses missing or non-bigint scalars from JavaScript', () => {
-    const invalid: unknown[] = [null, undefined, {}, { r }, { s }];
+    for (const value of [null, undefined, 1, '1', false, Object.assign(() => {}, { r, s })]) {
+      expect(() => normalizeP256Signature(value as unknown as P256Signature)).toThrow(TypeError);
+    }
+    const invalid: unknown[] = [{}, { r }, { s }];
     for (const value of [1, '1', true, NaN, Symbol(), Object(1n)]) {
       invalid.push({ r: value, s }, { r, s: value });
     }

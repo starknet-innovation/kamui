@@ -53,7 +53,8 @@ export type P256Signature = { r: bigint; s: bigint };
 
 /** Range checks, then low-s: a signature with `s > n/2` is replaced by its mirror `n - s`. */
 export function normalizeP256Signature(sig: P256Signature): P256Signature {
-  const r = sig?.r, s = sig?.s;
+  if (sig === null || typeof sig !== 'object') throw new TypeError('signers: expected a P-256 signature object');
+  const { r, s } = sig;
   if (typeof r !== 'bigint' || typeof s !== 'bigint') throw new TypeError('signers: P-256 signature scalars must be bigints');
   if (r <= 0n || r >= P256_ORDER || s <= 0n || s >= P256_ORDER) throw new Error('signers: P-256 signature out of range');
   return { r, s: s > P256_HALF_ORDER ? P256_ORDER - s : s };
