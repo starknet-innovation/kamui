@@ -71,7 +71,6 @@ export class RecoveryJobs {
       unfinished: () => this.db.query('SELECT * FROM recovery_jobs WHERE finished_at IS NULL').all() as Row[],
       finish: (key, state, now) => this.db.query('UPDATE recovery_jobs SET state = ?, finished_at = ?, intent = NULL WHERE id = ? AND finished_at IS NULL').run(JSON.stringify(state), now, key).changes === 1,
       setIntent: (key, intent) => {
-        if (!this.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
         if (this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND finished_at IS NULL AND intent IS NULL').run(JSON.stringify(intent), key).changes !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
       },
       markReconciling: (row, hash) => this.db.query('UPDATE recovery_jobs SET state = ? WHERE id = ? AND finished_at IS NULL AND intent = ?').run(JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash }), row.id, row.intent).changes === 1,
@@ -109,6 +108,7 @@ export class RecoveryJobs {
   }
 
   submit(id: string, request: JobRequest, work: RecoveryWork, failure: RecoveryFailure): void {
+    if (!this.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
     const key = this.key(id);
     this.prune();
     const fingerprint = fingerprintOf(request);

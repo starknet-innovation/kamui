@@ -133,7 +133,6 @@ export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverCon
   // Validate the request
   assertProofProfileAvailable(ctx.chain, ctx.classHash);
   const req = parseRelayRequest(body, ctx.chain);
-  if (!journal) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
   const head = await ctx.provider.getBlockNumber();
 
   // Avoid duplicate requests

@@ -2,7 +2,7 @@
 // every route that does work, the error mapping, /metrics, and what the logs hold.
 import { describe, expect, test } from 'bun:test';
 import { RpcError } from 'starknet';
-import { RecoveryJobs } from '../recovery/jobs';
+import { temporaryJobs } from '../recovery/test-jobs';
 import { JwksCache } from '../../jwk/verification';
 import { HttpError } from '../../http';
 import { MemoryLimiter } from '../../limiter';
@@ -238,23 +238,21 @@ describe('metrics and logs', () => {
 
 
 test('an unresolved recovery blocks a shaped browser relay before any RPC or paid send, without hiding malformed input', async () => {
-  const jobs = new RecoveryJobs();
-  const request = { account: ACCOUNT, operation: 'deployment' as const, payload: ['in-memory-test-token', '0x1', '0x2', '0x3', ['0x1', '0x2'], undefined, false] };
+  const jobs = temporaryJobs();
+  const request = { account: ACCOUNT, operation: 'deployment' as const, payload: ['test-token', '0x1', '0x2', '0x3', ['0x1', '0x2'], undefined, false] };
   jobs.submit('0x' + 'd'.repeat(62), request, () => new Promise(() => {}), () => ({ status: 500, error: 'INTERNAL' }));
   const { post, seen } = app({ recoveryJobs: jobs });
   const relay = { jobId: '0x' + 'e'.repeat(62), account: ACCOUNT, newPubkey: '0x1', signature: ['0x1', '0x2'], proof: Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc700', 'hex').toString('base64'), proofFacts: [
     shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), '0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324',
     shortStringFelt('VIRTUAL_SNOS0'), '0x1', '0x2', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1', '0x4',
   ] };
-  try {
-    const { result } = await quietly(() => post('/relay', relay));
-    expect([result.status, await result.json()]).toEqual([409, { error: 'IN_PROGRESS' }]);
-    expect(seen.rpc).toBe(0);
-    expect(seen.sent).toBe(0);
-    const { result: invalid } = await quietly(() => post('/relay', { ...relay, proofFacts: [] }));
-    expect([invalid.status, await invalid.json()]).toEqual([400, { error: 'BAD_PROOF_FACTS' }]);
-    expect(seen.rpc).toBe(0);
-  } finally { jobs.close(); }
+  const { result } = await quietly(() => post('/relay', relay));
+  expect([result.status, await result.json()]).toEqual([409, { error: 'IN_PROGRESS' }]);
+  expect(seen.rpc).toBe(0);
+  expect(seen.sent).toBe(0);
+  const { result: invalid } = await quietly(() => post('/relay', { ...relay, proofFacts: [] }));
+  expect([invalid.status, await invalid.json()]).toEqual([400, { error: 'BAD_PROOF_FACTS' }]);
+  expect(seen.rpc).toBe(0);
 });
 
 

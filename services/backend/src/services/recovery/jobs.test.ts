@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { RecoveryJobs, type JobRequest, fingerprintOf, digest } from './jobs';
+import { temporaryJobs } from './test-jobs';
 import { metrics } from '../../metrics';
 import type { RecoverResult } from './recover';
 
@@ -14,20 +15,24 @@ test('retry fingerprints preserve the operation, account and payload encoding', 
   expect(fingerprintOf({ ...request, operation: 'deployment' })).not.toBe(fingerprintOf(request));
 });
 
-test('an in-memory job cannot journal a paid transaction', async () => {
+test('in-memory stores reject direct submissions before admitting or running work', async () => {
   const jobs = new RecoveryJobs();
+  let runs = 0;
   try {
-    jobs.submit(id(1), request, async journal => {
-      await journal.beforeSend({ ...result, kind: 'recover' });
-      return result;
-    }, error => ({ status: 503, error: (error as Error).message }));
+    for (const operation of ['relay', 'deployment'] as const) {
+      expect(() => jobs.submit(id(1), { ...request, operation }, async () => {
+        runs++;
+        return result;
+      }, failure)).toThrow('DURABLE_JOURNAL_REQUIRED');
+      expect(() => jobs.status(id(1))).toThrow('RECOVERY_JOB_NOT_FOUND');
+    }
     await tick();
-    expect(jobs.status(id(1))).toMatchObject({ status: 'failed', error: 'DURABLE_JOURNAL_REQUIRED' });
+    expect(runs).toBe(0);
   } finally { jobs.close(); }
 });
 
 test('retries join the existing job, changed input conflicts, and an unknown capability discloses nothing', async () => {
-  const jobs = new RecoveryJobs();
+  const jobs = temporaryJobs();
   const acceptedBefore = metrics.recoveryJobs.get({ result: 'accepted' });
   let runs = 0;
   let finish!: (r: RecoverResult) => void;
@@ -50,7 +55,7 @@ test('retries join the existing job, changed input conflicts, and an unknown cap
 
 test('failures are terminal and active and retained job counts are bounded', async () => {
   let now = 0;
-  const jobs = new RecoveryJobs({ maxActive: 1, maxRetained: 2, retentionMs: 100, now: () => now });
+  const jobs = temporaryJobs({ maxActive: 1, maxRetained: 2, retentionMs: 100, now: () => now });
   let reject!: (e: Error) => void;
   jobs.submit(id(1), request, () => new Promise((_, fail) => { reject = fail; }), failure);
   expect(() => jobs.submit(id(2), request, async () => result, failure)).toThrow('RECOVERY_JOBS_FULL');
