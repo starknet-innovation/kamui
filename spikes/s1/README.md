@@ -1,5 +1,7 @@
 # S1: measure proof time
 
+> Historical (November 2026). The Docker backend prover this spike used (`bun run service:prover`) has since been removed from the backend; proving now runs in the browser. Kept for its results.
+
 Goal: real numbers for login and recovery time, backend prover and browser prover, to settle D4 and D9 in [PLAN.md](../../PLAN.md).
 
 State on 2026-11-11: set up and run once per prover. Results are in [results/RESULTS.md](results/RESULTS.md). The backend prover needs its memory cap raised (`backend/compose.override.yml`, 20 GB) and the api needs bun 1.2 or later (a local copy is in `tools/`).

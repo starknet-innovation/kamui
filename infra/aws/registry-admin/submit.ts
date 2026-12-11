@@ -18,6 +18,8 @@ export const PING_TARGET = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const LIMIT = 4 * 1024 * 1024;
 export type Kind = 'declare' | 'fund' | 'deploy' | 'ping';
+/** The kinds another approved sender sends; `reserve` and `reconcile-attempt` record only these. */
+const EXTERNAL_KINDS: readonly Kind[] = ['declare', 'fund'];
 export interface Reservation {
   kind: Kind; sender: string; nonce: string; transactionHash: string;
   maxFeeFri: string; principalFri: string;
@@ -428,6 +430,26 @@ export async function main(args: string[]): Promise<number> {
       const state = await inspectBudget(journal);
       console.log(JSON.stringify({ status: 'budget_observed', attemptsReserved: state.attempts.length,
         reservedTotalFri: String(reservedTotal(state)), maxAttempts: state.maxAttempts, maxTotalFri: state.maxTotalFri }));
+      return 0;
+    }
+    // The declaration and funding transactions are sent by their own approved senders, never by
+    // this tool; these two record them in the same journal so the caps count them. The sender's own
+    // deploy and Ping go through `send` / `reconcile`, which check the artifact and the receipt.
+    if (mode === 'reserve') {
+      const [, flag, journal, kind, sender, nonce, transactionHash, maxFeeFri, principalFri, approval, ...rest] = args;
+      if (flag !== '--journal' || !journal || rest.length !== 0 || approval !== '--confirm-exact-reservation'
+        || !EXTERNAL_KINDS.includes(kind as Kind)) throw new Error();
+      await reserveAttempt(journal, { kind: kind as Kind, sender: sender!, nonce: nonce!, transactionHash: transactionHash!, maxFeeFri: maxFeeFri!, principalFri: principalFri! });
+      console.log('LIVE_BUDGET_RECORDED');
+      return 0;
+    }
+    if (mode === 'reconcile-attempt') {
+      const [, flag, journal, transactionHash, status, actualFeeFri, receiptBlock, ...rest] = args;
+      if (flag !== '--journal' || !journal || !transactionHash || !actualFeeFri || !receiptBlock || rest.length !== 0) throw new Error();
+      const attempt = (await inspectBudget(journal)).attempts.find(a => a.transactionHash === budgetFelt(transactionHash));
+      if (!attempt || !EXTERNAL_KINDS.includes(attempt.kind)) throw new Error();
+      await reconcileAttempt(journal, transactionHash, status as 'confirmed-success' | 'confirmed-revert', actualFeeFri, receiptBlock);
+      console.log('LIVE_BUDGET_RECORDED');
       return 0;
     }
     const [, inputFlag, inputPath, signedFlag, signedPath, journalFlag, journal, ...rest] = args;

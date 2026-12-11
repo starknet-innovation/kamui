@@ -90,7 +90,7 @@ variable "create_oidc_provider" {
 # --- What the roles may reach ----------------------------------------------------------------
 
 variable "state_bucket_name" {
-  description = "State bucket created by ../bootstrap in this account. CI reads and writes only the state keys below."
+  description = "The account's existing Terraform state bucket (provisioned by the operator). CI reads and writes only the state keys below."
   type        = string
 }
 

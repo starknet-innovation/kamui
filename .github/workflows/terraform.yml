@@ -3,8 +3,8 @@
 # exchanges its GitHub token for a short-lived session of the read-only plan role.
 #
 # Nothing here applies. github-oidc is applied by an operator, never by CI, because it defines
-# CI's own access (infra/aws/terraform/github-oidc/README.md). The live Sepolia deployment is
-# the operator-run lean package (infra/aws/lean), not Terraform. A plan that is not "No changes"
+# CI's own access (infra/aws/terraform/github-oidc/README.md). Hosted Sepolia runs on GCP
+# (kamui-offchain), not on this Terraform. A plan that is not "No changes"
 # means the live roles drifted from this tree, or this tree changes them and an operator still has
 # to apply it.
 #

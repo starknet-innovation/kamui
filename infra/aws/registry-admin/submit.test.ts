@@ -323,3 +323,43 @@ test('CLI init and inspect subcommands manage v1 and v2 journals', async () => {
     expect(await main(['inspect', '--journal', path])).toBe(0);
   });
 });
+
+test('CLI reserve and reconcile-attempt record only externally sent declare and fund transactions', async () => {
+  await temporaryDir(async path => {
+    expect(await main(['init', '--journal', path])).toBe(0);
+    const declare = ['reserve', '--journal', path, 'declare', '0x123', '1', '0xd1', String(STRK), '0', '--confirm-exact-reservation'];
+    // The exact-reservation confirmation is required, and nothing is written without it.
+    expect(await main(declare.slice(0, -1))).toBe(1);
+    expect(await main([...declare.slice(0, -1), '--yes'])).toBe(1);
+    expect((await inspectBudget(path)).attempts).toHaveLength(0);
+    expect(await main(declare)).toBe(0);
+    // The same transaction (or the same sender and nonce) cannot be reserved twice.
+    expect(await main(declare)).toBe(1);
+    // A transfer carries its principal; deploy and Ping are the sender's own and go through `send`.
+    expect(await main(['reserve', '--journal', path, 'fund', '0x456', '7', '0xf1', String(STRK), String(STRK), '--confirm-exact-reservation'])).toBe(0);
+    expect(await main(['reserve', '--journal', path, 'ping', '0x789', '2', '0xa1', String(STRK), '0', '--confirm-exact-reservation'])).toBe(1);
+    expect(await main(['reserve', '--journal', path, 'deploy', '0x789', '0', '0xa2', String(STRK), '0', '--confirm-exact-reservation'])).toBe(1);
+    expect(await main(['reserve', '--journal', path, 'declare', '0x123', '2', '0xd2', 'not-a-number', '0', '--confirm-exact-reservation'])).toBe(1);
+    const state = await inspectBudget(path);
+    expect(state.attempts.map(a => [a.kind, a.transactionHash, a.status])).toEqual([['declare', '0xd1', 'reserved'], ['fund', '0xf1', 'reserved']]);
+    expect(reservedTotal(state)).toBe(3n * STRK);
+
+    expect(await main(['reconcile-attempt', '--journal', path, '0xd1', 'confirmed-success', '1000', '42'])).toBe(0);
+    expect(await main(['reconcile-attempt', '--journal', path, '0xd1', 'confirmed-success', '1000', '42'])).toBe(0);
+    expect(await main(['reconcile-attempt', '--journal', path, '0xd1', 'confirmed-revert', '1000', '42'])).toBe(1);
+    expect(await main(['reconcile-attempt', '--journal', path, '0xf1', 'pending', '1000', '42'])).toBe(1);
+    expect(await main(['reconcile-attempt', '--journal', path, '0xf1', 'confirmed-success', String(STRK + 1n), '43'])).toBe(1);
+    expect(await main(['reconcile-attempt', '--journal', path, '0xee', 'confirmed-success', '1', '43'])).toBe(1);
+    const after = await inspectBudget(path);
+    expect(after.attempts.map(a => [a.transactionHash, a.status, a.actualFeeFri ?? null])).toEqual([['0xd1', 'confirmed-success', '1000'], ['0xf1', 'reserved', null]]);
+  });
+});
+
+test('CLI reconcile-attempt refuses the sender’s own transactions, which need receipt verification', async () => {
+  await temporaryDir(async path => {
+    await initializeBudget(path);
+    await reserveAttempt(path, budgetInput(1));
+    expect(await main(['reconcile-attempt', '--journal', path, '0x1', 'confirmed-success', '1', '5'])).toBe(1);
+    expect((await inspectBudget(path)).attempts[0]!.status).toBe('reserved');
+  });
+});

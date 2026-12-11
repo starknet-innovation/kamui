@@ -8,7 +8,7 @@ environment    = "test"
 # backend account
 service                  = "backend"
 name                     = "kamui"
-state_bucket_name        = "<state bucket created by ../bootstrap in this account>"
+state_bucket_name        = "<existing Terraform state bucket in this account>"
 github_repository        = "starknet-innovation/kamui"
 apply_branch             = "main"
 
