@@ -34,7 +34,7 @@ function fakeToken(claims: Record<string, unknown>): string {
 const baseClaims = (nonce: string) => ({ iss: GOOGLE, aud: AUD, sub: SUB, nonce, iat: 1_800_000_000, exp: 1_800_003_600 });
 
 /** A chain with one optional account: its owners and anchor. */
-function fakeChain(state: { deployed: boolean; owners: string[]; anchor: string }) {
+function fakeChain(state: { deployed: boolean; owners: string[]; anchor: string; ownerSlots?: boolean }) {
   const waited: string[] = [];
   const provider = {
     async getClassHashAt() {
@@ -44,6 +44,10 @@ function fakeChain(state: { deployed: boolean; owners: string[]; anchor: string 
     async callContract({ entrypoint, calldata }: { entrypoint: string; calldata?: string[] }) {
       if (entrypoint === 'is_owner') return [state.owners.some((o) => BigInt(o) === BigInt(calldata![0]!)) ? '0x1' : '0x0'];
       if (entrypoint === 'get_owners_anchor') return [state.anchor];
+      if (entrypoint === 'get_owner_at') {
+        if (state.ownerSlots === false) throw new RpcError({ code: 21, message: 'Requested entry point does not exist in the contract' }, 'starknet_call', {});
+        return ['0x0', '0x0'];
+      }
       throw new Error(`unexpected call ${entrypoint}`);
     },
     async waitForTransaction(txHash: string) {
@@ -168,6 +172,29 @@ describe('completing a login', () => {
     const publicKey = ec.starkCurve.getPublicKey(device.privateKey);
     expect(ec.starkCurve.verify(signature, newOwnerMessageHash(account, '0x777'), publicKey)).toBe(true);
     expect(ec.starkCurve.verify(signature, newOwnerMessageHash(account, '0x0'), publicKey)).toBe(false);
+  });
+
+  test('an existing account on a class without owner slots is refused before anything is proved or sent', async () => {
+    const { device, attempt, idToken, pepper } = signedIn();
+    const chain = fakeChain({ deployed: true, owners: ['0x111'], anchor: '0x777', ownerSlots: false });
+    const { backend, requests } = fakeBackend(chain);
+    await expect(completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper }))
+      .rejects.toThrow('older Kamui account class');
+    expect(requests).toHaveLength(0);
+  });
+
+  test('a failed owner-slot read is not mistaken for an old class', async () => {
+    const { device, attempt, idToken, pepper } = signedIn();
+    const chain = fakeChain({ deployed: true, owners: ['0x111'], anchor: '0x777' });
+    const call = chain.provider.callContract;
+    chain.provider.callContract = async (req: { entrypoint: string }) => {
+      if (req.entrypoint === 'get_owner_at') throw new RpcError({ code: 40, message: 'Contract error' } as any, 'starknet_call', {});
+      return call(req);
+    };
+    const { backend, requests } = fakeBackend(chain);
+    await expect(completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper }))
+      .rejects.toThrow();
+    expect(requests).toHaveLength(0);
   });
 
   test('returning device: nothing is sent', async () => {

@@ -81,6 +81,22 @@ export class KamuiReader {
     }
   }
 
+  /**
+   * Whether the account's class has `get_owner_at`, which the keychain and the SDK need to sign
+   * (owner slots). Classes from before owner slots lack it: the node answers ENTRYPOINT_NOT_FOUND
+   * (code 21), matched by its typed code as in `isDeployed`. Any other failure is thrown.
+   */
+  async supportsOwnerSlots(): Promise<boolean> {
+    try {
+      await this.call('get_owner_at', ['0x0']);
+      return true;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'isType' in error &&
+          typeof error.isType === 'function' && error.isType('ENTRYPOINT_NOT_FOUND')) return false;
+      throw error;
+    }
+  }
+
   /** Owner keys, oldest first. */
   async owners(): Promise<string[]> {
     const [, ...keys] = await this.call('get_owners');

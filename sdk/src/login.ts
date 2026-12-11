@@ -339,6 +339,12 @@ export async function completeLogin(args: {
     return { ...result, status: 'already-owner', existed };
   }
 
+  // An account on a class without owner slots can be recovered, but this SDK cannot sign for it
+  // afterwards. Refuse before the proof and the sponsored `recover`, which would be wasted.
+  if (existed && !(await reader.supportsOwnerSlots())) {
+    throw new Error('login: this account runs an older Kamui account class that this app cannot use; nothing was proved or sent');
+  }
+
   // A fresh account has no owners and anchor 0. The signature is bound to the anchor, so it is
   // useless once the owners change; if they change before `recover` lands, the proof is refused
   // and the login has to be retried.
