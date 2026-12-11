@@ -9,7 +9,7 @@ use garaga::signatures::rsa::RSA2048PublicKey;
 use starknet::storage_access::StorePacking;
 use crate::jwt::types::Issuer;
 
-/// May add or replace issuer keys (`set_key`) and seed the registry once (`initialize`). Nothing
+/// May add issuer keys for new kids (`set_key`, which never overwrites) and seed the registry once (`initialize`). Nothing
 /// else: no role administration, no upgrade, no audience policy after `initialize`, no removal.
 /// Kamui: split from `DEFAULT_ADMIN_ROLE` so the key that follows the issuers' rotations (an
 /// operational, single-signer key) is not the key that governs the registry. `DEFAULT_ADMIN_ROLE`
@@ -28,8 +28,11 @@ pub trait IJwkRegistry<T> {
     /// The garaga public key for `kid`. `iss` is the raw claim from the token, so the prover
     /// looks up without mapping it to an `Issuer`. Panics with 'UNKNOWN_KID'.
     fn get_key(self: @T, iss: ByteArray, kid: ByteArray) -> RSA2048PublicKey;
-    /// Insert or replace the key for `kid`. Key writer only.
-    /// Kamui: replacing a key with different material counts as a revocation of the old one.
+    /// Insert the key for a `kid` that holds none. Key writer only. Panics with 'KEY_EXISTS' if
+    /// the kid already holds a key, even the same one.
+    /// Kamui: the key writer can only add. Replacing a key takes the revoker's `remove_key`
+    /// (which counts as a revocation) and then a new `set_key`, so a compromised key writer
+    /// cannot swap out a key that accounts already trust, only add a kid next to them.
     fn set_key(ref self: T, issuer: Issuer, kid: ByteArray, key: RSA2048PublicKey);
     /// Stop accepting `kid`. Revoker only, so a compromised key can go without a delay.
     fn remove_key(ref self: T, issuer: Issuer, kid: ByteArray);
@@ -336,15 +339,11 @@ pub mod JwkRegistry {
             self.accesscontrol.assert_only_role(KEY_WRITER_ROLE);
             let iss = issuer.iss();
             let map_key = (slot(@iss), slot(@kid));
-            // Kamui: writing different material over an existing key withdraws trust from the
-            // old one, exactly as removing it would. Count it as a revocation, so that pending
-            // overrides and proofs made under the old key stop being usable. A new kid, or the
-            // same material written again, revokes nothing.
-            if let Some(old) = self.keys.read(map_key) {
-                if modulus_hash(old) != modulus_hash(key) {
-                    self.recovery_audience.bump_revocations();
-                }
-            }
+            // Kamui: no overwrite. Issuers do not reuse a kid for new material, so a write over an
+            // existing kid is either a mistake or an attempt to swap out a trusted key. Replacing
+            // one is the revoker's `remove_key` (a revocation) and then `set_key`. A new kid
+            // revokes nothing.
+            assert(self.keys.read(map_key).is_none(), 'KEY_EXISTS');
             self.keys.write(map_key, Some(key));
             self.emit(KeySet { iss, kid, modulus_hash: modulus_hash(key) });
         }
@@ -693,6 +692,57 @@ mod tests {
             Ok(_) => panic!("removed kid resolved"),
             Err(e) => assert!(*e.at(0) == 'UNKNOWN_KID'),
         }
+        assert!(registry.revocation_count() == 1);
+    }
+
+    /// A different key with the same limbs except the first.
+    fn other_key() -> RSA2048PublicKey {
+        let mut felts: Array<felt252> = array![1000];
+        for i in 1_u32..24 {
+            felts.append(i.into() + 1);
+        }
+        let mut span = felts.span();
+        Serde::<RSA2048PublicKey>::deserialize(ref span).unwrap()
+    }
+
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn set_key_never_overwrites() {
+        let address = deploy();
+        let registry = IJwkRegistryDispatcher { contract_address: address };
+        let safe = IJwkRegistrySafeDispatcher { contract_address: address };
+        start_cheat_caller_address(address, owner());
+
+        // The first write of a kid is accepted.
+        registry.set_key(Issuer::Google, "kid-1", key());
+        // Writing the same material again is refused.
+        match safe.set_key(Issuer::Google, "kid-1", key()) {
+            Ok(_) => panic!("same key written over itself"),
+            Err(e) => assert!(*e.at(0) == 'KEY_EXISTS'),
+        }
+        // So is different material under the same kid.
+        match safe.set_key(Issuer::Google, "kid-1", other_key()) {
+            Ok(_) => panic!("key overwritten"),
+            Err(e) => assert!(*e.at(0) == 'KEY_EXISTS'),
+        }
+        assert!(registry.get_key("https://accounts.google.com", "kid-1") == key());
+        assert!(registry.revocation_count() == 0);
+        // The same kid under another issuer is a different slot.
+        registry.set_key(Issuer::Apple, "kid-1", other_key());
+        assert!(registry.get_key("https://appleid.apple.com", "kid-1") == other_key());
+    }
+
+    #[test]
+    fn a_key_is_replaced_by_removing_it_then_setting_it() {
+        let address = deploy();
+        let registry = IJwkRegistryDispatcher { contract_address: address };
+        start_cheat_caller_address(address, owner());
+        registry.set_key(Issuer::Google, "kid-1", key());
+        registry.remove_key(Issuer::Google, "kid-1");
+        assert!(registry.revocation_count() == 1);
+        registry.set_key(Issuer::Google, "kid-1", other_key());
+        assert!(registry.get_key("https://accounts.google.com", "kid-1") == other_key());
+        // The set after the removal is not a second revocation.
         assert!(registry.revocation_count() == 1);
     }
 

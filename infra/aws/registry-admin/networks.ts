@@ -54,7 +54,7 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   publicKey: '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d',
   account: '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
-  registry: '0x75c837427cece6708a244ec2280602fe8ebdc6b8928bd3e136ac9cdf5a7f7f6',
+  registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
   // OAuth client kamui-keychain-mainnet (runbook step C1).
   googleRecoveryAud: '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com',
   maxFeeFri: 5n * STRK,
@@ -78,10 +78,11 @@ export const SEPOLIA_REHEARSAL_PINS: Readonly<MainnetPins> = Object.freeze({
   account: '0x5d5d1ed8392e874352c450af58f2009b503b7dba4f237e8100af10c039c106d',
   classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
   // The registry the planner derives today: UDC, unique = false, the current JwkRegistry class
-  // (0x471aadfa…409a) and this admin as constructor argument. It changes whenever that class does;
-  // services/backend/src/scripts/mainnet-registry-plan.test.ts checks this pin against the planner.
-  // The 10 December 2026 rehearsal deployed the earlier class at 0x7652fd18…e761 (see the runbook).
-  registry: '0x4a5464ae43b3fe4955c314f42bd72b1a9027fc67d18df5b171d43e8c0df6a4e',
+  // (0x265e8523…d558, with set_key's no-overwrite rule) and this admin as constructor argument. It
+  // changes whenever that class does; services/backend/src/scripts/mainnet-registry-plan.test.ts
+  // checks this pin against the planner. Not deployed on Sepolia yet: the 10 December 2026 rehearsal
+  // deployed earlier classes at 0x7652fd18…e761 and 0x4a5464ae…a4e (see the runbook).
+  registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
   // OAuth client of the hosted Sepolia keychain (kamui-offchain envs/sepolia google_client_id).
   googleRecoveryAud: '900868881003-qcgm36vr5rc31lcttr60d9nmqeb0f6ps.apps.googleusercontent.com',
   // Stand-ins for the governance multisig and the separate REVOKER holder: deployed Sepolia dev

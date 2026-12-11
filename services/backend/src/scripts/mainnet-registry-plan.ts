@@ -19,11 +19,12 @@ export const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201
 /** Already declared on mainnet (contracts/docs/mainnet-proof.md). */
 export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0';
 /**
- * The JwkRegistry with KEY_WRITER_ROLE and the delayed upgrade, key-writer grant and revoker
- * removal (contracts/src/jwt/registry.cairo), as `scarb build`
+ * The JwkRegistry with KEY_WRITER_ROLE, the delayed upgrade, key-writer grant and revoker
+ * removal, and `set_key` that never overwrites a kid ('KEY_EXISTS', runbook decision 7)
+ * (contracts/src/jwt/registry.cairo), as `scarb build`
  * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
  */
-export const JWK_REGISTRY_CLASS = '0x471aadfa2d19911f29617e9ee1984e8facb039c708b9a24ed87c68630c9409a';
+export const JWK_REGISTRY_CLASS = '0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558';
 /**
  * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
  * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,

@@ -390,27 +390,23 @@ fn the_registry_records_the_block_of_each_revocation() {
     assert_eq!(registry().last_revocation_block(), 0);
     assert_eq!(registry().revocation_count(), 0);
 
-    // The same material written again revokes nothing.
-    at_block(60);
-    registry().set_key(Issuer::Google, "kid-1", rsa_key(1));
-    assert_eq!(registry().last_revocation_block(), 0);
-
-    // Different material under the same kid withdraws trust from the old key.
+    // Replacing a key is removing it, which withdraws trust from the old key...
     at_block(70);
+    registry().remove_key(Issuer::Google, "kid-1");
+    assert_eq!(registry().last_revocation_block(), 70);
+    assert_eq!(registry().revocation_count(), 1);
+    // ...and then setting the new one, which revokes nothing more.
+    at_block(80);
     registry().set_key(Issuer::Google, "kid-1", rsa_key(100));
     assert_eq!(registry().last_revocation_block(), 70);
     assert_eq!(registry().revocation_count(), 1);
 
-    // So does removing a key, and removing a recovery aud.
-    at_block(80);
-    registry().remove_key(Issuer::Google, "kid-1");
-    assert_eq!(registry().last_revocation_block(), 80);
-    assert_eq!(registry().revocation_count(), 2);
+    // So does removing a recovery aud.
     at_block(90);
     IWhitelistedAudienceRecoverableDispatcher { contract_address: JWK_REGISTRY_ADDRESS }
         .remove_whitelisted(Issuer::Google, "aud2");
     assert_eq!(registry().last_revocation_block(), 90);
-    assert_eq!(registry().revocation_count(), 3);
+    assert_eq!(registry().revocation_count(), 2);
 }
 
 #[test]
@@ -469,7 +465,9 @@ fn a_proof_made_before_a_key_was_replaced_cannot_recover() {
     let env = setup();
     at_block(40);
     registry().set_key(Issuer::Google, "kid-1", rsa_key(1));
+    // Replaced: removed by the revoker, then set again (set_key never overwrites).
     at_block(100);
+    registry().remove_key(Issuer::Google, "kid-1");
     registry().set_key(Issuer::Google, "kid-1", rsa_key(500));
     recover_with_base(env, device(1), 99);
 }
@@ -485,11 +483,9 @@ fn a_proof_made_before_a_recovery_aud_was_removed_cannot_recover() {
 }
 
 #[test]
-fn adding_a_key_or_rewriting_the_same_one_does_not_cancel_proofs() {
+fn adding_keys_does_not_cancel_proofs() {
     let env = setup();
     at_block(100);
-    registry().set_key(Issuer::Google, "kid-1", rsa_key(1));
-    at_block(110);
     registry().set_key(Issuer::Google, "kid-1", rsa_key(1));
     at_block(120);
     registry().set_key(Issuer::Google, "kid-2", rsa_key(9));
@@ -532,8 +528,9 @@ fn replacing_a_key_cancels_an_override_queued_before_it() {
     ISocialRecoverableDispatcher { contract_address: env.account }
         .recover(device(1).public_key, array![].span());
 
-    // The key it was proven under is replaced.
+    // The key it was proven under is replaced (removed, then set again).
     at_block(70);
+    registry().remove_key(Issuer::Google, "kid-1");
     registry().set_key(Issuer::Google, "kid-1", rsa_key(500));
 
     // A week later the override must not finalize.
@@ -544,7 +541,7 @@ fn replacing_a_key_cancels_an_override_queued_before_it() {
 }
 
 #[test]
-fn an_override_survives_a_new_key_and_a_rewrite_of_the_same_key() {
+fn an_override_survives_a_new_key() {
     let env = setup();
     at_block(40);
     registry().set_key(Issuer::Google, "kid-1", rsa_key(1));
@@ -557,7 +554,6 @@ fn an_override_survives_a_new_key_and_a_rewrite_of_the_same_key() {
         .recover(device(1).public_key, array![].span());
 
     at_block(70);
-    registry().set_key(Issuer::Google, "kid-1", rsa_key(1));
     registry().set_key(Issuer::Google, "kid-2", rsa_key(9));
 
     start_cheat_block_timestamp_global(NOW + 604800 + 1);

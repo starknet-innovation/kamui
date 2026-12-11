@@ -103,7 +103,7 @@ test('the planner can only call read-only JSON-RPC methods', () => {
 
 describe('invokeV3Hash, the digest the KMS admin signs', () => {
   const sender = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
-  const registry = '0x75c837427cece6708a244ec2280602fe8ebdc6b8928bd3e136ac9cdf5a7f7f6';
+  const registry = '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403';
   const calls = [initializeCall(registry, [{ issuer: 0, aud: 'aud.apps.googleusercontent.com' }])];
   const bounds = {
     l1_gas: { max_amount: 0n, max_price_per_unit: 70_000_000_000_000n },
@@ -139,10 +139,10 @@ describe('invokeV3Hash, the digest the KMS admin signs', () => {
   });
 });
 // Computed once from the inputs above; a change in nonce, bounds, DA mode or calldata encoding breaks it.
-const KAT_INVOKE_HASH = '0x3e7972319e86c1d947f33f3ee4591cf0e88a1234c7fde45bae6b7e87cb45759';
+const KAT_INVOKE_HASH = '0x6b2e97371763bbc797c68812cf85865d5eabc9551ef3ba0b5b4a76dc03c62cb';
 
 test('C2 hands both roles to governance and renounces the admin role last', () => {
-  const registry = '0x75c837427cece6708a244ec2280602fe8ebdc6b8928bd3e136ac9cdf5a7f7f6';
+  const registry = '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403';
   const owner = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
   const calls = governanceHandoffCalls(registry, owner, '0xa11', '0xb22');
   expect(calls.map((c) => [c.entrypoint, ...(c.calldata as string[])])).toEqual([

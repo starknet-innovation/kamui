@@ -44,7 +44,7 @@ const noKms: K1Provider = { kind: 'gcp', keyId: MAINNET_RING,
   async publicKey() { throw new Error('must not contact KMS'); }, async signDigest() { throw new Error('must not contact KMS'); } };
 
 // ---- The planner's known-answer vector (services/backend/src/scripts/mainnet-registry-plan.test.ts) ----
-const KAT_INVOKE_HASH = '0x3e7972319e86c1d947f33f3ee4591cf0e88a1234c7fde45bae6b7e87cb45759';
+const KAT_INVOKE_HASH = '0x6b2e97371763bbc797c68812cf85865d5eabc9551ef3ba0b5b4a76dc03c62cb';
 const KAT_CALLS: Call[] = [{ contractAddress: MAINNET_PINS.registry, entrypoint: 'initialize',
   calldata: CallData.compile([1, 0, byteArray.byteArrayFromString('aud.apps.googleusercontent.com')]) }];
 const KAT_BOUNDS = {
