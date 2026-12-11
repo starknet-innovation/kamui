@@ -3,7 +3,7 @@
 // wallet-helpers.ts, answering through a fake popup.
 import { describe, expect, test } from 'bun:test';
 import { hash } from 'starknet';
-import { KamuiWallet, KamuiWalletError, type PopupEnvironment, type SessionEnd } from '../src';
+import { KamuiWallet, KamuiWalletError, loadConnection, type PopupEnvironment, type SessionEnd } from '../src';
 import { ACCOUNT, APP, FUTURE, TX, keychainAnswers, sessionRequest, world } from './wallet-helpers';
 
 // The popup relay's message, as popup.ts spells it (not exported: apps never post it themselves).
@@ -65,6 +65,45 @@ describe('KamuiWallet modes', () => {
     expect(new URL(popup.opened[2]!).pathname).toBe('/execute');
     expect(w.tab.navigatedTo).toEqual([]);
   });
+
+  for (const action of ['connect', 'renew'] as const) {
+    test(`popup mode: a late ${action} cannot restore or overwrite a disconnected session`, async () => {
+      const gate: Gate = {};
+      const popup = fakePopup(undefined, gate);
+      const w = world({ mode: 'popup', popup: { environment: popup.environment } });
+      const wallet = new KamuiWallet(w.options);
+      if (action === 'renew') await wallet.connect();
+      const accounts: string[][] = [];
+      wallet.on('accountsChanged', (a) => accounts.push(a));
+
+      let release = () => {};
+      gate.hold = new Promise<void>((resolve) => (release = resolve));
+      const pending = wallet[action]();
+      await tick();
+      wallet.disconnect();
+      expect(loadConnection(w.store)).toBeNull();
+      gate.hold = undefined;
+      const fresh = await wallet.connect();
+      release();
+      await expect(pending).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
+      expect(wallet.connection).toBe(fresh);
+      expect(await wallet.resume()).toBe(fresh);
+      expect(loadConnection(w.store)).toEqual(fresh);
+      expect(wallet.error).toBeNull();
+      expect(accounts).toEqual([[], [ACCOUNT]]);
+    });
+
+    test(`popup mode: overlapping ${action} requests share one popup`, async () => {
+      const popup = fakePopup();
+      const w = world({ mode: 'popup', popup: { environment: popup.environment } });
+      const wallet = new KamuiWallet(w.options);
+      if (action === 'renew') await wallet.connect();
+      const before = popup.opened.length;
+      const [a, b] = await Promise.all([wallet[action](), wallet[action]()]);
+      expect(a).toBe(b);
+      expect(popup.opened.length).toBe(before + 1);
+    });
+  }
 
   test('popup mode: a refusal rejects, keeps the wallet disconnected and is reported in `error`', async () => {
     const popup = fakePopup(() => ({ error: 'denied by the user' }));

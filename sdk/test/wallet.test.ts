@@ -2,7 +2,7 @@
 // load, and what it refuses to send. The page, the keychain and the node are faked in memory.
 import { describe, expect, test } from 'bun:test';
 import { hash, type TypedData } from 'starknet';
-import { KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, sessionSignTypedData, type KamuiWalletOptions, type SessionEnd } from '../src';
+import { KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
 import { ACCOUNT, FUTURE, GAME, KEYCHAIN, SEPOLIA, TOKEN, TX, fakeNode, keychainAnswers, sessionRequest, signInMessage, world } from './wallet-helpers';
 
 const move = { contractAddress: GAME, entrypoint: 'move', calldata: [] };
@@ -61,6 +61,38 @@ describe('connecting', () => {
     const later = new KamuiWallet(w.options);
     expect((await later.connect()).account).toBe(ACCOUNT);
     expect(w.tab.navigatedTo).toHaveLength(1);
+  });
+
+  test('disconnect while resuming invalidates the outstanding session check', async () => {
+    const w = await connected();
+    const wallet = new KamuiWallet(w.options);
+    const pending = wallet.resume();
+    wallet.disconnect();
+    expect(await pending).toBeNull();
+    expect(wallet.connection).toBeNull();
+    expect(await wallet.resume()).toBeNull();
+    expect(loadConnection(w.store)).toBeNull();
+  });
+
+  test('a stale dead-session check cannot erase a connection saved after disconnect', async () => {
+    const w = await connected();
+    const fresh = await connected();
+    w.node.state.alive = false;
+    const wallet = new KamuiWallet(w.options);
+    const pending = wallet.resume();
+    wallet.disconnect();
+    storeConnection(fresh.wallet.connection!, w.store);
+    expect(await pending).toBeNull();
+    expect(loadConnection(w.store)).toEqual(fresh.wallet.connection);
+  });
+
+  test('disconnect while connect awaits resume prevents a redirect', async () => {
+    const w = world();
+    const wallet = new KamuiWallet(w.options);
+    const pending = wallet.connect();
+    wallet.disconnect();
+    await expect(pending).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
+    expect(w.tab.navigatedTo).toEqual([]);
   });
 
   test('resume reads the page once, however often it is called', async () => {
