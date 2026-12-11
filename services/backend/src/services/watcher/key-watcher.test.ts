@@ -221,7 +221,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(first.code).toBe(0);
     expect(first.result!.unverifiable.map((e) => e.kid)).toEqual(['old']);
     const boundary = block;
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS, missing_keys: [] });
     // Between two scheduled runs an attacker sets a key and removes it again.
     events.push(keySet('attacker-kid', OTHER_N), keyRemoved('attacker-kid'));
     const second = await stateful(deps, path);
@@ -251,13 +251,13 @@ describe('--once with WATCHER_STATE_FILE', () => {
     deps.provider.getEvents = async (filter: any) => { toBlocks.push(filter.to_block); return getEvents(filter); };
     const run = await stateful(deps, path);
     expect(run).toMatchObject({ code: 0, boundary: head });
-    // Two reads, both pinned to the captured head: the key events, then every other event.
-    expect(toBlocks).toEqual([{ block_number: head }, { block_number: head }]);
+    // One read pinned to the captured head: both key and governance events are partitioned from it.
+    expect(toBlocks).toEqual([{ block_number: head }]);
   });
 
   test('a node behind the stored boundary cannot be checked: exit 2, state untouched', async () => {
     const path = stateFile();
-    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x01', last_checked_block: block + 100 }));
+    writeFileSync(path, JSON.stringify({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x01', last_checked_block: block + 100, last_checked_block_hash: blockHashOf(block + 100), registry_class_hash: CLASS, missing_keys: [] }));
     const before = readFileSync(path, 'utf8');
     const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
     const run = await stateful(deps, path);
@@ -266,28 +266,27 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
-  test('a corrupt state file, or one for another chain or registry, is refused', async () => {
+  test('a corrupt or legacy (v1/v2) state file, or one for another chain or registry, is refused', async () => {
     const path = stateFile();
-    for (const text of ['', '{', '[]', 'null', JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 1 }),
-      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: -1 }),
-      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: '5' }),
-      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: 'nope', last_checked_block: 5 }),
-      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, extra: 1 }),
-      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1' }),
-      JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: 'nope' }),
-      JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: 5 }),
+    for (const text of ['', '{', '[]', 'null',
+      JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5 }),
+      JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1' }),
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: -1, last_checked_block_hash: '0x1', registry_class_hash: '0x2' }),
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: '5', last_checked_block_hash: '0x1', registry_class_hash: '0x2' }),
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: 'nope', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' }),
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2', extra: 1 }),
+      JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: 'nope', registry_class_hash: '0x2' }),
       JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1' }),
       JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: 'nope' }),
-      JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' }),
       JSON.stringify({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' })]) {
       writeFileSync(path, text);
       await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
       const { deps } = watcher([], {});
       await expect(watchOnceWithState(deps, path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
     }
-    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_MAIN', registry_address: '0x1', last_checked_block: 5 }));
+    writeFileSync(path, JSON.stringify({ version: 3, chain: 'SN_MAIN', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' }));
     await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_MISMATCH');
-    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x2', last_checked_block: 5 }));
+    writeFileSync(path, JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x2', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' }));
     await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_MISMATCH');
     expect(await readWatcherState(join(path, '..', 'absent.json'), binding)).toBeNull();
   });
@@ -342,23 +341,19 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
-  test('a version 1 state file (no hash) is accepted once, then rewritten as version 2 with the hash', async () => {
+  test('a version 3 state file is accepted on read and upgraded to version 4 on the next write', async () => {
     const path = stateFile();
     const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
     const boundary = block;
-    writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x01', last_checked_block: boundary - 1 }));
+    writeFileSync(path, JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x01', last_checked_block: boundary - 1, last_checked_block_hash: blockHashOf(boundary - 1), registry_class_hash: CLASS }));
     const run = await stateful(deps, path);
     expect(run.code).toBe(0);
-    expect(run.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(true);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
-    const next = await stateful(deps, path);
-    expect(next.code).toBe(0);
-    expect(next.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(false);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS, missing_keys: [] });
   });
 
   test('a configured start block after the stored boundary is refused before the pass', async () => {
     const path = stateFile();
-    writeFileSync(path, JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 50, last_checked_block_hash: blockHashOf(50) }));
+    writeFileSync(path, JSON.stringify({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 50, last_checked_block_hash: blockHashOf(50), registry_class_hash: CLASS, missing_keys: [] }));
     const before = readFileSync(path, 'utf8');
     const { deps } = watcher([], {});
     let rpc = 0;
@@ -380,7 +375,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     // A leftover from the old fixed name is not reused.
     writeFileSync(`${path}.tmp`, 'stale');
     writeWatcherState(path, binding, 7, '0xabc', '0x0def');
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef' });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef', missing_keys: [] });
     expect(readFileSync(`${path}.tmp`, 'utf8')).toBe('stale');
     expect(readdirSync(dir).sort()).toEqual(['watcher-state.json', 'watcher-state.json.tmp']);
     // The rename fails (the target is a directory): the error surfaces and no temporary file is left.
@@ -408,7 +403,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     while (!finished) {
       if (existsSync(path)) {
         const state = await readWatcherState(path, binding);
-        expect(state).toMatchObject({ version: 3 });
+        expect(state).toMatchObject({ version: 4, missing_keys: [] });
         reads++;
       }
       await Bun.sleep(1);
@@ -648,15 +643,15 @@ describe('registry administration', () => {
     } finally { classHash = CLASS; }
   });
 
-  test('class hash: a version 2 state file has none, so the next successful run records it; the read is pinned to the captured head', async () => {
+  test('class hash: the read is pinned to the captured head and normalized when written to version 4', async () => {
     const path = stateFile();
     const { deps } = watcher([], {});
-    writeFileSync(path, JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block) }));
+    writeFileSync(path, JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS }));
     const reads: unknown[] = [];
     deps.provider.getClassHashAt = async (_address, blockId) => { reads.push(blockId); return '0x0' + CLASS.slice(2); };
     expect((await stateful(deps, path)).code).toBe(0);
     expect(reads).toEqual([block]);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS, missing_keys: [] });
   });
 
   test('class hash: a read that fails or is not a felt fails the pass, never reports unchanged', async () => {
@@ -934,7 +929,7 @@ describe('grace period for a published key missing from the registry', () => {
     } finally { setLogSink(previous); }
   });
 
-  test('--once with a state file: first sightings round-trip through version 4, the alert fires after the grace period, and a stored key returns the file to version 3', async () => {
+  test('--once with a state file: first sightings round-trip through version 4, the alert fires after the grace period, and a stored key clears missing_keys', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
     const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
     const { deps, clock, stored } = setup(['g-1', 'g-new'], ['g-1']);
@@ -955,10 +950,10 @@ describe('grace period for a published key missing from the registry', () => {
     expect(late.code).toBe(1);
     expect(late.result!.alerts.map((a) => [a.reason, a.kid, a.missingForSeconds])).toEqual([['REGISTRY_KEY_MISSING', 'g-new', 10800]]);
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(1);
-    // The rotator writes it: exit 0, entry cleared, the file is version 3 again (readable by older images).
+    // The rotator writes it: exit 0, entry cleared, the file stays version 4 with empty missing_keys.
     stored.push('g-new');
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS, missing_keys: [] });
   });
 
   test('--once with a state file: an unrelated open alert does not restart a missing key\'s grace period', async () => {
@@ -995,21 +990,14 @@ describe('grace period for a published key missing from the registry', () => {
     expect(JSON.parse(readFileSync(path, 'utf8')).last_checked_block).toBe(boundary.last_checked_block);
   });
 
-  test('older state files (versions 1, 2, 3) are still read and start the grace period now; malformed version 4 files are refused', async () => {
+  test('version 3 state files are still read and start the grace period now; malformed version 4 files are refused', async () => {
     const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
     const dir = mkdtempSync(join(tmpdir(), 'kamui-watcher-'));
-    const older = [
-      { version: 1, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block },
-      { version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block) },
-      { version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS },
-    ];
-    for (const [i, state] of older.entries()) {
-      const path = join(dir, `v${i + 1}.json`);
-      writeFileSync(path, JSON.stringify(state));
-      const { deps } = setup(['g-1', 'g-new'], ['g-1']);
-      expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ version: 4, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
-    }
+    const v3Path = join(dir, 'v3.json');
+    writeFileSync(v3Path, JSON.stringify({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS }));
+    const { deps } = setup(['g-1', 'g-new'], ['g-1']);
+    expect((await watchOnceWithState(deps, v3Path, binding)).code).toBe(0);
+    expect(JSON.parse(readFileSync(v3Path, 'utf8'))).toMatchObject({ version: 4, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
     const base = { version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' };
     const entry = { iss: GOOGLE, kid: 'k', first_seen: '2026-12-11T00:00:00.000Z' };
     const path = join(dir, 'v4.json');

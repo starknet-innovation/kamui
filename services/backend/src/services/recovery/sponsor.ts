@@ -99,7 +99,6 @@ export function requireSignedFeeBounds(estimate: { overall_fee: bigint | string 
 
 export async function sponsorOutsideExecution(body: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null): Promise<SponsorResult> {
   const req = parseSponsorRequest(body);
-  await ctx.assertPaidAvailable?.();
   try {
     ctx.funding.authorizeApp(appKey, credential);
   } catch (e) {
@@ -159,7 +158,6 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
       // Both local and external sends are debited before the call that may submit.
       // Even a thrown local RPC answer can conceal acceptance: never release that attempt.
       const send = async () => {
-        await ctx.assertPaidAvailable?.();
         try {
           await ctx.funding.debit({ kind: 'sponsor', account: req.account, appKey, credential, maxFee: fee, external: Boolean(ctx.paymaster) });
         } catch (e) {

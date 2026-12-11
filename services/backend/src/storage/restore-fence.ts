@@ -1,6 +1,7 @@
 // Host-owned state outside PGDATA. A stale PostgreSQL restore must never restore
 // its own admission permission. The API mounts this file read-only.
 import { readFileSync, lstatSync, fstatSync, mkdirSync, openSync, writeFileSync, fsyncSync, fchmodSync, closeSync, renameSync, unlinkSync, rmdirSync, constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../http';
@@ -18,12 +19,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/;
 export const RESTORE_REPLAY_WAIT_MS = 600_000;
 
-export function readRestoreGate(path: string): RestoreGate {
+function parseRestoreGate(text: string): RestoreGate {
+  const value = JSON.parse(text) as RestoreGate;
+  if (value.version !== 1 || !['blocked', 'ready'].includes(value.state) || !UUID.test(value.generation)
+    || !['fresh', 'restore'].includes(value.reason) || !Number.isSafeInteger(value.changedAt) || value.changedAt <= 0
+    || (value.state === 'ready' && (!['fresh', 'restored'].includes(value.mode!) || (value.mode === 'fresh') !== (value.reason === 'fresh') || (typeof value.reviewRef !== 'string' || !REF.test(value.reviewRef))))) throw new Error();
+  return value;
+}
+
+function readRestoreGateSync(path: string): RestoreGate {
   try {
     if (!isAbsolute(path)) throw new Error();
-    // Open once without following a symlink, then check and read that same descriptor, so the
-    // file cannot be swapped between the check and the read. O_NONBLOCK keeps a FIFO from
-    // blocking the open before the regular-file check can refuse it.
     const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     let text: string;
     try {
@@ -31,18 +37,31 @@ export function readRestoreGate(path: string): RestoreGate {
       if (!stat.isFile() || stat.size > 4096) throw new Error();
       text = readFileSync(descriptor, 'utf8');
     } finally { closeSync(descriptor); }
-    const value = JSON.parse(text) as RestoreGate;
-    if (value.version !== 1 || !['blocked', 'ready'].includes(value.state) || !UUID.test(value.generation)
-      || !['fresh', 'restore'].includes(value.reason) || !Number.isSafeInteger(value.changedAt) || value.changedAt <= 0
-      || (value.state === 'ready' && (!['fresh', 'restored'].includes(value.mode!) || (value.mode === 'fresh') !== (value.reason === 'fresh') || (typeof value.reviewRef !== 'string' || !REF.test(value.reviewRef))))) throw new Error();
-    return value;
+    return parseRestoreGate(text);
+  } catch { throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED'); }
+}
+
+export async function readRestoreGate(path: string): Promise<RestoreGate> {
+  try {
+    if (!isAbsolute(path)) throw new Error();
+    // Open once without following a symlink, then check and read that same descriptor, so the
+    // file cannot be swapped between the check and the read. O_NONBLOCK keeps a FIFO from
+    // blocking the open before the regular-file check can refuse it.
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let text: string;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 4096) throw new Error();
+      text = await handle.readFile('utf8');
+    } finally { await handle.close(); }
+    return parseRestoreGate(text);
   } catch { throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED'); }
 }
 
 /** Legacy developer setups may omit the gate; lean hosting must configure it. */
-export function assertRestoreReady(env: Record<string, string | undefined>): void {
+export async function assertRestoreReady(env: Record<string, string | undefined>): Promise<void> {
   if (!env.RESTORE_GATE_FILE) return;
-  if (readRestoreGate(env.RESTORE_GATE_FILE).state !== 'ready') throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED');
+  if ((await readRestoreGate(env.RESTORE_GATE_FILE)).state !== 'ready') throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED');
 }
 
 function writeGate(path: string, value: RestoreGate): void {
@@ -106,7 +125,7 @@ export type RestoreAcknowledgement = {
 
 export function acknowledgeRestoreGate(path: string, acknowledgement: RestoreAcknowledgement, now = Date.now()): RestoreGate {
   return withGateLock(path, () => {
-  const gate = readRestoreGate(path);
+  const gate = readRestoreGateSync(path);
   const a = acknowledgement;
   if (gate.state !== 'blocked' || a.version !== 1 || a.generation !== gate.generation || typeof a.reviewRef !== 'string' || !REF.test(a.reviewRef)
     || a.apiAndRotatorStopped !== true || a.originalWriterCannotRestart !== true || !['fresh', 'restored'].includes(a.mode)) throw new Error('RESTORE_ACKNOWLEDGEMENT_INVALID');

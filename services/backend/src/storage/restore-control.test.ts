@@ -38,19 +38,19 @@ async function control(...args: string[]) {
   });
   return { code: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
 }
-const acknowledgement = () => ({ version: 1, generation: readRestoreGate(gate).generation, mode: 'fresh', reviewRef: 'local-gate-cli-drill', apiAndRotatorStopped: true, originalWriterCannotRestart: true });
+const acknowledgement = async () => ({ version: 1, generation: (await readRestoreGate(gate)).generation, mode: 'fresh', reviewRef: 'local-gate-cli-drill', apiAndRotatorStopped: true, originalWriterCannotRestart: true });
 
 integration('operator CLI loads scoped DB secret, allows empty first setup and refuses reuse or fresh acknowledgement of restored data', async () => {
   expect((await control('initialize')).code).toBe(0);
-  const checklist = join(dir, 'ack.json'); writeFileSync(checklist, JSON.stringify(acknowledgement()));
+  const checklist = join(dir, 'ack.json'); writeFileSync(checklist, JSON.stringify(await acknowledgement()));
   const first = await control('acknowledge', checklist);
   expect(first.code).toBe(0); expect(JSON.parse(first.stdout)).toEqual({ status: 'ready', mode: 'fresh' });
   expect(first.stdout + first.stderr).not.toContain('postgres://');
   expect((await control('initialize')).code).toBe(1);
   expect((await control('block')).code).toBe(0);
-  writeFileSync(checklist, JSON.stringify(acknowledgement()));
+  writeFileSync(checklist, JSON.stringify(await acknowledgement()));
   expect((await control('acknowledge', checklist)).code).toBe(1);
-  expect(readRestoreGate(gate).state).toBe('blocked');
+  expect((await readRestoreGate(gate)).state).toBe('blocked');
 });
 
 integration('fresh acknowledgement refuses a nonempty initialized database while preserving the blocked gate', async () => {
@@ -58,8 +58,8 @@ integration('fresh acknowledgement refuses a nonempty initialized database while
   expect((await control('initialize')).code).toBe(0);
   await sql`CREATE TABLE funding_debits (id TEXT PRIMARY KEY)`;
   await sql`INSERT INTO funding_debits (id) VALUES ('fixture')`;
-  const checklist = join(dir, 'ack.json'); writeFileSync(checklist, JSON.stringify(acknowledgement()));
+  const checklist = join(dir, 'ack.json'); writeFileSync(checklist, JSON.stringify(await acknowledgement()));
   const refused = await control('acknowledge', checklist);
   expect(refused.code).toBe(1); expect(refused.stderr).toContain('RESTORE_FRESH_DATABASE_NOT_EMPTY');
-  expect(readRestoreGate(gate).state).toBe('blocked');
+  expect((await readRestoreGate(gate)).state).toBe('blocked');
 });

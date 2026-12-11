@@ -95,9 +95,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
   const parsed = parseGuardianRecovery(body, now());
   const funding = ctx.funding;
   if (!funding || funding.durable === false || !funding.lastGuardianRelayAttempt || !funding.debitGuardianRelayAttempt) throw new HttpError(503, 'DURABLE_FUNDING_REQUIRED');
-  await ctx.assertPaidAvailable?.();
   return withRelayerLock(ctx.relayer as Account, async () => {
-    await ctx.assertPaidAvailable?.();
     if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503, 'WALLET_CHAIN_MISMATCH');
     let classHash: string;
     try { classHash = await ctx.provider.getClassHashAt(parsed.account); }
@@ -125,7 +123,6 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     // whatever happens to the answer, the next attempt is judged by this hash's receipt.
     const signed = await ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n });
     const transaction_hash = signedTransactionHash(signed, ctx.chainId);
-    await ctx.assertPaidAvailable?.();
     await funding.debitGuardianRelayAttempt!(
       { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
       { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },

@@ -98,7 +98,7 @@ const ROLE_FIELDS = new Set(['role', 'previous_admin_role', 'new_admin_role']);
 /** How many raw felts of an undecoded event are reported. */
 const RAW_FELTS = 16;
 
-type RawEvent = { keys: string[]; data: string[]; block_number?: number; transaction_hash?: string };
+export type RawEvent = { keys: string[]; data: string[]; block_number?: number; transaction_hash?: string };
 
 function raw(event: RawEvent): Record<string, string> {
   const list = (felts: unknown) => (Array.isArray(felts) ? felts.slice(0, RAW_FELTS).map(String).join(',') : '');
@@ -145,7 +145,7 @@ export function parseGovernanceEvent(event: RawEvent, knownAudiences: KnownAudie
   return { source: 'governance', reason: layout.reason, detail, ...at };
 }
 
-type EventsProvider = {
+export type EventsProvider = {
   getEvents(filter: {
     address: string;
     from_block: { block_number: number };
@@ -156,9 +156,9 @@ type EventsProvider = {
   }): Promise<{ events: RawEvent[]; continuation_token?: string }>;
 };
 
-/** Every event of the registry from `fromBlock` other than `KeySet` and `KeyRemoved`, oldest first. No key filter, so unknown events are included. */
-export async function governanceEvents(provider: EventsProvider, address: string, fromBlock: number, toBlock: 'latest' | number = 'latest', knownAudiences: KnownAudience[] = []): Promise<GovernanceAlert[]> {
-  const out: GovernanceAlert[] = [];
+/** Every raw event of the registry from `fromBlock`, oldest first. No key filter, so key, governance and unknown events are all fetched in one scan. */
+export async function fetchRegistryEvents(provider: EventsProvider, address: string, fromBlock: number, toBlock: 'latest' | number = 'latest'): Promise<RawEvent[]> {
+  const out: RawEvent[] = [];
   let continuation_token: string | undefined;
   do {
     const chunk = await provider.getEvents({
@@ -169,12 +169,20 @@ export async function governanceEvents(provider: EventsProvider, address: string
       chunk_size: 1000,
       continuation_token,
     });
-    for (const event of chunk.events) {
-      const parsed = parseGovernanceEvent(event, knownAudiences);
-      if (parsed) out.push(parsed);
-    }
+    out.push(...chunk.events);
     continuation_token = chunk.continuation_token;
   } while (continuation_token);
+  return out;
+}
+
+/** Every event of the registry from `fromBlock` other than `KeySet` and `KeyRemoved`, oldest first. No key filter, so unknown events are included. */
+export async function governanceEvents(provider: EventsProvider, address: string, fromBlock: number, toBlock: 'latest' | number = 'latest', knownAudiences: KnownAudience[] = []): Promise<GovernanceAlert[]> {
+  const rawEvents = await fetchRegistryEvents(provider, address, fromBlock, toBlock);
+  const out: GovernanceAlert[] = [];
+  for (const event of rawEvents) {
+    const parsed = parseGovernanceEvent(event, knownAudiences);
+    if (parsed) out.push(parsed);
+  }
   return out;
 }
 
