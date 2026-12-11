@@ -50,16 +50,15 @@ equals the envelope's kind and is non-zero; the slot is occupied. STARK payloads
 directly (`[r, s]`, range-checked by OpenZeppelin's helper). Other kinds go to
 `verify_with_class`: a missing class, a panic, an error or any answer but `true` is `false`.
 
-`is_valid_signature` is a view and cannot set the reentrancy flag; it calls the verifier
-without it. The transaction paths set the flag, which matters only for an honest class
-(section 5).
+`is_valid_signature` is a view; it calls the pinned verifier from any caller. No path sets a
+reentrancy flag around the call (section 5).
 
 ## 4. The verifier class is the trust root
 
 A library-called class executes with the account's storage and address. It can read and write
 any slot, emit events as the account, call out, reenter, and replace the account's class. Nothing
-inside the account contains a malicious class; the reentrancy flag protects only against honest
-mistakes (section 5).
+inside the account contains a malicious class, so the only control is which classes can run
+(below).
 
 Library calls are not a choice. Starknet's validation rules forbid `__validate__` from calling
 functions in external contracts (so that one account's storage cannot invalidate another's
@@ -94,20 +93,19 @@ owners can propose the same change again.
 
 ## 5. Reentrancy
 
-`Owners_inside_verifier` is set around every `verify` and `validate_pubkey` dispatch on the
-transaction paths. `OwnersComponent::assert_only_self` asserts the caller is the account and the
-flag is unset; every account-only function in the owner set, the guardians, the sessions (through
-`HasAccountOwner`), the spending policies and the social component goes through it. The flag is a
-storage write in `__validate__` for non-STARK owners; it is written back to `false` in the same
-call, so it leaves no state diff.
+There is no reentrancy flag. Earlier classes set `Owners_inside_verifier` around every verifier
+dispatch, so that an honest class calling back into the account by mistake would be refused. It
+was removed together with the runtime verifier registry (#95): the only classes that can run are
+the three pinned in `src/signer/classes.cairo`, and each was reviewed to make no syscalls and no
+calls back into the account (section 4). A flag would never have stopped a malicious class
+anyway, since a library-called class runs in the account's storage and can clear it.
 
-What the flag is for: an honest class that calls back into the account, through a dispatcher or
-by mistake, finds every account-only function closed and gets a refusal. What it is not: a
-boundary against a malicious class, since a library-called class runs in the account's storage.
-Pinning the three reviewed classes at compile time (section 4) is the control.
+`OwnersComponent::assert_only_self` asserts only that the caller is the account. Every
+account-only function in the owner set, the guardians, the sessions (through `HasAccountOwner`),
+the spending policies and the social component goes through it.
 
-`is_valid_signature` is a view and cannot set the flag; it calls the pinned verifier without it,
-from any caller. For the three shipped classes this changes nothing, since none of them call back.
+Adding a verifier kind means a new `KamuiAccount` class. If that class could call back, the flag
+(or an equivalent guard) has to come back with it.
 
 ## 6. Guardian recovery: bindings and invariants
 
@@ -174,9 +172,10 @@ scoring only), backup flags.
   outside execution.
 - SHHH does not revoke sessions on owner changes; Kamui does (D5), and extends it to guardian
   recovery.
-- SHHH's reentrancy flag is set around `verify` and `validate_pubkey`; Kamui asserts it in every
-  account-only function through one helper. Neither flag stops a malicious class (section 5);
-  pinning reviewed classes per `KamuiAccount` class is the control.
+- SHHH sets a reentrancy flag around `verify` and `validate_pubkey`; Kamui has none, because it
+  runs only three pinned, reviewed classes that never call back (section 5). A flag would not
+  stop a malicious class either; pinning reviewed classes per `KamuiAccount` class is the
+  control.
 - WebAuthn: UV flag, r/s range, low-s, fixed challenge position, closing quote and comma, size
   bounds added; `challenge_offset` and `y_parity` removed from the envelope.
 - Owner threshold (SHHH V8.5's N-of-M for owners) is not ported: owners stay 1-of-N as in Kamui.
