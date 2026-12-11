@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { RpcError, hash } from 'starknet';
+import { RpcError, hash, type Account } from 'starknet';
 import { shortStringFelt } from '../../short-string';
 import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
 import { MemoryFunding, disabledFundingPolicy, type FundingDebit, type GuardianRelayAttempt } from '../sponsor/funding';
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryContext, type GuardianRecoveryRequest } from './guardian-recovery';
-import { signedTransactionHash } from './transaction';
+import { signedTransactionHash, withRelayerLock } from './transaction';
 import fixture from './fixtures/invoke-v3.json';
 
 const now = 1_800_000_000, chainId = fixture.chainId, account = '0x123', classHash = '0x456';
@@ -62,6 +62,42 @@ function context() {
   };
   return { ctx, seen, chain };
 }
+
+test('a restore blocked while waiting for the relayer lock stops guardian work before RPC', async () => {
+  const { ctx, seen } = context();
+  let blocked = false;
+  ctx.assertPaidAvailable = async () => {
+    if (blocked) throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED');
+  };
+  await ctx.assertPaidAvailable();
+  let pending!: Promise<unknown>;
+  await withRelayerLock(ctx.relayer as Account, async () => {
+    pending = sponsorGuardianRecovery({ account, action: 'clear' }, ctx);
+    blocked = true;
+  });
+  await expect(pending).rejects.toThrow('RESTORE_RECONCILIATION_REQUIRED');
+  expect(seen.rpc).toBe(0);
+  expect(seen.signed).toBe(0);
+  expect(seen.debits).toHaveLength(0);
+  expect(seen.sent).toHaveLength(0);
+});
+
+test('a restore blocked during guardian signing records no attempt and sends nothing', async () => {
+  const requests: GuardianRecoveryRequest[] = [
+    { account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: ['0xabc'] },
+    { account, action: 'clear' },
+  ];
+  for (const request of requests) {
+    const { ctx, seen } = context();
+    ctx.assertPaidAvailable = async () => {
+      if (seen.signed) throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED');
+    };
+    await expect(sponsorGuardianRecovery(request, ctx)).rejects.toThrow('RESTORE_RECONCILIATION_REQUIRED');
+    expect(seen.signed).toBe(1);
+    expect(seen.debits).toHaveLength(0);
+    expect(seen.sent).toHaveLength(0);
+  }
+});
 
 test('initiation, finalization and clearing build the account calls and pay one attempt per account, action and recovery nonce', async () => {
   const parsed = parseGuardianRecovery(initiate(), now);
