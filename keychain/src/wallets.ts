@@ -3,10 +3,11 @@
 // the EIP191_SECP256K1 kind. The device signed in here sends the change through wallet
 // sponsorship; the wallet only signs the ownership acceptance.
 //
-// The three kinds an account is born with include STARK_SNIP12, so a Starknet wallet can be
-// added at once. An Ethereum wallet needs the EIP-191 verifier class, which an account adopts
-// through its timelocked registry: the device proposes the class, 48 hours pass, anyone executes
-// the proposal, and only then does `add_owner_of_kind` accept the kind.
+// Current KamuiAccount classes ship with STARK_SNIP12 and EIP191_SECP256K1 pinned, so both
+// Starknet and Ethereum wallets can be added at once. Accounts deployed on the previous class
+// still adopt EIP191_SECP256K1 through their timelocked registry when configured: the device
+// proposes the class, 48 hours pass, anyone executes the proposal, and only then does
+// `add_owner_of_kind` accept the kind.
 import {
   KamuiReader,
   OWNER_KINDS,
@@ -126,9 +127,9 @@ export type Eip191Status =
   | { state: 'none' };
 
 export async function eip191Status(reader: KamuiReader): Promise<Eip191Status> {
+  if (BigInt(await reader.verifierClass(OWNER_KINDS.EIP191_SECP256K1)) !== 0n) return { state: 'accepted' };
   const classHash = eip191Class();
   if (!classHash) return { state: 'unconfigured' };
-  if (BigInt(await reader.verifierClass(OWNER_KINDS.EIP191_SECP256K1)) !== 0n) return { state: 'accepted' };
   const proposal = await reader.verifierProposal(OWNER_KINDS.EIP191_SECP256K1, classHash);
   if (!proposal) return { state: 'none' };
   return { ...proposal, state: 'proposed', ready: proposal.op.validAfter <= Math.floor(Date.now() / 1000) };

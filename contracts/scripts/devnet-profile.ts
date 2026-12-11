@@ -216,7 +216,7 @@ async function record(label: string, account: string, txHash: string) {
 // DevAccount: the production owner, session and outside-execution code with a plain owner key.
 // The social account cannot be used here because a devnet has no SNIP-36 proofs. The three
 // verifier classes must be declared for library calls to reach them.
-for (const name of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier']) await declare(name);
+for (const name of ['WebAuthnP256Verifier', 'StarkSnip12Verifier', 'EIP191Secp256k1Verifier']) await declare(name);
 const accountClass = await declare('DevAccount');
 const targetClass = await declare('Target');
 const accountAddress = await deploy(accountClass, [ec.starkCurve.getStarkKey(OWNER_KEY)]);

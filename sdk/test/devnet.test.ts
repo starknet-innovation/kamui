@@ -30,11 +30,7 @@ import {
   walletOwnerSigner,
   evmOwnerSigner,
   evmPubkeyFelts,
-  executeVerifierClassCall,
-  proposeVerifierClassCall,
   proposedOps,
-  verifierOpId,
-  VERIFIER_TIMELOCK_SECONDS,
   eip191Digest,
   GUARDIAN_ADD_TIMELOCK_SECONDS,
   GUARDIAN_RECOVERY_DELAY_SECONDS,
@@ -169,7 +165,7 @@ describe.skipIf(!devnetUp)('devnet', () => {
     const [first] = await rpc<{ address: string; private_key: string }[]>('devnet_getPredeployedAccounts', {});
     relayer = new Account({ provider, address: first!.address, signer: first!.private_key });
     // The verifier classes the account library-calls for owners that are not a device key.
-    for (const verifier of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier']) await declare(verifier);
+    for (const verifier of ['WebAuthnP256Verifier', 'StarkSnip12Verifier', 'EIP191Secp256k1Verifier']) await declare(verifier);
     account = await deploy(await declare('DevAccount'), [owner.publicKey]);
     target = await deploy(await declare('Target'), []);
     await rpc('devnet_mint', { address: account, amount: Number(100n * STRK), unit: 'FRI' });
@@ -431,41 +427,12 @@ describe.skipIf(!devnetUp)('devnet', () => {
     const dead = await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: passkey, slot: slot!, window });
     expect(await refusal(dead)).toContain('invalid signature');
   }, TIMEOUT);
-  test('the account adopts the EIP-191 class through its registry and an Ethereum key becomes an owner', async () => {
-    // Windows come from the chain's clock: this test moves it two days ahead, and a devnet kept
-    // between runs is already ahead of this machine.
+  test('an Ethereum key becomes an owner using the pinned EIP-191 verifier', async () => {
+    // Windows come from the chain's clock: a devnet kept between runs may be ahead of this machine.
     const later = async () => ({ executeBefore: Number(((await provider.getBlock('latest')) as any).timestamp) + 3600 });
     const asOwnerLater = async (calls: Call[]) => relay(ownerOutsideExecution({ chainId, account, calls, ownerPrivateKey: owner.privateKey, window: await later() }));
-    // Every registry class declares; the EIP-191 one is adopted below.
-    const classes: Record<string, string> = {};
-    for (const name of ['Secp256k1Verifier', 'EIP191Secp256k1Verifier', 'EIP712Secp256k1Verifier', 'P256Verifier', 'Ed25519Verifier', 'JwtES256AppleVerifier', 'JwtES256AppleSubVerifier']) classes[name] = await declare(name);
     const kind = OWNER_KINDS.EIP191_SECP256K1;
-    const classHash = classes['EIP191Secp256k1Verifier']!;
-    expect(BigInt(await reader.verifierClass(kind))).toBe(0n);
-
-    // The owner proposes; the op id is in the receipt and is the one the SDK computes.
-    const proposal = ownerOutsideExecution({ chainId, account, calls: [proposeVerifierClassCall(account, kind, classHash)], ownerPrivateKey: owner.privateKey, window: await later() });
-    const { transaction_hash } = await relayer.execute(proposal);
-    const receipt = (await provider.waitForTransaction(transaction_hash)) as any;
-    expect(receipt.execution_status).toBe('SUCCEEDED');
-    const [op] = proposedOps(account, receipt);
-    expect(op).toBeDefined();
-    expect(op!.kind).toBe('ADD_VERIFIER');
-    const found = await reader.verifierProposal(kind, classHash);
-    expect(found).not.toBeNull();
-    expect(BigInt(found!.opId)).toBe(BigInt(op!.opId));
-    expect(BigInt(verifierOpId(kind, classHash, 0))).toBe(BigInt(op!.opId));
-    expect(found!.op.validAfter).toBe(op!.validAfter);
-    // Only the account executes it (a proposed class must never run on a stranger's call), and
-    // not before the timelock.
-    const execute = executeVerifierClassCall(account, op!.opId, kind, classHash);
-    expect(await refusal(execute)).toContain('Account: unauthorized');
-    expect(await refusal(ownerOutsideExecution({ chainId, account, calls: [execute], ownerPrivateKey: owner.privateKey, window: await later() }))).toContain('timelock not met');
-
-    await rpc('devnet_increaseTime', { time: VERIFIER_TIMELOCK_SECONDS + 1 });
-    await relay(ownerOutsideExecution({ chainId, account, calls: [execute], ownerPrivateKey: owner.privateKey, window: await later() }));
-    expect(BigInt(await reader.verifierClass(kind))).toBe(BigInt(classHash));
-    expect(await reader.verifierProposal(kind, classHash)).toBeNull();
+    expect(BigInt(await reader.verifierClass(kind))).not.toBe(0n);
 
     // An Ethereum key behind personal_sign: the acceptance reveals its public key.
     const priv = secp256k1.utils.randomSecretKey();
