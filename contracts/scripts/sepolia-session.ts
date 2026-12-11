@@ -20,7 +20,7 @@ import {
   type Call,
   type Signature,
 } from 'starknet';
-import { shortStringFelt } from './short-string';
+import { shortStringFelt } from '../../sdk/src/utils';
 
 const [accountAddress, keyFile] = process.argv.slice(2);
 if (!accountAddress || !keyFile) throw new Error('usage: sepolia-session.ts <account> <device key file>');

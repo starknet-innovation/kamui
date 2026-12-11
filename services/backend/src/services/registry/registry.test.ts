@@ -251,30 +251,12 @@ describe('authorisation', () => {
 });
 
 describe('storage', () => {
-  test('the journal mode is explicit: a rollback journal by default, never WAL unless asked', () => {
+  test('the journal mode is DELETE (rollback journal)', () => {
     const path = `${import.meta.dir}/../../../data/test-${process.pid}.sqlite`;
-    const store = new RegistryStore(path);
-    expect(store.journalMode).toBe('delete');
-    store.close();
-    const wal = new RegistryStore(path, undefined, 'wal');
-    expect(wal.journalMode).toBe('wal');
-    wal.close();
-    for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(path + suffix, { force: true });
-    expect(() => new RegistryStore(':memory:', undefined, 'off')).toThrow('REGISTRY_JOURNAL_MODE');
-  });
-
-  test('WAL is refused on a network volume; DELETE is fine there, and WAL is fine on a local disk', () => {
-    const path = `${import.meta.dir}/../../../data/test-net-${process.pid}.sqlite`;
-    const network = { isNetworkVolume: () => true };
     try {
-      expect(() => new RegistryStore(path, undefined, 'WAL', network)).toThrow('network volume');
-      expect(() => new RegistryStore(path, undefined, 'wal', network)).toThrow('network volume');
-      const rollback = new RegistryStore(path, undefined, 'DELETE', network);
-      expect(rollback.journalMode).toBe('delete');
-      rollback.close();
-      const local = new RegistryStore(path, undefined, 'WAL', { isNetworkVolume: () => false });
-      expect(local.journalMode).toBe('wal');
-      local.close();
+      const store = new RegistryStore(path);
+      expect(store.journalMode).toBe('delete');
+      store.close();
     } finally {
       for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(path + suffix, { force: true });
     }

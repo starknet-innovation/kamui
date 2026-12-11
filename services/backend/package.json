@@ -16,7 +16,6 @@
     "deploy:executor": "bun run src/scripts/deploy-executor.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "migrate:postgres": "bun run src/scripts/migrate-postgres.ts",
     "relayer:kms": "bun run src/scripts/relayer-kms.ts"
   },
   "dependencies": {

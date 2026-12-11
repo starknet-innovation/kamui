@@ -32,7 +32,7 @@
 import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { Account, OutsideExecutionVersion, RpcProvider, Signer, ec, hash, json, num, outsideExecution, typedData, type Call, type Signature } from 'starknet';
-import { shortStringFelt, shortStringText } from './short-string';
+import { shortStringFelt, shortStringText } from '../../sdk/src/utils';
 
 const phase = process.argv[2];
 const RPC = process.env.STARKNET_RPC_URL;

@@ -1,6 +1,6 @@
-# PostgreSQL storage and SQLite cutover
+# PostgreSQL storage
 
-The lean Sepolia design runs PostgreSQL on the backend server, with pepper in its separate AWS account. This document covers application storage and an offline cutover; it does not provision EC2, change AWS permissions, implement cloud backups or authorize deployment. Production operation, keys, database privileges and restore procedures still need their respective reviewers.
+Hosted deployments run PostgreSQL for backend storage. This document covers application storage configuration and backup/restore requirements; it does not provision databases, change cloud permissions, implement cloud backups or authorize deployment. Production operation, keys, database privileges and restore procedures still need their respective reviewers.
 
 ## Runtime configuration
 
@@ -24,23 +24,6 @@ docker compose --env-file .env.local -f compose.postgres.yml up -d
 
 Configure `DATABASE_URL` privately for database/user `kamui` on that local port, using the same password. Use URL encoding for credential characters; do not paste the URL in a command. This local Compose file does not start the API or add backups. The development `postgres:16` image tag needs a reviewed digest for hosting.
 
-## Offline SQLite-to-PostgreSQL cutover
-
-1. Stop API admission and **stop the old API**, including automatic supervisors and rollout replacements. Wait for the process to exit. Retain its deployment/configuration version and private copies of both SQLite databases, including any SQLite WAL files required for a consistent backup. Do not copy a live database file and assume it is a complete backup.
-2. Prepare a fresh, empty PostgreSQL database privately. Confirm the intended chain and account class. Preserve the old databases in their original location until cutover is accepted; the migration opens them read-only and does not checkpoint, prune or rewrite them.
-3. Configure `DATABASE_URL`, `CHAIN_ID` (for example `SN_SEPOLIA`) and `KAMUI_ACCOUNT_CLASS_HASH` privately. The script also loads the repository's public deployment defaults. It never needs a signing key, pepper, proof or JWT. Run from `services/backend`, using the current Bun binary:
-
-   ```sh
-   /Users/adrienlacombe/ws/kamui/spikes/s1/tools/node_modules/.bin/bun run src/scripts/migrate-postgres.ts --api-stopped <registry-sqlite-path> <recovery-sqlite-path>
-   ```
-
-   The `--api-stopped` flag records the operator's prerequisite; it cannot discover or stop SQLite writers. PostgreSQL fencing also cannot stop a writer still using the old SQLite files. On another machine use its installed current Bun binary instead of this workstation path.
-4. A successful command prints only row counts. It verifies exact imported rows inside the target transaction, including session insertion IDs/order, expired replay rows, finished results, unresolved intents, capability hashes, fingerprints and network binding. It preserves the original SQLite autoincrement high-water mark. No pruning happens during import. Unexpected source schema or recovery metadata keys, malformed state, missing/different network binding or a populated target causes refusal. An import marker prevents a repeated import even if application rows are later removed.
-5. Start one API with PostgreSQL configuration and the same chain/class. Verify health, signed registry reads, replay rejection, retained polling capabilities and ordinary receipt reconciliation. Verify that unfinished jobs with unavailable or pre-confirmed receipts remain locked. Existing jobs without a paid intent are interrupted rather than recreated with secret inputs.
-6. Keep admission paused if verification fails. Preserve both data copies. Do not immediately restart the old SQLite API after the PostgreSQL API has accepted work: its journal/replay/budget history is now stale. Stop the API and reconcile before any rollback or another cutover. Never clear active rows to force a retry.
-
-The target import is one PostgreSQL transaction. Schema bootstrap may remain after a refused import, but imported rows and the success marker roll back together. Error output uses fixed codes and does not include raw SQL, database URLs, source paths or row contents. Source files are not deleted. There is no merge, force-overwrite or automatic fallback option. Operators must resolve incompatible source versions explicitly, not drop fields or guess a binding.
-
 ## Backup and restore requirements
 
 Local PostgreSQL survives ordinary API/container restarts only if its data volume is retained. Server/disk loss needs private off-host backups. Recommend PostgreSQL base backups plus continuous WAL archiving, failure/lag alerts and a restore drill. Logical dumps alone do not retain the database's continuous transaction history for point-in-time recovery. Retention, recovery-point/recovery-time objectives, storage sizing and the backup implementation remain pending. [PostgreSQL backup and recovery](https://www.postgresql.org/docs/current/continuous-archiving.html)
@@ -49,9 +32,9 @@ A stale backup can omit a paid send, consumed registry nonce or funding debit. *
 
 ## Local integration checks
 
-Integration tests run only when `KAMUI_TEST_POSTGRES_URL` is explicitly set to a disposable local PostgreSQL instance. The migration suite creates and drops its own temporary database; the configured test user therefore needs local test-only `CREATEDB` privileges. Never point this variable at a shared, hosted or production database. No real signing keys or JWTs are used.
+Integration tests run only when `KAMUI_TEST_POSTGRES_URL` is explicitly set to a disposable local PostgreSQL instance. Never point this variable at a shared, hosted or production database. No real signing keys or JWTs are used.
 
-The suite checks exact import, unchanged SQLite files, original identity sequence, imported replay rejection and uncertain-intent reconciliation through the live PostgreSQL stores, unsupported metadata refusal, refusal of nonempty/repeated targets, network mismatch, malformed JSON, transaction rollback on verification failure, API writer exclusion and redacted CLI errors. Other PostgreSQL suites exercise live store concurrency and recovery lifecycle behavior. This is local database evidence, not AWS deployment, power-loss durability or cloud backup validation.
+The PostgreSQL suites exercise live store concurrency, funding debits, and recovery lifecycle behavior. This is local database evidence, not cloud deployment, power-loss durability or cloud backup validation.
 
 ## Validation — migration step, 12 November 2026
 

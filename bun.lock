@@ -11,10 +11,14 @@
         "starknet": "11.12.0",
       },
     },
-    "apps/login-demo": {
-      "name": "kamui-login-demo",
+    "contracts/scripts": {
+      "name": "kamui-contract-scripts",
       "dependencies": {
         "starknet": "11.12.0",
+      },
+      "devDependencies": {
+        "@noble/curves": "^2.4.0",
+        "@noble/hashes": "^2.4.0",
       },
     },
     "infra/aws/registry-admin": {
@@ -384,11 +388,11 @@
 
     "kamui-backend": ["kamui-backend@workspace:services/backend"],
 
+    "kamui-contract-scripts": ["kamui-contract-scripts@workspace:contracts/scripts"],
+
     "kamui-demo-dapp": ["kamui-demo-dapp@workspace:apps/demo-dapp"],
 
     "kamui-keychain": ["kamui-keychain@workspace:keychain"],
-
-    "kamui-login-demo": ["kamui-login-demo@workspace:apps/login-demo"],
 
     "kamui-pepper-service": ["kamui-pepper-service@workspace:services/pepper"],
 
@@ -517,6 +521,10 @@
     "elliptic/bn.js": ["bn.js@4.12.5", "", {}, "sha512-3aRg6/JxfffFD+OlOjOFR3Vo79l39ooBTFucxx+MT3dhCtzn3EmiUPQo+6/OZuI2jbXi3YKgmiTFBgChQMwIRQ=="],
 
     "get-starknet-core/@starknet-io/types-js": ["@starknet-io/types-js@0.7.10", "", {}, "sha512-1VtCqX4AHWJlRRSYGSn+4X1mqolI1Tdq62IwzoU2vUuEE72S1OlEeGhpvd6XsdqXcfHmVzYfj8k1XtKBQqwo9w=="],
+
+    "kamui-contract-scripts/@noble/curves": ["@noble/curves@2.5.0", "", { "dependencies": { "@noble/hashes": "2.5.0" } }, "sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ=="],
+
+    "kamui-contract-scripts/@noble/hashes": ["@noble/hashes@2.5.0", "", {}, "sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA=="],
 
     "kamui-registry-admin/starknet": ["starknet@10.8.0", "", { "dependencies": { "@noble/curves": "~1.7.0", "@noble/hashes": "~1.6.0", "@scure/base": "~1.2.1", "@scure/starknet": "1.1.0", "@starknet-io/get-starknet-wallet-standard": "^5.0.0", "@starknet-io/get-starknet-wallet-standard-v6": "npm:@starknet-io/get-starknet-wallet-standard@6.0.6", "@starknet-io/starknet-types-0101": "npm:@starknet-io/types-js@0.10.2", "@starknet-io/starknet-types-0103": "npm:@starknet-io/types-js@0.10.3", "@starknet-io/starknet-types-0104": "npm:@starknet-io/types-js@0.10.4", "@starknet-io/starknet-types-09": "npm:@starknet-io/types-js@0.9.2", "abi-wan-kanabi": "2.2.4", "lossless-json": "^4.2.0" } }, "sha512-skJ2tTmj/Qz/iXRRwDBmZQtymR020xZt4+4k3SBbPlHgELyiC3HnJjEO0hbUQsEsQVjjVbpWVQc9B+dLHvZvzQ=="],
 

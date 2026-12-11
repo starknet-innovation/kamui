@@ -7,10 +7,9 @@ Copy [operator-input.example.json](operator-input.example.json) outside Git, in 
 Use Bun 1.4.4 from the repository, or another independently reviewed compatible installation:
 
 ```sh
-KAMUI_BUN=/Users/adrienlacombe/ws/kamui/spikes/s1/tools/node_modules/.bin/bun
 # Run from infra/aws/registry-admin. These commands are operator-run, not executed by preparation.
-"$KAMUI_BUN" operator.ts check --network sepolia --input /absolute/private/operator-input.json
-"$KAMUI_BUN" operator.ts sign --network sepolia --input /absolute/private/operator-input.json \
+bun operator.ts check --network sepolia --input /absolute/private/operator-input.json
+bun operator.ts sign --network sepolia --input /absolute/private/operator-input.json \
   --output /absolute/private/operator-signed.json
 ```
 
@@ -20,7 +19,7 @@ The only success messages are `OPERATOR_PREFLIGHT_OK`, `OPERATOR_PREPARED_NOT_SI
 
 ## Network
 
-`--network` is required on every command and has no default. It must be `sepolia` or `mainnet` and must match the input (`OPERATOR_NETWORK_MISMATCH`). A `kamui.kms-operator.v1` input is Sepolia and cannot name another chain. A `kamui.kms-operator.v2` input carries an explicit `"network"`. On mainnet it must use `"provider": "gcp"`, and the signer applies the pins and call allowlist in `networks.ts`: the pinned Cloud KMS key ring, key version 1's public key, the admin account and class, registry admin calls only, and a 5 STRK ceiling. On mainnet the confirmation phrase is `SIGN SN_MAIN <hash>` (`SIGN SN_MAIN ESTIMATE <hash>` for a query-version signature, whose `unsentRequest` is a validation-enabled `starknet_estimateFee` request, never a submission), and the output is a `kamui.kms-signed.v2` artifact with `network` and `unsentRequest`, the exact JSON-RPC body to submit by hand. This tool never sends it, and `submit.ts` refuses mainnet.
+`--network` is required on every command and has no default. It must be `sepolia` or `mainnet` and must match the input (`OPERATOR_NETWORK_MISMATCH`). A `kamui.kms-operator.v1` input is Sepolia and cannot name another chain. A `kamui.kms-operator.v2` input carries an explicit `"network"`. On mainnet it must use `"provider": "gcp"`, and the signer applies the pins and call allowlist in `networks.ts`: the pinned Cloud KMS key ring, key version 1's public key, the admin account and class, registry admin calls only, and a 5 STRK ceiling. On mainnet the confirmation phrase is `SIGN SN_MAIN <hash>` (`SIGN SN_MAIN ESTIMATE <hash>` for a query-version signature, whose `unsentRequest` is a validation-enabled `starknet_estimateFee` request, never a submission), and the output is a `kamui.kms-signed.v2` artifact with `network` and `unsentRequest`, the exact JSON-RPC body to submit by hand. This tool never sends it.
 
 `prepare --network mainnet --step C1|C2 --plan <planner json> --base <private base> --output <input>` builds a v2 input from the read-only planner's output (`services/backend/src/scripts/plan-mainnet-registry.ts --json`) and [operator-base.mainnet.example.json](operator-base.mainnet.example.json). It checks that the hash equals the planner's `kmsSignsHash` and that the live nonce still matches, decodes every call, and compares each `set_key` with the issuer's published key (next section). The full mainnet flow, and what to check before submitting, is in [the runbook](../../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms).
 
@@ -86,4 +85,4 @@ The result schema is `kamui.kms-signed.v1`: `kind`, `transactionHash`, four-limb
 
 Local tests use mocked RPC and KMS plus ephemeral synthetic keys. They are not live KMS or Sepolia acceptance and do not authorize registry role handoff.
 
-For the separately confirmed, fee-reserved deployment/Ping submission path, see [bounded submitter](SUBMIT.md). Signing alone sends nothing.
+Signing alone sends nothing.

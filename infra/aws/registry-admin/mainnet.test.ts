@@ -15,7 +15,6 @@ import { join } from 'node:path';
 import { HttpIssuerKeys, HttpReadRpc, ISSUER_JWKS_URL, assertNetwork, readPrivateInput, broadcastRequest, confirmationPhrase,
   parseArgs, parseOperatorInput, preflight, prepareMainnetInput, reviewAndSign, reviewText, safeStatus,
   type IssuerKeys, type MainnetSignedArtifact, type OperatorInput, type ReadRpc } from './operator';
-import { prepareSubmission } from './submit';
 
 const MAINNET_RING = 'projects/kamui-test-project/locations/europe-west1/keyRings/kamui-registry-admin-mainnet/cryptoKeys/registry-admin/cryptoKeyVersions/1';
 const SEPOLIA_RING = 'projects/kamui-test-project/locations/europe-west1/keyRings/kamui-registry-admin-sepolia/cryptoKeys/registry-admin/cryptoKeyVersions/1';
@@ -352,8 +351,6 @@ describe('operator signing on mainnet', () => {
     expect(body.nonce).toBe('0x3');
     // Only read methods were used.
     expect(methods.every(m => !m.startsWith('starknet_add'))).toBe(true);
-    // Sepolia submitter: refuses the mainnet input, and the v2 artifact even with a Sepolia input.
-    expect(() => prepareSubmission(input, artifact)).toThrow('SUBMIT_NETWORK_FORBIDDEN');
     // The unsent request recomputes to the signed hash; a tampered request does not.
     expect(() => broadcastRequest(input, KAT_INVOKE_HASH, artifact.signature)).not.toThrow();
     const tampered = structuredClone(input) as OperatorInput & { transaction: { details: { nonce: string } } };

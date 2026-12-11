@@ -24,7 +24,7 @@ import {
   type Call,
   type Signature,
 } from 'starknet';
-import { shortStringFelt, shortStringText } from './short-string';
+import { shortStringFelt, shortStringText } from '../../sdk/src/utils';
 
 const RPC = process.argv[2] ?? 'http://127.0.0.1:5050';
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;

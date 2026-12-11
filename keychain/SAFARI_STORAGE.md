@@ -38,7 +38,7 @@ The recorded booleans are in [evidence/safari-storage-2026-11-12.json](evidence/
 From `keychain/`, using the pinned Bun binary:
 
 ```sh
-/Users/adrienlacombe/ws/kamui/spikes/s1/tools/node_modules/.bin/bun run scripts/safari-storage-probe.ts
+bun run scripts/safari-storage-probe.ts
 ```
 
 Open `http://127.0.0.1:5193/` in native Safari. The fixture binds loopback only and uses a separate origin from the wallet. Use **Write disposable probe**, reload, and read the visible booleans. **Simulate storage loss for this probe** affects only the fixture's test database/markers. Never use a real key or sign in on this fixture. Stop the fixture when done. Restarting it at the same origin can re-read the current baseline; changing the host, scheme or port would make it a different origin.

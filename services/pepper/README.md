@@ -113,12 +113,6 @@ bun test
 bun x tsc --noEmit
 ```
 
-In this repo the system `bun` may be too old; the spike tooling has a recent one:
-
-```sh
-/Users/adrienlacombe/ws/kamui/spikes/s1/tools/node_modules/.bin/bun test
-```
-
 The tests cover:
 
 - derivation: determinism, different `sub`, different `iss`, different key, injective encoding, always below `2^250` and so below the field prime, a pinned vector;

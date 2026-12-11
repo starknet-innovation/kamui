@@ -1,7 +1,7 @@
 # Builds the container images from the committed Dockerfiles. Every push to main pushes keychain,
 # backend, pepper and rotator to Google Artifact Registry (the GCP hosting defined in
 # starknet-innovation/kamui-offchain), where the Sepolia deploy pipeline picks them up; a manual
-# run can push to AWS ECR or to Artifact Registry. Pull requests only build.
+# run can also push to Artifact Registry. Pull requests only build.
 # All pushes go through OIDC: no cloud access key is stored in GitHub.
 #
 # On GCP the ci-<sha> images ARE what gets deployed: the kamui-offchain deploy pipeline looks up
@@ -44,18 +44,10 @@ on:
   workflow_dispatch:
     inputs:
       push:
-        description: Push the built images as ci-<sha>
+        description: Push the built images as ci-<sha> to Google Artifact Registry
         required: true
         type: boolean
         default: false
-      registry:
-        description: Where to push (ecr = AWS lean hosts, gcp = Google Artifact Registry)
-        required: true
-        type: choice
-        options:
-          - ecr
-          - gcp
-        default: ecr
 
 permissions:
   contents: read
@@ -67,19 +59,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
-  AWS_REGION: eu-west-1
   # 'true' when this run pushes to Artifact Registry: every push to main, or a manual run with
-  # push and registry gcp. Keep in step with the environment expression on the build job.
-  GCP_PUSH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp') }}
+  # push enabled. Keep in step with the environment expression on the build job.
+  GCP_PUSH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push) }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Pushing needs the credential, so it runs in the environment that registry trusts: ECR's role
-    # is bound to aws-backend-apply, the GCP workload identity provider to gcp-image-push. The
-    # push on main is automatic, so gcp-image-push must have no required reviewers; its
-    # deployment branch policy (main only) is what keeps every other ref from the token.
-    environment: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp')) && 'gcp-image-push' || ((github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr') && 'aws-backend-apply' || '') }}
+    # Pushing needs the credential, so it runs in the environment Artifact Registry trusts:
+    # the GCP workload identity provider is bound to gcp-image-push. The push on main is
+    # automatic, so gcp-image-push must have no required reviewers; its deployment branch
+    # policy (main only) is what keeps every other ref from the token.
+    environment: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push)) && 'gcp-image-push' || '' }}
     permissions:
       contents: read
       id-token: write
@@ -108,7 +99,6 @@ jobs:
             entry: src/index.ts
           # The JWK rotator on its own image, so the mainnet key writer's identity runs only this
           # code (contracts/docs/mainnet-foundation-registry.md, "Google key rotation on mainnet").
-          # GCP only: the lean hosts have no rotator repository in ECR.
           - image: rotator
             context: .
             dockerfile: services/backend/src/services/rotator/Dockerfile
@@ -182,30 +172,6 @@ jobs:
           docker run --rm --entrypoint bun 'kamui-${{ matrix.image }}:ci' \
             build '${{ matrix.entry }}' --target=bun --outfile=/dev/null
 
-      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
-        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'
-        with:
-          role-to-assume: ${{ vars.AWS_BACKEND_PUBLISH_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: gha-publish-${{ github.run_id }}
-
-      - name: Push
-        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr' && matrix.image != 'rotator'
-        env:
-          REGISTRY: ${{ vars.AWS_BACKEND_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
-        run: |
-          set -euo pipefail
-          aws ecr get-login-password --region "$AWS_REGION" \
-            | docker login --username AWS --password-stdin "$REGISTRY"
-          # The repositories reject a tag that already exists, so a rerun on the same commit
-          # fails rather than replacing an image someone may have inspected.
-          target="$REGISTRY/kamui-sepolia/${{ matrix.image }}:ci-${GITHUB_SHA:0:12}"
-          docker tag 'kamui-${{ matrix.image }}:ci' "$target"
-          docker push "$target"
-          digest=$(docker image inspect "$target" --format '{{index .RepoDigests 0}}')
-          echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
-          docker logout "$REGISTRY"
-
       # GCP: short-lived token for the push service account, through workload identity federation.
       - id: gcp-auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -265,7 +231,7 @@ jobs:
   # the deploy pipeline should require this job's success.
   gcp-images:
     needs: build
-    if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp'))
+    if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push))
     runs-on: ubuntu-latest
     permissions: {}
     steps:
