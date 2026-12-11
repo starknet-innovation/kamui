@@ -11,6 +11,7 @@ const mod = (a: bigint, m: bigint) => ((a % m) + m) % m;
 
 /** Whether `(x, y)` is on secp256r1. */
 export function isOnP256(x: bigint, y: bigint): boolean {
+  if (typeof x !== 'bigint' || typeof y !== 'bigint') return false;
   if (x < 0n || y < 0n || x >= P256_PRIME || y >= P256_PRIME) return false;
   const left = mod(y * y, P256_PRIME);
   const right = mod(x * x * x - 3n * x + P256_B, P256_PRIME);
@@ -52,8 +53,10 @@ export type P256Signature = { r: bigint; s: bigint };
 
 /** Range checks, then low-s: a signature with `s > n/2` is replaced by its mirror `n - s`. */
 export function normalizeP256Signature(sig: P256Signature): P256Signature {
-  if (sig.r <= 0n || sig.r >= P256_ORDER || sig.s <= 0n || sig.s >= P256_ORDER) throw new Error('signers: P-256 signature out of range');
-  return { r: sig.r, s: sig.s > P256_HALF_ORDER ? P256_ORDER - sig.s : sig.s };
+  const r = sig?.r, s = sig?.s;
+  if (typeof r !== 'bigint' || typeof s !== 'bigint') throw new TypeError('signers: P-256 signature scalars must be bigints');
+  if (r <= 0n || r >= P256_ORDER || s <= 0n || s >= P256_ORDER) throw new Error('signers: P-256 signature out of range');
+  return { r, s: s > P256_HALF_ORDER ? P256_ORDER - s : s };
 }
 
 /**
