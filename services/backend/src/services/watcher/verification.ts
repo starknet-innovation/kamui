@@ -1,0 +1,215 @@
+import { filterEligibleKeys, modulusHash, registryEvents, storedKey, type RegistryEvent } from '../../jwk/modulus';
+import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
+import { checkClassHash, governanceEvents, type GovernanceAlert } from './governance';
+import { missingKeyId, type Alert, type AlertReason, type CheckResult, type MissingKeys, type PassResult, type PendingMissingKey, type WatcherDeps } from './types';
+
+const hex = (value: bigint) => '0x' + value.toString(16);
+
+/**
+ * Checks `events` (oldest first, the registry's whole history or a tail of it) against the
+ * issuers' keys. `jwks` holds each issuer's published keys, or null when the fetch failed.
+ * Writes in blocks after `liveAfterBlock` are held to the strict rule; pass Infinity for a
+ * one-off pass over history.
+ */
+export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | null>, liveAfterBlock = Infinity): CheckResult {
+  const result: CheckResult = { alerts: [], unverifiable: [], verified: 0, issuersUnavailable: [] };
+  const lastIndex = new Map<string, number>();
+  events.forEach((event, i) => lastIndex.set(`${event.iss}\n${event.kid}`, i));
+
+  events.forEach((event, i) => {
+    if (event.kind !== 'set') return;
+    const inEffect = lastIndex.get(`${event.iss}\n${event.kid}`) === i;
+    const live = event.blockNumber > liveAfterBlock;
+    const alert = (reason: AlertReason, extra: Partial<Alert> = {}) =>
+      result.alerts.push({ source: 'event', reason, iss: event.iss, kid: event.kid, blockNumber: event.blockNumber, transactionHash: event.transactionHash, inEffect, ...extra });
+
+    if (!ISSUERS.some((issuer) => issuer.iss === event.iss)) return alert('UNKNOWN_ISSUER');
+    const keys = jwks.get(event.iss);
+    if (!keys) {
+      if (!result.issuersUnavailable.includes(event.iss)) result.issuersUnavailable.push(event.iss);
+      return;
+    }
+    const onChainHash = event.modulusHash === undefined ? undefined : hex(event.modulusHash);
+    let published: bigint[] | undefined;
+    try {
+      // The same filter the registry's keys must pass: RS256, signing, e = 65537, 2048 bits.
+      published = filterEligibleKeys(keys.filter((k) => k.kid === event.kid)).get(event.kid);
+    } catch {
+      published = undefined;
+    }
+    if (!published) {
+      if (inEffect || live) alert('KID_NOT_PUBLISHED', { onChainHash });
+      else result.unverifiable.push(event);
+      return;
+    }
+    const issuerHash = hex(modulusHash(published));
+    if (onChainHash === undefined) {
+      // Nothing to compare: the contract did not say what it stored.
+      if (inEffect || live) alert('NO_MODULUS_HASH', { issuerHash });
+      else result.unverifiable.push(event);
+    } else if (onChainHash !== issuerHash) {
+      if (inEffect || live) alert('MODULUS_MISMATCH', { onChainHash, issuerHash });
+      else result.unverifiable.push(event);
+    } else {
+      result.verified += 1;
+    }
+  });
+  return result;
+}
+
+async function issuerKeys(deps: WatcherDeps, wanted: Set<string>): Promise<Map<string, Jwk[] | null>> {
+  const fetchKeys = deps.fetchKeys ?? (async (iss: string) => (await fetchJwks(iss)).keys);
+  const out = new Map<string, Jwk[] | null>();
+  for (const { iss } of ISSUERS) {
+    if (!wanted.has(iss)) continue;
+    out.set(iss, await fetchKeys(iss).catch(() => null));
+  }
+  return out;
+}
+
+/**
+ * A registry class older than the `modulus_hash` event key (the one on Sepolia today) says a
+ * key was set but not which. For such a write that is still in effect, the key is read from the
+ * registry's storage and hashed here instead. A removed or replaced write stays without a hash.
+ * `toBlock` is the last block the events were read up to: storage is read as of that block, so a
+ * later replacement cannot stand in for the write being judged. Without it (the continuous
+ * watcher, which reads events up to latest) storage is read at latest.
+ */
+export async function fillMissingHashes(events: RegistryEvent[], deps: Pick<WatcherDeps, 'provider' | 'registryAddress'>, toBlock?: number): Promise<void> {
+  const last = new Map<string, RegistryEvent>();
+  for (const event of events) last.set(`${event.iss}\n${event.kid}`, event);
+  for (const event of last.values()) {
+    if (event.kind !== 'set' || event.modulusHash !== undefined) continue;
+    const key = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, event.iss, event.kid, toBlock);
+    if (key) event.modulusHash = modulusHash(key);
+  }
+}
+
+/** Current issuer publications are availability evidence, not historical transactions.
+ * Reads storage directly; an UNKNOWN_KID is absence, while all other RPC failures
+ * propagate so a broken check can never be reported as healthy.
+ *
+ * With `previousMissing` (first sightings remembered from earlier passes), a missing key is an
+ * alert only once it has been missing for `deps.missingKeyGraceSeconds`; before that it is in
+ * `pendingMissing`. The result's `missingKeys` is the new record: a key seen missing keeps its first
+ * sighting, a key now stored or no longer published is dropped, and the entries of an issuer whose
+ * keys could not be fetched are kept as they were. `previousMissing` itself is not changed.
+ * Without `previousMissing`, a missing key is an alert at once. A modulus mismatch is always at once.
+ */
+export async function checkPublishedKeys(deps: WatcherDeps, jwks: Map<string, Jwk[] | null>, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
+  const result: CheckResult = { alerts: [], unverifiable: [], verified: 0, issuersUnavailable: [] };
+  const now = (deps.now ?? Date.now)();
+  const graceMs = Math.max(0, deps.missingKeyGraceSeconds ?? 0) * 1000;
+  const missing: MissingKeys = new Map();
+  const pending: PendingMissingKey[] = [];
+  for (const iss of new Set(deps.publishedIssuers ?? [])) {
+    if (!ISSUERS.some(issuer => issuer.iss === iss)) throw new Error('WATCHER_ISSUER_UNSUPPORTED');
+    const published = jwks.get(iss);
+    if (!published) { result.issuersUnavailable.push(iss); continue; }
+    let keys: Map<string, bigint[]>;
+    try { keys = filterEligibleKeys(published); }
+    catch { result.issuersUnavailable.push(iss); continue; }
+    if (!keys.size) { result.issuersUnavailable.push(iss); continue; }
+    for (const [kid, limbs] of keys) {
+      const issuerHash = hex(modulusHash(limbs));
+      const stored = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, iss, kid);
+      if (!stored && !previousMissing) {
+        result.alerts.push({ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss, kid, issuerHash, inEffect: true });
+      } else if (!stored) {
+        const id = missingKeyId(iss, kid);
+        // A first sighting in the future (a clock that went back) counts from now.
+        const since = Math.min(previousMissing!.get(id) ?? now, now);
+        missing.set(id, since);
+        const missingForSeconds = Math.floor((now - since) / 1000);
+        const missingSince = new Date(since).toISOString();
+        if (now - since >= graceMs) result.alerts.push({ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss, kid, issuerHash, inEffect: true, missingSince, missingForSeconds });
+        else pending.push({ iss, kid, missingSince, missingForSeconds });
+      } else {
+        const onChainHash = hex(modulusHash(stored));
+        if (onChainHash !== issuerHash) result.alerts.push({ source: 'issuer', reason: 'MODULUS_MISMATCH', iss, kid, onChainHash, issuerHash, inEffect: true });
+        else result.verified++;
+      }
+    }
+  }
+  if (previousMissing) {
+    // An issuer that could not be checked in this pass keeps what was known about it.
+    for (const [id, since] of previousMissing) {
+      if (result.issuersUnavailable.some((iss) => id.startsWith(iss + '\n')) && !missing.has(id)) missing.set(id, since);
+    }
+    result.missingKeys = missing;
+    result.pendingMissing = pending;
+  }
+  return result;
+}
+
+/**
+ * The issuers whose published keys are compared with storage in this pass: `publishedIssuers`,
+ * plus each of `publishedIssuersWhenInRegistry` for which the registry's events show a key still
+ * set. A registry that never held (or no longer holds) such an issuer's keys is not checked for
+ * them, otherwise every key that issuer publishes would be reported missing for ever.
+ */
+export function baselineIssuers(deps: Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry'>, events: RegistryEvent[]): string[] {
+  const last = new Map<string, RegistryEvent>();
+  for (const event of events) last.set(`${event.iss}\n${event.kid}`, event);
+  const held = new Set([...last.values()].filter((event) => event.kind === 'set').map((event) => event.iss));
+  return [...new Set([...(deps.publishedIssuers ?? []), ...(deps.publishedIssuersWhenInRegistry ?? []).filter((iss) => held.has(iss))])];
+}
+
+/**
+ * A pass in which some check could not finish. It carries the alerts the checks that did finish
+ * collected, key and governance alike, so the caller can raise them before reporting the failure.
+ * An upgrade to a class whose `get_key` reverts breaks the key checks and is exactly the change
+ * that must still be reported; a failed class-hash read must not hide a bad key write either.
+ */
+export class IncompletePassError extends Error {
+  /** `classHash`: the registry's class hash if this pass did read it, so the caller can still remember it. */
+  constructor(readonly governance: GovernanceAlert[], readonly reason: unknown, readonly alerts: Alert[] = [], readonly classHash?: string) {
+    super(reason instanceof Error ? reason.message : 'WATCHER_PASS_INCOMPLETE');
+  }
+}
+
+/** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
+async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
+  const events = await history(deps, toBlock);
+  const publishedIssuers = baselineIssuers(deps, events);
+  const wanted = new Set([...events.map(event => event.iss), ...publishedIssuers]);
+  const jwks = await issuerKeys(deps, wanted);
+  const result = checkEvents(events, jwks, liveAfterBlock);
+  const current = await checkPublishedKeys({ ...deps, publishedIssuers }, jwks, previousMissing);
+  result.alerts.push(...current.alerts);
+  result.pendingMissing = current.pendingMissing;
+  result.missingKeys = current.missingKeys;
+  result.verified += current.verified;
+  result.issuersUnavailable = [...new Set([...result.issuersUnavailable, ...current.issuersUnavailable])];
+  return result;
+}
+
+/**
+ * The governance checks run first and separately from each other and from the key checks, so a
+ * failure in one does not hide what another found. If anything failed, the pass throws
+ * IncompletePassError with the key and governance alerts that were collected; it never returns a partial
+ * result as if it were complete.
+ */
+export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>): Promise<PassResult> {
+  const failures: unknown[] = [];
+  const attempt = async <T>(check: () => Promise<T>): Promise<T | undefined> => {
+    try { return await check(); } catch (e) { failures.push(e); return undefined; }
+  };
+  const administration = await attempt(() => governanceEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest', deps.knownAudiences));
+  const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
+  const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
+  const keys = await attempt(() => checkKeys(deps, liveAfterBlock, toBlock, previousMissing));
+  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
+  return {
+    ...keys,
+    governance,
+    governanceHistory: administration.filter((event) => !(event.blockNumber! > liveAfterBlock)),
+    classHash: classHash.observed,
+  };
+}
+
+async function history(deps: WatcherDeps, toBlock?: number): Promise<RegistryEvent[]> {
+  const events = await registryEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest');
+  await fillMissingHashes(events, deps, toBlock);
+  return events;
+}

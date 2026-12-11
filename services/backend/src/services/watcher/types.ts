@@ -1,0 +1,71 @@
+import type { registryEvents, storedKey, RegistryEvent } from '../../jwk/modulus';
+import type { Jwk } from '../../jwk/verification';
+import type { Fetch } from '../../net';
+import type { ClassHashProvider, GovernanceAlert, KnownAudience } from './governance';
+
+export type AlertReason = 'MODULUS_MISMATCH' | 'KID_NOT_PUBLISHED' | 'UNKNOWN_ISSUER' | 'NO_MODULUS_HASH' | 'REGISTRY_KEY_MISSING';
+export type Alert = {
+  /** Event incidents and current issuer publication lag have different evidence. */
+  source: 'event' | 'issuer';
+  reason: AlertReason;
+  iss: string;
+  kid: string;
+  /** Event/storage hash and current issuer hash; publication alerts need no event. */
+  onChainHash?: string;
+  issuerHash?: string;
+  blockNumber?: number;
+  transactionHash?: string;
+  /** False when a later event removed or replaced this write. */
+  inEffect: boolean;
+  /** REGISTRY_KEY_MISSING with a grace period: when the key was first seen missing, and for how long. Not part of its identity. */
+  missingSince?: string;
+  missingForSeconds?: number;
+};
+/** A published key missing from the registry, still within the grace period: logged, not an alert. */
+export type PendingMissingKey = { iss: string; kid: string; missingSince: string; missingForSeconds: number };
+/** When each published key missing from the registry was first seen missing (epoch ms), by `missingKeyId`. */
+export type MissingKeys = Map<string, number>;
+export const missingKeyId = (iss: string, kid: string) => `${iss}\n${kid}`;
+export type CheckResult = {
+  alerts: Alert[]; unverifiable: RegistryEvent[]; verified: number; issuersUnavailable: string[];
+  /** Set when the published-key check ran with a grace period. */
+  pendingMissing?: PendingMissingKey[];
+  missingKeys?: MissingKeys;
+};
+/** A whole pass: the key checks, plus the registry's administration (governance.ts). */
+export type PassResult = CheckResult & {
+  /** Governance events seen while watching, and a class hash that is not the expected one. All are alerts. */
+  governance: GovernanceAlert[];
+  /** Governance events from before the watcher's boundary: logged, not alerts. */
+  governanceHistory: GovernanceAlert[];
+  /** The registry's class hash as read in this pass. */
+  classHash: string;
+};
+
+export type WatcherDeps = {
+  provider: Parameters<typeof registryEvents>[0] & Parameters<typeof storedKey>[0]['provider'] & ClassHashProvider & {
+    getBlockNumber(): Promise<number>;
+    /** Used by `--once` with a state file to pin the boundary to a block hash. */
+    getBlock(blockNumber: number): Promise<{ block_hash?: string }>;
+  };
+  registryAddress: string;
+  fromBlock: number;
+  /** Independently check every currently published key, even with no KeySet history. */
+  publishedIssuers?: string[];
+  /** Issuers checked the same way, but only while the registry holds one of their keys in effect. */
+  publishedIssuersWhenInRegistry?: string[];
+  /** WATCHER_MISSING_KEY_GRACE_SECONDS: how long a published key may be missing from the registry before
+   * it is an alert. Unset or 0: at once. Needs somewhere to remember first sightings (the continuous
+   * watcher, or `--once` with a state file); without one a missing key is an alert at once. */
+  missingKeyGraceSeconds?: number;
+  /** The clock, in epoch ms (tests replace it). */
+  now?: () => number;
+  /** `<CHAIN>_REGISTRY_CLASS_HASH`: the class the registry must have. Unset: the first one observed is remembered. */
+  expectedClassHash?: string;
+  /** Audiences the operator expects, so a whitelist event's hashes can be named. */
+  knownAudiences?: KnownAudience[];
+  /** One issuer's published keys. Throws when they cannot be fetched. */
+  fetchKeys?: (iss: string) => Promise<Jwk[]>;
+  webhookUrl?: string;
+  send?: Fetch;
+};
