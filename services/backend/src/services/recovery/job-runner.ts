@@ -1,6 +1,6 @@
 // One recovery state machine for SQLite and PostgreSQL. Storage failures leave admission
 // locked: a failed journal write is never permission to broadcast or repeat a payment.
-import type { RpcProvider } from 'starknet';
+import { RpcError, type RpcProvider } from 'starknet';
 import { metrics } from '../../metrics';
 import { errorCode, log } from '../../log';
 import { ConfirmedInvalidProof, ConfirmedTransactionReverted } from './transaction';
@@ -85,8 +85,16 @@ export class RecoveryJobRunner {
     if (await this.store.finishInvalidProof(row, status, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
   }
 
-  /** Reconcile only orphaned tasks. Never broadcast, re-prove or trust an owner claim. */
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, key?: string): Promise<void> {
+  /**
+   * Reconcile only orphaned tasks. Never broadcast, re-prove or trust an owner claim.
+   *
+   * A journaled transaction that the node does not know keeps the account locked, because it may
+   * still land. It is finished as RECOVERY_INTERRUPTED only once it can never land: the node answers
+   * TXN_HASH_NOT_FOUND and the sender's nonce, read before that answer, is already past the nonce
+   * the transaction was signed with, so another transaction has used that nonce. Any other error
+   * or an intent without a nonce leaves the lock as before (resolveSuperseded is the operator path).
+   */
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, key?: string): Promise<void> {
     const single = key === undefined ? null : await this.store.row(key);
     const rows = key === undefined ? await this.store.unfinished() : single && single.finished_at === null ? [single] : [];
     await Promise.all(rows.map(async (row) => {
@@ -103,10 +111,27 @@ export class RecoveryJobRunner {
           return;
         }
         if (!await this.store.markReconciling(row, intent.transaction_hash)) return;
+        // Read before the receipt: if the transaction lands in between, its receipt is found.
+        let senderNonce: bigint | undefined;
+        if (intent.sender_address && intent.nonce !== undefined && provider.getNonceForAddress) {
+          try { senderNonce = BigInt(await provider.getNonceForAddress(intent.sender_address, 'latest')); } catch { senderNonce = undefined; }
+        }
         let receipt;
         try { receipt = await provider.getTransactionReceipt(intent.transaction_hash); }
-        catch { return; }
-        if (!('finality_status' in receipt) || !['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'].includes(receipt.finality_status)) return;
+        catch (error) {
+          if (senderNonce !== undefined && senderNonce > BigInt(intent.nonce!)
+            && error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND')) {
+            log('warn', 'recovery_transaction_dropped', { tx: intent.transaction_hash });
+            if (await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409, transaction_hash: intent.transaction_hash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
+            return;
+          }
+          this.noteWaiting(row.id, intent, senderNonce, errorCode(error));
+          return;
+        }
+        if (!('finality_status' in receipt) || !['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'].includes(receipt.finality_status)) {
+          this.noteWaiting(row.id, intent, senderNonce, 'finality' in receipt || 'finality_status' in receipt ? String((receipt as { finality_status?: unknown }).finality_status) : 'NO_FINALITY');
+          return;
+        }
         if ('execution_status' in receipt && receipt.execution_status === 'SUCCEEDED') {
           if (intent.kind === 'recover' || intent.kind === 'prepare') {
             const result = { address: intent.address, identity: intent.identity, transaction_hash: intent.transaction_hash };
@@ -119,6 +144,18 @@ export class RecoveryJobRunner {
         }
       } finally { this.reconciling.delete(row.id); }
     }));
+  }
+
+  /**
+   * Once per process and job: which transaction keeps an account locked, and why. Public chain data
+   * only (hash, sender, nonces); never the request, the proof or the identity.
+   */
+  private readonly notedWaiting = new Set<string>();
+  private noteWaiting(id: string, intent: TransactionIntent, senderNonce: bigint | undefined, reason: string): void {
+    if (this.notedWaiting.has(id)) return;
+    this.notedWaiting.add(id);
+    log('warn', 'recovery_reconcile_waiting', { tx: intent.transaction_hash, kind: intent.kind, sender: intent.sender_address,
+      intent_nonce: intent.nonce, sender_nonce: senderNonce === undefined ? undefined : `0x${senderNonce.toString(16)}`, reason });
   }
 
   /** API must be stopped before operator resolution. Compare-and-swap still protects stale snapshots. */

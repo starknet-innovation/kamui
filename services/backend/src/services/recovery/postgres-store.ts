@@ -116,6 +116,6 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
     if (!row) throw new HttpError(404, 'RECOVERY_JOB_NOT_FOUND');
     return JSON.parse(row.state);
   }
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string): Promise<void> { await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id)); }
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, id?: string): Promise<void> { await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id)); }
   async resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void> { await this.runner.resolveSuperseded(originalHash, replacementHash, provider); }
 }

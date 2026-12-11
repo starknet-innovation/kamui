@@ -30,7 +30,7 @@ export interface RecoveryJobsService {
   submit(id: string, request: JobRequest, work: RecoveryWork, failure: RecoveryFailure): Awaitable<void>;
   status(id: string): Awaitable<RecoveryStatus>;
   assertAccountAvailable(account: string): Awaitable<void>;
-  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string): Promise<void>;
+  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, id?: string): Promise<void>;
   resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void>;
   close(): Awaitable<void>;
 }
@@ -138,7 +138,7 @@ export class RecoveryJobs {
     this.runner.start(key, work, failure);
   }
 
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string): Promise<void> {
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, id?: string): Promise<void> {
     await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id));
   }
 

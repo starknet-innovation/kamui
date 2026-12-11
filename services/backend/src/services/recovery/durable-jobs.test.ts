@@ -95,6 +95,46 @@ test('a confirmed deployment after restart does not reconstruct JWT or proof; re
   }
 });
 
+const notFound = () => new RpcError({ code: 29, message: 'Transaction hash not found' } as never, 'starknet_getTransactionReceipt', {});
+
+test('a journaled recovery the node never saw is finished once another transaction has used its nonce', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    let nonceRead = '';
+    await jobs.reconcile({
+      getNonceForAddress: async (address: string) => { nonceRead = address; return '0x5'; },
+      getTransactionReceipt: async () => { throw notFound(); },
+    } as any);
+    expect(nonceRead).toBe('0xa');
+    expect(jobs.status(id())).toEqual({ status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409, transaction_hash: result.transaction_hash });
+    jobs.submit(id(2), request, async () => result, failure);
+    await tick();
+    expect(jobs.status(id(2)).status).toBe('succeeded');
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('a missing receipt keeps the lock while its nonce is unused, unreadable, or the error is not TXN_HASH_NOT_FOUND', async () => {
+  const cases: [string, unknown][] = [
+    ['nonce not yet used', { getNonceForAddress: async () => '0x4', getTransactionReceipt: async () => { throw notFound(); } }],
+    ['nonce unreadable', { getNonceForAddress: async () => { throw Error('rpc down'); }, getTransactionReceipt: async () => { throw notFound(); } }],
+    ['other receipt error', { getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw Error('timeout'); } }],
+    ['other rpc error', { getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw new RpcError({ code: 24, message: 'Block not found' } as never, 'starknet_getTransactionReceipt', {}); } }],
+    ['no nonce reader', { getTransactionReceipt: async () => { throw notFound(); } }],
+  ];
+  for (const [name, provider] of cases) {
+    const temp = directory();
+    await crash(temp.path, 'recover');
+    const jobs = new RecoveryJobs({ path: temp.path });
+    try {
+      await jobs.reconcile(provider as any);
+      expect({ name, status: jobs.status(id()) }).toEqual({ name, status: { status: 'running', phase: 'reconciling', transaction_hash: result.transaction_hash } });
+      expect(() => jobs.submit(id(2), request, async () => result, failure)).toThrow('IN_PROGRESS');
+    } finally { jobs.close(); temp.remove(); }
+  }
+});
+
 test('active uncertainty does not expire under terminal retention or temporarily missing receipt status', async () => {
   const temp = directory();
   await crash(temp.path, 'recover');
