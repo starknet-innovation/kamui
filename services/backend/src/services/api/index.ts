@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     // Only fixed codes: driver errors can carry the URL. TLS refusals carry a TLS code, no secrets.
     const message = e instanceof Error ? e.message : '';
     const code = e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' && /^[A-Z_]{3,60}$/.test(e.code) ? e.code : undefined;
-    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|SQLITE_JOURNAL_MODE_BUSY)$/.test(message) ? message : code });
+    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|SQLITE_JOURNAL_MODE_BUSY|SQLITE_JOURNAL_MODE_UNCHANGED)$/.test(message) ? message : code });
     process.exit(1);
   });
   const { store, recoveryJobs } = storage;
