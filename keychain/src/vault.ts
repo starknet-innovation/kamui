@@ -12,6 +12,7 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
+import { restoreRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
 const DATABASE = 'kamui-keychain';
 const STORE = 'vault';
@@ -28,14 +29,6 @@ export type AccountRecord = {
   /** Built at login, when the token's claims were at hand. Holds no user id. */
   pepperFile?: PepperFile;
 };
-
-/** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
-/**
- * A guardian recovery this device started. `expiresAt` and `recoveryNonce` are what the guardians'
- * approvals were bound to, and `transactionHash` is the relay's answer if one came: together they
- * tell when the initiation can no longer land. Records saved before they existed lack them.
- */
-export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number; expiresAt?: number; recoveryNonce?: number; transactionHash?: string };
 
 /**
  * A passkey added to an account from this device, so a second registration for that account can
@@ -91,13 +84,13 @@ async function unseal<T>(sealed: Sealed | undefined): Promise<T | null> {
   return JSON.parse(new TextDecoder().decode(bytes)) as T;
 }
 
-/** A key waiting for its login to finish. It replaces any earlier pending key. */
 export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
   await put('pending-guardian-recovery', await seal(record));
 }
 
 export async function loadPendingGuardianRecovery(): Promise<PendingGuardianRecoveryRecord | null> {
-  return unseal<PendingGuardianRecoveryRecord>(await get<Sealed>('pending-guardian-recovery'));
+  const record = await unseal<StoredGuardianRecovery>(await get<Sealed>('pending-guardian-recovery'));
+  return record && restoreRecovery(record);
 }
 
 export async function clearPendingGuardianRecovery(): Promise<void> {
