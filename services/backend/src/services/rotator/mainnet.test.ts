@@ -25,6 +25,7 @@ const PUBLIC_KEY = '0x' + secp256k1.Point.BASE.toHex(false);
 const STRK = 10n ** 18n;
 
 const ENV = {
+  CHAIN_ID: 'SN_MAIN',
   ROTATOR_KMS_KEY_VERSION: KEY_VERSION,
   ROTATOR_ACCOUNT_ADDRESS: ACCOUNT,
   ROTATOR_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN,
@@ -129,6 +130,10 @@ describe('startup refusals on SN_MAIN', () => {
       const env: Record<string, string | undefined> = { ...ENV, [name]: undefined, SN_MAIN_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN };
       expect(() => parseMainnetEnv(env)).toThrow(`ROTATOR_MAINNET_CONFIG_MISSING: ${name}`);
     }
+  });
+
+  test('CHAIN_ID must name SN_MAIN', () => {
+    expect(() => parseMainnetEnv({ ...ENV, CHAIN_ID: 'SN_SEPOLIA' })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
   });
 
   test('a raw private key is refused', () => {

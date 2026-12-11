@@ -16,6 +16,8 @@
 // is asked to sign, fee estimates included.
 //
 // Env (all required on SN_MAIN except ROTATOR_MAX_FEE_FRI; nothing is read from deployments.env):
+//   CHAIN_ID                     SN_MAIN, explicitly (env.ts checks the node agrees before signing)
+//   RPC_URL                      the mainnet node (env.ts; RPC_FALLBACK_URL optional)
 //   ROTATOR_KMS_KEY_VERSION      full Cloud KMS key *version* name (EC_SIGN_SECP256K1_SHA256, HSM)
 //   ROTATOR_ACCOUNT_ADDRESS      the key-writer account (KmsK1Admin or OZ EthAccount) for that key
 //   ROTATOR_REGISTRY_ADDRESS     must equal the pinned mainnet registry (MAINNET_REGISTRY_PIN)
@@ -84,6 +86,8 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
     return hex(BigInt(value));
   };
 
+  // The chain is named, not inferred from whatever node RPC_URL points at.
+  if (required('CHAIN_ID') !== 'SN_MAIN') throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
   const keyVersion = required('ROTATOR_KMS_KEY_VERSION');
   if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_KMS_KEY_VERSION');
   const account = felt('ROTATOR_ACCOUNT_ADDRESS', ADDRESS_BOUND);

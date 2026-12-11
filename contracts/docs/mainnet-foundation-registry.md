@@ -296,6 +296,7 @@ On `SN_MAIN` the rotator only ever sends `set_key(Google, kid, modulus)` to the 
 - **Explicit configuration.** On `SN_MAIN` the rotator refuses to start unless the registry address, the registry class hash and the key-writer account are set explicitly, with no defaults. At startup it checks that they are the pinned ones, that the registry's on-chain class is that class hash, that the account holds `KEY_WRITER_ROLE`, and that it holds neither `DEFAULT_ADMIN_ROLE` nor `REVOKER_ROLE`. It refuses a raw private key on mainnet.
 
 Configuration on `SN_MAIN` (`services/backend/src/services/rotator/mainnet.ts`, `services/backend/.env.example`), with no defaults and nothing read from `deployments.env`:
+- `CHAIN_ID=SN_MAIN`, set explicitly (the rotator checks the node agrees before it signs), and `RPC_URL`, the mainnet node (`RPC_FALLBACK_URL` optional; it then needs egress too);
 - `ROTATOR_KMS_KEY_VERSION`: the full Cloud KMS key-version name of the rotator's own key (`EC_SIGN_SECP256K1_SHA256`, `HSM`, generated in KMS);
 - `ROTATOR_ACCOUNT_ADDRESS`: its key-writer account, whose on-chain public key must be the KMS key's;
 - `ROTATOR_REGISTRY_ADDRESS` and `ROTATOR_REGISTRY_CLASS_HASH`: must equal the registry and class in [Addresses and classes](#addresses-and-classes) and the class deployed there;

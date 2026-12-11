@@ -1,5 +1,5 @@
 # Builds the container images from the committed Dockerfiles. Every push to main pushes keychain,
-# backend and pepper to Google Artifact Registry (the GCP hosting defined in
+# backend, pepper and rotator to Google Artifact Registry (the GCP hosting defined in
 # starknet-innovation/kamui-offchain), where the Sepolia deploy pipeline picks them up; a manual
 # run can push to AWS ECR (the lean hosts) or to Artifact Registry. Pull requests only build.
 # All pushes go through OIDC: no cloud access key is stored in GitHub.
@@ -14,14 +14,14 @@
 # <GCP_ARTIFACT_REGISTRY>/<image>:ci-<first 12 hex characters of the commit> for keychain, backend
 # and pepper, copies them into its immutable release repository and deploys them by digest. A
 # commit has a complete set exactly when the "gcp-images" job of its run succeeded: that job
-# fails if any one of the three builds or pushes did, so a partial set shows as a failed run.
+# fails if any one of the builds or pushes did, so a partial set shows as a failed run.
 # Each pushed GCP digest also gets a signed SLSA build provenance attestation (Sigstore, stored by
 # GitHub). kamui-offchain's deploy promotes a digest only when its attestation verifies: signed by
 # this workflow, for that exact commit on refs/heads/main, on a GitHub-hosted runner. Each Dockerfile names its base image as a
 # build argument defaulting to a version tag; this workflow resolves that tag to its linux/amd64
 # manifest digest once, builds FROM the digest (as release.py does), and writes both the base
-# digest and the pushed image digest to the job summary, so a rerun can be compared with it. Only keychain, backend (API and watcher)
-# and pepper are pushed there; Cloud SQL and the Google load balancer replace the postgres and
+# digest and the pushed image digest to the job summary, so a rerun can be compared with it. Only keychain, backend (API and watcher),
+# pepper and rotator (the JWK key writer, its own image) are pushed there; Cloud SQL and the Google load balancer replace the postgres and
 # caddy images. GCP push uses repository variables GCP_WIF_PROVIDER (the workload identity
 # provider resource name), GCP_IMAGE_PUSH_SA (the service account allowed to write the
 # repository) and GCP_ARTIFACT_REGISTRY (<region>-docker.pkg.dev/<project>/<repository>).
@@ -112,6 +112,13 @@ jobs:
             context: services/pepper
             dockerfile: services/pepper/Dockerfile
             base_arg: BUN_IMAGE
+          # The JWK rotator on its own image, so the mainnet key writer's identity runs only this
+          # code (contracts/docs/mainnet-foundation-registry.md, "Google key rotation on mainnet").
+          # GCP only: the lean hosts have no rotator repository in ECR.
+          - image: rotator
+            context: services/backend
+            dockerfile: services/backend/src/services/rotator/Dockerfile
+            base_arg: BUN_IMAGE
           - image: postgres
             context: infra/aws/lean/backup
             dockerfile: infra/aws/lean/backup/Dockerfile
@@ -188,7 +195,7 @@ jobs:
           role-session-name: gha-publish-${{ github.run_id }}
 
       - name: Push
-        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'
+        if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr' && matrix.image != 'rotator'
         env:
           REGISTRY: ${{ vars.AWS_BACKEND_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
         run: |
@@ -259,7 +266,7 @@ jobs:
           subject-name: ${{ steps.push-gcp.outputs.name }}
           subject-digest: ${{ steps.push-gcp.outputs.digest }}
 
-  # One result for the whole GCP set: succeeds only if keychain, backend and pepper all built and
+  # One result for the whole GCP set: succeeds only if keychain, backend, pepper and rotator all built and
   # pushed. The matrix result is failure if any leg failed (the postgres build included) and
   # cancelled if any was cancelled; the deploy pipeline should require this job's success.
   gcp-images:
@@ -280,7 +287,7 @@ jobs:
           fi
           {
             echo "### GCP image set for \`$GITHUB_SHA\`"
-            for image in keychain backend pepper; do
+            for image in keychain backend pepper rotator; do
               echo "- \`$REPOSITORY/$image:ci-${GITHUB_SHA:0:12}\`"
             done
           } >> "$GITHUB_STEP_SUMMARY"
