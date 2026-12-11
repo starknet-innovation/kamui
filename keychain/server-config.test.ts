@@ -55,6 +55,8 @@ test('served callback stays pinned when Host and forwarding headers are spoofed'
     expect(config.redirectUri).toBe('https://sepolia.kamui.page/callback');
     expect(config.googleClientId).toBe('test-google-client');
     expect(config.appleClientId).toBe('test-apple-client');
+    const frameResponse = await fetch(`http://127.0.0.1:${port}/frame`);
+    expect(frameResponse.status).toBe(404);
   } finally {
     child.kill();
     await child.exited;

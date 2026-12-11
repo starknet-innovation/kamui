@@ -1510,6 +1510,8 @@ test.describe('page security', () => {
       expect(policy).not.toContain("'unsafe-eval'");
       expect(response.headers()['referrer-policy']).toBe('no-referrer');
     }
+    const frame = await request.get('/frame');
+    expect(frame.status()).toBe(404);
   });
 
   test('the policy blocks an injected inline script', async ({ page, context }) => {

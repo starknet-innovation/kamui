@@ -158,6 +158,9 @@ export class KamuiWallet {
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
 
   constructor(options: KamuiWalletOptions) {
+    if (options.mode !== undefined && options.mode !== 'redirect' && options.mode !== 'popup') {
+      throw new KamuiWalletError('UNSUPPORTED', `unsupported wallet mode: ${String(options.mode)}`);
+    }
     this.options = options;
     // get-starknet and starknet.js call these detached from the object.
     this.request = this.request.bind(this);

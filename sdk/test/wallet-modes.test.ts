@@ -3,7 +3,7 @@
 // wallet-helpers.ts, answering through a fake popup.
 import { describe, expect, test } from 'bun:test';
 import { hash } from 'starknet';
-import { KamuiWallet, type PopupEnvironment, type SessionEnd } from '../src';
+import { KamuiWallet, KamuiWalletError, type PopupEnvironment, type SessionEnd } from '../src';
 import { ACCOUNT, APP, FUTURE, TX, keychainAnswers, sessionRequest, world } from './wallet-helpers';
 
 // The popup relay's message, as popup.ts spells it (not exported: apps never post it themselves).
@@ -248,5 +248,18 @@ describe('KamuiWallet modes', () => {
     expect(w.tab.navigatedTo).toHaveLength(1);
     expect(new URL(w.tab.navigatedTo[0]!).pathname).toBe('/connect');
     expect(settled).toBe(false);
+  });
+
+  test('rejects unsupported modes in the constructor instead of falling back to redirect', () => {
+    for (const mode of ['frame', 'iframe', ''] as unknown as ('redirect' | 'popup')[]) {
+      let caught: unknown;
+      try {
+        new KamuiWallet({ ...world().options, mode });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(KamuiWalletError);
+      expect((caught as KamuiWalletError).code).toBe('UNSUPPORTED');
+    }
   });
 });
