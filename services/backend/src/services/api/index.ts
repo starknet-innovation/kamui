@@ -29,7 +29,7 @@ import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { mainnetStartupRefusal } from '@kamui/shared/class-registry';
-import { defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
+import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
@@ -64,6 +64,7 @@ function loadPresetsFor(policy: FundingPolicy, chain: string): SponsoredPresets 
 }
 
 async function main(): Promise<void> {
+  try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
   try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
   const provider = makeProvider();
@@ -160,15 +161,16 @@ async function main(): Promise<void> {
 
   const fundingPolicy = storage.fundingPolicy
     ?? (process.env.FUNDING_POLICY_FILE ? loadFundingPolicy(process.env.FUNDING_POLICY_FILE) : defaultDevFundingPolicy(chain, process.env.SPONSORED_PER_HOUR));
-  const funding = storage.funding ?? new MemoryFunding(fundingPolicy, { requireCredentials: Boolean(process.env.FUNDING_POLICY_FILE) });
-  ctx.funding = funding;
+  // Keep ctx.funding restricted to durable PostgreSQL funding so SQLite mode never unlocks
+  // durable-only routes or debits deploys/recoveries against the in-memory dev sponsor policy.
+  const sponsorFunding = storage.funding ?? new MemoryFunding(fundingPolicy, { requireCredentials: Boolean(process.env.FUNDING_POLICY_FILE) });
   const presets = loadPresetsFor(fundingPolicy, chain);
   const app = buildApp({
     recoveryJobs,
     admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
-    sponsor: { ...ctx, funding, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
+    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
     registry: { provider, classHash: ctx.classHash, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

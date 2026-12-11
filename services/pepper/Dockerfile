@@ -28,6 +28,7 @@ FROM ${BUN_IMAGE}
 ENV NODE_ENV=production
 WORKDIR /workspace
 COPY --from=deps /workspace/node_modules ./node_modules
+COPY --from=deps /workspace/services/pepper/node_modules ./services/pepper/node_modules
 COPY packages/shared ./packages/shared
 COPY services/pepper/package.json ./services/pepper/package.json
 COPY services/pepper/src ./services/pepper/src

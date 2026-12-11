@@ -90,7 +90,7 @@ export async function journaledTransaction(
     const signed = await ctx.relayer.getSignedTransaction(call, await validatedRelayerDetails(ctx.relayer, call, details ?? {}));
     const transaction_hash = signedTransactionHash(signed, await ctx.provider.getChainId());
     await ctx.assertPaidAvailable?.();
-    if (ctx.funding) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
+    if (ctx.funding && ctx.funding.durable !== false) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
     await journal.beforeSend({ kind, ...result, transaction_hash, sender_address: signed.sender_address, nonce: signed.nonce });
     await ctx.assertPaidAvailable?.();
     const proofBroadcast = kind === 'recover' && details?.proof ? ctx.proofBroadcast : undefined;

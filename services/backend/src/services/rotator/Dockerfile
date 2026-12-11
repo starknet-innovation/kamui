@@ -1,15 +1,28 @@
-# Built from backend/ as context:  docker compose build rotator
+# Built from repository root as context:
+#   docker build --platform linux/amd64 -f services/backend/src/services/rotator/Dockerfile -t kamui-rotator:<tag> .
 # Kamui: an exact version, not a floating tag. Production builds pass the digest-pinned base
 # as BUN_IMAGE (images.yml resolves the tag to its digest once and builds FROM the digest).
 ARG BUN_IMAGE=oven/bun:1.4.4
 FROM ${BUN_IMAGE}
-WORKDIR /app
+WORKDIR /workspace
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
-COPY deployments.env ./
-COPY src ./src
-# Workspace files can be0600; release source (never runtime secrets) must be readable by bun.
-RUN chmod -R a+rX /app/src && chmod a+r /app/package.json /app/deployments.env
+COPY packages/shared/package.json packages/shared/
+COPY sdk/package.json sdk/
+COPY keychain/package.json keychain/
+COPY services/backend/package.json services/backend/
+COPY services/pepper/package.json services/pepper/
+COPY apps/demo-dapp/package.json apps/demo-dapp/
+COPY apps/login-demo/package.json apps/login-demo/
+COPY infra/aws/registry-admin/package.json infra/aws/registry-admin/
+RUN bun install --frozen-lockfile --production --filter kamui-backend
+COPY packages/shared/src ./packages/shared/src
+COPY sdk/src ./sdk/src
+COPY services/backend/deployments.env ./services/backend/deployments.env
+COPY services/backend/src ./services/backend/src
+WORKDIR /workspace/services/backend
+# Workspace files can be 0600; release source (never runtime secrets) must be readable by bun.
+RUN chmod -R a+rX /workspace/packages/shared /workspace/sdk/src /workspace/services/backend/src \
+  && chmod a+r /workspace/services/backend/package.json /workspace/services/backend/deployments.env
 # Kamui: not root. `bun` is the image's unprivileged user.
 USER bun
 CMD ["bun", "run", "service:rotator"]

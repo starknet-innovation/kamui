@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
-import { FUNDING_SCHEMA_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
+import { FUNDING_SCHEMA_SQL, MemoryFunding, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
 import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
@@ -75,7 +75,13 @@ describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
 
     await expect(funding.debit(sponsorDebit({ credential: 'wrong' }))).rejects.toThrow('APP_AUTH_REQUIRED');
     await expect(funding.debit(sponsorDebit({ external: true }))).rejects.toThrow('EXTERNAL_SPENDING_CONTROLS_REQUIRED');
-    await expect(funding.debit(sponsorDebit({ maxFee: 51n }))).rejects.toThrow('FUNDING_FEE_CEILING');
+    const lines: string[] = [];
+    const previous = setLogSink(line => lines.push(line));
+    try {
+      await expect(funding.debit(sponsorDebit({ maxFee: 51n }))).rejects.toThrow('FUNDING_FEE_CEILING');
+    } finally { setLogSink(previous); }
+    const ceilingLog = lines.map(l => JSON.parse(l)).find(e => e.event === 'funding_fee_ceiling');
+    expect(ceilingLog).toMatchObject({ level: 'warn', event: 'funding_fee_ceiling', kind: 'sponsor', scope: 'app', max_fee_fri: '51', max_fee_per_tx_fri: '50' });
 
     await funding.debit(sponsorDebit({ id: '0x10', maxFee: 10n }));
     await expect(funding.debit(sponsorDebit({ id: '0x10', maxFee: 10n }))).rejects.toThrow('FUNDING_ALREADY_DEBITED');
@@ -99,6 +105,11 @@ describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
       { kind: 'recovery', account: '0x1', maxFee: 10n, id: '0x21' },
       { base: '0xabc', attempt: 0, transactionHash: '0x21', expiresAt: 1234 },
     )).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+  });
+
+  test('SPONSOR_BUDGETS_FILE fails fast at startup', () => {
+    expect(() => assertNoLegacySponsorBudgetsEnv({})).not.toThrow();
+    expect(() => assertNoLegacySponsorBudgetsEnv({ SPONSOR_BUDGETS_FILE: '/etc/kamui/budgets.json' })).toThrow('SPONSOR_BUDGETS_FILE_REMOVED');
   });
 });
 

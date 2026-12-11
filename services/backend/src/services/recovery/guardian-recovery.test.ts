@@ -3,7 +3,7 @@ import { RpcError, hash } from 'starknet';
 import { shortStringFelt } from '../../short-string';
 import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
-import type { FundingDebit, GuardianRelayAttempt } from '../sponsor/funding';
+import { MemoryFunding, disabledFundingPolicy, type FundingDebit, type GuardianRelayAttempt } from '../sponsor/funding';
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryContext, type GuardianRecoveryRequest } from './guardian-recovery';
 import { signedTransactionHash } from './transaction';
 import fixture from './fixtures/invoke-v3.json';
@@ -155,6 +155,7 @@ test('shapes are refused before any RPC: action, kind, key, expiry, approvals', 
 test('durable funding, the right chain and class, and a passing estimate are required; nothing is paid otherwise', async () => {
   const { ctx, seen } = context();
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, funding: undefined })).rejects.toThrow('DURABLE_FUNDING_REQUIRED');
+  await expect(sponsorGuardianRecovery(initiate(), { ...ctx, funding: new MemoryFunding(disabledFundingPolicy()) })).rejects.toThrow('DURABLE_FUNDING_REQUIRED');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, provider: { ...ctx.provider, getClassHashAt: async () => '0x999' } })).rejects.toThrow('WRONG_CLASS');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, chainId: '0x534e5f4d41494e' })).rejects.toThrow('WALLET_CHAIN_MISMATCH');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow();

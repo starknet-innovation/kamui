@@ -7,7 +7,7 @@ import { addSessionCall, setSpendingPolicyCall, revokeSessionCall, revokeAllSess
 import { addOwnerCall, addOwnerOfKindCall, removeOwnerCall } from '../../../../../sdk/src/owners';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
-import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
+import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
 import { shortStringFelt } from '../../short-string';
 
 const now=1_800_000_000,chainId='0x534e5f5345504f4c4941' as const,account='0x123',classHash='0x456';
@@ -80,6 +80,8 @@ test('wrong chain/class, non-owner signature and used nonce never reach fee esti
 
 test('durable funding/restore guards and complete fee bounds are mandatory',async()=>{
   const {ctx,seen}=context();ctx.funding=undefined;
+  await expect(sponsorWalletManagement(signed(),ctx)).rejects.toThrow('DURABLE_FUNDING_REQUIRED');expect(seen.rpc).toBe(0);
+  ctx.funding=new MemoryFunding(disabledFundingPolicy());
   await expect(sponsorWalletManagement(signed(),ctx)).rejects.toThrow('DURABLE_FUNDING_REQUIRED');expect(seen.rpc).toBe(0);
   const guarded=context();guarded.ctx.assertPaidAvailable=()=>{throw Error('RESTORE_RECONCILIATION_REQUIRED');};
   await expect(sponsorWalletManagement(signed(),guarded.ctx)).rejects.toThrow('RESTORE_RECONCILIATION_REQUIRED');expect(guarded.seen.rpc).toBe(0);

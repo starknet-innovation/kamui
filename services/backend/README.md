@@ -78,14 +78,14 @@ This protocol replaces the old synchronous response; deploy the backend and SDK/
 
 PostgreSQL mode now uses [FUNDING.md](FUNDING.md): global/operation/app/account count and fee limits, separate deployment/recovery budgets, conservative pre-send debits and a persisted pause. New databases start paused and the example policy is all zero. Approved app servers need a private credential distinct from the public app identifier. The keychain uses the separately budgeted `/wallet/sponsor` owner-authorized management route; all wallet limits default to zero and no credential is embedded in public pages.
 
-Hosted runtime supports `SECRET_SOURCE=files` for scoped signing-key mounts, `DATABASE_URL_FILE` and optional `PAYMASTER_API_KEY_FILE`; values and files cannot be configured ambiguously. The restore gate blocks startup, POST admission and paid sends when missing/blocked, and guards JWK rotator writes. [Lean package](../../infra/aws/lean/README.md), [backup/restore](../../infra/aws/lean/backup/README.md).
+Hosted runtime supports `SECRET_SOURCE=files` for scoped signing-key mounts, `DATABASE_URL_FILE` and optional `PAYMASTER_API_KEY_FILE`; values and files cannot be configured ambiguously. The restore gate blocks startup, POST admission and paid sends when missing/blocked, and guards JWK rotator writes. See [POSTGRESQL.md](POSTGRESQL.md) and [FUNDING.md](FUNDING.md).
 
 ## Sponsorship and budgets
 
-`POST /sponsor` takes `{ account, calldata }` as before. A budget (`src/services/sponsor/budgets.ts`) has a number of transactions per period, a share of them one account may use, and the most the relayer pays for one transaction.
+`POST /sponsor` takes `{ account, calldata }` as before. A funding policy (`src/services/sponsor/funding.ts`) sets a number of transactions per period, a share of them one account may use, and the most the relayer pays for one transaction.
 
 - The `x-kamui-app-key` header selects an app's budget. Without the header the request uses the shared `anonymous` budget. An unknown key is refused (`403 UNKNOWN_APP_KEY`); it does not fall back to anonymous.
-- Budgets come from the JSON file named by `SPONSOR_BUDGETS_FILE`; `sponsor-budgets.example.json` shows the shape. Without a file there is only the anonymous budget: `SPONSORED_PER_HOUR` an hour, 120 by default on testnets and off on mainnet. A budget that names no fee ceiling gets 1 STRK.
+- Budgets come from the JSON file named by `FUNDING_POLICY_FILE` (see [FUNDING.md](FUNDING.md)). In local SQLite mode without a policy file there is only the in-memory anonymous budget: `SPONSORED_PER_HOUR` an hour, 120 by default on testnets and off on mainnet, with a 1 STRK per-transaction ceiling.
 - **An app key says who is billed. It is not a secret and protects nobody.** It ships in the app's front end; anyone can copy it and spend that app's budget, up to its limits. Users are protected by the account, which checks the owner or session signature on every sponsored call. Rotate a key by editing the file and restarting.
 - Order of work (audit finding #4): attempt limits, parse, class check, reserve a slot in the budget, estimate the fee, refuse above the ceiling (`402 FEE_ABOVE_CEILING`), send with the bounds that were just checked. The slot counts only once the transaction was submitted; every other outcome gives it back. A submitted transaction that later reverts on chain still counts: the relayer paid for it.
 - The accounting is the `SponsorLedger` interface, in process today. `reserve` must be atomic in a shared implementation.

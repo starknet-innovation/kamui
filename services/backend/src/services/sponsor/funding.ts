@@ -141,6 +141,13 @@ export function loadFundingPolicy(path?: string): FundingPolicy {
   catch { throw new Error('FUNDING_POLICY_INVALID'); }
 }
 
+/** Fail fast if an operator still sets the removed SPONSOR_BUDGETS_FILE variable. */
+export function assertNoLegacySponsorBudgetsEnv(env: Record<string, string | undefined>): void {
+  if (env.SPONSOR_BUDGETS_FILE) {
+    throw new Error('SPONSOR_BUDGETS_FILE_REMOVED: use FUNDING_POLICY_FILE instead');
+  }
+}
+
 /**
  * Default in-memory funding policy for local development (SQLite mode without FUNDING_POLICY_FILE):
  * SPONSORED_PER_HOUR, or 120/hour on testnets and off on mainnet.
@@ -182,6 +189,14 @@ const relayBase = (base: string): string => {
   if (typeof base !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(base)) throw new Error('FUNDING_DEBIT_INVALID');
   return 'guardian:' + BigInt(base).toString(16);
 };
+
+function assertWithinFeeCeiling(kind: FundingKind, scope: 'global' | 'operation' | 'app', maxFee: bigint, maxFeePerTx: bigint): void {
+  if (maxFee > maxFeePerTx) {
+    // Fee figures and the limit's scope only (no account, app key or request), so a policy can be sized.
+    log('warn', 'funding_fee_ceiling', { kind, scope, max_fee_fri: maxFee.toString(), max_fee_per_tx_fri: maxFeePerTx.toString() });
+    throw new HttpError(402, 'FUNDING_FEE_CEILING');
+  }
+}
 
 function verifyAppCredential(policy: FundingPolicy, appKey: string | null | undefined, credential: string | null | undefined): void {
   const app = appKey && APP_KEY.test(appKey) ? policy.apps[appKey] : undefined;
@@ -282,11 +297,7 @@ export class PostgresFunding implements FundingController {
     if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
     const check = async (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
       if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
-      if (request.maxFee > bound.maxFeePerTx) {
-        // Fee figures and the limit's scope only (no account, app key or request), so a policy can be sized.
-        log('warn', 'funding_fee_ceiling', { kind: request.kind, scope, max_fee_fri: request.maxFee.toString(), max_fee_per_tx_fri: bound.maxFeePerTx.toString() });
-        throw new HttpError(402, 'FUNDING_FEE_CEILING');
-      }
+      assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
       const cutoff = now - bound.periodSeconds * 1000;
       const [counts] = scope === 'global'
         ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff}`
@@ -415,7 +426,7 @@ export class MemoryFunding implements FundingController {
     if (this.debitIds.has(id)) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
     const check = (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
       if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
-      if (request.maxFee > bound.maxFeePerTx) throw new HttpError(402, 'FUNDING_FEE_CEILING');
+      assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
       const cutoff = now - bound.periodSeconds * 1000;
       let n = 0;
       let fee = 0n;

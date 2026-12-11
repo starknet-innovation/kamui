@@ -4,7 +4,7 @@
 name: social
 services:
   api:
-    build: { context: ., dockerfile: src/services/api/Dockerfile, additional_contexts: { presets: ../../presets } }
+    build: { context: ../.., dockerfile: services/backend/src/services/api/Dockerfile }
     env_file: .env.local
     environment:
       ROTATOR_URL: http://rotator:3001
@@ -12,12 +12,12 @@ services:
     # Kamui: 3000 only. The metrics port (9464) is deliberately not published.
     ports: ["3000:3000"]
     # Kamui: session registry and durable recovery metadata share this private data volume.
-    # REGISTRY_DB defaults to /app/data/registry.sqlite; recovery.sqlite is beside it.
-    volumes: ["registry-data:/app/data"]
+    # REGISTRY_DB defaults to /workspace/services/backend/data/registry.sqlite; recovery.sqlite is beside it.
+    volumes: ["registry-data:/workspace/services/backend/data"]
     restart: unless-stopped
 
   rotator:
-    build: { context: ., dockerfile: src/services/rotator/Dockerfile }
+    build: { context: ../.., dockerfile: services/backend/src/services/rotator/Dockerfile }
     env_file: .env.local
     # Loopback only: lets `bun run service:api` on this machine read its /health.
     ports: ["127.0.0.1:3001:3001"]
@@ -27,7 +27,7 @@ services:
   # RPC URL and nothing else: no key. In production run it apart from the rotator, under another
   # identity; it is here so a local stack has one.
   watcher:
-    build: { context: ., dockerfile: src/services/watcher/Dockerfile }
+    build: { context: ../.., dockerfile: services/backend/src/services/watcher/Dockerfile }
     environment:
       RPC_URL: ${RPC_URL}
       WATCHER_WEBHOOK_URL: ${WATCHER_WEBHOOK_URL:-}

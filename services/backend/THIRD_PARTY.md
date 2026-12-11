@@ -34,7 +34,7 @@ Changed for Kamui (each change is marked `Kamui:` in the code):
   keys, one recovery per account at a time, structured logs.
 - `src/services/recovery/relay.ts`: the shared limiter and structured logs; the
   client address is no longer logged.
-- `src/services/recovery/sponsor.ts` (Kamui's own) and `src/services/sponsor/budgets.ts` (new):
+- `src/services/recovery/sponsor.ts` (Kamui's own) and `src/services/sponsor/funding.ts` (unified funding controller):
   per-app budgets (audit finding #4).
 - New, with no upstream counterpart: `src/services/registry/` (session registry),
   `src/services/watcher/` (registry key watcher), `src/log.ts`, `src/metrics.ts`, `src/net.ts`,
@@ -49,4 +49,4 @@ Upstream states that this code is a proof of concept and not audited for product
 
 ## Lean backup/runtime packaging
 
-The optional lean PostgreSQL image installs unmodified pgBackRest from the base distribution, and the HTTPS package runs an unmodified Caddy image. Source, license/version references and review limitations are in `infra/aws/lean/backup/README.md` and `infra/aws/lean/README.md`. The local drill used PostgreSQL 16.15 and pgBackRest 2.60.0; hosted image digests/licenses must be reviewed and pinned. No third-party wallet implementation was consulted for this work.
+No third-party wallet implementation was consulted for this work.
