@@ -40,9 +40,9 @@ pub trait IJwkRegistry<T> {
     /// How many keys and recovery auds were removed so far. A pending override finalizes only
     /// if this has not moved since it was queued.
     fn revocation_count(self: @T) -> u64;
-    /// Kamui: the block in which a key or a recovery aud was last revoked (removed, or a key
-    /// replaced with different material). 0 if that never happened. A recovery proof reads the
-    /// registry at its base block, so `recover` only accepts proofs based after this block.
+    /// Kamui: the block in which a key or a recovery aud was last revoked (removed). 0 if that
+    /// never happened. A recovery proof reads the registry at its base block, so `recover` only
+    /// accepts proofs based after this block.
     fn last_revocation_block(self: @T) -> u64;
 }
 

@@ -207,14 +207,28 @@ async function mainnetSync(ctx: Ctx, iss: string, plan: SyncPlan, setKey: (kid: 
   for (const kid of plan.remove) {
     log('warn', 'retired_key_not_removed', { iss, kid, note: 'the issuer no longer publishes this kid; the mainnet rotator never removes keys' });
   }
-  const calls = plan.add.map(setKey);
-  if (calls.length === 0) {
+  if (plan.add.length === 0) {
     log('info', 'registry_in_sync', { iss, keys: upToDateKeys.size, not_replaced: plan.replace.length, not_removed: plan.remove.length });
     return extractRefreshDelay(headers);
   }
-  assertKeyWriterCalls(calls, ctx.mainnet!.registry);
-  const tx = await submitKeyUpdates(ctx, calls);
-  log('info', 'registry_updated', { iss, added: plan.add.length, replaced: 0, removed: 0, tx });
+  // `plan.add` holds only kids whose storage read (above, at the latest block) found no key, so a
+  // kid written outside the scanned event range, or by the manual key writer, is not sent. One
+  // set_key per transaction: if one kid still races (the backup key writer lands it between the
+  // read and the estimate, so it fails with KEY_EXISTS), the others are written anyway; the next
+  // sync reads storage again. A failure is rethrown after the others, so /health shows it.
+  let failure: unknown;
+  for (const kid of plan.add) {
+    const calls = [setKey(kid)];
+    assertKeyWriterCalls(calls, ctx.mainnet!.registry);
+    try {
+      const tx = await submitKeyUpdates(ctx, calls);
+      log('info', 'registry_updated', { iss, kid, added: 1, replaced: 0, removed: 0, tx });
+    } catch (e) {
+      failure ??= e;
+      log('error', 'registry_set_key_failed', { iss, kid, error: errorCode(e) });
+    }
+  }
+  if (failure !== undefined) throw failure;
   return extractRefreshDelay(headers);
 }
 

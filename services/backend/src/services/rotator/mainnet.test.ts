@@ -257,8 +257,30 @@ describe('Google keys on mainnet', () => {
     expect(lines.find((l) => l.event === 'retired_key_not_removed')).toMatchObject({ level: 'warn', kid: 'kid-old' });
   });
 
+  test('a kid already stored without a KeySet event in the scanned range is skipped; new kids still go, one per transaction', async () => {
+    // kid-1 was written before ROTATOR_REGISTRY_BLOCK (or by the manual key writer, or the node's
+    // getEvents missed it): no event, but storage holds it. getEvents returns nothing here.
+    const { ctx, sent, publish } = mainnet({ 'kid-1': LIMBS });
+    publish([jwk('kid-1'), jwk('kid-2'), jwk('kid-3')]);
+    await syncOnce(ctx, GOOGLE);
+    expect(sent).toEqual([[setKeyCall('kid-2')], [setKeyCall('kid-3')]]);
+  });
+
+  test('one kid failing (a KEY_EXISTS race) does not stop the others, and the sync still fails', async () => {
+    const { ctx, sent, publish, account } = mainnet();
+    publish([jwk('kid-1'), jwk('kid-2')]);
+    const estimate = account.estimateInvokeFee;
+    (account as { estimateInvokeFee: (calls: Call[]) => ReturnType<typeof estimate> }).estimateInvokeFee = async (calls: Call[]) => {
+      if (BigInt((calls[0]!.calldata as string[])[2]!) === BigInt(byteArray.byteArrayFromString('kid-1').pending_word)) throw new Error("execution failed: 'KEY_EXISTS'");
+      return estimate();
+    };
+    const lines = await logged(async () => { await expect(syncOnce(ctx, GOOGLE)).rejects.toThrow('KEY_EXISTS'); });
+    expect(sent).toEqual([[setKeyCall('kid-2')]]);
+    expect(lines.some((l) => l.event === 'registry_set_key_failed' && l.kid === 'kid-1')).toBe(true);
+  });
+
   test('a fee estimate above the cap is refused and nothing is sent', async () => {
-    const { ctx, sent, publish } = mainnet({}, { fee: 2n * STRK });
+    const { ctx, sent, publish } = mainnet({}, { fee: 4n * STRK });
     publish([jwk('kid-1')]);
     const lines = await logged(async () => { await expect(syncOnce(ctx, GOOGLE)).rejects.toThrow('ROTATOR_FEE_ABOVE_CAP'); });
     expect(sent).toHaveLength(0);

@@ -624,6 +624,9 @@ export async function watchForever(deps: WatcherDeps, pollMs: number, repeatMs =
 export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_000): () => Promise<void> {
   const raised = new Map<string, number>();
   const reported = new Set<string>();
+  // The first sighting of each missing key already logged within its grace period, by key. Pruned
+  // to the keys still missing after every complete pass, so it does not grow without bound.
+  const reportedMissing = new Map<string, string>();
   // Without a configured class hash, the first one read is what later polls are compared with.
   // It is remembered from the first pass that reads it, even one that then fails on another
   // check: otherwise a class that changed before the first complete pass would become the reference.
@@ -643,10 +646,13 @@ export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_0
       const result = await checkPass(deps, startBlock, undefined, firstClassHash, missingKeys);
       firstClassHash ??= result.classHash;
       missingKeys = result.missingKeys ?? missingKeys;
+      for (const id of reportedMissing.keys()) if (!missingKeys.has(id)) reportedMissing.delete(id);
       // A key within its grace period is logged once per first sighting, not on every poll.
       result.pendingMissing = (result.pendingMissing ?? []).filter((key) => {
-        const id = `missing:${key.iss}:${key.kid}:${key.missingSince}`;
-        return !reported.has(id) && Boolean(reported.add(id));
+        const id = missingKeyId(key.iss, key.kid);
+        if (reportedMissing.get(id) === key.missingSince) return false;
+        reportedMissing.set(id, key.missingSince);
+        return true;
       });
       const fresh = result.alerts.filter((alert) => isFresh(alertIdentity(alert), alert.inEffect));
       const freshGovernance = result.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect));
@@ -674,11 +680,11 @@ export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_0
 export const ONCE_CHAIN_CONFIRM_MS = 30_000;
 
 /**
- * WATCHER_MISSING_KEY_GRACE_SECONDS default: 2 hours. The rotator re-reads Google's JWKS when its
- * Cache-Control max-age runs out (about 6.7 hours, counting down to Google's next change) and retries
- * every 5 minutes after a failure, so a healthy rotator writes a new kid within minutes of it being
- * published. Two hours absorbs many retries, a slow or congested chain and a stale CDN edge, and still
- * reports a stalled rotator well inside one cache cycle, before Google is likely to sign with the kid.
+ * WATCHER_MISSING_KEY_GRACE_SECONDS default: 8 hours. The rotator re-reads Google's JWKS only when
+ * its Cache-Control max-age runs out (up to about 6.7 hours), so a healthy rotator can take up to
+ * one cache cycle to write a new kid; 8 hours adds headroom for retries and a slow chain. A stalled
+ * rotator is therefore reported after one cache cycle, not inside it. Google normally publishes a
+ * kid well before signing with it, but that lead is not guaranteed: lower this if it shrinks.
  */
 export const DEFAULT_MISSING_KEY_GRACE_SECONDS = 28800;
 
