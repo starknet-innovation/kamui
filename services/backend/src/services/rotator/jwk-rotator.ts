@@ -26,7 +26,7 @@
 //   A kid whose stored material differs, or that Google retired, is logged and left alone: no
 //   remove_key, no replacement (the registry refuses overwrites: KEY_EXISTS), no role or upgrade call.
 // - Every call passes `assertKeyWriterCalls` before it is estimated, signed and sent.
-// - Fee estimated per transaction; refused above ROTATOR_MAX_FEE_FRI (default 1 STRK, max 5 STRK);
+// - Fee estimated per transaction; refused above ROTATOR_MAX_FEE_FRI (default 3 STRK, max 5 STRK);
 //   the transaction carries those resource bounds, so it cannot cost more.
 // - Startup refuses OWNER_PRIVATE_KEY, and needs ROTATOR_KMS_KEY_VERSION, ROTATOR_ACCOUNT_ADDRESS,
 //   ROTATOR_REGISTRY_ADDRESS (= the pinned registry), ROTATOR_REGISTRY_CLASS_HASH (= the pinned

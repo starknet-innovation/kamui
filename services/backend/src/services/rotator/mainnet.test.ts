@@ -149,8 +149,9 @@ describe('startup refusals on SN_MAIN', () => {
     expect(() => parseMainnetEnv({ ...ENV, ROTATOR_REGISTRY_CLASS_HASH: '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506' })).toThrow('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
   });
 
-  test('the fee cap defaults to 1 STRK and cannot exceed 5 STRK', () => {
+  test('the fee cap defaults to 3 STRK and cannot exceed 5 STRK', () => {
     expect(CONFIG.maxFeeFri).toBe(DEFAULT_MAX_FEE_FRI);
+    expect(DEFAULT_MAX_FEE_FRI).toBe(3n * STRK);
     expect(parseMainnetEnv({ ...ENV, ROTATOR_MAX_FEE_FRI: String(2n * STRK) }).maxFeeFri).toBe(2n * STRK);
     expect(() => parseMainnetEnv({ ...ENV, ROTATOR_MAX_FEE_FRI: String(6n * STRK) })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID');
     expect(() => parseMainnetEnv({ ...ENV, ROTATOR_MAX_FEE_FRI: '0' })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID');

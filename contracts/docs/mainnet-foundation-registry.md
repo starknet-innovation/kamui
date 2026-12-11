@@ -301,7 +301,7 @@ Configuration on `SN_MAIN` (`services/backend/src/services/rotator/mainnet.ts`, 
 - `ROTATOR_ACCOUNT_ADDRESS`: its key-writer account, whose on-chain public key must be the KMS key's;
 - `ROTATOR_REGISTRY_ADDRESS` and `ROTATOR_REGISTRY_CLASS_HASH`: must equal the registry and class in [Addresses and classes](#addresses-and-classes) and the class deployed there;
 - `ROTATOR_REGISTRY_BLOCK`: B's block, where the rotator starts reading the registry's events;
-- `ROTATOR_MAX_FEE_FRI`: optional, the per-transaction cap, default 1 STRK, refused above 5 STRK;
+- `ROTATOR_MAX_FEE_FRI`: optional, the per-transaction cap, default 3 STRK, refused above 5 STRK. One `set_key` from a secp256k1 KMS account is about 31M L2 gas: about 12M for the write, measured on the two Sepolia rotator transactions to `0x4bc2b2af…808` (24.9M L2 gas for two keys, 36.8M for three), plus about 18.45M for the secp256k1 `__validate__` (rehearsal finding 7). At mainnet block 19325990 (L2 gas 20.8 gfri) that is about 0.65 STRK, and starknet.js's +50% on amount and on price puts the signed maximum near 1.5 STRK, so a 1 STRK cap would refuse every rotation;
 - `OWNER_PRIVATE_KEY` must be unset (`ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN`).
 
 The registry state (class, `KEY_WRITER_ROLE`, no admin or revoker role) is checked again before every transaction, and the guard and the fee cap again on every hash given to Cloud KMS, fee-estimate signatures included.
@@ -334,7 +334,7 @@ This belongs to the `kamui-offchain` repository (the "Kamui offchain" session). 
 - **Attested images only.** The rotator runs from an image built by CI from a reviewed commit, referenced by digest, with Binary Authorization (or an equivalent attestation check) enforced, so that nothing else can run as the service identity.
 - **Egress only to Google and the RPC.** `www.googleapis.com` for the JWKS, the Cloud KMS API, and the mainnet RPC endpoint. Nothing else.
 - **Alerts on every signature and every IAM change.** Cloud KMS data-access audit logs for every `AsymmetricSign` on the key, alerted on, so that every signature can be matched to a `KeySet` and a rotator log line; and alerts on any IAM policy change on the key, key ring and project, and on any new key version.
-- **STRK funding** for the rotator's account: enough for a few months of `set_key` fees with headroom, and an alert on a low balance, so a rotation is never missed for lack of fees.
+- **STRK funding** for the rotator's account: enough for a few months of `set_key` fees with headroom, and an alert on a low balance, so a rotation is never missed for lack of fees. One `set_key` costs about 0.65 STRK at December 2026 prices, but the account must hold the signed maximum (about 1.5 STRK, up to the 3 STRK default cap) for the transaction to be accepted. So keep the low-balance alert above the cap, at 5 STRK or more.
 - **The watcher**, running continuously or on a schedule with its state file, with its alerts routed to people who can call the revoker. It must not share the rotator's identity, project or JWKS fetch.
 
 ### The risk that remains

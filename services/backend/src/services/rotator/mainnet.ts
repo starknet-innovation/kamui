@@ -24,7 +24,7 @@
 //   ROTATOR_REGISTRY_CLASS_HASH  must equal the pinned JwkRegistry class (planner JWK_REGISTRY_CLASS)
 //                                and the class deployed at the registry
 //   ROTATOR_REGISTRY_BLOCK       block the registry was deployed at (event scan start)
-//   ROTATOR_MAX_FEE_FRI          per-transaction ceiling, default 1 STRK, at most 5 STRK
+//   ROTATOR_MAX_FEE_FRI          per-transaction ceiling, default 3 STRK, at most 5 STRK
 // OWNER_PRIVATE_KEY must be unset on SN_MAIN: a raw key is refused.
 import type { Call, InvocationsSignerDetails, RpcProvider, Signature, SignerInterface } from 'starknet';
 import { CallData } from 'starknet';
@@ -40,7 +40,7 @@ import {
 
 export const GOOGLE = ISSUERS[0];
 const STRK = 10n ** 18n;
-export const DEFAULT_MAX_FEE_FRI = 1n * STRK;
+export const DEFAULT_MAX_FEE_FRI = 3n * STRK;
 /** The operator tooling's hard ceiling (infra/aws/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
 export const MAX_FEE_CEILING_FRI = 5n * STRK;
 
