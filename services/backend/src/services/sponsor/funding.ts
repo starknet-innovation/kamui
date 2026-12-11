@@ -3,6 +3,7 @@ import type { SQL, TransactionSQL } from 'bun';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { HttpError } from '../../http';
+import { log } from '../../log';
 
 export const SPONSOR_TOKEN_HEADER = 'x-kamui-sponsor-token';
 export type FundingKind = 'sponsor' | 'deployment' | 'recovery' | 'wallet';
@@ -201,7 +202,11 @@ export class PostgresFunding implements FundingController {
     if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
     const check = async (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
       if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
-      if (request.maxFee > bound.maxFeePerTx) throw new HttpError(402, 'FUNDING_FEE_CEILING');
+      if (request.maxFee > bound.maxFeePerTx) {
+        // Fee figures and the limit's scope only (no account, app key or request), so a policy can be sized.
+        log('warn', 'funding_fee_ceiling', { kind: request.kind, scope, max_fee_fri: request.maxFee.toString(), max_fee_per_tx_fri: bound.maxFeePerTx.toString() });
+        throw new HttpError(402, 'FUNDING_FEE_CEILING');
+      }
       const cutoff = now - bound.periodSeconds * 1000;
       const [counts] = scope === 'global'
         ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff}`

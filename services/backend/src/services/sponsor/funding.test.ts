@@ -7,6 +7,7 @@ import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponso
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
 import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
 import { RpcError } from 'starknet';
+import { setLogSink } from '../../log';
 import fixture from '../recovery/fixtures/invoke-v3.json';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
@@ -111,7 +112,13 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const funding = new PostgresFunding(sql, p);
       await funding.debit({ kind: 'deployment', account: '0x1', maxFee: 10n });
       await expect(funding.debit({ kind: 'deployment', account: '0x2', maxFee: 1n })).rejects.toThrow('FUNDING_CAP');
-      await expect(funding.debit({ kind: 'recovery', account: '0x2', maxFee: 6n })).rejects.toThrow('FUNDING_FEE_CEILING');
+      const logs: string[] = [];
+      const previous = setLogSink((line) => logs.push(line));
+      try { await expect(funding.debit({ kind: 'recovery', account: '0x2', maxFee: 6n })).rejects.toThrow('FUNDING_FEE_CEILING'); }
+      finally { setLogSink(previous); }
+      const refused = logs.map((line) => JSON.parse(line)).filter((entry) => entry.event === 'funding_fee_ceiling');
+      expect(refused).toEqual([expect.objectContaining({ kind: 'recovery', scope: 'operation', max_fee_fri: '6', max_fee_per_tx_fri: '5' })]);
+      expect(logs.join('')).not.toContain('0x2');
       await funding.debit({ kind: 'recovery', account: '0x2', maxFee: 5n });
       await expect(funding.debit(sponsorDebit({ account: '0x3', maxFee: 6n }))).rejects.toThrow('FUNDING_CAP');
     });
