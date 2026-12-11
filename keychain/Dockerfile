@@ -12,7 +12,7 @@ COPY services/pepper/package.json services/pepper/
 COPY apps/demo-dapp/package.json apps/demo-dapp/
 COPY apps/login-demo/package.json apps/login-demo/
 COPY infra/aws/registry-admin/package.json infra/aws/registry-admin/
-RUN bun install --frozen-lockfile --filter kamui-keychain
+RUN bun install --frozen-lockfile --filter kamui-keychain --filter @starknetfoundation/kamui-sdk
 COPY packages/shared/src ./packages/shared/src
 COPY sdk/src ./sdk/src
 COPY keychain/src ./keychain/src
