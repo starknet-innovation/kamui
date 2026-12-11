@@ -39,7 +39,7 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
       recordProofRejection: async (row, intent) => (await sql`UPDATE recovery_jobs SET intent = ${intent}
         WHERE id = ${row.id} AND fingerprint = ${row.fingerprint} AND account = ${row.account}
         AND finished_at IS NULL AND intent IS NOT DISTINCT FROM ${row.intent} RETURNING id`).length === 1,
-      finishInvalidProof: (row, state, now) => sql.begin(async tx => {
+      finishWithoutFee: (row, state, now) => sql.begin(async tx => {
         if (!await finishExpected(tx, row, state, now)) return false;
         await releaseRejectedRecoveryDebit(tx, '0x' + row.account, state.transaction_hash);
         return true;

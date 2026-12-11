@@ -85,7 +85,7 @@ export class RecoveryJobs {
       markReconciling: (row, hash) => this.db.query('UPDATE recovery_jobs SET state = ? WHERE id = ? AND finished_at IS NULL AND intent = ?').run(JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash }), row.id, row.intent).changes === 1,
       recordProofRejection: (row, intent) => this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?')
         .run(intent, row.id, row.fingerprint, row.account, row.intent).changes === 1,
-      finishInvalidProof: finishExpected, // SQLite has no funding ledger.
+      finishWithoutFee: finishExpected, // SQLite has no funding ledger.
       finishExpected,
     };
     this.runner = new RecoveryJobRunner(persistence, this.durable, () => this.now());
