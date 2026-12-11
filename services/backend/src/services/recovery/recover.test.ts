@@ -43,7 +43,6 @@ function request(jwt: string): RecoverRequest {
 function fakeJournal(): RecoveryJournal {
   return {
     beforeSend: async () => {},
-    deploymentConfirmed: async () => {},
   };
 }
 
@@ -64,7 +63,6 @@ function context(over: Partial<RecoverContext> = {}) {
     relayer: {
       estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }),
       getSignedTransaction: async () => ({ ...fixture.transaction }),
-      execute: async (call: unknown, details: unknown) => (seen.sent.push({ call, details }), { transaction_hash: '0xfeed' }),
     },
     chain: 'SN_SEPOLIA',
     classHash: CLASS,
@@ -155,7 +153,7 @@ describe('pepper confirmation and deployment', () => {
 test('an accepted but reverted recovery receipt is never reported as successful', async () => {
   const { ctx } = context();
   (ctx.provider as any).waitForTransaction = async () => ({ execution_status: 'REVERTED', finality_status: 'ACCEPTED_ON_L2' });
-  expect(await status(relayRecover('0x123', NEW_KEY, ['0x1', '0x2'], Buffer.from('proof').toString('base64'), ['0x1'], ctx))).toBe('400 RECOVERY_REVERTED');
+  expect(await status(relayRecover({ address: '0x123', identity: '0x456' }, NEW_KEY, ['0x1', '0x2'], Buffer.from('proof').toString('base64'), ['0x1'], ctx, fakeJournal()))).toBe('400 RECOVERY_REVERTED');
 });
 
 test('an accepted but reverted deployment is rejected without clearing its journal', async () => {

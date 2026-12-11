@@ -32,9 +32,6 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
       setIntent: async (key, intent) => {
         if ((await sql`UPDATE recovery_jobs SET intent = ${JSON.stringify(intent)} WHERE id = ${key} AND finished_at IS NULL AND intent IS NULL RETURNING id`).length !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
       },
-      clearIntent: async (key) => {
-        if ((await sql`UPDATE recovery_jobs SET intent = NULL WHERE id = ${key} AND finished_at IS NULL AND intent IS NOT NULL RETURNING id`).length !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
-      },
       markReconciling: async (row, hash) => (await sql`UPDATE recovery_jobs SET state = ${JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash })} WHERE id = ${row.id} AND finished_at IS NULL AND intent = ${row.intent} RETURNING id`).length === 1,
       recordProofRejection: async (row, intent) => (await sql`UPDATE recovery_jobs SET intent = ${intent}
         WHERE id = ${row.id} AND fingerprint = ${row.fingerprint} AND account = ${row.account}
@@ -46,7 +43,7 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
       }),
       finishExpected: (row, state, now) => finishExpected(sql, row, state, now),
     };
-    this.runner = new RecoveryJobRunner(store, true, () => this.now());
+    this.runner = new RecoveryJobRunner(store, () => this.now());
   }
 
   /** Caller bootstraps schema; this method verifies immutable network/class binding. */

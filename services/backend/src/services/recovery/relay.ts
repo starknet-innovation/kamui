@@ -8,6 +8,7 @@ import { accountAddress, recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
 import { HOUR } from '../../limiter';
 import { log } from '../../log';
+import type { RecoveryJournal } from './jobs';
 import { relayRecover, type RecoverContext } from './recover';
 import { shortStringFelt } from '../../short-string';
 
@@ -128,11 +129,11 @@ export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<Recover
 
 const inFlight = new Set<string>();
 
-export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext): Promise<RelayResult> {
+export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext, journal: RecoveryJournal): Promise<RelayResult> {
   // Validate the request
   assertProofProfileAvailable(ctx.chain, ctx.classHash);
   const req = parseRelayRequest(body, ctx.chain);
-  if (!ctx.journal) await ctx.assertRecoveryAvailable?.(req.account);
+  if (!journal) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
   const head = await ctx.provider.getBlockNumber();
 
   // Avoid duplicate requests
@@ -164,7 +165,7 @@ export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverCon
       throw new HttpError(429, 'RATE_LIMITED');
     }
 
-    const transaction_hash = await relayRecover(req.account, req.newPubkey, req.signature, req.proof, req.proofFacts, ctx, { address: req.account, identity });
+    const transaction_hash = await relayRecover({ address: req.account, identity }, req.newPubkey, req.signature, req.proof, req.proofFacts, ctx, journal);
     log('info', req.override ? 'override_recovery_pending' : 'recovered', { account: req.account, tx: transaction_hash, proving: 'browser', bytes: req.proofBytes });
 
     return {

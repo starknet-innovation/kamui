@@ -99,7 +99,7 @@ describe('client proof validation', () => {
     const { ctx, seen } = context();
     // The test class is not in the table; Carlos's proof class is, but not as production.
     for (const classHash of [ctx.classHash, '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0']) {
-      await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+      await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash }, { beforeSend() {} })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
     }
     expect(seen.reads).toBe(0);
     expect(seen.signed).toBe(0);
@@ -135,6 +135,22 @@ test('on SN_MAIN, /relay and /deploy/authenticated refuse a class that is not pr
       expect(seen.reads).toBe(0); expect(seen.signed).toBe(0); expect(seen.broadcasts).toBe(0);
     } finally { jobs.close(); t.cleanup(); }
   }
+});
+
+test('relay and deployment refuse non-durable jobs before any signing or outbound calls', async () => {
+  const jobs = new RecoveryJobs();
+  const { ctx, seen } = context();
+  const post = app(ctx, jobs);
+  try {
+    const deployment = { jobId: id(2), jwt: 'a.b.c', account: ACCOUNT, newPubkey: NEW_KEY, blinding: '0x6', pepper: '0x7' };
+    for (const response of [await post('/relay', { ...relay(), jobId: id(1) }), await post('/deploy/authenticated', deployment)]) {
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: 'DURABLE_JOURNAL_REQUIRED' });
+    }
+    expect(seen.reads).toBe(0);
+    expect(seen.signed).toBe(0);
+    expect(seen.broadcasts).toBe(0);
+  } finally { jobs.close(); }
 });
 
 test('lost relay response is retried and reconciled after reopen without signing or broadcasting twice; no proof/capability reaches disk', async () => {
@@ -198,7 +214,7 @@ test('first deployment confirms pepper, respects the paid cap and journals a pre
   let pepperCalls = 0; let intents: any[] = [];
   ctx.pepper = { mainnet: false, serviceUrl: 'https://pepper.invalid' };
   globalThis.fetch = (async () => { pepperCalls++; return Response.json({ pepper: '0x9' }); }) as unknown as typeof fetch;
-  const journal = { beforeSend: (intent: unknown) => { intents.push(intent); }, deploymentConfirmed() {} };
+  const journal = { beforeSend: (intent: unknown) => { intents.push(intent); } };
   try {
     await expect((await prepareDeployment(req, 'client', ctx))(journal)).rejects.toThrow('WRONG_PEPPER');
     expect(seen.signed).toBe(0); expect(intents.length).toBe(0);

@@ -25,13 +25,12 @@ export interface RecoveryPersistence {
   unfinished(): Awaitable<RecoveryRow[]>;
   finish(key: string, state: RecoveryStatus, now: number): Awaitable<boolean>;
   setIntent(key: string, intent: TransactionIntent): Awaitable<void>;
-  clearIntent(key: string): Awaitable<void>;
   markReconciling(row: RecoveryRow, hash: string): Awaitable<boolean>;
   recordProofRejection(row: RecoveryRow, intent: string): Awaitable<boolean>;
   finishWithoutFee(row: RecoveryRow, state: NoFeeStatus, now: number): Awaitable<boolean>;
   finishExpected(row: RecoveryRow, state: RecoveryStatus, now: number): Awaitable<boolean>;
 }
-export type RecoveryWork = (journal?: RecoveryJournal) => Promise<RecoverResult>;
+export type RecoveryWork = (journal: RecoveryJournal) => Promise<RecoverResult>;
 export type RecoveryFailure = (error: unknown) => { status: number; error: string };
 
 export class RecoveryJobRunner {
@@ -45,16 +44,15 @@ export class RecoveryJobRunner {
       if (remaining) this.pendingAdmissions.set(key, remaining); else this.pendingAdmissions.delete(key);
     };
   }
-  constructor(private store: RecoveryPersistence, private durable: boolean, private now: () => number) {}
+  constructor(private store: RecoveryPersistence, private now: () => number) {}
 
   start(key: string, work: RecoveryWork, failure: RecoveryFailure): void {
     this.active.add(key);
     metrics.recoveryJobs.inc({ result: 'accepted' });
     const journal: RecoveryJournal = {
       beforeSend: (intent) => this.store.setIntent(key, intent),
-      deploymentConfirmed: () => this.store.clearIntent(key),
     };
-    void Promise.resolve().then(() => work(this.durable ? journal : undefined)).then(
+    void Promise.resolve().then(() => work(journal)).then(
       async (result) => {
         if (await this.store.finish(key, { status: 'succeeded', result }, this.now())) metrics.recoveryJobs.inc({ result: 'succeeded' });
       },

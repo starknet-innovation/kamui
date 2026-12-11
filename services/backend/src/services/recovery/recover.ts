@@ -7,7 +7,7 @@ import { metrics } from '../../metrics';
 import { expectedNonce } from '../../social-account';
 import type { RecoveryJournal } from './jobs';
 import type { FundingController } from '../sponsor/funding';
-import { journaledTransaction, validatedRelayerDetails, withRelayerLock, waitForAcceptedTransaction } from './transaction';
+import { journaledTransaction, waitForAcceptedTransaction } from './transaction';
 import type { PepperSettings } from './pepper';
 
 export type RecoverContext = {
@@ -16,10 +16,6 @@ export type RecoverContext = {
   proofBroadcast?: Pick<RpcProvider, 'invokeSignedTx'>;
   funding?: FundingController;
   assertPaidAvailable?: () => void | Promise<void>;
-  /** Durable paid-send intent journal; supplied only by the job executor. */
-  journal?: RecoveryJournal;
-  /** Prevent legacy routes from starting while a durable recovery is unresolved. */
-  assertRecoveryAvailable?: (account: string) => void | Promise<void>;
   /** Funded. Deploys accounts and submits recover. */
   relayer: Account;
   /** The configured chain name (SN_SEPOLIA, SN_MAIN). Selects the proof profile a relay accepts. */
@@ -96,25 +92,21 @@ export function precheckRecover(req: RecoverRequest, ctx: Pick<RecoverContext, '
  * throws here at no cost; that revert comes back as a 400 with the contract's reason.
  */
 export async function relayRecover(
-  address: string,
+  result: Omit<RecoverResult, 'transaction_hash'>,
   newPubkey: string,
   signature: string[],
   proof: string,
   proofFacts: string[],
-  ctx: Pick<RecoverContext, 'relayer' | 'provider' | 'proofBroadcast' | 'journal' | 'funding' | 'assertPaidAvailable'>,
-  result?: Omit<RecoverResult, 'transaction_hash'>,
+  ctx: Pick<RecoverContext, 'relayer' | 'provider' | 'proofBroadcast' | 'funding' | 'assertPaidAvailable'>,
+  journal: RecoveryJournal,
 ): Promise<string> {
+  const { address } = result;
   // The gateway rejects a decoded proof above max_proof_size (480,000 bytes on 0.14.5).
   log('debug', 'proof_ready', { account: address, bytes: Buffer.from(proof, 'base64').length, facts: proofFacts.length });
   let transaction_hash: string;
   try {
     const call = { contractAddress: address, entrypoint: 'recover', calldata: CallData.compile([newPubkey, signature]) };
-    if (ctx.journal) {
-      if (!result) throw new Error('RECOVERY_JOURNAL_RESULT_REQUIRED');
-      transaction_hash = await journaledTransaction(ctx, call, { proof, proofFacts }, ctx.journal, 'recover', result);
-    } else {
-      ({ transaction_hash } = await withRelayerLock(ctx.relayer, async () => ctx.relayer.execute(call, await validatedRelayerDetails(ctx.relayer, call, { proof, proofFacts }))));
-    }
+    transaction_hash = await journaledTransaction(ctx, call, { proof, proofFacts }, journal, 'recover', result);
   } catch (e) {
     if (e instanceof RpcError) throw new HttpError(400, `REVERTED: ${revertReason(e)}`);
     throw e;

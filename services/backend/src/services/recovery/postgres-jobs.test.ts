@@ -45,10 +45,10 @@ test('an asynchronous intent commit finishes before broadcast and rejection prev
   let sends=0, commit!:()=>void;
   const gate = new Promise<void>(resolve=>{commit=resolve;});
   const ctx:any = { relayer:{estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction:async()=>fixture.transaction}, provider:{getChainId:async()=>fixture.chainId,invokeSignedTx:async()=>{sends++;return {transaction_hash:fixture.transaction_hash};}} };
-  const work = journaledTransaction(ctx,{contractAddress:'0x1',entrypoint:'recover'}, {}, {beforeSend:async()=>{await gate;},deploymentConfirmed(){}},'recover',result);
+  const work = journaledTransaction(ctx,{contractAddress:'0x1',entrypoint:'recover'}, {}, {beforeSend:async()=>{await gate;}},'recover',result);
   await Bun.sleep(5); expect(sends).toBe(0);
   commit(); await work; expect(sends).toBe(1);
-  await expect(journaledTransaction(ctx,{contractAddress:'0x1',entrypoint:'recover'},{},{beforeSend:async()=>{throw Error('COMMIT_FAILED');},deploymentConfirmed(){}},'recover',result)).rejects.toThrow('COMMIT_FAILED');
+  await expect(journaledTransaction(ctx,{contractAddress:'0x1',entrypoint:'recover'},{},{beforeSend:async()=>{throw Error('COMMIT_FAILED');}},'recover',result)).rejects.toThrow('COMMIT_FAILED');
   expect(sends).toBe(1);
 });
 
@@ -93,7 +93,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       now=110; await expect(reopened.status(id(1))).rejects.toThrow('RECOVERY_JOB_NOT_FOUND');
       let committed!:()=>void;
       const intentCommitted=new Promise<void>(resolve=>{committed=resolve;});
-      await jobs.submit(id(2),request,async journal=>{await journal!.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});committed();return never();},failure);
+      await jobs.submit(id(2),request,async journal=>{await journal.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});committed();return never();},failure);
       await intentCommitted; now=999999999;
       await reopened.reconcile({getTransactionReceipt:async()=>{throw Error('unavailable');}} as any);
       expect(await reopened.status(id(2))).toEqual({status:'running',phase:'reconciling',transaction_hash:result.transaction_hash});
@@ -113,7 +113,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       for(const kind of ['recover','prepare','deploy'] as const) {
         const n={recover:2,prepare:3,deploy:4}[kind];
         let ready!:()=>void; const persisted=new Promise<void>(resolve=>{ready=resolve;});
-        await jobs.submit(id(n),request,async journal=>{await journal!.beforeSend({...result,kind});ready();return never();},failure);
+        await jobs.submit(id(n),request,async journal=>{await journal.beforeSend({...result,kind});ready();return never();},failure);
         await persisted;
         await restart.reconcile(receipt('SUCCEEDED','PRE_CONFIRMED'),id(n));
         expect((await restart.status(id(n))).status).toBe('running');
@@ -121,7 +121,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
         expect((await restart.status(id(n))).status).toBe(kind==='deploy'?'failed':'succeeded');
       }
       let ready!:()=>void;const persisted=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(5),request,async journal=>{await journal!.beforeSend({...result,kind:'recover'});ready();return never();},failure);await persisted;
+      await jobs.submit(id(5),request,async journal=>{await journal.beforeSend({...result,kind:'recover'});ready();return never();},failure);await persisted;
       await restart.reconcile(receipt('REVERTED'),id(5));
       expect(await restart.status(id(5))).toEqual({status:'failed',error:'RECOVERY_REVERTED',httpStatus:400,transaction_hash:result.transaction_hash});
     });
@@ -185,7 +185,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
             funding,
           } as unknown as Parameters<typeof journaledTransaction>[0];
           await jobs.submit(id(1), request, async journal => {
-            await journaledTransaction(ctx, { contractAddress: request.account, entrypoint: 'recover' }, { proof }, journal!, 'recover', result);
+            await journaledTransaction(ctx, { contractAddress: request.account, entrypoint: 'recover' }, { proof }, journal, 'recover', result);
             return result;
           }, failure);
 
@@ -246,7 +246,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
     await withDatabase(async(sql,second)=>{
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class'});
       let ready!:()=>void;const persisted=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(1),request,async journal=>{await journal!.beforeSend({...result,kind:'recover'});ready();return never();},failure);await persisted;
+      await jobs.submit(id(1),request,async journal=>{await journal.beforeSend({...result,kind:'recover'});ready();return never();},failure);await persisted;
       const restart=await PostgresRecoveryJobs.create(second,{binding:'chain:class'});
       let answer!:(r:any)=>void,queried!:()=>void;
       const requested=new Promise<void>(resolve=>{queried=resolve;});
@@ -266,7 +266,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       let clock=1_000_000;
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class',now:()=>clock});
       let ready!:()=>void;const persisted=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(1),request,async journal=>{await journal!.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});ready();return never();},failure);await persisted;
+      await jobs.submit(id(1),request,async journal=>{await journal.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});ready();return never();},failure);await persisted;
       await second`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES ('tx:8', 'recovery', '0x1', NULL, 5, 0, false)`;
       // A fresh store stands in for the restarted API: the original work is no longer active.
       const restarted=await PostgresRecoveryJobs.create(second,{binding:'chain:class',now:()=>clock});
@@ -288,7 +288,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
     await withDatabase(async(sql,second)=>{
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class'});
       let ready!:()=>void;const persisted=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(1),request,async journal=>{await journal!.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});ready();return never();},failure);await persisted;
+      await jobs.submit(id(1),request,async journal=>{await journal.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});ready();return never();},failure);await persisted;
       const operator=await PostgresRecoveryJobs.create(second,{binding:'chain:class'});
       const provider=(sender:string,nonce:string,finality='ACCEPTED_ON_L1')=>({getTransactionReceipt:async()=>({finality_status:finality}),getTransactionByHash:async()=>({sender_address:sender,nonce})}) as any;
       await expect(operator.resolveSuperseded('0x8','0x9',provider('0xa','0x4','ACCEPTED_ON_L2'))).rejects.toThrow('REPLACEMENT_NOT_FINAL');
@@ -304,11 +304,10 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class'});
       await expect(PostgresRecoveryJobs.create(sql,{binding:'other-chain:class'})).rejects.toThrow('RECOVERY_DB_NETWORK_MISMATCH');
       let journal!:RecoveryJournal,ready!:()=>void; const available=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(1),request,async j=>{journal=j!;ready();return never();},failure);await available;
+      await jobs.submit(id(1),request,async j=>{journal=j;ready();return never();},failure);await available;
       const changes=await Promise.allSettled([journal.beforeSend({...result,kind:'recover'}),journal.beforeSend({...result,kind:'recover',transaction_hash:'0x9'})]);
       expect(changes.filter(x=>x.status==='fulfilled')).toHaveLength(1);
       await sql`UPDATE recovery_jobs SET finished_at = 100 WHERE id = ${digest(id(1))}`;
-      await expect(Promise.resolve().then(()=>journal.deploymentConfirmed())).rejects.toThrow('RECOVERY_INTENT_CHANGED');
       await expect(Promise.resolve().then(()=>journal.beforeSend({...result,kind:'recover'}))).rejects.toThrow('RECOVERY_INTENT_CHANGED');
     });
   });
@@ -318,7 +317,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class'});
       let journal!:RecoveryJournal,finish!:(r:typeof result)=>void,ready!:()=>void;
       const available=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(1),request,async j=>{journal=j!;ready();return new Promise(resolve=>{finish=resolve;});},failure);await available;
+      await jobs.submit(id(1),request,async j=>{journal=j;ready();return new Promise(resolve=>{finish=resolve;});},failure);await available;
       await journal.beforeSend({...result,kind:'recover'});
       // Deny only terminal updates, retaining queries/reconciliation and the committed intent.
       await sql.unsafe(`CREATE FUNCTION deny_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.finished_at IS NOT NULL THEN RAISE EXCEPTION 'PRIVATE_DRIVER_PAYLOAD'; END IF; RETURN NEW; END $$`);

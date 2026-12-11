@@ -1,13 +1,30 @@
 import { expect, test } from 'bun:test';
-import { RecoveryJobs } from './jobs';
+import { RecoveryJobs, type JobRequest, fingerprintOf, digest } from './jobs';
 import { metrics } from '../../metrics';
-import type { RecoverRequest, RecoverResult } from './recover';
+import type { RecoverResult } from './recover';
 
 const id = (n: number) => '0x' + n.toString(16).padStart(62, '0');
-const request: RecoverRequest = { jwt: 'sensitive', account: '0x1', newPubkey: '0x2', blinding: '0x3', pepper: '0x4', signature: ['0x5', '0x6'] };
+const request: JobRequest = { account: '0x1', operation: 'relay', payload: ['0x2', ['0x5', '0x6'], 'proof', [], false] };
 const result: RecoverResult = { address: '0x1', identity: '0x7', transaction_hash: '0x8' };
 const failure = () => ({ status: 502, error: 'PROVER_FAILED' });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('retry fingerprints preserve the operation, account and payload encoding', () => {
+  expect(fingerprintOf(request)).toBe(digest('["relay","0x1",["0x2",["0x5","0x6"],"proof",[],false]]'));
+  expect(fingerprintOf({ ...request, operation: 'deployment' })).not.toBe(fingerprintOf(request));
+});
+
+test('an in-memory job cannot journal a paid transaction', async () => {
+  const jobs = new RecoveryJobs();
+  try {
+    jobs.submit(id(1), request, async journal => {
+      await journal.beforeSend({ ...result, kind: 'recover' });
+      return result;
+    }, error => ({ status: 503, error: (error as Error).message }));
+    await tick();
+    expect(jobs.status(id(1))).toMatchObject({ status: 'failed', error: 'DURABLE_JOURNAL_REQUIRED' });
+  } finally { jobs.close(); }
+});
 
 test('retries join the existing job, changed input conflicts, and an unknown capability discloses nothing', async () => {
   const jobs = new RecoveryJobs();
@@ -21,7 +38,7 @@ test('retries join the existing job, changed input conflicts, and an unknown cap
   expect(runs).toBe(1);
   expect(metrics.recoveryJobs.get({ result: 'accepted' })).toBe(acceptedBefore + 1);
   expect(jobs.status(id(1))).toEqual({ status: 'running' });
-  expect(() => jobs.submit(id(1), { ...request, newPubkey: '0x9' }, work, failure)).toThrow('JOB_CONFLICT');
+  expect(() => jobs.submit(id(1), { ...request, payload: ['0x9'] }, work, failure)).toThrow('JOB_CONFLICT');
   expect(() => jobs.status(id(2))).toThrow('RECOVERY_JOB_NOT_FOUND');
   expect(() => jobs.submit('short', request, work, failure)).toThrow('BAD_JOB_ID');
   finish(result);

@@ -28,7 +28,7 @@ export type RouteName = 'recover' | 'poll' | 'relay' | 'deploy' | 'sponsor' | 'r
 
 /**
  * Defaults. They bound attempts, not successes: budgets and hourly caps sit behind them.
- * /recover is the dearest (a pepper lookup, maybe a deployment, a proof of a minute or more).
+ * Keep the recover limit for clients still calling the retired /recover route.
  */
 export const DEFAULT_LIMITS: Record<RouteName, RouteLimit> = {
   recover: { perClient: 6, global: 60 },
@@ -99,7 +99,7 @@ const outcome = (status: number) => (status < 400 ? 'ok' : status === 429 ? 'rat
 
 export function buildApp(deps: AppDeps) {
   const jobs = deps.recoveryJobs ?? new RecoveryJobs();
-  const ctx: RecoverContext = { ...deps.ctx, assertRecoveryAvailable: (account) => jobs.assertAccountAvailable(account) };
+  const { ctx } = deps;
   const limits = deps.limits ?? DEFAULT_LIMITS;
   const hops = deps.trustedProxyHops ?? 0;
 
@@ -124,7 +124,7 @@ export function buildApp(deps: AppDeps) {
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);
       if (!jobs.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
-      await jobs.submit(b.jobId, request, (journal) => relayProof(b, client, { ...ctx, journal }), describeJobError);
+      await jobs.submit(b.jobId, request, (journal) => relayProof(b, client, ctx, journal), describeJobError);
       return { jobId: b.jobId };
     } },
     '/wallet/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest) => sponsorWalletManagement(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },

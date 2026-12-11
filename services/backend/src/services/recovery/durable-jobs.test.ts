@@ -4,13 +4,15 @@ import { RpcError } from 'starknet';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RecoveryJobs, type TransactionIntent } from './jobs';
+import { RecoveryJobs, type JobRequest, type TransactionIntent } from './jobs';
 import { journaledTransaction, signedTransactionHash, withRelayerLock } from './transaction';
-import type { RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
 
 const id = (n = 1) => '0x' + n.toString(16).padStart(62, '0');
-const request: RecoverRequest = { jwt: 'JWT_SENTINEL_NOT_FOR_DISK', account: '0x1', newPubkey: '0x2', blinding: '0x3', pepper: 'PEPPER_SENTINEL_NOT_FOR_DISK', signature: ['SIGNATURE_SENTINEL_NOT_FOR_DISK', '0x6'] };
+const jwt = 'JWT_SENTINEL_NOT_FOR_DISK';
+const pepper = 'PEPPER_SENTINEL_NOT_FOR_DISK';
+const signature = ['SIGNATURE_SENTINEL_NOT_FOR_DISK', '0x6'];
+const request: JobRequest = { account: '0x1', operation: 'deployment', payload: [jwt, '0x2', '0x3', pepper, signature, undefined, false] };
 const result = { address: '0x1', identity: '0x7', transaction_hash: '0x8' };
 const failure = () => ({ status: 502, error: 'UPSTREAM_UNAVAILABLE' });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -38,7 +40,7 @@ test('terminal state survives reopen, capabilities and secret request fields are
     await tick();
     jobs.close();
     const bytes = readFileSync(temp.path).toString();
-    for (const value of [id(), request.jwt, request.pepper, request.signature[0]]) expect(bytes).not.toContain(value);
+    for (const value of [id(), jwt, pepper, signature[0]]) expect(bytes).not.toContain(value);
     expect(statSync(temp.path).mode & 0o777).toBe(0o600);
     jobs = new RecoveryJobs({ path: temp.path });
     expect(jobs.status(id())).toEqual({ status: 'succeeded', result });
@@ -261,9 +263,9 @@ test('intent is committed before broadcast, and a journal failure prevents the s
       return { transaction_hash: fixture.transaction_hash };
     } },
   } as any;
-  await journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, { beforeSend: (value) => { intent = value; }, deploymentConfirmed() {} }, 'recover', result);
+  await journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, { beforeSend: (value) => { intent = value; } }, 'recover', result);
   expect(sends).toBe(1);
-  await expect(journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, { beforeSend() { throw Error('disk full'); }, deploymentConfirmed() {} }, 'recover', result)).rejects.toThrow('disk full');
+  await expect(journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, { beforeSend() { throw Error('disk full'); } }, 'recover', result)).rejects.toThrow('disk full');
   expect(sends).toBe(1);
 });
 
@@ -291,7 +293,7 @@ test.each([
       } : {}),
     } as unknown as Parameters<typeof journaledTransaction>[0];
     jobs.submit(id(), request, async journal => {
-      await journaledTransaction(ctx, { contractAddress: result.address, entrypoint: 'recover' }, { proof: 'fixture' }, journal!, 'recover', result);
+      await journaledTransaction(ctx, { contractAddress: result.address, entrypoint: 'recover' }, { proof: 'fixture' }, journal, 'recover', result);
       return result;
     }, failure);
     await tick();
@@ -389,7 +391,7 @@ test('an active journaled send with an accepted revert settles as RECOVERY_REVER
   const jobs = new RecoveryJobs({ path: temp.path });
   try {
     jobs.submit(id(), request, async (journal) => {
-      journal!.beforeSend({ ...result, kind: 'recover' });
+      journal.beforeSend({ ...result, kind: 'recover' });
       await waitForAcceptedTransaction({ waitForTransaction: async () => ({ execution_status: 'REVERTED', finality_status: 'ACCEPTED_ON_L2' }) } as any, result.transaction_hash);
       return result;
     }, failure);
@@ -401,7 +403,7 @@ test('an active journaled send with an accepted revert settles as RECOVERY_REVER
   } finally { jobs.close(); temp.remove(); }
 });
 
-test('a second-connection resolution fences an old deployment continuation and both late terminal callbacks', async () => {
+test('a second-connection resolution fences a stale worker and both late terminal callbacks', async () => {
   for (const completion of ['success', 'failure'] as const) {
     const temp = directory();
     const api = new RecoveryJobs({ path: temp.path });
@@ -409,15 +411,13 @@ test('a second-connection resolution fences an old deployment continuation and b
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let sends = 0;
-    let clearRefused = false;
     let newIntentRefused = false;
     api.submit(id(), request, async (journal) => {
-      journal!.beforeSend({ ...result, kind: 'deploy', sender_address: '0xa', nonce: '0x4' });
-      // Simulate old work paused after waiting on its deployment, before continuing.
+      journal.beforeSend({ ...result, kind: 'prepare', sender_address: '0xa', nonce: '0x4' });
+      // Pause while the operator resolves the pending transaction.
       await gate;
-      try { journal!.deploymentConfirmed(); } catch { clearRefused = true; }
       try {
-        journal!.beforeSend({ ...result, transaction_hash: '0x10', kind: 'recover', sender_address: '0xa', nonce: '0x5' });
+        journal.beforeSend({ ...result, transaction_hash: '0x10', kind: 'recover', sender_address: '0xa', nonce: '0x5' });
         sends++;
       } catch { newIntentRefused = true; }
       if (completion === 'failure') throw Error('late work error');
@@ -431,7 +431,6 @@ test('a second-connection resolution fences an old deployment continuation and b
       } as any);
       release();
       await tick();
-      expect(clearRefused).toBe(true);
       expect(newIntentRefused).toBe(true);
       expect(sends).toBe(0);
       expect(api.status(id())).toEqual({ status: 'failed', error: 'RECOVERY_SUPERSEDED', httpStatus: 409, transaction_hash: '0x8' });

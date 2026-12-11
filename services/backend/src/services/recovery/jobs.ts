@@ -3,26 +3,27 @@
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
 import { configureSqlite } from '../../storage/sqlite';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
-import type { RecoverRequest, RecoverResult } from './recover';
+import type { RecoverResult } from './recover';
 
 export type RecoveryStatus =
   | { status: 'running'; phase?: 'reconciling'; transaction_hash?: string }
   | { status: 'succeeded'; result: RecoverResult }
   | { status: 'failed'; error: string; httpStatus: number; transaction_hash?: string };
 export type TransactionIntent = RecoverResult & {
+  /** 'deploy' is read only when reconciling jobs from the former two-step recovery flow. */
   kind: 'deploy' | 'recover' | 'prepare';
   sender_address?: string;
   nonce?: string;
   /** A definitive refusal of this exact hash, recorded before settlement. */
   verdict?: 'invalid_proof';
 };
-export type RecoveryJournal = { beforeSend(intent: TransactionIntent): Awaitable<void>; deploymentConfirmed(): Awaitable<void> };
+export type RecoveryJournal = { beforeSend(intent: TransactionIntent): Awaitable<void> };
 export type RecoveryJobOptions = { binding?: string; maxActive?: number; maxRetained?: number; retentionMs?: number; now?: () => number };
 export interface RecoveryJobsService {
   readonly durable: boolean;
@@ -34,18 +35,17 @@ export interface RecoveryJobsService {
   resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void>;
   close(): Awaitable<void>;
 }
-export const recoveryDbPath = () => process.env.RECOVERY_DB || join(dirname(process.env.REGISTRY_DB || `${import.meta.dir}/../../../data/registry.sqlite`), 'recovery.sqlite');
 export const JOB_ID = /^0x[0-9a-f]{62}$/;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-export type JobRequest = RecoverRequest | { account: string; operation: 'relay' | 'deployment'; payload: unknown };
-export const fingerprintOf = (r: JobRequest) => digest(JSON.stringify('operation' in r ? [r.operation, r.account, r.payload] : [r.jwt, r.account, r.newPubkey, r.blinding, r.pepper, r.signature, r.keyProof, r.override ?? false]));
+export type JobRequest = { account: string; operation: 'relay' | 'deployment'; payload: unknown };
+export const fingerprintOf = (r: JobRequest) => digest(JSON.stringify([r.operation, r.account, r.payload]));
 
 export class RecoveryJobs {
   private db: Database;
   private runner: RecoveryJobRunner;
   readonly durable: boolean;
-  constructor(private options: { path?: string; binding?: string; maxActive?: number; maxRetained?: number; retentionMs?: number; now?: () => number } = {}) {
+  constructor(private options: RecoveryJobOptions & { path?: string } = {}) {
     const path = options.path ?? ':memory:';
     this.durable = path !== ':memory:';
     if (this.durable) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -71,10 +71,8 @@ export class RecoveryJobs {
       unfinished: () => this.db.query('SELECT * FROM recovery_jobs WHERE finished_at IS NULL').all() as Row[],
       finish: (key, state, now) => this.db.query('UPDATE recovery_jobs SET state = ?, finished_at = ?, intent = NULL WHERE id = ? AND finished_at IS NULL').run(JSON.stringify(state), now, key).changes === 1,
       setIntent: (key, intent) => {
+        if (!this.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
         if (this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND finished_at IS NULL AND intent IS NULL').run(JSON.stringify(intent), key).changes !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
-      },
-      clearIntent: (key) => {
-        if (this.db.query('UPDATE recovery_jobs SET intent = NULL WHERE id = ? AND finished_at IS NULL AND intent IS NOT NULL').run(key).changes !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
       },
       markReconciling: (row, hash) => this.db.query('UPDATE recovery_jobs SET state = ? WHERE id = ? AND finished_at IS NULL AND intent = ?').run(JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash }), row.id, row.intent).changes === 1,
       recordProofRejection: (row, intent) => this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?')
@@ -82,7 +80,7 @@ export class RecoveryJobs {
       finishWithoutFee: finishExpected, // SQLite has no funding ledger.
       finishExpected,
     };
-    this.runner = new RecoveryJobRunner(persistence, this.durable, () => this.now());
+    this.runner = new RecoveryJobRunner(persistence, () => this.now());
   }
   close() { this.db.close(); }
   private now() { return (this.options.now ?? Date.now)(); }
@@ -96,7 +94,7 @@ export class RecoveryJobs {
   private row(key: string) { return this.db.query('SELECT * FROM recovery_jobs WHERE id = ?').get(key) as Row | null; }
 
 
-  /** Read-only guard for legacy routes; it does not reserve a browser-proof job. */
+  /** Check for an active job without reserving one. */
   assertAccountAvailable(account: string): void {
     if (this.db.query('SELECT 1 FROM recovery_jobs WHERE account = ? AND finished_at IS NULL').get(BigInt(account).toString(16))) throw new HttpError(409, 'IN_PROGRESS');
   }
@@ -110,7 +108,7 @@ export class RecoveryJobs {
     return true;
   }
 
-  submit(id: string, request: JobRequest, work: (journal?: RecoveryJournal) => Promise<RecoverResult>, failure: (e: unknown) => { status: number; error: string }): void {
+  submit(id: string, request: JobRequest, work: RecoveryWork, failure: RecoveryFailure): void {
     const key = this.key(id);
     this.prune();
     const fingerprint = fingerprintOf(request);

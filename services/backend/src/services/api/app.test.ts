@@ -239,7 +239,7 @@ describe('metrics and logs', () => {
 
 test('an unresolved recovery blocks a shaped browser relay before any RPC or paid send, without hiding malformed input', async () => {
   const jobs = new RecoveryJobs();
-  const request = { account: ACCOUNT, jwt: 'in-memory-test-token', newPubkey: '0x1', blinding: '0x2', pepper: '0x3', signature: ['0x1', '0x2'] };
+  const request = { account: ACCOUNT, operation: 'deployment' as const, payload: ['in-memory-test-token', '0x1', '0x2', '0x3', ['0x1', '0x2'], undefined, false] };
   jobs.submit('0x' + 'd'.repeat(62), request, () => new Promise(() => {}), () => ({ status: 500, error: 'INTERNAL' }));
   const { post, seen } = app({ recoveryJobs: jobs });
   const relay = { jobId: '0x' + 'e'.repeat(62), account: ACCOUNT, newPubkey: '0x1', signature: ['0x1', '0x2'], proof: Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc700', 'hex').toString('base64'), proofFacts: [

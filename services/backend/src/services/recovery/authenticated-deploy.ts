@@ -16,7 +16,7 @@ export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: Re
   const identity = extractIdentity(token, req.pepper);
   const address = accountAddress(token.aud, identity, ctx.classHash);
   if (BigInt(address) !== BigInt(req.account)) throw new HttpError(400, 'WRONG_ACCOUNT');
-  return async (journal?: RecoveryJournal) => {
+  return async (journal: RecoveryJournal) => {
     if (!journal) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
     // Existing accounts never need a token/pepper service call in the normal client flow.
     if (await isDeployed(ctx.provider, address)) return { address, identity, transaction_hash: '0x0' };
