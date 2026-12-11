@@ -18,7 +18,7 @@ import { sponsorOutsideExecution, type SponsorContext, type SponsorRequest } fro
 import { listSessions, putSession, removeSession, type RegistryContext } from '../registry/registry';
 import { type RecoveryJobsService, RecoveryJobs } from '../recovery/jobs';
 import { prepareDeployment } from '../recovery/authenticated-deploy';
-import { APP_KEY_HEADER } from '../sponsor/budgets';
+import { APP_KEY_HEADER } from '../sponsor/funding';
 import { sponsorGuardianRecovery, type GuardianRecoveryRequest } from '../recovery/guardian-recovery';
 import { sponsorWalletManagement } from '../recovery/wallet-sponsor';
 
@@ -142,7 +142,7 @@ export function buildApp(deps: AppDeps) {
         chain: deps.chain,
         deploys: ctx.deploysPerHour > 0,
         pepper_service: Boolean(ctx.pepper.serviceUrl),
-        sponsor: deps.sponsor.budgets.anonymous.txPerPeriod > 0 || deps.sponsor.budgets.byKey.size > 0,
+        sponsor: deps.sponsor.funding.hasSponsorEnabled?.() ?? true,
         proving: 'browser',
       }),
     '/health/rotator': async () => json((await deps.health?.rotator?.()) ?? { ok: false, reason: 'not configured' }),

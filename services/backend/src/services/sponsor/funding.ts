@@ -1,11 +1,18 @@
-// Durable paid-attempt accounting. An ambiguous response never releases a debit.
+// Unified paid-attempt accounting: FundingPolicy + FundingController, with durable PostgreSQL
+// (PostgresFunding) and in-memory dev/test (MemoryFunding) implementations.
+// An ambiguous send never releases a debit.
 import type { SQL, TransactionSQL } from 'bun';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 
+export const APP_KEY_HEADER = 'x-kamui-app-key';
 export const SPONSOR_TOKEN_HEADER = 'x-kamui-sponsor-token';
+export const APP_KEY = /^[A-Za-z0-9_-]{16,64}$/;
+/** 1 STRK in fri. Default per-transaction ceiling in dev policies when none is configured. */
+export const DEFAULT_MAX_FEE_PER_TX = 10n ** 18n;
+
 export type FundingKind = 'sponsor' | 'deployment' | 'recovery' | 'wallet';
 export type FundingLimit = {
   periodSeconds: number;
@@ -16,13 +23,22 @@ export type FundingLimit = {
   perAccountMaxFeePerPeriod: bigint;
 };
 /** `preset`: the reviewed preset whose sponsored methods are all this app's budget pays for (presets/README.md). */
-export type FundingApp = FundingLimit & { credentialHash: string; preset?: string };
+export type FundingApp = FundingLimit & { credentialHash: string; preset?: string; name?: string };
+export type FundingAnonymous = FundingLimit & { preset?: string };
 export type FundingPolicy = {
   global: FundingLimit;
   operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit };
   apps: Record<string, FundingApp>;
+  /** Optional anonymous sponsor budget for local development/tests only; never accepted in FUNDING_POLICY_FILE. */
+  anonymous?: FundingAnonymous;
   /** External fees are not bounded by our signed resource bounds. Requires separate review. */
   allowExternalPaymaster: boolean;
+};
+export type SponsorRule = {
+  /** Shown in metrics and logs. Never the raw app key. */
+  name: string;
+  limit: FundingLimit;
+  preset?: string;
 };
 export type FundingDebit = {
   kind: FundingKind;
@@ -43,7 +59,13 @@ export type FundingDebit = {
  */
 export type GuardianRelayAttempt = { base: string; attempt: number; transactionHash: string; expiresAt: number | null };
 export interface FundingController {
+  /** True for durable controllers (PostgreSQL) that require complete signed V3 resource bounds. */
+  readonly durable?: boolean;
   authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void;
+  /** Resolves the sponsor rule (metrics name, limits, optional preset) for an authorized request. */
+  sponsorRule?(appKey: string | null | undefined): SponsorRule | null;
+  /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
+  hasSponsorEnabled?(): boolean;
   debit(request: FundingDebit): Promise<void>;
   /** The latest recorded attempt of a guardian relay step, or null. */
   lastGuardianRelayAttempt?(base: string): Promise<GuardianRelayAttempt | null>;
@@ -84,7 +106,6 @@ ALTER TABLE funding_debits DROP CONSTRAINT IF EXISTS funding_debits_kind_check;
 ALTER TABLE funding_debits ADD CONSTRAINT funding_debits_kind_check CHECK (kind IN ('sponsor','deployment','recovery','wallet'));
 `;
 const FRI_MAX = 2n ** 256n - 1n;
-const keyPattern = /^[A-Za-z0-9_-]{16,64}$/;
 const failPolicy = (): never => { throw new Error('FUNDING_POLICY_INVALID'); };
 const integer = (v: unknown, min: number): number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min ? v : failPolicy();
 const amount = (v: unknown): bigint => {
@@ -108,7 +129,7 @@ export function parseFundingPolicy(v: any): FundingPolicy {
   if (!v || typeof v !== 'object' || Array.isArray(v) || !v.operations || !v.apps || Array.isArray(v.apps) || typeof v.apps !== 'object' || typeof v.allowExternalPaymaster !== 'boolean') return failPolicy();
   const apps: Record<string, FundingApp> = Object.create(null);
   for (const [key, entry] of Object.entries(v.apps) as [string, any][]) {
-    if (!keyPattern.test(key) || typeof entry?.credentialHash !== 'string' || !/^[0-9a-f]{64}$/.test(entry.credentialHash) || entry.credentialHash === createHash('sha256').update('').digest('hex')) return failPolicy();
+    if (!APP_KEY.test(key) || typeof entry?.credentialHash !== 'string' || !/^[0-9a-f]{64}$/.test(entry.credentialHash) || entry.credentialHash === createHash('sha256').update('').digest('hex')) return failPolicy();
     if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(entry.preset))) return failPolicy();
     apps[key] = { ...limit(entry), credentialHash: entry.credentialHash, ...(entry.preset !== undefined ? { preset: entry.preset } : {}) };
   }
@@ -120,12 +141,68 @@ export function loadFundingPolicy(path?: string): FundingPolicy {
   catch { throw new Error('FUNDING_POLICY_INVALID'); }
 }
 
+/**
+ * Default in-memory funding policy for local development (SQLite mode without FUNDING_POLICY_FILE):
+ * SPONSORED_PER_HOUR, or 120/hour on testnets and off on mainnet.
+ */
+export function defaultDevFundingPolicy(chain: string, sponsoredPerHour: string | undefined): FundingPolicy {
+  let txPerPeriod = chain === 'SN_MAIN' ? 0 : 120;
+  if (sponsoredPerHour !== undefined && sponsoredPerHour !== '') {
+    txPerPeriod = Number(sponsoredPerHour);
+    if (!Number.isInteger(txPerPeriod) || txPerPeriod < 0) throw new Error('SPONSORED_PER_HOUR must be a whole number');
+  }
+  const perAccountPerPeriod = Math.min(txPerPeriod, 30);
+  const maxFeePerTx = DEFAULT_MAX_FEE_PER_TX;
+  const maxFeePerPeriod = maxFeePerTx * BigInt(Math.max(txPerPeriod, 1));
+  const sponsorLimit: FundingLimit = {
+    periodSeconds: 3600,
+    txPerPeriod,
+    perAccountPerPeriod,
+    maxFeePerTx,
+    maxFeePerPeriod,
+    perAccountMaxFeePerPeriod: maxFeePerPeriod,
+  };
+  return {
+    global: { ...sponsorLimit },
+    operations: {
+      sponsor: { ...sponsorLimit },
+      deployment: { ...sponsorLimit },
+      recovery: { ...sponsorLimit },
+      wallet: { ...sponsorLimit },
+    },
+    apps: {},
+    anonymous: { ...sponsorLimit },
+    allowExternalPaymaster: true,
+  };
+}
+
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const accountingLock = (sql: SQL) => sql`SELECT pg_advisory_xact_lock(1262570837, 3)`;
 const relayBase = (base: string): string => {
   if (typeof base !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(base)) throw new Error('FUNDING_DEBIT_INVALID');
   return 'guardian:' + BigInt(base).toString(16);
 };
+
+function verifyAppCredential(policy: FundingPolicy, appKey: string | null | undefined, credential: string | null | undefined): void {
+  const app = appKey && APP_KEY.test(appKey) ? policy.apps[appKey] : undefined;
+  // Hash before comparison; never retain or log the bearer. The app key is only an ID.
+  const validCredential = typeof credential === 'string' && credential.length > 0 && credential.length <= 4096;
+  const provided = digest(validCredential ? credential : '');
+  const expected = app?.credentialHash ?? '0'.repeat(64);
+  const matches = timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(expected, 'hex'));
+  if (!app || !validCredential || !matches) throw new HttpError(403, 'APP_AUTH_REQUIRED');
+}
+
+function resolveAppRule(policy: FundingPolicy, appKey: string | null | undefined, allowAnonymous: boolean): SponsorRule | null {
+  if (appKey === null || appKey === undefined || appKey === '') {
+    if (!allowAnonymous || !policy.anonymous) return null;
+    return { name: 'anonymous', limit: policy.anonymous, preset: policy.anonymous.preset };
+  }
+  if (!APP_KEY.test(appKey)) return null;
+  const app = policy.apps[appKey];
+  if (!app) return null;
+  return { name: app.name ?? ('app_' + digest(appKey).slice(0, 20)), limit: app, preset: app.preset };
+}
 
 /** Release the debit in the same SQL transaction that settles the recorded refusal. */
 export async function releaseRejectedRecoveryDebit(tx: TransactionSQL, account: string, transactionHash: string): Promise<void> {
@@ -138,16 +215,19 @@ export async function releaseRejectedRecoveryDebit(tx: TransactionSQL, account: 
 }
 
 export class PostgresFunding implements FundingController {
+  readonly durable = true;
   constructor(private readonly sql: SQL, private readonly policy: FundingPolicy, private readonly now = Date.now) {}
 
   authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void {
-    const app = appKey && keyPattern.test(appKey) ? this.policy.apps[appKey] : undefined;
-    // Hash before comparison; never retain or log the bearer. The app key is only an ID.
-    const validCredential = typeof credential === 'string' && credential.length > 0 && credential.length <= 4096;
-    const provided = digest(validCredential ? credential : '');
-    const expected = app?.credentialHash ?? '0'.repeat(64);
-    const matches = timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(expected, 'hex'));
-    if (!app || !validCredential || !matches) throw new HttpError(403, 'APP_AUTH_REQUIRED');
+    verifyAppCredential(this.policy, appKey, credential);
+  }
+
+  sponsorRule(appKey: string | null | undefined): SponsorRule | null {
+    return resolveAppRule(this.policy, appKey, false);
+  }
+
+  hasSponsorEnabled(): boolean {
+    return Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
   }
 
   async debit(request: FundingDebit): Promise<void> {
@@ -234,12 +314,144 @@ export class PostgresFunding implements FundingController {
   }
 }
 
-/** Existing per-app count preflight remains an additional bound, not the durable authority. */
-export function sponsorBudgetsFromFundingPolicy(policy: FundingPolicy): import('./budgets').Budgets {
-  const anonymous = { name: 'anonymous', txPerPeriod: 0, periodSeconds: 3600, perAccountPerPeriod: 0, maxFeePerTx: 0n };
-  return { anonymous, byKey: new Map(Object.entries(policy.apps).map(([key, value]) => [key, {
-    name: 'app_' + digest(key).slice(0, 20), txPerPeriod: value.txPerPeriod, periodSeconds: value.periodSeconds,
-    perAccountPerPeriod: value.perAccountPerPeriod, maxFeePerTx: value.maxFeePerTx,
-    ...(value.preset !== undefined ? { preset: value.preset } : {}),
-  }])) };
+export interface MemoryFundingOptions {
+  now?: () => number;
+  /** Require app key + credential hash on sponsor requests. Default true; false for local dev/anonymous mode. */
+  requireCredentials?: boolean;
+  /** Start paused. Default false for in-memory dev/test. */
+  paused?: boolean;
+}
+
+type MemoryDebitRecord = {
+  id: string;
+  kind: FundingKind;
+  account: string;
+  app: string | null;
+  fee: bigint;
+  createdAt: number;
+  external: boolean;
+};
+
+/**
+ * In-memory FundingController for local development and tests. Enforces the same FundingPolicy
+ * rules as PostgresFunding without PostgreSQL. Lost on restart, not shared between replicas.
+ */
+export class MemoryFunding implements FundingController {
+  readonly durable = false;
+  private readonly now: () => number;
+  private readonly requireCredentials: boolean;
+  private paused: boolean;
+  private readonly debits: MemoryDebitRecord[] = [];
+  private readonly debitIds = new Set<string>();
+  private readonly guardianAttempts = new Map<string, GuardianRelayAttempt[]>();
+
+  constructor(private readonly policy: FundingPolicy, options: MemoryFundingOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.requireCredentials = options.requireCredentials ?? true;
+    this.paused = options.paused ?? false;
+  }
+
+  authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void {
+    if (this.requireCredentials) {
+      verifyAppCredential(this.policy, appKey, credential);
+      return;
+    }
+    if (appKey === null || appKey === undefined || appKey === '') {
+      if (!this.policy.anonymous) throw new HttpError(403, 'APP_AUTH_REQUIRED');
+      return;
+    }
+    if (!APP_KEY.test(appKey) || !this.policy.apps[appKey]) throw new HttpError(403, 'UNKNOWN_APP_KEY');
+  }
+
+  sponsorRule(appKey: string | null | undefined): SponsorRule | null {
+    return resolveAppRule(this.policy, appKey, !this.requireCredentials);
+  }
+
+  hasSponsorEnabled(): boolean {
+    return (!this.requireCredentials && (this.policy.anonymous?.txPerPeriod ?? 0) > 0)
+      || Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
+  }
+
+  async debit(request: FundingDebit): Promise<void> {
+    if (!['sponsor', 'deployment', 'recovery', 'wallet'].includes(request.kind)) throw new Error('FUNDING_KIND_INVALID');
+    if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
+    if (request.kind === 'sponsor') this.authorizeApp(request.appKey, request.credential);
+    if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
+    const account = '0x' + BigInt(request.account).toString(16);
+    const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : null;
+    if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
+    const id = request.id ? (request.kind === 'wallet' ? 'wallet:' : 'tx:') + BigInt(request.id).toString(16) : 'attempt:' + randomUUID();
+    const now = this.now();
+    if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
+    this.debitSync(request, id, account, app, now);
+  }
+
+  async lastGuardianRelayAttempt(base: string): Promise<GuardianRelayAttempt | null> {
+    const key = relayBase(base);
+    const list = this.guardianAttempts.get(key);
+    return list?.length ? { ...list[list.length - 1]!, base } : null;
+  }
+
+  async debitGuardianRelayAttempt(request: FundingDebit, attempt: GuardianRelayAttempt): Promise<void> {
+    if (request.kind !== 'recovery' || request.external || !request.id || !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_INVALID');
+    if (!Number.isSafeInteger(attempt.attempt) || attempt.attempt < 0 || attempt.attempt > 2 ** 31 - 1) throw new Error('FUNDING_DEBIT_INVALID');
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(attempt.transactionHash) || (attempt.expiresAt !== null && (!Number.isSafeInteger(attempt.expiresAt) || attempt.expiresAt < 0))) throw new Error('FUNDING_DEBIT_INVALID');
+    const key = relayBase(attempt.base);
+    if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
+    const account = '0x' + BigInt(request.account).toString(16);
+    const id = 'tx:' + BigInt(request.id).toString(16);
+    const now = this.now();
+    if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
+    const list = this.guardianAttempts.get(key) ?? [];
+    const expected = list.length ? list[list.length - 1]!.attempt + 1 : 0;
+    if (attempt.attempt !== expected) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
+    this.debitSync(request, id, account, null, now);
+    list.push({ base: attempt.base, attempt: attempt.attempt, transactionHash: '0x' + BigInt(attempt.transactionHash).toString(16), expiresAt: attempt.expiresAt });
+    this.guardianAttempts.set(key, list);
+  }
+
+  private debitSync(request: FundingDebit, id: string, account: string, app: string | null, now: number): void {
+    if (this.paused) throw new HttpError(503, 'SPENDING_PAUSED');
+    if (this.debitIds.has(id)) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
+    const check = (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
+      if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
+      if (request.maxFee > bound.maxFeePerTx) throw new HttpError(402, 'FUNDING_FEE_CEILING');
+      const cutoff = now - bound.periodSeconds * 1000;
+      let n = 0;
+      let fee = 0n;
+      let accountN = 0;
+      let accountFee = 0n;
+      for (const d of this.debits) {
+        if (d.createdAt <= cutoff) continue;
+        if (scope === 'operation' && d.kind !== request.kind) continue;
+        if (scope === 'app' && d.app !== app) continue;
+        n += 1;
+        fee += d.fee;
+        if (d.account === account) {
+          accountN += 1;
+          accountFee += d.fee;
+        }
+      }
+      if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
+      if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
+    };
+    check(this.policy.global, 'global');
+    check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
+    if (request.kind === 'sponsor') {
+      const appBound = request.appKey ? this.policy.apps[request.appKey]! : this.policy.anonymous!;
+      check(appBound, 'app');
+    }
+    this.debitIds.add(id);
+    this.debits.push({ id, kind: request.kind, account, app, fee: request.maxFee, createdAt: now, external: request.external ?? false });
+  }
+
+  /** Committed debits in the current window (for tests and diagnostics). */
+  used(kind: FundingKind, periodMs: number, appKey?: string | null): number {
+    const cutoff = this.now() - periodMs;
+    const app = appKey === undefined ? undefined : appKey ? digest(appKey) : 'anonymous';
+    return this.debits.filter(d => d.createdAt > cutoff && d.kind === kind && (app === undefined || d.app === app)).length;
+  }
+
+  async setPaused(paused: boolean): Promise<void> { this.paused = paused; }
+  async isPaused(): Promise<boolean> { return this.paused; }
 }

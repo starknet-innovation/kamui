@@ -23,7 +23,8 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 | [services/pepper](services/pepper/README.md) | Reference pepper service. Not for mainnet accounts. |
 | [apps/demo-dapp](apps/demo-dapp/README.md) | "Ping", a demo app that connects through the keychain with a scoped session. |
 | [apps/login-demo](apps/login-demo/README.md) | Runs the SDK's login flow end to end on one page. |
-| [infra/aws](infra/aws) | Hosting for the Sepolia beta: [lean EC2 package](infra/aws/lean/README.md), [Terraform](infra/aws/terraform/README.md), and the [KMS registry administrator](infra/aws/registry-admin/README.md). |
+| [infra/aws](infra/aws) | AWS infrastructure: [Terraform](infra/aws/terraform/README.md) and the [KMS registry administrator](infra/aws/registry-admin/README.md). |
+| [infra/gcp](infra/gcp/README.md) | Contract between this repository's images/services and the GCP hosting in `starknet-innovation/kamui-offchain`. |
 | [spikes](spikes) | Experiments and recorded runs that informed the plan. |
 | [docs](docs) | Developer docs for apps that use Kamui (VitePress), published to GitHub Pages. `cd docs && bun install && bun run dev`. |
 | [docs/legal](docs/legal) | Terms of use and privacy notice for the Sepolia beta. |
@@ -52,7 +53,7 @@ snforge test
 | [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check` |
 | [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching `keychain/` or `sdk/` | Type checks and Chromium browser tests |
 | [sdk-package](.github/workflows/sdk-package.yml) | PRs touching `sdk/` | Builds the SDK package and uses the packed tarball from a scratch project (plain Node, Bun, type declarations). Publishes to npm only on a manual run |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, services or backup image; pushes to `main` | Container builds (not a release); on `main`, pushes `keychain`, `backend` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, pushes `keychain`, `backend` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
 | [terraform](.github/workflows/terraform.yml) | PRs touching `infra/aws/terraform/` | `terraform fmt`, and a read-only plan of `github-oidc` in both test accounts |
 

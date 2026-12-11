@@ -209,14 +209,14 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
             const intent = JSON.parse(row.intent);
             expect(intent).toMatchObject({ transaction_hash: transactionHash });
             expect(intent.verdict).toBeUndefined();
-            expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([{ id: debitId }]);
+            expect([...(await second<{ id: string }[]>`SELECT id FROM funding_debits`)]).toEqual([{ id: debitId }]);
             await expect(reopened.assertAccountAvailable(request.account)).rejects.toThrow('IN_PROGRESS');
           } else {
             if (outcome === 'debit release failure') {
               const [row] = await second`SELECT intent, finished_at FROM recovery_jobs WHERE id = ${digest(id(1))}`;
               expect(row.finished_at).toBeNull();
               expect(JSON.parse(row.intent)).toMatchObject({ transaction_hash: transactionHash, verdict: 'invalid_proof' });
-              expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([{ id: debitId }]);
+              expect([...(await second<{ id: string }[]>`SELECT id FROM funding_debits`)]).toEqual([{ id: debitId }]);
               await expect(reopened.assertAccountAvailable(request.account)).rejects.toThrow('IN_PROGRESS');
               await sql`DROP TRIGGER deny_debit_release ON funding_debits`;
               await reopened.reconcile(receiptProvider, id(1));
@@ -224,7 +224,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
             expect(await reopened.status(id(1))).toEqual({
               status: 'failed', error: 'RECOVERY_INVALID_PROOF', httpStatus: 400, transaction_hash: transactionHash,
             });
-            expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([]);
+            expect([...(await second<{ id: string }[]>`SELECT id FROM funding_debits`)]).toEqual([]);
             await reopened.assertAccountAvailable(request.account);
             expect(receipts).toEqual([]);
           }

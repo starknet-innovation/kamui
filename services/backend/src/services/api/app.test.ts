@@ -9,7 +9,7 @@ import { MemoryLimiter } from '../../limiter';
 import { setLogSink } from '../../log';
 import { resetMetrics } from '../../metrics';
 import { RegistryStore } from '../registry/store';
-import { DEFAULT_MAX_FEE_PER_TX, MemoryLedger } from '../sponsor/budgets';
+import { DEFAULT_MAX_FEE_PER_TX, MemoryFunding, type FundingLimit, type FundingPolicy } from '../sponsor/funding';
 import { DEFAULT_LIMITS, buildApp, describeError, metricsResponse, parseLimits, type AppDeps, type RouteName } from './app';
 import { shortStringFelt } from '../../short-string';
 
@@ -43,11 +43,19 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
     jwks: new JwksCache({ send: async () => (seen.issuer++, Response.json({ keys: [] })) }),
     limiter,
   };
-  const anonymous = { name: 'anonymous', txPerPeriod: 1000, periodSeconds: 3600, perAccountPerPeriod: 1000, maxFeePerTx: DEFAULT_MAX_FEE_PER_TX };
+  const wide: FundingLimit = { txPerPeriod: 1000, periodSeconds: 3600, perAccountPerPeriod: 1000, maxFeePerTx: DEFAULT_MAX_FEE_PER_TX, maxFeePerPeriod: DEFAULT_MAX_FEE_PER_TX * 1000n, perAccountMaxFeePerPeriod: DEFAULT_MAX_FEE_PER_TX * 1000n };
+  const policy: FundingPolicy = {
+    global: wide,
+    operations: { sponsor: wide, deployment: wide, recovery: wide, wallet: wide },
+    apps: { [APP_KEY]: { ...wide, name: 'demo', txPerPeriod: 1, credentialHash: 'a'.repeat(64) } },
+    anonymous: wide,
+    allowExternalPaymaster: true,
+  };
+  const funding = new MemoryFunding(policy, { requireCredentials: false });
   const built = buildApp({
     chain: 'SN_SEPOLIA',
     ctx,
-    sponsor: { ...ctx, budgets: { anonymous, byKey: new Map([[APP_KEY, { ...anonymous, name: 'demo', txPerPeriod: 1 }]]) }, ledger: new MemoryLedger() },
+    sponsor: { ...ctx, funding },
     registry: { provider, classHash: CLASS, chainId: '0x534e5f5345504f4c4941', store: new RegistryStore(':memory:') },
     limiter,
     limits: { ...DEFAULT_LIMITS, ...limits },
@@ -150,7 +158,7 @@ describe('sponsor over HTTP', () => {
       const headers = { 'x-kamui-app-key': APP_KEY };
       expect(await (await post('/sponsor', BODIES['/sponsor'], headers)).json()).toEqual({ transaction_hash: '0xabc' });
       const spent = await post('/sponsor', BODIES['/sponsor'], headers);
-      expect([spent.status, await spent.json()]).toEqual([429, { error: 'SPONSOR_CAP' }]);
+      expect([spent.status, await spent.json()]).toEqual([429, { error: 'FUNDING_CAP' }]);
       expect((await post('/sponsor', BODIES['/sponsor'])).status).toBe(200);
       const unknown = await post('/sponsor', BODIES['/sponsor'], { 'x-kamui-app-key': 'kamui_app_nobody_0123456789' });
       expect([unknown.status, await unknown.json()]).toEqual([403, { error: 'UNKNOWN_APP_KEY' }]);
@@ -254,13 +262,11 @@ test('HTTP sponsorship forwards the approved server credential and never logs it
   const credential = 'synthetic-server-fixture-credential';
   const lines: string[] = [];
   let reads = 0, sends = 0, debits = 0;
-  const budget = {name:'approved',txPerPeriod:10,periodSeconds:3600,perAccountPerPeriod:10,maxFeePerTx:1000n};
-  const sponsor:any = {
+  const sponsor: any = {
     classHash: CLASS,
-    provider:{getClassHashAt:async()=>{reads++;return CLASS;}},
-    relayer:{estimateInvokeFee:async()=>({overall_fee:10n,resourceBounds:{l1_gas:{max_amount:0n,max_price_per_unit:1n},l2_gas:{max_amount:2n,max_price_per_unit:5n},l1_data_gas:{max_amount:0n,max_price_per_unit:1n}}}),execute:async()=>{sends++;return{transaction_hash:'0xabc'};}},
-    budgets:{anonymous:{...budget,txPerPeriod:0},byKey:new Map([[APP_KEY,budget]])},ledger:new MemoryLedger(),
-    funding:{authorizeApp:(key:string,token:string)=>{if(key!==APP_KEY||token!==credential)throw new HttpError(403,'APP_AUTH_REQUIRED');},debit:async()=>{debits++;}},
+    provider: { getClassHashAt: async () => { reads++; return CLASS; } },
+    relayer: { estimateInvokeFee: async () => ({ overall_fee: 10n, resourceBounds: { l1_gas: { max_amount: 0n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 5n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 1n } } }), execute: async () => { sends++; return { transaction_hash: '0xabc' }; } },
+    funding: { durable: true, authorizeApp: (key: string, token: string) => { if (key !== APP_KEY || token !== credential) throw new HttpError(403, 'APP_AUTH_REQUIRED'); }, debit: async () => { debits++; } },
   };
   const previous=setLogSink(line=>lines.push(line));
   try {

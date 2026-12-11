@@ -20,7 +20,9 @@
     "relayer:kms": "bun run src/scripts/relayer-kms.ts"
   },
   "dependencies": {
+    "@kamui/shared": "workspace:*",
     "@noble/curves": "2.4.0",
+    "@scure/starknet": "2.4.0",
     "garaga": "1.1.0",
     "starknet": "11.12.0"
   },

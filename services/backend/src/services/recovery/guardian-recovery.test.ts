@@ -174,8 +174,9 @@ test('the backend builds the same guardian recovery calls as the SDK', async () 
   expect(local.clearExpiredGuardianRecoveryCall(account)).toEqual(sdk.clearExpiredGuardianRecoveryCall(account));
 });
 
-test('the API image needs nothing outside services/backend: no source file imports past it', async () => {
-  // services/api/Dockerfile copies only this package (and presets/ as data); tests may reach the SDK, the server may not.
+test('the API image needs nothing outside its copied workspace sources (services/backend, packages/shared, sdk/src)', async () => {
+  // services/api/Dockerfile copies services/backend, packages/shared/src, sdk/src (and presets/ as data).
+  // Relative imports escaping services/backend may only target sdk/src; shared code uses @kamui/shared/*.
   const glob = new Bun.Glob('**/*.ts');
   const offenders: string[] = [];
   for await (const file of glob.scan({ cwd: `${import.meta.dir}/../..` })) {
@@ -184,7 +185,7 @@ test('the API image needs nothing outside services/backend: no source file impor
     for (const [, spec] of text.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
       const depth = file.split('/').length - 1; // directories below src/
       const ups = spec!.split('/').filter((part) => part === '..').length;
-      if (ups > depth + 1) offenders.push(`${file}: ${spec}`);
+      if (ups > depth + 1 && !spec!.includes('/sdk/src/')) offenders.push(`${file}: ${spec}`);
     }
   }
   expect(offenders).toEqual([]);

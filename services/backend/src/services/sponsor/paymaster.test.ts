@@ -4,7 +4,7 @@ import { ownerOutsideExecution, outsideExecutionHash, sessionOutsideExecution } 
 import { newKeyPair } from '../../../../../sdk/src/utils';
 import { HttpError } from '../../http';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
-import { MemoryLedger } from './budgets';
+import { MemoryFunding, type FundingLimit, type FundingPolicy } from './funding';
 import { avnuPaymaster, decodeOutsideExecution, paymasterFromEnvironment } from './paymaster';
 
 const chainId = '0x534e5f5345504f4c4941';
@@ -20,7 +20,15 @@ const code = (work: Promise<unknown>) => work.then(() => 'ok', (e) => e.message)
 function context() {
   const sent: any[] = [];
   const state = { local: 0, fee: 1n, classHash: '0xabc', uncertain: false };
-  const budget = { name: 'anonymous', txPerPeriod: 1, perAccountPerPeriod: 1, periodSeconds: 3600, maxFeePerTx: 100n };
+  const limit: FundingLimit = { txPerPeriod: 1, perAccountPerPeriod: 1, periodSeconds: 3600, maxFeePerTx: 100n, maxFeePerPeriod: 100n, perAccountMaxFeePerPeriod: 100n };
+  const policy: FundingPolicy = {
+    global: limit,
+    operations: { sponsor: limit, deployment: limit, recovery: limit, wallet: limit },
+    apps: {},
+    anonymous: limit,
+    allowExternalPaymaster: true,
+  };
+  const funding = new MemoryFunding(policy, { requireCredentials: false });
   const ctx: SponsorContext = {
     classHash: '0xabc',
     provider: { getClassHashAt: async () => state.classHash } as any,
@@ -28,7 +36,7 @@ function context() {
       estimateInvokeFee: async () => ({ overall_fee: state.fee }),
       execute: async () => { state.local++; return { transaction_hash: '0xdead' }; },
     } as any,
-    budgets: { anonymous: budget, byKey: new Map() }, ledger: new MemoryLedger(),
+    funding,
     paymaster: {
       prepare: (data) => decodeOutsideExecution(data, chainId),
       execute: async (address, execution) => {
@@ -38,7 +46,7 @@ function context() {
       },
     },
   };
-  return { ctx, state, sent };
+  return { ctx, funding, state, sent };
 }
 
 describe('signed outside execution for the paymaster', () => {
@@ -130,14 +138,14 @@ describe('paymaster through the sponsorship controls', () => {
     expect(await sponsorOutsideExecution(request, null, ctx)).toEqual({ transaction_hash: '0xbeef' });
     expect(sent).toHaveLength(1);
     expect(state.local).toBe(0);
-    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('ACCOUNT_BUDGET_SPENT');
+    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('FUNDING_CAP');
   });
 
   test('uncertain submissions consume budget and never fall back to the local relayer', async () => {
-    const { ctx, state, sent } = context(); state.uncertain = true;
+    const { ctx, funding, state, sent } = context(); state.uncertain = true;
     expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('PAYMASTER_SUBMISSION_UNCERTAIN');
-    expect(await ctx.ledger.used('anonymous:total', 3600000)).toBe(1);
-    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('ACCOUNT_BUDGET_SPENT');
+    expect(funding.used('sponsor', 3600000, null)).toBe(1);
+    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('FUNDING_CAP');
     expect(state.local).toBe(0); expect(sent).toHaveLength(1);
   });
 });

@@ -3,58 +3,34 @@
  * REST over fetch; read-only key calls plus `asymmetricSign`. No key mutation, RPC or broadcast path.
  * Access tokens come from the operator's own gcloud login and are never logged or persisted.
  */
-import { execFile } from 'node:child_process';
+import {
+  crc32c,
+  crcMatches,
+  GCP_KEY_VERSION,
+  GCP_KMS_ENDPOINT,
+  gcloudTokenSource as coreGcloudTokenSource,
+  readLimitedJson,
+  type GcpTokenMode,
+  type TokenSource,
+} from '@kamui/shared/gcp-kms-core';
 import { spkiKey, type K1Provider } from './signer';
 
-export const GCP_KMS_ENDPOINT = 'https://cloudkms.googleapis.com/v1/';
-/** Full, immutable key *version* name. Aliases, key names without a version and `-/latest` are refused. */
-export const GCP_KEY_VERSION = new RegExp('^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/[a-z0-9-]{1,63}'
-  + '/keyRings/[A-Za-z0-9_-]{1,63}/cryptoKeys/[A-Za-z0-9_-]{1,63}/cryptoKeyVersions/[1-9][0-9]{0,9}$');
+export { crc32c, GCP_KEY_VERSION, GCP_KMS_ENDPOINT, type GcpTokenMode, type TokenSource };
+
 const ALGORITHM = 'EC_SIGN_SECP256K1_SHA256';
 const PROTECTION = 'HSM';
-const RESPONSE_LIMIT = 64 * 1024;
 const TOKEN_TTL_MS = 5 * 60_000;
 
-/** CRC32C (Castagnoli, reflected 0x82F63B78), as used by Cloud KMS integrity fields. */
-const TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1;
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-export function crc32c(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const b of bytes) c = TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-/** Cloud KMS encodes int64 CRCs as decimal JSON strings; accept only an exact match. */
-function crcMatches(field: unknown, bytes: Uint8Array): boolean {
-  if (typeof field !== 'string' && typeof field !== 'number') return false;
-  if (!/^[0-9]{1,10}$/.test(String(field))) return false;
-  return BigInt(field) === BigInt(crc32c(bytes));
-}
-
-export type TokenSource = () => Promise<string>;
-export type GcpTokenMode = 'gcloud' | 'adc';
 /**
  * `gcloud` (default): `gcloud auth print-access-token` (the operator's user login).
  * `adc`: `gcloud auth application-default print-access-token` (Application Default Credentials).
  * Both run gcloud without a shell; stdout is used only as a bearer token and never echoed.
  */
 export function gcloudTokenSource(mode: GcpTokenMode = 'gcloud'): TokenSource {
-  const args = mode === 'adc' ? ['auth', 'application-default', 'print-access-token'] : ['auth', 'print-access-token'];
-  return () => new Promise((resolve, reject) => {
-    execFile('gcloud', args, { timeout: 30_000, maxBuffer: 16 * 1024, windowsHide: true },
-      (error, stdout) => {
-        const token = String(stdout ?? '').trim();
-        if (error || !/^[A-Za-z0-9._~+/-]{20,4096}=*$/.test(token)) reject(new Error('KMS_TOKEN_UNAVAILABLE'));
-        else resolve(token);
-      });
-  });
+  // Uncached here because gcpKmsProvider manages caching and idle-expiry timers itself.
+  return coreGcloudTokenSource(mode, Date.now, 0);
 }
+
 export function tokenModeFromEnv(env: Record<string, string | undefined> = process.env): GcpTokenMode {
   const value = env.KAMUI_GCP_TOKEN_SOURCE ?? 'gcloud';
   if (value !== 'gcloud' && value !== 'adc') throw new Error('KMS_CONFIG_INVALID');
@@ -112,21 +88,8 @@ export function gcpKmsProvider(keyVersion: string, options: GcpKmsOptions = {}):
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
-      if (!response.ok || Number(response.headers.get('content-length') || 0) > RESPONSE_LIMIT) throw new Error();
-      if (!response.body) throw new Error();
-      // Count bytes while streaming; never buffer more than the limit.
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = []; let size = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > RESPONSE_LIMIT) { await reader.cancel(); throw new Error(); }
-          chunks.push(value);
-        }
-      } finally { reader.releaseLock(); }
-      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+      if (!response.ok) throw new Error();
+      const data = await readLimitedJson(response);
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
       return data as Record<string, unknown>;
     } catch { throw new Error(failure); }

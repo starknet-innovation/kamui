@@ -213,10 +213,9 @@ describe('chain profile', () => {
     expect(chainProfile({ CHAIN_ID: 'SN_MAIN', KAMUI_ACCOUNT_CLASS_HASH: proofClass, PROVER_EXECUTOR_ADDRESS: '0x123' }, deployments).browserProving).toBe(false);
   });
 
-  test('the class table is the same file in the keychain and the API', async () => {
-    const keychain = await Bun.file(new URL('./class-registry.ts', import.meta.url)).text();
-    const api = await Bun.file(new URL('../services/backend/src/class-registry.ts', import.meta.url)).text();
-    expect(keychain).toBe(api);
+  test('the class table is shared between the keychain and the API via @kamui/shared', async () => {
+    const shared = await import('@kamui/shared/class-registry');
+    expect(shared.SN_MAIN_CLASS_REGISTRIES).toBeDefined();
   });
 
   test('the mainnet prover endpoints are the pinned transport\'s mainnet allow-list', async () => {

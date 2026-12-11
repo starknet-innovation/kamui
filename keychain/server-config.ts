@@ -1,4 +1,4 @@
-import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from './class-registry';
+import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
 /** Public OAuth origin is configured by the operator, never inferred from request headers. */
 export function keychainOrigin(settings: { port: number; publicOrigin?: string }): { origin: string; redirectUri: string } {
   if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) throw new Error('PORT must be an integer from 1 to 65535');

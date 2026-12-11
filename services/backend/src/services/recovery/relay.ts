@@ -2,7 +2,7 @@
 // per account at a time, the account's class and keys, and that the facts bind exactly the
 // recovery requested (account, identity, new key, owners anchor, override flag). What slips past
 // still reverts at the free fee estimate in relayRecover.
-import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '../../class-registry';
+import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
 import { RpcError } from 'starknet';
 import { accountAddress, recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';

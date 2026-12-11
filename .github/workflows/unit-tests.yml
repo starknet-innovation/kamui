@@ -16,6 +16,9 @@ name: unit-tests
 on:
   pull_request:
     paths:
+      - 'package.json'
+      - 'bun.lock'
+      - 'packages/shared/**'
       - 'sdk/**'
       - 'services/backend/**'
       - 'services/pepper/**'
@@ -48,7 +51,6 @@ jobs:
           bun-version: 1.4.4
 
       - name: Install dependencies
-        working-directory: infra/aws/registry-admin
         run: bun install --frozen-lockfile
 
       - name: Typecheck
@@ -73,13 +75,11 @@ jobs:
       - uses: actions/cache@v4.3.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('sdk/bun.lock', 'services/backend/bun.lock', 'services/pepper/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
+        run: bun install --frozen-lockfile
 
       - name: Typecheck
         working-directory: sdk
@@ -94,7 +94,6 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        # The version the lean deployment runs (infra/aws/lean/backup/Dockerfile).
         image: postgres:16
         env:
           POSTGRES_PASSWORD: ci-only-throwaway
@@ -117,13 +116,11 @@ jobs:
       - uses: actions/cache@v4.3.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('sdk/bun.lock', 'services/backend/bun.lock', 'services/pepper/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
+        run: bun install --frozen-lockfile
 
       # The backend's own pinned TypeScript (package.json devDependencies). `bunx tsc` would
       # fetch the unrelated npm package named `tsc` on a runner that has no compiler installed.

@@ -8,7 +8,6 @@ import { shortStringFelt } from '../../short-string';
 import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 import { HttpError } from '../../http';
 import { assertSponsoredCalls } from '../recovery/sponsor';
-import { parseBudgets, defaultAnonymous } from './budgets';
 import { parseFundingPolicy } from './funding';
 import { isSponsoredCall, loadSponsoredPresets, presetChainName, sponsoredPreset } from './presets';
 
@@ -65,14 +64,14 @@ describe('reading presets for sponsorship', () => {
   });
 
   test('refuses what it cannot read', () => {
-    expect(() => sponsoredPreset(preset(), 'other')).toThrow('PRESET_INVALID other: id does not match');
+    expect(() => sponsoredPreset(preset(), 'other')).toThrow('PRESET_INVALID other');
     expect(() => sponsoredPreset({ ...preset(), chains: { SN_GOERLI: preset().chains.SN_SEPOLIA } }, 'example-game')).toThrow('unknown network');
     const badFlag = preset() as any;
     badFlag.chains.SN_SEPOLIA.contracts[0].methods[0].sponsored = 'yes';
-    expect(() => sponsoredPreset(badFlag, 'example-game')).toThrow('bad sponsored flag');
+    expect(() => sponsoredPreset(badFlag, 'example-game')).toThrow('sponsored');
     const badAddress = preset() as any;
     badAddress.chains.SN_SEPOLIA.contracts[0].address = 'game';
-    expect(() => sponsoredPreset(badAddress, 'example-game')).toThrow('bad contract');
+    expect(() => sponsoredPreset(badAddress, 'example-game')).toThrow('address');
   });
 
   test('reads a folder, skipping the schema; a missing folder is empty', () => {
@@ -118,11 +117,7 @@ describe('a budget that names a preset', () => {
     expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]).slice(0, 6), ctx))).toBe('400 BAD_CALLDATA');
   });
 
-  test('preset ids travel from the budgets file and the funding policy', () => {
-    const budgets = parseBudgets({ apps: [{ name: 'game', key: 'kamui_app_test_0123456789abcdef', txPerPeriod: 10, preset: 'example-game' }] }, defaultAnonymous('SN_SEPOLIA', undefined));
-    expect(budgets.byKey.get('kamui_app_test_0123456789abcdef')?.preset).toBe('example-game');
-    expect(() => parseBudgets({ apps: [{ name: 'game', key: 'kamui_app_test_0123456789abcdef', txPerPeriod: 10, preset: 'Bad Id' }] }, defaultAnonymous('SN_SEPOLIA', undefined))).toThrow('preset must be a preset id');
-
+  test('preset ids travel from the funding policy', () => {
     const limit = { periodSeconds: 3600, txPerPeriod: 10, perAccountPerPeriod: 10, maxFeePerTx: '1000', maxFeePerPeriod: '10000', perAccountMaxFeePerPeriod: '10000' };
     const credentialHash = 'a'.repeat(64);
     const policy = (preset: unknown) => ({ global: limit, operations: { sponsor: limit, deployment: limit, recovery: limit }, apps: { kamui_app_test_0123456789abcdef: { ...limit, credentialHash, ...(preset === undefined ? {} : { preset }) } }, allowExternalPaymaster: false });

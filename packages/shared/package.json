@@ -1,0 +1,10 @@
+{
+  "name": "@kamui/shared",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./class-registry": "./src/class-registry.ts",
+    "./gcp-kms-core": "./src/gcp-kms-core.ts"
+  }
+}

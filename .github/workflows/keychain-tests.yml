@@ -10,13 +10,14 @@ name: keychain-tests
 on:
   pull_request:
     paths:
+      - 'package.json'
+      - 'bun.lock'
+      - 'packages/shared/**'
       - 'keychain/**'
       - 'sdk/**'
       - '!**/*.md'
       # The prover asset check validates the checksum of this file.
       - 'keychain/prover/THIRD_PARTY_NOTICES.md'
-      # The keychain's class-registry.ts must stay identical to the API's copy (server-config.test.ts).
-      - 'services/backend/src/class-registry.ts'
       - '.github/workflows/keychain-tests.yml'
   workflow_dispatch:
 
@@ -40,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
 
-      # Same Bun as keychain/Dockerfile and infra/aws/lean/install/release.py. Older Bun cannot
+      # Same Bun as keychain/Dockerfile. Older Bun cannot
       # bundle src/main.ts for the browser (node:crypto createHash from a dependency).
       - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
         with:
@@ -49,15 +50,12 @@ jobs:
       - uses: actions/cache@v4.3.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('keychain/bun.lock', 'sdk/bun.lock') }}
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
-      # The keychain imports ../../sdk/src, which resolves starknet from sdk/node_modules.
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          bun install --frozen-lockfile
-          (cd ../sdk && bun install --frozen-lockfile)
+        working-directory: .
+        run: bun install --frozen-lockfile
 
       - name: Typecheck
         run: bun run typecheck
@@ -83,7 +81,7 @@ jobs:
       - uses: actions/cache@v4.3.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('keychain/bun.lock') }}
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       # --with-deps installs the system libraries even when the browser came from the cache.
       - name: Install Chromium

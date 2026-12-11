@@ -17,6 +17,9 @@ name: sdk-package
 on:
   pull_request:
     paths:
+      - 'package.json'
+      - 'bun.lock'
+      - 'packages/shared/**'
       - 'sdk/**'
       # A preset-only pull request is checked too: the keychain drops the whole registry if one
       # preset is invalid (keychain/src/context.ts), and the backend trusts CI for the full check.
@@ -79,9 +82,7 @@ jobs:
       # test helpers, so those install too (as in unit-tests.yml).
       - name: Install dependencies
         working-directory: .
-        run: |
-          set -euo pipefail
-          for dir in sdk services/backend services/pepper; do (cd "$dir" && bun install --frozen-lockfile); done
+        run: bun install --frozen-lockfile
 
       - name: Typecheck
         run: bun run typecheck

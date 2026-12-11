@@ -1,0 +1,14 @@
+{
+  "name": "kamui-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/shared",
+    "sdk",
+    "keychain",
+    "services/backend",
+    "services/pepper",
+    "apps/demo-dapp",
+    "apps/login-demo",
+    "infra/aws/registry-admin"
+  ]
+}

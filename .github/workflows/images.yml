@@ -1,14 +1,8 @@
 # Builds the container images from the committed Dockerfiles. Every push to main pushes keychain,
 # backend, pepper and rotator to Google Artifact Registry (the GCP hosting defined in
 # starknet-innovation/kamui-offchain), where the Sepolia deploy pipeline picks them up; a manual
-# run can push to AWS ECR (the lean hosts) or to Artifact Registry. Pull requests only build.
+# run can push to AWS ECR or to Artifact Registry. Pull requests only build.
 # All pushes go through OIDC: no cloud access key is stored in GitHub.
-#
-# This is NOT a release. infra/aws/lean/setup/07-build-release.sh remains the only thing that
-# produces an installable one: it pins every base image by digest, verifies the pinned prover
-# assets, records the keychain's main.js hash, and writes the private release record that scripts
-# 08 to 10 read. A push from here lands images tagged ci-<sha>, which no host will ever install.
-# Use it to catch build breakage on a pull request, and to have an image to inspect or run.
 #
 # On GCP the ci-<sha> images ARE what gets deployed: the kamui-offchain deploy pipeline looks up
 # <GCP_ARTIFACT_REGISTRY>/<image>:ci-<first 12 hex characters of the commit> for keychain, backend
@@ -19,7 +13,7 @@
 # GitHub). kamui-offchain's deploy promotes a digest only when its attestation verifies: signed by
 # this workflow, for that exact commit on refs/heads/main, on a GitHub-hosted runner. Each Dockerfile names its base image as a
 # build argument defaulting to a version tag; this workflow resolves that tag to its linux/amd64
-# manifest digest once, builds FROM the digest (as release.py does), and writes both the base
+# manifest digest once, builds FROM the digest, and writes both the base
 # digest and the pushed image digest to the job summary, so a rerun can be compared with it. Only keychain, backend (API and watcher),
 # pepper and rotator (the JWK key writer, its own image) are pushed there; Cloud SQL and the Google load balancer replace the postgres and
 # caddy images. GCP push uses repository variables GCP_WIF_PROVIDER (the workload identity
@@ -35,12 +29,14 @@ on:
       - main
   pull_request:
     paths:
+      - 'package.json'
+      - 'bun.lock'
+      - 'packages/shared/**'
       - 'keychain/**'
       - 'sdk/**'
       - 'services/backend/**'
       - 'presets/**'
       - 'services/pepper/**'
-      - 'infra/aws/lean/backup/**'
       - '!**/*.md'
       # The keychain image checks this file against the prover manifest.
       - 'keychain/prover/THIRD_PARTY_NOTICES.md'
@@ -83,8 +79,7 @@ jobs:
     # is bound to aws-backend-apply, the GCP workload identity provider to gcp-image-push. The
     # push on main is automatic, so gcp-image-push must have no required reviewers; its
     # deployment branch policy (main only) is what keeps every other ref from the token.
-    # postgres is never pushed to GCP, so it does not take the environment there.
-    environment: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp')) && (matrix.image != 'postgres' && 'gcp-image-push' || '') || ((github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr') && 'aws-backend-apply' || '') }}
+    environment: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp')) && 'gcp-image-push' || ((github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr') && 'aws-backend-apply' || '') }}
     permissions:
       contents: read
       id-token: write
@@ -94,8 +89,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Contexts and Dockerfiles match infra/aws/lean/install/release.py exactly, so a build
-          # that passes here is the same build script 07 performs.
           # base_arg is the Dockerfile's ARG holding the base image; its default is the tag.
           - image: keychain
             context: .
@@ -103,26 +96,20 @@ jobs:
             base_arg: BUN_IMAGE
             prover_assets: true
           - image: backend
-            context: services/backend
+            context: .
             dockerfile: services/backend/src/services/api/Dockerfile
             base_arg: BUN_IMAGE
-            # The API's Dockerfile copies the preset registry from this named context.
-            presets_context: true
           - image: pepper
-            context: services/pepper
+            context: .
             dockerfile: services/pepper/Dockerfile
             base_arg: BUN_IMAGE
           # The JWK rotator on its own image, so the mainnet key writer's identity runs only this
           # code (contracts/docs/mainnet-foundation-registry.md, "Google key rotation on mainnet").
           # GCP only: the lean hosts have no rotator repository in ECR.
           - image: rotator
-            context: services/backend
+            context: .
             dockerfile: services/backend/src/services/rotator/Dockerfile
             base_arg: BUN_IMAGE
-          - image: postgres
-            context: infra/aws/lean/backup
-            dockerfile: infra/aws/lean/backup/Dockerfile
-            base_arg: POSTGRES_IMAGE
     steps:
       - uses: actions/checkout@v4.2.2
 
@@ -176,12 +163,9 @@ jobs:
           BASE_BUILD_ARG: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
         run: |
           set -euo pipefail
-          extra=()
-          if [[ '${{ matrix.presets_context }}' == 'true' ]]; then extra+=(--build-context presets=presets); fi
           docker buildx build --platform linux/amd64 \
             --build-arg "$BASE_BUILD_ARG" \
             --file '${{ matrix.dockerfile }}' \
-            "${extra[@]}" \
             --tag 'kamui-${{ matrix.image }}:ci' \
             --load '${{ matrix.context }}'
           id=$(docker image inspect 'kamui-${{ matrix.image }}:ci' --format '{{.Id}}')
@@ -211,11 +195,10 @@ jobs:
           echo "Pushed \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
           docker logout "$REGISTRY"
 
-      # GCP: short-lived token for the push service account, through workload identity
-      # federation. The postgres image is not pushed: Cloud SQL replaces it.
+      # GCP: short-lived token for the push service account, through workload identity federation.
       - id: gcp-auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        if: env.GCP_PUSH == 'true' && matrix.image != 'postgres'
+        if: env.GCP_PUSH == 'true'
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_IMAGE_PUSH_SA }}
@@ -225,7 +208,7 @@ jobs:
 
       - name: Push to Artifact Registry
         id: push-gcp
-        if: env.GCP_PUSH == 'true' && matrix.image != 'postgres'
+        if: env.GCP_PUSH == 'true'
         env:
           REPOSITORY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
           ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
@@ -260,15 +243,15 @@ jobs:
       # Sigstore, since this repository is public), not pushed to the registry. kamui-offchain's
       # deploy verifies it with gh attestation verify before promoting the digest.
       - name: Attest provenance
-        if: env.GCP_PUSH == 'true' && matrix.image != 'postgres'
+        if: env.GCP_PUSH == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.push-gcp.outputs.name }}
           subject-digest: ${{ steps.push-gcp.outputs.digest }}
 
   # One result for the whole GCP set: succeeds only if keychain, backend, pepper and rotator all built and
-  # pushed. The matrix result is failure if any leg failed (the postgres build included) and
-  # cancelled if any was cancelled; the deploy pipeline should require this job's success.
+  # pushed. The matrix result is failure if any leg failed and cancelled if any was cancelled;
+  # the deploy pipeline should require this job's success.
   gcp-images:
     needs: build
     if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'gcp'))

@@ -9,7 +9,5 @@
 **/playwright-report
 **/dist
 spikes
-services
-apps
 contracts
-infra
+docs
