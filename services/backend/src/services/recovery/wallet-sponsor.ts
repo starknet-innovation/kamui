@@ -140,7 +140,6 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
   const parsed=parseWalletManagement(body,ctx.chainId,now());
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
-  await ctx.assertPaidAvailable?.();
   return withRelayerLock(ctx.relayer as Account,async()=>{
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
