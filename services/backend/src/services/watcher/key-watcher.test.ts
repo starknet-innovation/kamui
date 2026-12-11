@@ -227,7 +227,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(first.code).toBe(0);
     expect(first.result!.unverifiable.map((e) => e.kid)).toEqual(['old']);
     const boundary = block;
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
     // Between two scheduled runs an attacker sets a key and removes it again.
     events.push(keySet('attacker-kid', OTHER_N), keyRemoved('attacker-kid'));
     const second = await stateful(deps, path);
@@ -257,8 +257,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     deps.provider.getEvents = async (filter: any) => { toBlocks.push(filter.to_block); return getEvents(filter); };
     const run = await stateful(deps, path);
     expect(run).toMatchObject({ code: 0, boundary: head });
-    // Two reads, both pinned to the captured head: the key events, then every other event.
-    expect(toBlocks).toEqual([{ block_number: head }, { block_number: head }]);
+    expect(toBlocks).toEqual([{ block_number: head }]);
   });
 
   test('a node behind the stored boundary cannot be checked: exit 2, state untouched', async () => {
@@ -348,7 +347,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
-  test('a version 1 state file (no hash) is accepted once, then rewritten as version 2 with the hash', async () => {
+  test('a version 1 state file (no hash) is accepted once, then rewritten as version 4 with the hash', async () => {
     const path = stateFile();
     const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
     const boundary = block;
@@ -356,7 +355,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     const run = await stateful(deps, path);
     expect(run.code).toBe(0);
     expect(run.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(true);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
     const next = await stateful(deps, path);
     expect(next.code).toBe(0);
     expect(next.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(false);
@@ -386,7 +385,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     // A leftover from the old fixed name is not reused.
     writeFileSync(`${path}.tmp`, 'stale');
     writeWatcherState(path, binding, 7, '0xabc', '0x0def');
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef' });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef' });
     expect(readFileSync(`${path}.tmp`, 'utf8')).toBe('stale');
     expect(readdirSync(dir).sort()).toEqual(['watcher-state.json', 'watcher-state.json.tmp']);
     // The rename fails (the target is a directory): the error surfaces and no temporary file is left.
@@ -414,7 +413,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     while (!finished) {
       if (existsSync(path)) {
         const state = await readWatcherState(path, binding);
-        expect(state).toMatchObject({ version: 3 });
+        expect(state).toMatchObject({ version: 4, missing_keys: [] });
         reads++;
       }
       await Bun.sleep(1);
@@ -452,6 +451,54 @@ describe('registry administration', () => {
     try { return { ...(await watchOnceWithState(deps, path, binding)), lines }; }
     finally { setLogSink(previous); }
   }
+
+  test('one unfiltered scan follows pagination and checks keys and governance at the same head', async () => {
+    const path = stateFile();
+    const boundary = block;
+    writeWatcherState(path, binding, boundary, blockHashOf(boundary), CLASS);
+    const first = [keySet('kid', OTHER_N), at('Upgraded', ['0xbeef'], ++block)];
+    const second = [keyRemoved('kid'), at('Unexpected', [], ++block)];
+    const { deps } = watcher([], { [GOOGLE]: [jwk('kid')] });
+    const filters: unknown[] = [];
+    deps.provider.getEvents = async filter => {
+      filters.push(filter);
+      return filter.continuation_token ? { events: second } : { events: first, continuation_token: 'page-2' };
+    };
+    const { result, code } = await stateful(deps, path);
+    const scan = { address: '0x1', from_block: { block_number: 0 }, to_block: { block_number: block }, keys: [] };
+    expect(filters).toHaveLength(2);
+    expect(filters).toMatchObject([{ ...scan, continuation_token: undefined }, { ...scan, continuation_token: 'page-2' }]);
+    expect(code).toBe(1);
+    expect(result!.alerts).toMatchObject([{ reason: 'MODULUS_MISMATCH', inEffect: false }]);
+    expect(result!.governance.map(a => a.reason)).toEqual(['UPGRADED', 'UNKNOWN_EVENT']);
+    expect((await readWatcherState(path, binding))!.last_checked_block).toBe(boundary);
+  });
+
+  test('a governance decoder failure still delivers the key and class alerts from this pass', async () => {
+    const events = [at('WhitelistAdded', [GOOGLE_HASH, '0x1'], ++block), keySet('kid', OTHER_N)];
+    const { deps, posts } = watcher(events, { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x');
+    deps.expectedClassHash = '0xbeef';
+    deps.knownAudiences = [{ iss: GOOGLE, get aud(): string { throw new Error('audience unavailable'); } }];
+    await expect(run(deps, 0)).rejects.toBeInstanceOf(IncompletePassError);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.alerts.map((a: any) => a.reason)).toEqual(['MODULUS_MISMATCH', 'CLASS_HASH_MISMATCH']);
+  });
+
+  test('a failed second page leaves the boundary untouched and still raises a class change', async () => {
+    const path = stateFile();
+    writeWatcherState(path, binding, block, blockHashOf(block), '0xbeef');
+    const before = readFileSync(path, 'utf8');
+    const first = [keySet('kid', OTHER_N)];
+    const { deps, posts } = watcher([], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x');
+    deps.provider.getEvents = async filter => {
+      if (filter.continuation_token) throw new Error('RPC_SOCKET_UNAVAILABLE');
+      return { events: first, continuation_token: 'page-2' };
+    };
+    await expect(stateful(deps, path)).rejects.toBeInstanceOf(IncompletePassError);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.alerts.map((a: any) => a.reason)).toEqual(['CLASS_HASH_MISMATCH']);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  });
 
   test('the role selectors and the string hash are the ones the Sepolia registry emitted', () => {
     expect(BigInt(sel('REVOKER_ROLE'))).toBe(BigInt(REVOKER));
@@ -662,7 +709,7 @@ describe('registry administration', () => {
     deps.provider.getClassHashAt = async (_address, blockId) => { reads.push(blockId); return '0x0' + CLASS.slice(2); };
     expect((await stateful(deps, path)).code).toBe(0);
     expect(reads).toEqual([block]);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
   });
 
   test('class hash: a read that fails or is not a felt fails the pass, never reports unchanged', async () => {
@@ -940,7 +987,7 @@ describe('grace period for a published key missing from the registry', () => {
     } finally { setLogSink(previous); }
   });
 
-  test('--once with a state file: first sightings round-trip through version 4, the alert fires after the grace period, and a stored key returns the file to version 3', async () => {
+  test('--once with a state file: first sightings round-trip through version 4, the alert fires after the grace period, and a stored key clears its entry', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
     const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
     const { deps, clock, stored } = setup(['g-1', 'g-new'], ['g-1']);
@@ -961,10 +1008,10 @@ describe('grace period for a published key missing from the registry', () => {
     expect(late.code).toBe(1);
     expect(late.result!.alerts.map((a) => [a.reason, a.kid, a.missingForSeconds])).toEqual([['REGISTRY_KEY_MISSING', 'g-new', 10800]]);
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(1);
-    // The rotator writes it: exit 0, entry cleared, the file is version 3 again (readable by older images).
+    // The rotator writes it: exit 0, entry cleared, still version 4.
     stored.push('g-new');
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
   });
 
   test('--once with a state file: an unrelated open alert does not restart a missing key\'s grace period', async () => {
