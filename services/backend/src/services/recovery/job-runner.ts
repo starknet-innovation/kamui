@@ -129,7 +129,11 @@ export class RecoveryJobRunner {
         }
         if (!await this.store.markReconciling(row, intent.transaction_hash)) return;
         let receipt;
-        try { receipt = await provider.getTransactionReceipt(intent.transaction_hash); }
+        try {
+          receipt = await provider.getTransactionReceipt(intent.transaction_hash);
+          // The transaction is visible again (even pre-confirmed): any drop window starts over.
+          this.dropWatch.delete(row.id);
+        }
         catch (error) {
           const notFound = error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND');
           // Status polls pass no dropCheck: they must not reset or advance the drop window.

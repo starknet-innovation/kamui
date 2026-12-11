@@ -154,6 +154,27 @@ test('the drop window restarts when one check does not show the transaction as d
   } finally { jobs.close(); temp.remove(); }
 });
 
+test('a receipt seen by the main provider, even pre-confirmed, restarts the drop window', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  let clock = 0;
+  const jobs = new RecoveryJobs({ path: temp.path, now: () => clock });
+  try {
+    const lagging = { getTransactionReceipt: async () => { throw notFound(); } };
+    const preConfirmed = { getTransactionReceipt: async () => ({ finality_status: 'PRE_CONFIRMED', execution_status: 'SUCCEEDED' }) };
+    const single = { getNonceForAddress: async () => '0x5', getTransactionReceipt: async () => { throw notFound(); } };
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    clock = DROP_CONFIRM_MS - 15_000;
+    await jobs.reconcile(preConfirmed as any, undefined, single as any);
+    clock = DROP_CONFIRM_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id()).status).toBe('running');
+    clock = 2 * DROP_CONFIRM_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id()).status).toBe('failed');
+  } finally { jobs.close(); temp.remove(); }
+});
+
 test('only TXN_HASH_NOT_FOUND from the main provider starts a drop check', async () => {
   const temp = directory();
   await crash(temp.path, 'recover');
