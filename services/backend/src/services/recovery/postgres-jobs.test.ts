@@ -280,7 +280,7 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       await restarted.reconcile(lagging,undefined,single);
       expect(await restarted.status(id(1))).toEqual({status:'failed',error:'RECOVERY_INTERRUPTED',httpStatus:409,transaction_hash:'0x8'});
       await restarted.assertAccountAvailable('0x1');
-      expect(await second`SELECT id FROM funding_debits`).toEqual([]);
+      expect(await second<{ id: string }[]>`SELECT id FROM funding_debits`).toEqual([]);
     });
   });
 

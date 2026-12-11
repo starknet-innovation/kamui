@@ -110,7 +110,7 @@ test('a journaled recovery the node never saw is finished once it has looked dro
       getNonceForAddress: async (address: string) => { nonceReads.push(address); return '0x5'; },
       getTransactionReceipt: async () => { throw notFound(); },
     };
-    const running = { status: 'running', phase: 'reconciling', transaction_hash: result.transaction_hash };
+    const running = { status: 'running' as const, phase: 'reconciling' as const, transaction_hash: result.transaction_hash };
     await jobs.reconcile(lagging as any, undefined, single as any);
     expect(nonceReads).toEqual(['0xa']);
     expect(jobs.status(id())).toEqual(running);
