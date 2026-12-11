@@ -88,7 +88,9 @@ jobs:
         run: bunx playwright install --with-deps chromium
 
       - name: Browser tests
-        run: bun run test --project=chrome
+        # Most cases live in keychain.spec.ts, so parallelize individual tests
+        # to keep all four runner cores busy.
+        run: bun run test --project=chrome --fully-parallel --workers=4
 
       - uses: actions/upload-artifact@v4.6.2
         if: failure()
