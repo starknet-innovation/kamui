@@ -253,10 +253,11 @@ jobs:
       # Signed SLSA provenance for exactly the digest just pushed. Stored by GitHub (public-good
       # Sigstore, since this repository is public), not pushed to the registry. kamui-offchain's
       # deploy verifies it with gh attestation verify before promoting the digest.
-      # Sigstore's public transparency log intermittently answers 500 ("error creating tlog entry"),
-      # which left 3 of 7 main commits on 11 December 2026 without a complete attested set. One
-      # failed attempt is tolerated; the retry runs after a pause, and its failure fails the job, so
-      # an image without provenance still never counts as part of a complete set.
+      # Sigstore's public transparency log intermittently answers 500 ("error creating tlog entry").
+      # Short blips and outages of a few minutes are absorbed here: a retry after 1 minute, then a
+      # last one after 5 more. Only the last attempt can fail the job, so an image without
+      # provenance still never counts as part of a complete set. A longer outage still ends in a
+      # failed gcp-images; re-run the failed jobs once Sigstore recovers.
       - name: Attest provenance
         id: attest
         if: env.GCP_PUSH == 'true'
@@ -268,10 +269,29 @@ jobs:
 
       - name: Wait before retrying provenance
         if: env.GCP_PUSH == 'true' && steps.attest.outcome == 'failure'
-        run: sleep 60
+        run: |
+          echo "::warning::Provenance attempt 1 for ${{ matrix.image }} failed; retrying in 60 s"
+          echo "Provenance attempt 1 failed; retried." >> "$GITHUB_STEP_SUMMARY"
+          sleep 60
 
       - name: Attest provenance (retry)
+        id: attest-retry
         if: env.GCP_PUSH == 'true' && steps.attest.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push-gcp.outputs.name }}
+          subject-digest: ${{ steps.push-gcp.outputs.digest }}
+
+      - name: Wait before the last provenance attempt
+        if: env.GCP_PUSH == 'true' && steps.attest-retry.outcome == 'failure'
+        run: |
+          echo "::warning::Provenance attempt 2 for ${{ matrix.image }} failed; last attempt in 300 s"
+          echo "Provenance attempt 2 failed; retried once more." >> "$GITHUB_STEP_SUMMARY"
+          sleep 300
+
+      - name: Attest provenance (last attempt)
+        if: env.GCP_PUSH == 'true' && steps.attest-retry.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.push-gcp.outputs.name }}
