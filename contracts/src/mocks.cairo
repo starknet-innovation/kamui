@@ -73,9 +73,6 @@ pub mod DevAccount {
     #[abi(embed_v0)]
     impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
     #[abi(embed_v0)]
-    impl VerifierRegistryImpl =
-        OwnersComponent::VerifierRegistryImpl<ContractState>;
-    #[abi(embed_v0)]
     impl PendingOpsImpl = PendingOpsComponent::PendingOpsImpl<ContractState>;
     #[abi(embed_v0)]
     impl GuardiansImpl = GuardiansComponent::GuardiansImpl<ContractState>;
@@ -92,7 +89,6 @@ pub mod DevAccount {
         SpendingPolicyComponent::SessionSpendingPolicyImpl<ContractState>;
 
     impl OwnersReadImpl = OwnersComponent::ReadImpl<ContractState>;
-    impl OwnersVerifyImpl = OwnersComponent::VerifyImpl<ContractState>;
     impl OwnersInternalImpl = OwnersComponent::InternalImpl<ContractState>;
     impl SessionInternalImpl = SessionKeyComponent::InternalImpl<ContractState>;
     impl CoreInternalImpl = KamuiCoreComponent::InternalImpl<ContractState>;
@@ -136,7 +132,6 @@ pub mod DevAccount {
 
     #[constructor]
     fn constructor(ref self: ContractState, public_key: felt252) {
-        self.owners.seed_verifier_classes();
         self.owners.initializer(public_key);
         self.core.initializer();
     }
@@ -155,225 +150,12 @@ pub mod DevAccount {
             contract.pending.on_owners_changed();
         }
 
-        fn kind_in_use_elsewhere(
-            self: @OwnersComponent::ComponentState<ContractState>, kind: felt252,
-        ) -> bool {
-            self.get_contract().guardians.uses_kind(kind)
-        }
-
         fn owner_reserved_elsewhere(
             self: @OwnersComponent::ComponentState<ContractState>,
             kind: felt252,
             pubkey: Span<felt252>,
         ) -> bool {
             self.get_contract().guardians.is_guardian(owner_commitment(kind, pubkey))
-        }
-    }
-}
-
-/// A well-behaved verifier of a kind the account does not ship with, for registry tests. A
-/// signature is `[message_hash + pubkey[0], 7]`.
-#[starknet::contract]
-pub mod MockVerifier {
-    use crate::signer::interface::ISigner;
-
-    #[storage]
-    struct Storage {}
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            pubkey.len() == 1 && signature.len() == 2 && *signature.at(0) == message_hash
-                + *pubkey.at(0) && *signature.at(1) == 7
-        }
-        fn kind(self: @ContractState) -> felt252 {
-            'MOCK'
-        }
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            pubkey.len() == 1 && *pubkey.at(0) != 0
-        }
-    }
-}
-
-/// Says yes to everything. Shows what a registry entry trusts.
-#[starknet::contract]
-pub mod EvilTrueVerifier {
-    use crate::signer::interface::ISigner;
-
-    #[storage]
-    struct Storage {}
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            true
-        }
-        fn kind(self: @ContractState) -> felt252 {
-            'EVIL'
-        }
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            true
-        }
-    }
-}
-
-/// Panics on every call. The account must treat that as "invalid", not revert.
-#[starknet::contract]
-pub mod EvilPanicVerifier {
-    use crate::signer::interface::ISigner;
-
-    #[storage]
-    struct Storage {}
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            panic!("evil")
-        }
-        fn kind(self: @ContractState) -> felt252 {
-            'EVIL'
-        }
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            panic!("evil")
-        }
-    }
-}
-
-/// Calls back into the account while it runs. Returns true only if the call went through, so
-/// a `true` from this class means the reentrancy flag failed.
-#[starknet::contract]
-pub mod EvilReenterVerifier {
-    use starknet::get_contract_address;
-    use crate::session::interface::{
-        ISessionKeyManagerExtSafeDispatcher, ISessionKeyManagerExtSafeDispatcherTrait,
-    };
-    use crate::signer::interface::ISigner;
-
-    #[storage]
-    struct Storage {}
-
-    #[feature("safe_dispatcher")]
-    fn reenter() -> bool {
-        let account = ISessionKeyManagerExtSafeDispatcher {
-            contract_address: get_contract_address(),
-        };
-        account.revoke_all_sessions().is_ok()
-    }
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            reenter()
-        }
-        fn kind(self: @ContractState) -> felt252 {
-            'EVIL'
-        }
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            reenter()
-        }
-    }
-}
-
-/// Writes the account's storage while it runs: a library call executes in the caller's storage.
-/// Nothing in the account can stop this; only the registry timelock keeps such a class out.
-#[starknet::contract]
-pub mod EvilWriteVerifier {
-    use starknet::storage_access::{storage_address_from_base, storage_base_address_from_felt252};
-    use starknet::syscalls::storage_write_syscall;
-    use crate::signer::interface::ISigner;
-
-    #[storage]
-    struct Storage {}
-
-    fn overwrite_first_owner() {
-        // Address of `Owners_keys[0]`: pedersen(sn_keccak("Owners_keys"), 0).
-        let address = storage_base_address_from_felt252(
-            core::pedersen::pedersen(selector!("Owners_keys"), 0),
-        );
-        storage_write_syscall(0, storage_address_from_base(address), 0xdead).unwrap();
-    }
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            overwrite_first_owner();
-            true
-        }
-        fn kind(self: @ContractState) -> felt252 {
-            'EVIL'
-        }
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            true
-        }
-    }
-}
-
-/// Clears the reentrancy flag with a raw storage write, then calls back into the account and
-/// succeeds. The flag keeps an honest class from reentering by mistake and nothing more: a class
-/// runs in the account's storage and can clear it. Returns true only if the call went through.
-#[starknet::contract]
-pub mod EvilFlagVerifier {
-    use starknet::get_contract_address;
-    use starknet::storage_access::{storage_address_from_base, storage_base_address_from_felt252};
-    use starknet::syscalls::storage_write_syscall;
-    use crate::session::interface::{
-        ISessionKeyManagerExtSafeDispatcher, ISessionKeyManagerExtSafeDispatcherTrait,
-    };
-    use crate::signer::interface::ISigner;
-
-    #[storage]
-    struct Storage {}
-
-    #[feature("safe_dispatcher")]
-    fn clear_flag_and_reenter() -> bool {
-        let flag = storage_base_address_from_felt252(selector!("Owners_inside_verifier"));
-        storage_write_syscall(0, storage_address_from_base(flag), 0).unwrap();
-        let account = ISessionKeyManagerExtSafeDispatcher {
-            contract_address: get_contract_address(),
-        };
-        account.revoke_all_sessions().is_ok()
-    }
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            clear_flag_and_reenter()
-        }
-        fn kind(self: @ContractState) -> felt252 {
-            'EVIL'
-        }
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            clear_flag_and_reenter()
         }
     }
 }

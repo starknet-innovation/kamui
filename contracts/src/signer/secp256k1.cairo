@@ -1,28 +1,4 @@
-//! secp256k1 ECDSA verifier class: a raw signature over the message hash by an Ethereum-style
-//! key (hardware wallets, server signers and SDKs that expose secp256k1 signing directly).
-//! Browser wallets never sign a raw hash; they take the EIP-191 or the EIP-712 class instead.
-//!
-//! Pubkey: `[x_low, x_high, y_low, y_high]`, the secp256k1 point as two u256 in u128 halves.
-//! Signature: `[r_low, r_high, s_low, s_high, y_parity]`, five felts, consumed completely.
-//!
-//! The class recovers the public key from `(message_hash, r, s, y_parity)` with the secp256k1
-//! syscalls, as Ethereum's `ecrecover` does, and accepts when the recovered point equals the
-//! stored one. The message hash is signed as it is, read as a 32-byte big-endian integer.
-//!
-//! Checks, in order of cost (any failure returns false):
-//!   1. shapes: four pubkey felts and five signature felts, each one within u128 range, and
-//!      `y_parity` in {0, 1}
-//!   2. pubkey coordinates below the field prime and not both zero
-//!   3. r and s in (0, n), with n the secp256k1 group order
-//!   4. s in low form (`s <= n / 2`): Ethereum wallets produce low-s signatures (EIP-2), and
-//!      the high-s twin of a signature is refused so a signature has one encoding
-//!   5. recovery, then comparison with the stored point
-//!
-//! `validate_pubkey` adds curve membership through `secp256_ec_new_syscall`, so an owner key is
-//! a real point before it is stored.
-//!
-//! The helpers at the top of this file are shared with the EIP-191 and EIP-712 classes, which
-//! only differ in the digest they recover against.
+//! Shared secp256k1 point, signature, and recovery helpers used by `EIP191Secp256k1Verifier`.
 //!
 //! Ported from haycarlitos/shhh-wallet-cairo `src/signer/secp256k1/verifier.cairo` (MIT), with
 //! the r/s range and low-s checks, the coordinate range check and the shared helpers added.
@@ -108,46 +84,5 @@ pub fn recovers_to(digest: u256, signature: Signature, x: u256, y: u256) -> bool
             Result::Err(_) => false,
         },
         Option::None => false,
-    }
-}
-
-#[starknet::contract]
-pub mod Secp256k1Verifier {
-    use crate::signer::interface::{ISigner, KIND_SECP256K1};
-    use super::{is_on_curve, read_point, read_signature, recovers_to};
-
-    #[storage]
-    struct Storage {}
-
-    #[abi(embed_v0)]
-    impl ISignerImpl of ISigner<ContractState> {
-        fn verify(
-            self: @ContractState,
-            message_hash: felt252,
-            pubkey: Span<felt252>,
-            signature: Span<felt252>,
-        ) -> bool {
-            let (x, y) = match read_point(pubkey) {
-                Option::Some(p) => p,
-                Option::None => { return false; },
-            };
-            let sig = match read_signature(signature) {
-                Option::Some(s) => s,
-                Option::None => { return false; },
-            };
-            recovers_to(message_hash.into(), sig, x, y)
-        }
-
-        fn kind(self: @ContractState) -> felt252 {
-            KIND_SECP256K1
-        }
-
-        /// Four u128 halves, coordinates below the field prime, and the point on the curve.
-        fn validate_pubkey(self: @ContractState, pubkey: Span<felt252>) -> bool {
-            match read_point(pubkey) {
-                Option::Some((x, y)) => is_on_curve(x, y),
-                Option::None => false,
-            }
-        }
     }
 }

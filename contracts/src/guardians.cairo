@@ -136,12 +136,8 @@ pub fn recovery_approval_hash(
 
 #[starknet::component]
 pub mod GuardiansComponent {
-    use OwnersComponent::{
-        InternalTrait as OwnersInternalTrait, ReadTrait as OwnersReadTrait,
-        VerifyTrait as OwnersVerifyTrait,
-    };
+    use OwnersComponent::{InternalTrait as OwnersInternalTrait, ReadTrait as OwnersReadTrait};
     use PendingOpsComponent::InternalTrait as PendingInternalTrait;
-    use core::num::traits::Zero;
     use core::poseidon::poseidon_hash_span;
     use starknet::storage::{
         Map, StorageMapReadAccess, StorageMapWriteAccess, StoragePointerReadAccess,
@@ -276,8 +272,8 @@ pub mod GuardiansComponent {
                 pubkey.len() > 0 && pubkey.len() <= MAX_GUARDIAN_PUBKEY_FELTS,
                 Errors::INVALID_PUBKEY,
             );
-            let mut owners = get_dep_component_mut!(ref self, Owners);
-            assert(!owners.verifier_class(kind).is_zero(), Errors::UNKNOWN_KIND);
+            let owners = get_dep_component!(@self, Owners);
+            assert(owners.is_supported_kind(kind), Errors::UNKNOWN_KIND);
             assert(owners.validate_kind_pubkey(kind, pubkey.span()), Errors::INVALID_PUBKEY);
             let commitment = owner_commitment(kind, pubkey.span());
             assert(!owners.is_owner_key(owners.key_of(kind, pubkey.span())), Errors::IS_OWNER);
@@ -297,8 +293,8 @@ pub mod GuardiansComponent {
             let mut pending = get_dep_component_mut!(ref self, Pending);
             pending.execute(op_id, OP_ADD_GUARDIAN, add_payload(kind, pubkey.span(), weight));
             // Re-checked at execution: the world may have changed during the timelock.
-            let mut owners = get_dep_component_mut!(ref self, Owners);
-            assert(!owners.verifier_class(kind).is_zero(), Errors::UNKNOWN_KIND);
+            let owners = get_dep_component!(@self, Owners);
+            assert(owners.is_supported_kind(kind), Errors::UNKNOWN_KIND);
             assert(owners.validate_kind_pubkey(kind, pubkey.span()), Errors::INVALID_PUBKEY);
             let commitment = owner_commitment(kind, pubkey.span());
             assert(!owners.is_owner_key(owners.key_of(kind, pubkey.span())), Errors::IS_OWNER);
@@ -432,8 +428,8 @@ pub mod GuardiansComponent {
             // The new owner must be a well-formed key of an accepted kind, and not already an
             // owner or a guardian. The owner set stores at most `MAX_PUBKEY_FELTS` felts, so a
             // longer key is refused here rather than at finalization, seven days later.
-            let mut owners = get_dep_component_mut!(ref self, Owners);
-            assert(!owners.verifier_class(new_kind).is_zero(), Errors::UNKNOWN_KIND);
+            let owners = get_dep_component!(@self, Owners);
+            assert(owners.is_supported_kind(new_kind), Errors::UNKNOWN_KIND);
             assert(
                 new_pubkey.len() > 0 && new_pubkey.len() <= MAX_PUBKEY_FELTS,
                 Errors::INVALID_NEW_KEY,
@@ -626,26 +622,6 @@ pub mod GuardiansComponent {
                 pubkey.append(self.Guardians_pubkey.read((guardian_id, i)));
             }
             pubkey
-        }
-
-        /// Whether any guardian is of `kind`, or a pending recovery would add an owner of
-        /// `kind`. The pending case pins the kind's verifier class for the seven days of the
-        /// delay: without it the class could be removed and the recovery would fail at
-        /// finalization. The owner's veto (`cancel_guardian_recovery`) releases the kind.
-        fn uses_kind(self: @ComponentState<TContractState>, kind: felt252) -> bool {
-            let pending = self.Guardians_pending.read();
-            if pending.active && pending.new_kind == kind {
-                return true;
-            }
-            let mut used = false;
-            for i in 0..MAX_GUARDIANS {
-                let record = self.Guardians_records.read(i);
-                if record.commitment != 0 && record.kind == kind {
-                    used = true;
-                    break;
-                }
-            }
-            used
         }
 
         /// Whether a guardian with `commitment` exists.

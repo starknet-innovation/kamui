@@ -12,17 +12,17 @@ use kamui::owners::{
 };
 use kamui::session::interface::ISessionKeyManagerDispatcherTrait;
 use kamui::signer::classes::{
-    STARK_SNIP12_VERIFIER_CLASS, STARK_VERIFIER_CLASS, WEBAUTHN_P256_VERIFIER_CLASS,
+    EIP191_SECP256K1_VERIFIER_CLASS, STARK_SNIP12_VERIFIER_CLASS, WEBAUTHN_P256_VERIFIER_CLASS,
 };
 use kamui::signer::interface::{
-    ISignerDispatcher, ISignerDispatcherTrait, KIND_STARK, KIND_STARK_SNIP12, KIND_WEBAUTHN_P256,
-    owner_commitment,
+    ISignerDispatcher, ISignerDispatcherTrait, KIND_EIP191_SECP256K1, KIND_STARK, KIND_STARK_SNIP12,
+    KIND_WEBAUTHN_P256, owner_commitment,
 };
 use kamui::signer::snip12::{
     APPROVAL_TYPE_HASH, GUARDIAN_RECOVERY_TYPE_HASH, STARKNET_DOMAIN_TYPE_HASH_REV1, approval_hash,
     domain_hash,
 };
-use kamui::signer::stark::STARK_CURVE_ORDER;
+use kamui::signer::stark::{STARK_CURVE_ORDER, is_in_stark_range};
 use kamui::signer::webauthn_p256::{P256_HALF_ORDER, P256_ORDER};
 use openzeppelin_account::extensions::src9::snip12_utils::OutsideExecutionStructHash;
 use openzeppelin_interfaces::src9::{ISRC9_V2Dispatcher, ISRC9_V2DispatcherTrait, OutsideExecution};
@@ -51,12 +51,12 @@ const BRAMBLE_ADDRESS: felt252 = 0xb4a3b1e;
 // Helpers
 //
 
-/// Declares the three verifier classes so the account can library-call them.
+/// Declares the three built-in verifier classes so the account can library-call them.
 pub fn declare_verifiers() -> (ContractClass, ContractClass, ContractClass) {
-    let stark = *declare("StarkVerifier").unwrap_syscall().contract_class();
     let webauthn = *declare("WebAuthnP256Verifier").unwrap_syscall().contract_class();
     let snip12 = *declare("StarkSnip12Verifier").unwrap_syscall().contract_class();
-    (stark, webauthn, snip12)
+    let eip191 = *declare("EIP191Secp256k1Verifier").unwrap_syscall().contract_class();
+    (webauthn, snip12, eip191)
 }
 
 fn deploy(class: ContractClass) -> ISignerDispatcher {
@@ -325,15 +325,15 @@ fn add_bramble(env: Env) -> felt252 {
 
 #[test]
 fn shipped_verifier_class_hashes_match_the_constants() {
-    let (stark, webauthn, snip12) = declare_verifiers();
-    assert_eq!(stark.class_hash.into(), STARK_VERIFIER_CLASS);
+    let (webauthn, snip12, eip191) = declare_verifiers();
     assert_eq!(webauthn.class_hash.into(), WEBAUTHN_P256_VERIFIER_CLASS);
     assert_eq!(snip12.class_hash.into(), STARK_SNIP12_VERIFIER_CLASS);
+    assert_eq!(eip191.class_hash.into(), EIP191_SECP256K1_VERIFIER_CLASS);
 }
 
 #[test]
 fn webauthn_verifier_accepts_the_reference_assertions() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     assert_eq!(verifier.kind(), KIND_WEBAUTHN_P256);
     let pubkey = webauthn_fixture::pubkey();
@@ -367,7 +367,7 @@ fn webauthn_verifier_accepts_the_reference_assertions() {
 
 #[test]
 fn webauthn_verifier_accepts_an_assertion_signed_here() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     let key = passkey();
     let hash = 0x1234;
@@ -376,7 +376,7 @@ fn webauthn_verifier_accepts_an_assertion_signed_here() {
 
 #[test]
 fn webauthn_verifier_requires_presence_and_verification_flags() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     let key = passkey();
     let pubkey = passkey_pubkey(key);
@@ -391,7 +391,7 @@ fn webauthn_verifier_requires_presence_and_verification_flags() {
 
 #[test]
 fn webauthn_verifier_rejects_a_registration_ceremony() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     let key = passkey();
     let hash = 0x1234;
@@ -404,7 +404,7 @@ fn webauthn_verifier_rejects_a_registration_ceremony() {
 
 #[test]
 fn webauthn_verifier_checks_every_challenge_character_and_what_follows() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     let key = passkey();
     let pubkey = passkey_pubkey(key);
@@ -445,7 +445,7 @@ fn webauthn_verifier_checks_every_challenge_character_and_what_follows() {
 
 #[test]
 fn webauthn_verifier_rejects_malformed_scalars_and_shapes() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     let key = passkey();
     let pubkey = passkey_pubkey(key);
@@ -495,7 +495,7 @@ fn webauthn_verifier_rejects_malformed_scalars_and_shapes() {
 
 #[test]
 fn webauthn_verifier_validates_points() {
-    let (_, webauthn, _) = declare_verifiers();
+    let (webauthn, _, _) = declare_verifiers();
     let verifier = deploy(webauthn);
     let pubkey = passkey_pubkey(passkey());
     assert!(verifier.validate_pubkey(pubkey.span()));
@@ -526,23 +526,10 @@ fn webauthn_verifier_validates_points() {
 }
 
 #[test]
-fn stark_verifier_checks_range_kind_and_key() {
-    let (stark, _, _) = declare_verifiers();
-    let verifier = deploy(stark);
-    assert_eq!(verifier.kind(), KIND_STARK);
-    let key = owner_key();
-    let hash = 0x5678;
-    let (r, s) = key.sign(hash).unwrap();
-    assert!(verifier.verify(hash, array![key.public_key].span(), array![r, s].span()));
-    assert!(
-        !verifier.verify(hash, array![key.public_key].span(), array![STARK_CURVE_ORDER, s].span()),
-    );
-    assert!(!verifier.verify(hash, array![key.public_key].span(), array![r, 0].span()));
-    assert!(!verifier.verify(hash, array![key.public_key].span(), array![r, s, 0].span()));
-    assert!(!verifier.verify(hash + 1, array![key.public_key].span(), array![r, s].span()));
-    assert!(verifier.validate_pubkey(array![key.public_key].span()));
-    assert!(!verifier.validate_pubkey(array![0].span()));
-    assert!(!verifier.validate_pubkey(array![1, 2].span()));
+fn stark_range_helper_checks_bounds() {
+    assert!(is_in_stark_range(1));
+    assert!(!is_in_stark_range(0));
+    assert!(!is_in_stark_range(STARK_CURVE_ORDER));
 }
 
 #[test]
@@ -564,7 +551,7 @@ fn snip12_recipes_match_starknet_js() {
 
 #[test]
 fn stark_snip12_verifier_accepts_a_wallet_approval_for_this_account_on_this_chain() {
-    let (_, _, snip12) = declare_verifiers();
+    let (_, snip12, _) = declare_verifiers();
     start_cheat_chain_id_global(snip12_fixture::CHAIN_ID);
     // Deployed at the wallet address the fixture signed for: `get_contract_address` is it.
     snip12.deploy_at(@array![], snip12_fixture::WALLET.try_into().unwrap()).unwrap_syscall();
@@ -594,12 +581,16 @@ fn stark_snip12_verifier_accepts_a_wallet_approval_for_this_account_on_this_chai
 #[test]
 fn the_account_ships_with_three_verifier_kinds() {
     let env = setup_kinds();
-    assert_eq!(kinds(env).get_verifier_class(KIND_STARK).into(), STARK_VERIFIER_CLASS);
+    assert!(kinds(env).get_verifier_class(KIND_STARK).is_zero());
     assert_eq!(
         kinds(env).get_verifier_class(KIND_WEBAUTHN_P256).into(), WEBAUTHN_P256_VERIFIER_CLASS,
     );
     assert_eq!(
         kinds(env).get_verifier_class(KIND_STARK_SNIP12).into(), STARK_SNIP12_VERIFIER_CLASS,
+    );
+    assert_eq!(
+        kinds(env).get_verifier_class(KIND_EIP191_SECP256K1).into(),
+        EIP191_SECP256K1_VERIFIER_CLASS,
     );
     assert!(kinds(env).get_verifier_class('ED25519').is_zero());
     let (kind, pubkey) = kinds(env).get_owner_at(0);

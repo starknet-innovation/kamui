@@ -30,7 +30,7 @@ pub impl OutsideExecutionSNIP12Metadata of openzeppelin_utils::cryptography::sni
 
 #[starknet::component]
 pub mod KamuiCoreComponent {
-    use OwnersComponent::{ReadTrait as OwnersReadTrait, VerifyTrait as OwnersVerifyTrait};
+    use OwnersComponent::ReadTrait as OwnersReadTrait;
     use SRC5Component::InternalTrait as SRC5InternalTrait;
     use SessionKeyComponent::InternalTrait as SessionInternalTrait;
     use SpendingPolicyComponent::InternalTrait as SpendingInternalTrait;
@@ -107,7 +107,7 @@ pub mod KamuiCoreComponent {
             let tx_info = get_tx_info().unbox();
             let signature = tx_info.signature;
             let valid = if is_owner_envelope(signature) {
-                let mut owners = get_dep_component_mut!(ref self, Owners);
+                let owners = get_dep_component!(@self, Owners);
                 owners.is_valid_owner_envelope(tx_info.transaction_hash, signature)
             } else if signature.len() == 2 {
                 let owners = get_dep_component!(@self, Owners);
@@ -131,10 +131,8 @@ pub mod KamuiCoreComponent {
         ) -> felt252 {
             let signature = signature.span();
             let valid = if is_owner_envelope(signature) {
-                // Read-only entry point: the verifier runs without the reentrancy flag. The
-                // registry timelock is what keeps an unreviewed class out.
                 let owners = get_dep_component!(self, Owners);
-                owners.is_valid_owner_envelope_unguarded(hash, signature)
+                owners.is_valid_owner_envelope(hash, signature)
             } else if signature.len() == 2 {
                 let owners = get_dep_component!(self, Owners);
                 owners.is_valid_owner_signature(hash, signature)
@@ -194,7 +192,7 @@ pub mod KamuiCoreComponent {
             let message_hash = outside_execution.get_message_hash(get_contract_address());
             let is_session = signature.len() == 4 && !is_owner_envelope(signature);
             if is_owner_envelope(signature) {
-                let mut owners = get_dep_component_mut!(ref self, Owners);
+                let owners = get_dep_component!(@self, Owners);
                 assert(
                     owners.is_valid_owner_envelope(message_hash, signature),
                     Errors::INVALID_SIGNATURE,

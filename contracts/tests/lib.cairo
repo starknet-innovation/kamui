@@ -1,8 +1,4 @@
-pub mod ed25519_fixture;
-pub mod jwt_es256_apple_sub_fixture;
-pub mod jwt_es256_fixture;
 pub mod kms_k1_vector;
-pub mod p256_fixture;
 pub mod secp256k1_fixture;
 pub mod snip12_fixture;
 pub mod test_guardians;
@@ -11,9 +7,6 @@ pub mod test_outside_execution;
 pub mod test_recovery;
 pub mod test_sessions;
 pub mod test_signers;
-pub mod test_signers_ed25519;
-pub mod test_signers_jwt_es256;
-pub mod test_signers_p256;
 pub mod test_signers_secp256k1;
 pub mod test_spending;
 pub mod upstream_test_prove_jwt;

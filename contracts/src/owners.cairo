@@ -1,10 +1,9 @@
 //! Owner set for Kamui accounts (plan decision D4): one key per device, at most `MAX_OWNERS`.
 //!
-//! - An owner is `(kind, pubkey)`. The kinds the class ships with are a STARK key (a device key
-//!   or a login), a WebAuthn P-256 passkey verified on chain, and a Starknet wallet (Bramble,
-//!   Braavos, Ready) approving through `wallet_signTypedData`. Signatures of every kind but
-//!   STARK are checked by a verifier class the account `library_call`s; the classes allowed are
-//!   listed in a registry seeded at deployment.
+//! - An owner is `(kind, pubkey)`. The built-in kinds are a STARK key (verified inline), a
+//!   WebAuthn P-256 passkey, a Starknet wallet (`wallet_signTypedData`), and an Ethereum wallet
+//!   (`personal_sign` / EIP-191). Non-STARK kinds are verified by `library_call` into their
+//!   compile-time pinned verifier classes in `crate::signer::classes`.
 //! - Any owner signs for the account. A STARK owner signs `[r, s]`, as for a single-key account;
 //!   it is checked against each STARK owner in turn. Any owner, of any kind, signs the tagged
 //!   envelope `[OWNER_ENVELOPE_TAG, slot, kind, payload...]`.
@@ -15,13 +14,6 @@
 //! - `anchor` changes on every change of the set. Recovery proofs and new-owner signatures are
 //!   bound to it, so neither can be replayed after the set has changed.
 //! - The embedding account is told about every change through `OwnersHooksTrait`.
-//! - A library call runs the verifier class as the account: it can read and write any storage
-//!   slot, call out as the account and replace the account's class. Nothing inside the account
-//!   contains a malicious class; `Owners_inside_verifier` only keeps an honest class from calling
-//!   back into account-only functions by mistake, since a class can clear the flag. The control
-//!   is who may run a class: a kind's class is chosen by the owner through a 48-hour proposal,
-//!   and `execute_verifier_class` is account-only, so unregistered code never runs on a
-//!   stranger's call.
 
 use core::hash::{HashStateExTrait, HashStateTrait};
 use starknet::ClassHash;
@@ -62,29 +54,9 @@ pub trait IOwnerKinds<TContractState> {
     );
     /// `(kind, pubkey)` of the owner in `slot`; `(0, [])` if the slot is empty.
     fn get_owner_at(self: @TContractState, slot: u32) -> (felt252, Array<felt252>);
-    /// The verifier class registered for `kind`, or 0.
+    /// The pinned verifier class for `kind`, or 0 (for `KIND_STARK`, which is verified inline, or
+    /// any unsupported kind).
     fn get_verifier_class(self: @TContractState, kind: felt252) -> ClassHash;
-}
-
-/// The timelocked registry of verifier classes. Adding a class takes 48 hours, removing one 24.
-#[starknet::interface]
-pub trait IVerifierRegistry<TContractState> {
-    /// Account only. `kind` must have no class yet and `class_hash` must be non-zero.
-    fn propose_verifier_class(
-        ref self: TContractState, kind: felt252, class_hash: ClassHash,
-    ) -> felt252;
-    /// Account only, after the timelock. The class must answer `kind()` with `kind`: that proves
-    /// it is declared on this chain and is a verifier of that kind. The probe runs the class as
-    /// the account, which is why a stranger may not trigger it.
-    fn execute_verifier_class(
-        ref self: TContractState, op_id: felt252, kind: felt252, class_hash: ClassHash,
-    );
-    /// Account only. Refused for `STARK` and for any kind an owner or a guardian still uses.
-    fn propose_remove_verifier_class(ref self: TContractState, kind: felt252) -> felt252;
-    /// Account only, after the timelock.
-    fn execute_remove_verifier_class(ref self: TContractState, op_id: felt252, kind: felt252);
-    /// Account only.
-    fn cancel_registry_op(ref self: TContractState, op_id: felt252);
 }
 
 /// What a key signs to become an owner: OpenZeppelin's `accept_ownership` message, with the
@@ -100,7 +72,6 @@ pub fn new_owner_message_hash(account: starknet::ContractAddress, anchor: felt25
 
 #[starknet::component]
 pub mod OwnersComponent {
-    use PendingOpsComponent::InternalTrait as PendingInternalTrait;
     use core::num::traits::Zero;
     use core::poseidon::poseidon_hash_span;
     use openzeppelin_account::utils::is_valid_stark_signature;
@@ -109,21 +80,17 @@ pub mod OwnersComponent {
         StoragePointerWriteAccess,
     };
     use starknet::{ClassHash, get_caller_address, get_contract_address};
-    use crate::pending_ops::{PendingOpsComponent, TIMELOCK_ADD, TIMELOCK_REMOVE};
     use crate::signer::classes::{
-        STARK_SNIP12_VERIFIER_CLASS, STARK_VERIFIER_CLASS, WEBAUTHN_P256_VERIFIER_CLASS,
+        EIP191_SECP256K1_VERIFIER_CLASS, STARK_SNIP12_VERIFIER_CLASS, WEBAUTHN_P256_VERIFIER_CLASS,
     };
     use crate::signer::interface::{
-        ISignerSafeDispatcherTrait, ISignerSafeLibraryDispatcher, KIND_STARK, KIND_STARK_SNIP12,
-        KIND_WEBAUTHN_P256, owner_commitment,
+        ISignerSafeDispatcherTrait, ISignerSafeLibraryDispatcher, KIND_EIP191_SECP256K1, KIND_STARK,
+        KIND_STARK_SNIP12, KIND_WEBAUTHN_P256, owner_commitment,
     };
     use super::{
-        IOwnerKinds, IOwners, IVerifierRegistry, MAX_OWNERS, MAX_PUBKEY_FELTS,
-        OWNER_ENVELOPE_MAX_LEN, OWNER_ENVELOPE_MIN_LEN, OWNER_ENVELOPE_TAG, new_owner_message_hash,
+        IOwnerKinds, IOwners, MAX_OWNERS, MAX_PUBKEY_FELTS, OWNER_ENVELOPE_MAX_LEN,
+        OWNER_ENVELOPE_MIN_LEN, OWNER_ENVELOPE_TAG, new_owner_message_hash,
     };
-
-    pub const OP_ADD_VERIFIER: felt252 = 'ADD_VERIFIER';
-    pub const OP_REMOVE_VERIFIER: felt252 = 'REMOVE_VERIFIER';
 
     #[storage]
     pub struct Storage {
@@ -140,10 +107,6 @@ pub mod OwnersComponent {
         pub Owners_pubkey_len: Map<u32, u32>,
         /// (slot, index) -> pubkey felt.
         pub Owners_pubkey: Map<(u32, u32), felt252>,
-        /// kind -> verifier class, 0 if the kind is not accepted.
-        pub Owners_verifier: Map<felt252, ClassHash>,
-        /// True while a verifier class runs. Every account-only function refuses then.
-        pub Owners_inside_verifier: bool,
     }
 
     #[event]
@@ -152,14 +115,6 @@ pub mod OwnersComponent {
         OwnerAdded: OwnerAdded,
         OwnerRemoved: OwnerRemoved,
         OwnerKind: OwnerKind,
-        VerifierClassSet: VerifierClassSet,
-        VerifierClassRemoved: VerifierClassRemoved,
-    }
-
-    #[derive(Drop, Debug, PartialEq, starknet::Event)]
-    pub struct VerifierClassRemoved {
-        #[key]
-        pub kind: felt252,
     }
 
     #[derive(Drop, Debug, PartialEq, starknet::Event)]
@@ -183,16 +138,8 @@ pub mod OwnersComponent {
         pub slot: u32,
     }
 
-    #[derive(Drop, Debug, PartialEq, starknet::Event)]
-    pub struct VerifierClassSet {
-        #[key]
-        pub kind: felt252,
-        pub class_hash: ClassHash,
-    }
-
     pub mod Errors {
         pub const UNAUTHORIZED: felt252 = 'Account: unauthorized';
-        pub const REENTRANT: felt252 = 'Account: inside verifier';
         pub const ZERO_KEY: felt252 = 'Owners: zero key';
         pub const ALREADY_OWNER: felt252 = 'Owners: already an owner';
         pub const NOT_OWNER: felt252 = 'Owners: not an owner';
@@ -202,12 +149,6 @@ pub mod OwnersComponent {
         pub const UNKNOWN_KIND: felt252 = 'Owners: unknown kind';
         pub const INVALID_PUBKEY: felt252 = 'Owners: invalid pubkey';
         pub const PUBKEY_TOO_LONG: felt252 = 'Owners: pubkey too long';
-        pub const KIND_HAS_CLASS: felt252 = 'Owners: kind has a class';
-        pub const KIND_IN_USE: felt252 = 'Owners: kind in use';
-        pub const NOT_A_VERIFIER: felt252 = 'Owners: not a verifier';
-        pub const STARK_IS_FIXED: felt252 = 'Owners: STARK is fixed';
-        pub const ZERO_CLASS: felt252 = 'Owners: zero class';
-        pub const UNKNOWN_OP: felt252 = 'Owners: unknown op';
         pub const IS_GUARDIAN: felt252 = 'Owners: is a guardian';
     }
 
@@ -215,14 +156,30 @@ pub mod OwnersComponent {
     pub trait OwnersHooksTrait<TContractState> {
         /// Called after every change of the owner set: a key added, removed or replaced.
         fn after_owners_changed(ref self: ComponentState<TContractState>);
-        /// Whether anything outside the owner set (a guardian) still uses `kind`, so its verifier
-        /// class cannot be removed.
-        fn kind_in_use_elsewhere(self: @ComponentState<TContractState>, kind: felt252) -> bool;
         /// Whether `(kind, pubkey)` is taken by something outside the owner set (a guardian), so
         /// it cannot become an owner through any path.
         fn owner_reserved_elsewhere(
             self: @ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
         ) -> bool;
+    }
+
+    pub fn is_supported_kind(kind: felt252) -> bool {
+        kind == KIND_STARK
+            || kind == KIND_WEBAUTHN_P256
+            || kind == KIND_STARK_SNIP12
+            || kind == KIND_EIP191_SECP256K1
+    }
+
+    pub fn builtin_verifier_class(kind: felt252) -> ClassHash {
+        if kind == KIND_WEBAUTHN_P256 {
+            WEBAUTHN_P256_VERIFIER_CLASS.try_into().unwrap()
+        } else if kind == KIND_STARK_SNIP12 {
+            STARK_SNIP12_VERIFIER_CLASS.try_into().unwrap()
+        } else if kind == KIND_EIP191_SECP256K1 {
+            EIP191_SECP256K1_VERIFIER_CLASS.try_into().unwrap()
+        } else {
+            Zero::zero()
+        }
     }
 
     #[embeddable_as(OwnersImpl)]
@@ -324,87 +281,8 @@ pub mod OwnersComponent {
         }
 
         fn get_verifier_class(self: @ComponentState<TContractState>, kind: felt252) -> ClassHash {
-            self.Owners_verifier.read(kind)
+            builtin_verifier_class(kind)
         }
-    }
-
-    #[embeddable_as(VerifierRegistryImpl)]
-    impl VerifierRegistry<
-        TContractState,
-        +HasComponent<TContractState>,
-        impl Pending: PendingOpsComponent::HasComponent<TContractState>,
-        +OwnersHooksTrait<TContractState>,
-        +Drop<TContractState>,
-    > of IVerifierRegistry<ComponentState<TContractState>> {
-        fn propose_verifier_class(
-            ref self: ComponentState<TContractState>, kind: felt252, class_hash: ClassHash,
-        ) -> felt252 {
-            self.assert_only_self();
-            assert(kind != 0, Errors::UNKNOWN_KIND);
-            assert(!class_hash.is_zero(), Errors::ZERO_CLASS);
-            assert(self.Owners_verifier.read(kind).is_zero(), Errors::KIND_HAS_CLASS);
-            let mut pending = get_dep_component_mut!(ref self, Pending);
-            pending.propose(OP_ADD_VERIFIER, registry_payload(kind, class_hash), TIMELOCK_ADD)
-        }
-
-        #[feature("safe_dispatcher")]
-        fn execute_verifier_class(
-            ref self: ComponentState<TContractState>,
-            op_id: felt252,
-            kind: felt252,
-            class_hash: ClassHash,
-        ) {
-            // The `kind()` probe below runs code that is not yet registered, as the account.
-            // Only the account may pull that trigger (review of #50).
-            self.assert_only_self();
-            let mut pending = get_dep_component_mut!(ref self, Pending);
-            pending.execute(op_id, OP_ADD_VERIFIER, registry_payload(kind, class_hash));
-            assert(self.Owners_verifier.read(kind).is_zero(), Errors::KIND_HAS_CLASS);
-            // The class must exist on this chain and claim this kind. Run under the flag like
-            // any other verifier call.
-            self.Owners_inside_verifier.write(true);
-            let answer = ISignerSafeLibraryDispatcher { class_hash }.kind();
-            self.Owners_inside_verifier.write(false);
-            let claimed = match answer {
-                Result::Ok(k) => k,
-                Result::Err(_) => 0,
-            };
-            assert(claimed == kind, Errors::NOT_A_VERIFIER);
-            self._set_verifier(kind, class_hash);
-        }
-
-        fn propose_remove_verifier_class(
-            ref self: ComponentState<TContractState>, kind: felt252,
-        ) -> felt252 {
-            self.assert_only_self();
-            self.assert_kind_removable(kind);
-            let mut pending = get_dep_component_mut!(ref self, Pending);
-            pending
-                .propose(OP_REMOVE_VERIFIER, registry_payload(kind, Zero::zero()), TIMELOCK_REMOVE)
-        }
-
-        fn execute_remove_verifier_class(
-            ref self: ComponentState<TContractState>, op_id: felt252, kind: felt252,
-        ) {
-            self.assert_only_self();
-            let mut pending = get_dep_component_mut!(ref self, Pending);
-            pending.execute(op_id, OP_REMOVE_VERIFIER, registry_payload(kind, Zero::zero()));
-            self.assert_kind_removable(kind);
-            self.Owners_verifier.write(kind, Zero::zero());
-            self.emit(VerifierClassRemoved { kind });
-        }
-
-        fn cancel_registry_op(ref self: ComponentState<TContractState>, op_id: felt252) {
-            self.assert_only_self();
-            let mut pending = get_dep_component_mut!(ref self, Pending);
-            let op = pending.read_op(op_id);
-            assert(op.kind == OP_ADD_VERIFIER || op.kind == OP_REMOVE_VERIFIER, Errors::UNKNOWN_OP);
-            pending.cancel(op_id);
-        }
-    }
-
-    fn registry_payload(kind: felt252, class_hash: ClassHash) -> felt252 {
-        poseidon_hash_span(array![kind, class_hash.into()].span())
     }
 
     /// Read-only helpers. No hooks needed, so other components can depend on these alone.
@@ -412,26 +290,17 @@ pub mod OwnersComponent {
     pub impl ReadImpl<
         TContractState, +HasComponent<TContractState>, +Drop<TContractState>,
     > of ReadTrait<TContractState> {
-        /// The caller is the account itself, and no verifier class is running.
+        /// The caller is the account itself.
         fn assert_only_self(self: @ComponentState<TContractState>) {
             assert(get_caller_address() == get_contract_address(), Errors::UNAUTHORIZED);
-            assert(!self.Owners_inside_verifier.read(), Errors::REENTRANT);
+        }
+
+        fn is_supported_kind(self: @ComponentState<TContractState>, kind: felt252) -> bool {
+            is_supported_kind(kind)
         }
 
         fn verifier_class(self: @ComponentState<TContractState>, kind: felt252) -> ClassHash {
-            self.Owners_verifier.read(kind)
-        }
-
-        /// Whether any owner slot holds a key of `kind`.
-        fn kind_in_use(self: @ComponentState<TContractState>, kind: felt252) -> bool {
-            let mut used = false;
-            for slot in 0..MAX_OWNERS {
-                if self.Owners_keys.read(slot) != 0 && self.Owners_kind.read(slot) == kind {
-                    used = true;
-                    break;
-                }
-            }
-            used
+            builtin_verifier_class(kind)
         }
 
         fn is_owner_key(self: @ComponentState<TContractState>, key: felt252) -> bool {
@@ -468,10 +337,8 @@ pub mod OwnersComponent {
             valid
         }
 
-        /// Whether `signature` is a well-formed owner envelope over `hash`, checked without the
-        /// reentrancy flag. For read-only callers (`is_valid_signature`); the transaction paths
-        /// use `VerifyTrait::is_valid_owner_envelope`.
-        fn is_valid_owner_envelope_unguarded(
+        /// Whether `signature` is a well-formed owner envelope over `hash`.
+        fn is_valid_owner_envelope(
             self: @ComponentState<TContractState>, hash: felt252, signature: Span<felt252>,
         ) -> bool {
             match self.parse_envelope(signature) {
@@ -485,6 +352,34 @@ pub mod OwnersComponent {
                 },
                 Option::None => false,
             }
+        }
+
+        /// Whether `signature`, in `kind`'s format, is `pubkey`'s signature over `hash`. STARK
+        /// is checked inline; every other built-in kind through its pinned verifier class.
+        fn verify_kind(
+            self: @ComponentState<TContractState>,
+            kind: felt252,
+            pubkey: Span<felt252>,
+            hash: felt252,
+            signature: Span<felt252>,
+        ) -> bool {
+            if kind == KIND_STARK {
+                return pubkey.len() == 1
+                    && signature.len() == 2
+                    && is_valid_stark_signature(hash, *pubkey.at(0), signature);
+            }
+            self.verify_with_class(kind, pubkey, hash, signature)
+        }
+
+        /// Whether `pubkey` is a well-formed key of `kind`. A STARK key is one non-zero felt;
+        /// every other built-in kind delegates to its pinned verifier class.
+        fn validate_kind_pubkey(
+            self: @ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
+        ) -> bool {
+            if kind == KIND_STARK {
+                return pubkey.len() == 1 && *pubkey.at(0) != 0;
+            }
+            self.validate_pubkey_with_class(kind, pubkey)
         }
 
         fn anchor(self: @ComponentState<TContractState>) -> felt252 {
@@ -525,8 +420,8 @@ pub mod OwnersComponent {
             Option::Some((slot, kind, signature.slice(3, signature.len() - 3)))
         }
 
-        /// `verify` on the class registered for `kind`. A missing class, a panic, an error or
-        /// any answer but `true` is `false`.
+        /// `verify` on the pinned class for `kind`. A missing class, a panic, an error or any
+        /// answer but `true` is `false`.
         #[feature("safe_dispatcher")]
         fn verify_with_class(
             self: @ComponentState<TContractState>,
@@ -535,7 +430,7 @@ pub mod OwnersComponent {
             hash: felt252,
             signature: Span<felt252>,
         ) -> bool {
-            let class_hash = self.Owners_verifier.read(kind);
+            let class_hash = builtin_verifier_class(kind);
             if class_hash.is_zero() {
                 return false;
             }
@@ -546,12 +441,12 @@ pub mod OwnersComponent {
             }
         }
 
-        /// `validate_pubkey` on the class registered for `kind`, with the same fail-closed rule.
+        /// `validate_pubkey` on the pinned class for `kind`, with the same fail-closed rule.
         #[feature("safe_dispatcher")]
         fn validate_pubkey_with_class(
             self: @ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
         ) -> bool {
-            let class_hash = self.Owners_verifier.read(kind);
+            let class_hash = builtin_verifier_class(kind);
             if class_hash.is_zero() {
                 return false;
             }
@@ -563,66 +458,6 @@ pub mod OwnersComponent {
         }
     }
 
-    /// Signature checks that run a verifier class under the reentrancy flag. Any transaction
-    /// path that can write uses these.
-    #[generate_trait]
-    pub impl VerifyImpl<
-        TContractState, +HasComponent<TContractState>, +Drop<TContractState>,
-    > of VerifyTrait<TContractState> {
-        fn is_valid_owner_envelope(
-            ref self: ComponentState<TContractState>, hash: felt252, signature: Span<felt252>,
-        ) -> bool {
-            match self.parse_envelope(signature) {
-                Option::Some((slot, kind, payload)) => {
-                    if kind == KIND_STARK {
-                        let key = self.Owners_keys.read(slot);
-                        return payload.len() == 2 && is_valid_stark_signature(hash, key, payload);
-                    }
-                    let pubkey = self.read_pubkey(slot);
-                    self.Owners_inside_verifier.write(true);
-                    let valid = self.verify_with_class(kind, pubkey.span(), hash, payload);
-                    self.Owners_inside_verifier.write(false);
-                    valid
-                },
-                Option::None => false,
-            }
-        }
-
-        /// Whether `signature`, in `kind`'s format, is `pubkey`'s signature over `hash`. STARK
-        /// is checked directly; every other kind through its verifier class, under the flag.
-        fn verify_kind(
-            ref self: ComponentState<TContractState>,
-            kind: felt252,
-            pubkey: Span<felt252>,
-            hash: felt252,
-            signature: Span<felt252>,
-        ) -> bool {
-            if kind == KIND_STARK {
-                return pubkey.len() == 1
-                    && signature.len() == 2
-                    && is_valid_stark_signature(hash, *pubkey.at(0), signature);
-            }
-            self.Owners_inside_verifier.write(true);
-            let valid = self.verify_with_class(kind, pubkey, hash, signature);
-            self.Owners_inside_verifier.write(false);
-            valid
-        }
-
-        /// Whether `pubkey` is a well-formed key of `kind`, per its verifier class, under the
-        /// flag. A STARK key is one non-zero felt.
-        fn validate_kind_pubkey(
-            ref self: ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
-        ) -> bool {
-            if kind == KIND_STARK {
-                return pubkey.len() == 1 && *pubkey.at(0) != 0;
-            }
-            self.Owners_inside_verifier.write(true);
-            let valid = self.validate_pubkey_with_class(kind, pubkey);
-            self.Owners_inside_verifier.write(false);
-            valid
-        }
-    }
-
     #[generate_trait]
     pub impl InternalImpl<
         TContractState,
@@ -630,24 +465,6 @@ pub mod OwnersComponent {
         +OwnersHooksTrait<TContractState>,
         +Drop<TContractState>,
     > of InternalTrait<TContractState> {
-        /// `kind` has a class, is not STARK, and no owner or guardian uses it.
-        fn assert_kind_removable(self: @ComponentState<TContractState>, kind: felt252) {
-            assert(kind != KIND_STARK, Errors::STARK_IS_FIXED);
-            assert(!self.Owners_verifier.read(kind).is_zero(), Errors::UNKNOWN_KIND);
-            assert(!self.kind_in_use(kind), Errors::KIND_IN_USE);
-            assert(!OwnersHooksTrait::kind_in_use_elsewhere(self, kind), Errors::KIND_IN_USE);
-        }
-
-        /// Registers the verifier classes the account class ships with. For constructors.
-        fn seed_verifier_classes(ref self: ComponentState<TContractState>) {
-            self._set_verifier(KIND_STARK, STARK_VERIFIER_CLASS.try_into().unwrap());
-            self
-                ._set_verifier(
-                    KIND_WEBAUTHN_P256, WEBAUTHN_P256_VERIFIER_CLASS.try_into().unwrap(),
-                );
-            self._set_verifier(KIND_STARK_SNIP12, STARK_SNIP12_VERIFIER_CLASS.try_into().unwrap());
-        }
-
         /// Adds the first owner, a STARK key, without a signature. For constructors only.
         fn initializer(ref self: ComponentState<TContractState>, owner: felt252) {
             assert(owner != 0, Errors::ZERO_KEY);
@@ -694,7 +511,7 @@ pub mod OwnersComponent {
             require_acceptance: bool,
             replace_oldest_if_full: bool,
         ) {
-            assert(kind != 0 && !self.Owners_verifier.read(kind).is_zero(), Errors::UNKNOWN_KIND);
+            assert(is_supported_kind(kind), Errors::UNKNOWN_KIND);
             assert(pubkey.len() > 0 && pubkey.len() <= MAX_PUBKEY_FELTS, Errors::PUBKEY_TOO_LONG);
             assert(self.validate_kind_pubkey(kind, pubkey), Errors::INVALID_PUBKEY);
             let new_owner = self.key_of(kind, pubkey);
@@ -772,13 +589,6 @@ pub mod OwnersComponent {
             self.Owners_keys.write(slot, 0);
             self.Owners_kind.write(slot, 0);
             self.Owners_pubkey_len.write(slot, 0);
-        }
-
-        fn _set_verifier(
-            ref self: ComponentState<TContractState>, kind: felt252, class_hash: ClassHash,
-        ) {
-            self.Owners_verifier.write(kind, class_hash);
-            self.emit(VerifierClassSet { kind, class_hash });
         }
 
         /// Bumps the change counter and moves the anchor.

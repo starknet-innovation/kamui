@@ -114,12 +114,6 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         || selector == selector!("add_owner")
         || selector == selector!("add_owner_of_kind")
         || selector == selector!("remove_owner")
-        // Verifier registry
-        || selector == selector!("propose_verifier_class")
-        || selector == selector!("execute_verifier_class")
-        || selector == selector!("propose_remove_verifier_class")
-        || selector == selector!("execute_remove_verifier_class")
-        || selector == selector!("cancel_registry_op")
         // Guardians and guardian recovery
         || selector == selector!("propose_add_guardian")
         || selector == selector!("execute_add_guardian")

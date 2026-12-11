@@ -45,9 +45,6 @@ pub mod KamuiAccount {
     #[abi(embed_v0)]
     impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
     #[abi(embed_v0)]
-    impl VerifierRegistryImpl =
-        OwnersComponent::VerifierRegistryImpl<ContractState>;
-    #[abi(embed_v0)]
     impl PendingOpsImpl = PendingOpsComponent::PendingOpsImpl<ContractState>;
     #[abi(embed_v0)]
     impl GuardiansImpl = GuardiansComponent::GuardiansImpl<ContractState>;
@@ -67,7 +64,6 @@ pub mod KamuiAccount {
         SocialComponent::SocialRecoverableImpl<ContractState>;
 
     impl OwnersReadImpl = OwnersComponent::ReadImpl<ContractState>;
-    impl OwnersVerifyImpl = OwnersComponent::VerifyImpl<ContractState>;
     impl OwnersInternalImpl = OwnersComponent::InternalImpl<ContractState>;
     impl SessionInternalImpl = SessionKeyComponent::InternalImpl<ContractState>;
     impl CoreInternalImpl = KamuiCoreComponent::InternalImpl<ContractState>;
@@ -118,7 +114,6 @@ pub mod KamuiAccount {
     #[constructor]
     fn constructor(ref self: ContractState, aud: ByteArray, identity: felt252) {
         self.social.initializer(aud, identity);
-        self.owners.seed_verifier_classes();
         self.core.initializer();
     }
 
@@ -138,14 +133,8 @@ pub mod KamuiAccount {
             contract.session.bump_session_epoch();
             // A pending guardian recovery was approved against the previous owner set.
             contract.guardians.on_owners_changed();
-            // Every pending registry or guardian proposal was made by the previous owner set.
+            // Every pending guardian proposal was made by the previous owner set.
             contract.pending.on_owners_changed();
-        }
-
-        fn kind_in_use_elsewhere(
-            self: @OwnersComponent::ComponentState<ContractState>, kind: felt252,
-        ) -> bool {
-            self.get_contract().guardians.uses_kind(kind)
         }
 
         fn owner_reserved_elsewhere(
