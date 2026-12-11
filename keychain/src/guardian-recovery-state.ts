@@ -9,18 +9,24 @@ export type PendingGuardianRecoveryRecord = Device & (
   | { phase: 'legacy' }
   | ({ phase: 'initiating' } & Approval)
   | ({ phase: 'submitted'; transactionHash: string } & Approval)
-  | { phase: 'observed'; readyAt: number }
+  | { phase: 'observed'; readyAt: number; expiresAt?: number; recoveryNonce?: number; transactionHash?: string }
 );
 
 type LegacyRecord = Device & { readyAt: number; expiresAt?: number; recoveryNonce?: number; transactionHash?: string };
 
 export type StoredGuardianRecovery = LegacyRecord | PendingGuardianRecoveryRecord;
 
+// Keep the previous vault layout so an older tab or a rollback can resume the same key.
+export function storedRecovery(record: PendingGuardianRecoveryRecord): LegacyRecord {
+  const { phase, ...fields } = record;
+  return { ...fields, readyAt: phase === 'observed' ? record.readyAt : 0 };
+}
+
 /** Older vault records used a zero readyAt and, initially, kept no approval details. */
 export function restoreRecovery(record: StoredGuardianRecovery): PendingGuardianRecoveryRecord {
   if ('phase' in record) return record;
   const { readyAt, expiresAt, recoveryNonce, transactionHash, ...device } = record;
-  if (readyAt > 0) return { ...device, phase: 'observed', readyAt };
+  if (readyAt > 0) return { ...record, phase: 'observed' };
   if (expiresAt === undefined || recoveryNonce === undefined) return { ...device, phase: 'legacy' };
   return transactionHash
     ? { ...device, phase: 'submitted', expiresAt, recoveryNonce, transactionHash }

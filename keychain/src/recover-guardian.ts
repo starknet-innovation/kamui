@@ -18,7 +18,6 @@ import {
   type GuardianApproval,
   type GuardianRecord,
   type OwnerSigner,
-  type PendingGuardianRecovery,
 } from '../../sdk/src';
 import type { TypedData } from 'starknet';
 import { config, provider } from './context';
@@ -174,13 +173,8 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
             await showRecoveryStatus(saved, resume);
             throw error;
           }
-          const started = await reader.pendingGuardianRecovery();
-          if (matchesRecovery(saved, started)) {
-            saved = { ...saved, phase: 'observed', readyAt: started.readyAt };
-            await savePendingGuardianRecovery(saved);
-          }
           status('');
-          await showRecoveryStatus(saved, resume);
+          await showRecoveryStatus(saved, resume, true);
         }, true),
       );
       return false;
@@ -198,12 +192,22 @@ async function clearExpired(account: string): Promise<void> {
   status('');
 }
 
-// Query extra evidence only if the account does not show this key yet.
-async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiReader, pending: PendingGuardianRecovery, alreadyOwner: boolean): Promise<RecoveryStatus> {
+// A later nonce or timestamp paired with an earlier empty pending slot can
+// incorrectly offer to discard the key for an initiation that just landed.
+async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiReader, rememberObservation: boolean): Promise<RecoveryStatus> {
+  const block = await provider.getBlock('latest');
+  if (!('block_hash' in block) || !block.block_hash) throw new Error('Cannot check the recovery at an accepted block. Try again.');
+  const [pending, alreadyOwner] = await Promise.all([
+    reader.pendingGuardianRecovery(block.block_hash),
+    reader.isOwner(record.device.publicKey, block.block_hash),
+  ]);
+  if (rememberObservation && matchesRecovery(record, pending)) {
+    await savePendingGuardianRecovery({ ...record, phase: 'observed', readyAt: pending.readyAt });
+  }
   const now = Math.floor(Date.now() / 1000);
   const initial = recoveryStatus(record, pending, alreadyOwner, now);
   if (initial.phase !== 'uncertain' || (record.phase !== 'initiating' && record.phase !== 'submitted')) return initial;
-  const [nonce, block] = await Promise.all([reader.recoveryNonce(), provider.getBlock('latest')]);
+  const nonce = await reader.recoveryNonce(block.block_hash);
   const evidence = { nonce, timestamp: block.timestamp };
   const state = recoveryStatus(record, pending, alreadyOwner, now, evidence);
   if (state.phase !== 'uncertain' || record.phase !== 'submitted') return state;
@@ -218,11 +222,10 @@ async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiRe
 }
 
 /** Where a recovery this device started stands, and the button that completes it. */
-async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume): Promise<void> {
+async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume, rememberObservation = false): Promise<void> {
   const reader = new KamuiReader(provider, record.account);
   const nodes: Node[] = [el('h2', 'Recovery in progress'), el('p', `Account ${short(record.account)}, new key for this device ${short(record.device.publicKey)}.`, 'note')];
-  const [pending, alreadyOwner] = await Promise.all([reader.pendingGuardianRecovery(), reader.isOwner(record.device.publicKey)]);
-  const state = await readStatus(record, reader, pending, alreadyOwner);
+  const state = await readStatus(record, reader, rememberObservation);
   const finish = async () => {
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash });
     await clearPendingGuardianRecovery();
@@ -243,7 +246,9 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       // The initiation may still be on its way to the chain. If it lands, the key made here is
       // the only one that can complete it, so it is kept until the chain settles the question.
       nodes.push(
-        el('p', `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${state.expiresAt ? ` (${inWords(state.expiresAt)} at the latest)` : ''}.`, 'warn'),
+        el('p', record.phase === 'legacy'
+          ? 'This older recovery record has no approval details. The account does not show the recovery, and this device cannot tell whether it can still start. Keep the key and check again later.'
+          : `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${state.expiresAt ? ` (${inWords(state.expiresAt)} at the latest)` : ''}.`, 'warn'),
         button('Check again', () => showRecoveryStatus(record, resume), true),
       );
       break;

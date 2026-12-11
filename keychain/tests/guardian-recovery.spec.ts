@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_KINDS } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, landHeldInitiation, newWorld, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, landHeldInitiation, newWorld, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -191,9 +191,23 @@ test.describe('guardian recovery', () => {
     await page.getByRole('button', { name: 'Give up this recovery' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
     await page.reload();
+    // The initiation can land between the pending and nonce reads. The nonce
+    // at a newer tip must not settle an empty pending slot from block 0x1.
+    const blocks: unknown[] = [];
+    await page.route(`${RPC}/**`, async (route) => {
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON();
+        for (const call of Array.isArray(body) ? body : [body]) {
+          if (call.method === 'starknet_call') blocks.push(call.params.block_id ?? call.params[1]);
+        }
+      }
+      await route.fallback();
+    });
     await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
     await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+
+    expect(blocks).toEqual(Array(3).fill({ block_hash: '0x1' }));
 
     // It lands after all: the key kept here completes it.
     const newKey = world.heldInitiation.newPubkey[0] as string;

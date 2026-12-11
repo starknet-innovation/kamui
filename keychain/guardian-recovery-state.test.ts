@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
-import { GUARDIAN_FINALIZE_WINDOW_SECONDS, OWNER_KINDS, ownerCommitment } from '../../sdk/src';
-import { recoveryStatus, restoreRecovery } from '../src/guardian-recovery-state';
+import { expect, test } from 'bun:test';
+import { GUARDIAN_FINALIZE_WINDOW_SECONDS, OWNER_KINDS, ownerCommitment } from '../sdk/src';
+import { recoveryStatus, restoreRecovery, storedRecovery } from './src/guardian-recovery-state';
 
 const device = { account: '0x1', chainId: '0x2', classHash: '0x3', device: { publicKey: '0x4', privateKey: '0x5' } };
 const approval = { expiresAt: 100, recoveryNonce: 7 };
@@ -39,4 +39,16 @@ test('local time alone never settles an initiation, and a confirmed owner takes 
   expect(check(8, 99)).toBe('ended');
   expect(check(7, 99, true)).toBe('ended');
   expect(check(8, 100, false, true)).toBe('completed');
+});
+
+test('older builds can read the approval, transaction and observation after a rollback', () => {
+  const initiating = { ...device, ...approval, phase: 'initiating' as const };
+  const observed = { ...submitted, phase: 'observed' as const, readyAt: 200 };
+  for (const record of [initiating, submitted, observed]) {
+    const stored = storedRecovery(record);
+    expect(stored.readyAt).toBe(record.phase === 'observed' ? 200 : 0);
+    expect(stored).toMatchObject(approval);
+    if (record.phase !== 'initiating') expect(stored.transactionHash).toBe('0x6');
+    expect(restoreRecovery(stored)).toEqual(record);
+  }
 });

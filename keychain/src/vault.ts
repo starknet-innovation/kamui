@@ -12,7 +12,7 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
-import { restoreRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
+import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
 const DATABASE = 'kamui-keychain';
 const STORE = 'vault';
@@ -85,7 +85,7 @@ async function unseal<T>(sealed: Sealed | undefined): Promise<T | null> {
 }
 
 export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
-  await put('pending-guardian-recovery', await seal(record));
+  await put('pending-guardian-recovery', await seal(storedRecovery(record)));
 }
 
 export async function loadPendingGuardianRecovery(): Promise<PendingGuardianRecoveryRecord | null> {

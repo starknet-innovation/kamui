@@ -52,12 +52,12 @@ export class KamuiReader {
     readonly address: string,
   ) {}
 
-  private call(entrypoint: string, calldata: string[] = []): Promise<string[]> {
-    return this.provider.callContract({ contractAddress: this.address, entrypoint, calldata });
+  private call(entrypoint: string, calldata: string[] = [], blockHash?: string): Promise<string[]> {
+    return this.provider.callContract({ contractAddress: this.address, entrypoint, calldata }, blockHash);
   }
 
-  private async felt(entrypoint: string, calldata: string[] = []): Promise<string> {
-    return (await this.call(entrypoint, calldata))[0]!;
+  private async felt(entrypoint: string, calldata: string[] = [], blockHash?: string): Promise<string> {
+    return (await this.call(entrypoint, calldata, blockHash))[0]!;
   }
 
   private async storage(key: string): Promise<string> {
@@ -102,8 +102,8 @@ export class KamuiReader {
     return keys;
   }
 
-  async isOwner(publicKey: string): Promise<boolean> {
-    return BigInt(await this.felt('is_owner', [publicKey])) === 1n;
+  async isOwner(publicKey: string, blockHash?: string): Promise<boolean> {
+    return BigInt(await this.felt('is_owner', [publicKey], blockHash)) === 1n;
   }
 
   /** The owner in `slot`, or null when the slot is empty. */
@@ -191,13 +191,13 @@ export class KamuiReader {
     return Number(BigInt(await this.felt('get_guardians_version')));
   }
 
-  async recoveryNonce(): Promise<number> {
-    return Number(BigInt(await this.felt('get_recovery_nonce')));
+  async recoveryNonce(blockHash?: string): Promise<number> {
+    return Number(BigInt(await this.felt('get_recovery_nonce', [], blockHash)));
   }
 
   /** The recovery in flight, if any (`active`), with when it can be finalized. */
-  async pendingGuardianRecovery(): Promise<PendingGuardianRecovery> {
-    const [readyAt, newKind, newCommitment, anchor, version, active] = await this.call('get_pending_guardian_recovery');
+  async pendingGuardianRecovery(blockHash?: string): Promise<PendingGuardianRecovery> {
+    const [readyAt, newKind, newCommitment, anchor, version, active] = await this.call('get_pending_guardian_recovery', [], blockHash);
     return { readyAt: Number(BigInt(readyAt!)), newKind: toHex(newKind!), newCommitment: toHex(newCommitment!), anchorAtInitiation: toHex(anchor!), guardiansVersionAtInitiation: Number(BigInt(version!)), active: BigInt(active!) === 1n };
   }
 

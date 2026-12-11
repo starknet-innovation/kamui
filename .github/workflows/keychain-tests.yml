@@ -60,8 +60,8 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Server config unit tests
-        run: bun test ./server-config.test.ts ./proving.test.ts
+      - name: Keychain unit tests
+        run: bun test ./server-config.test.ts ./proving.test.ts ./guardian-recovery-state.test.ts
 
       # The server reports proverReady only when every pinned file matches keychain/prover/
       # manifest.json, and one test checks the executor Wasm is served. The prover itself is
