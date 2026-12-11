@@ -12,8 +12,6 @@ The keychain accepts `KEYCHAIN_PUBLIC_ORIGIN=https://sepolia.kamui.page` and der
 
 Use the existing Google OAuth client if the test should keep its existing `aud` and account identities. Add the exact HTTPS callback to that client's authorized redirect URIs; retain the localhost callback while local testing is needed. The pepper service must allow the HTTPS origin in `ALLOWED_ORIGINS`. Its Google audience allow-list, the backend's authorized Google client ID and the on-chain audience configuration must continue to agree. A different OAuth client, pepper or account class derives a different account.
 
-The live AWS lean hosting package is documented in [infra/aws/lean/README.md](../infra/aws/lean/README.md).
-
 Client-side proving is the selected target. [CLIENT_PROVING.md](CLIENT_PROVING.md) describes the pinned Wasm release, browser requirements, proof-format migration and deployment authorization. Hosting must serve the complete versioned Worker/Wasm bundle and tested CSP/MIME/cache settings. The keychain now executes/proves locally and submits durable proof jobs, but an actual Kamui V2 JWT recovery is still unverified; public-origin configuration alone does not validate that path.
 
 ## Hosting and DNS sequence for the operators

@@ -75,7 +75,7 @@
     "@starknetfoundation/starknet-start-providers": "1.1.4",
     "@starknetfoundation/starknet-start-react": "2.0.3",
     "@tanstack/react-query": "5.107.1",
-    "@types/bun": "^1.1.0",
+    "@types/bun": "1.4.4",
     "@types/react": "19.2.2",
     "@types/react-test-renderer": "19.1.0",
     "get-starknet-core": "4.0.0",

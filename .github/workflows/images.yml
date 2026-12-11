@@ -95,14 +95,17 @@ jobs:
             dockerfile: keychain/Dockerfile
             base_arg: BUN_IMAGE
             prover_assets: true
+            entry: server.ts
           - image: backend
             context: .
             dockerfile: services/backend/src/services/api/Dockerfile
             base_arg: BUN_IMAGE
+            entry: src/services/api/index.ts
           - image: pepper
             context: .
             dockerfile: services/pepper/Dockerfile
             base_arg: BUN_IMAGE
+            entry: src/index.ts
           # The JWK rotator on its own image, so the mainnet key writer's identity runs only this
           # code (contracts/docs/mainnet-foundation-registry.md, "Google key rotation on mainnet").
           # GCP only: the lean hosts have no rotator repository in ECR.
@@ -110,6 +113,7 @@ jobs:
             context: .
             dockerfile: services/backend/src/services/rotator/Dockerfile
             base_arg: BUN_IMAGE
+            entry: src/services/rotator/jwk-rotator.ts
     steps:
       - uses: actions/checkout@v4.2.2
 
@@ -170,6 +174,13 @@ jobs:
             --load '${{ matrix.context }}'
           id=$(docker image inspect 'kamui-${{ matrix.image }}:ci' --format '{{.Id}}')
           echo "Built image id \`$id\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Verify every runtime import resolves inside the built image (catches isolated-linker gaps).
+      - name: Smoke-test runtime imports
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint bun 'kamui-${{ matrix.image }}:ci' \
+            build '${{ matrix.entry }}' --target=bun --outfile=/dev/null
 
       - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.push && inputs.registry == 'ecr'

@@ -225,7 +225,7 @@ The selected lean target runs PostgreSQL on the backend server, with pepper in i
 
 ## Off-server registry administration
 
-The lean package has no unattended rotator or registry-administrator key. Set `ROTATOR_URL` empty for manual-mode health. Its mandatory `REQUIRE_OFFLINE_REGISTRY_ADMIN=true` gate checks actual/configured Sepolia chain, the pinned registry and absence of both registry roles on the API relayer before reading that signer file. The current shared test relayer must complete the operator's unsigned grant/confirm/renounce/verify workflow first. This does not prove new-controller custody or continuous role absence. [Review and handoff](../../infra/aws/lean/readiness/README.md).
+Set `ROTATOR_URL` empty for manual-mode health when no unattended rotator is running. The `REQUIRE_OFFLINE_REGISTRY_ADMIN=true` gate checks actual/configured chain, the pinned registry and absence of both registry roles on the API relayer before reading that signer file. The current shared test relayer must complete the operator's unsigned grant/confirm/renounce/verify workflow first. This does not prove new-controller custody or continuous role absence.
 
 ## Live PostgreSQL regression — run 12
 

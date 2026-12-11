@@ -4,7 +4,7 @@
 //
 //   export STARKNET_RPC_URL=...   a mainnet JSON-RPC endpoint (reads and the receipt)
 //   export BACKEND_URL=http://localhost:3999
-//   export KAMUI_APP_KEY=...      an app key from the backend's SPONSOR_BUDGETS_FILE (ping phases)
+//   export KAMUI_APP_KEY=...      an app key from the backend's FUNDING_POLICY_FILE (ping phases)
 //   bun run paymaster-proof.ts <phase>
 //
 // Phases:
