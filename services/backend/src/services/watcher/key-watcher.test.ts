@@ -1,13 +1,13 @@
 // Kamui: the registry key watcher, with fake chain events and a fake issuer.
 import { describe, expect, test } from 'bun:test';
-import { CallData, byteArray, hash } from 'starknet';
+import { CallData, RpcError, RpcProvider, byteArray, hash } from 'starknet';
 import { byteArraysFromFelts, modulusHash, modulusLimbs, parseRegistryEvent } from '../../jwk/modulus';
 import { setLogSink } from '../../log';
 import { TEST_JWK, cairoFixture } from '../../test-fixtures';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_MISSING_KEY_GRACE_SECONDS, IncompletePassError, alertIdentity, checkPublishedKeys, formatDuration, missingKeyId, poller, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
+import { DEFAULT_MISSING_KEY_GRACE_SECONDS, IncompletePassError, alertIdentity, failureCode, checkPublishedKeys, formatDuration, missingKeyId, poller, baselineIssuers, checkEvents, readWatcherState, watchOnce, watchOnceWithState, watcherConfig, writeWatcherState, type WatcherDeps } from './key-watcher';
 import { slot } from './governance';
 
 const GOOGLE = 'https://accounts.google.com';
@@ -1023,5 +1023,40 @@ describe('grace period for a published key missing from the registry', () => {
     }
     writeFileSync(path, JSON.stringify({ ...base, missing_keys: [entry], registry_class_hash: 'nope' }));
     await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
+  });
+});
+
+describe('failureCode', () => {
+  const SECRET = 'https://rpc.example/v0_10/SECRET_API_KEY';
+
+  test('a fixed set of codes, never the message', () => {
+    const cases: [unknown, string][] = [
+      [new Error('WATCHER_HEAD_INVALID'), 'WATCHER_HEAD_INVALID'],
+      [new Error('HTTP 503'), 'HTTP_503'],
+      [new RpcError({ code: 24, message: 'Block not found' } as any, 'starknet_getBlockWithTxHashes', {}), 'RPC_ERROR_24'],
+      [new SyntaxError(`Unexpected token '<' from ${SECRET}`), 'RPC_RESPONSE_NOT_JSON'],
+      [new Error(`JSON Parse error: Unrecognized token '<'`), 'RPC_RESPONSE_NOT_JSON'],
+      [new Error(`Unable to connect. Is the computer able to access the url? ${SECRET}`), 'NETWORK'],
+      [new Error('The socket connection was closed unexpectedly'), 'NETWORK'],
+      [new Error('Request starknet_blockNumber (id: 3) timed out after 30000ms'), 'TIMEOUT'],
+      [new Error(`something else at ${SECRET}`), 'UNCLASSIFIED'],
+      [new Error('WATCHER_HEAD_INVALID at ' + SECRET), 'UNCLASSIFIED'],
+      ['not an error', 'UNKNOWN'],
+      [new IncompletePassError([], new Error('HTTP 429')), 'HTTP_429'],
+    ];
+    for (const [e, code] of cases) {
+      expect(failureCode(e)).toBe(code);
+      expect(failureCode(e)).not.toContain('SECRET');
+    }
+  });
+
+  test("starknet.js's own rewrap of an HTML error page is classified", async () => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } }) });
+    try {
+      const provider = new RpcProvider({ nodeUrl: `http://127.0.0.1:${server.port}/SECRET_API_KEY` });
+      const e = await provider.getBlockNumber().then(() => undefined, (err) => err);
+      expect(e).toBeInstanceOf(Error);
+      expect(failureCode(e)).toBe('RPC_RESPONSE_NOT_JSON');
+    } finally { server.stop(true); }
   });
 });

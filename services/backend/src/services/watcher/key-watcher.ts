@@ -314,18 +314,39 @@ export function baselineIssuers(deps: Pick<WatcherDeps, 'publishedIssuers' | 'pu
   return [...new Set([...(deps.publishedIssuers ?? []), ...(deps.publishedIssuersWhenInRegistry ?? []).filter((iss) => held.has(iss))])];
 }
 
-/**
- * A pass in which some check could not finish. It carries the alerts the checks that did finish
- * collected, key and governance alike, so the caller can raise them before reporting the failure.
- * An upgrade to a class whose `get_key` reverts breaks the key checks and is exactly the change
- * that must still be reported; a failed class-hash read must not hide a bad key write either.
- */
 /** The log label of a failed pass: the class of what went wrong, never its message. */
 const failureName = (e: unknown): string => {
   const cause = e instanceof IncompletePassError ? e.reason : e;
   return cause instanceof Error ? cause.constructor.name : 'UNKNOWN';
 };
 
+/**
+ * A code for a failed pass, safe to log: one of a fixed set, or a message this file wrote itself.
+ * starknet.js rethrows transport failures (an HTTP error page, a refused or reset connection) as a
+ * bare `Error` holding only the message, and that message can carry the RPC URL and its API key,
+ * so it is matched against known shapes here and never logged as is.
+ */
+export const failureCode = (e: unknown): string => {
+  const cause = e instanceof IncompletePassError ? e.reason : e;
+  if (!(cause instanceof Error)) return 'UNKNOWN';
+  const code = (cause as { code?: unknown }).code;
+  if (cause.constructor.name === 'RpcError' && typeof code === 'number') return `RPC_ERROR_${code}`;
+  const message = cause.message;
+  // This file's own fixed codes ('WATCHER_HEAD_INVALID'), and the JWKS fetch's 'HTTP 503'.
+  if (/^WATCHER_[A-Z_]+$/.test(message)) return message;
+  if (/^HTTP [0-9]{3}$/.test(message)) return message.replace(' ', '_');
+  if (cause.name === 'TimeoutError' || /timed? ?out/i.test(message)) return 'TIMEOUT';
+  if (cause instanceof SyntaxError || /JSON|Unexpected token|Unrecognized token|Unexpected end/i.test(message)) return 'RPC_RESPONSE_NOT_JSON';
+  if (/ECONNREFUSED|ECONNRESET|ConnectionRefused|ConnectionClosed|Unable to connect|fetch failed|socket|network/i.test(message)) return 'NETWORK';
+  return 'UNCLASSIFIED';
+};
+
+/**
+ * A pass in which some check could not finish. It carries the alerts the checks that did finish
+ * collected, key and governance alike, so the caller can raise them before reporting the failure.
+ * An upgrade to a class whose `get_key` reverts breaks the key checks and is exactly the change
+ * that must still be reported; a failed class-hash read must not hide a bad key write either.
+ */
 export class IncompletePassError extends Error {
   /** `classHash`: the registry's class hash if this pass did read it, so the caller can still remember it. */
   constructor(readonly governance: GovernanceAlert[], readonly reason: unknown, readonly alerts: Alert[] = [], readonly classHash?: string) {
@@ -671,7 +692,7 @@ export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_0
         firstClassHash ??= e.classHash;
         await raise(e.alerts.filter((alert) => isFresh(alertIdentity(alert), alert.inEffect)), deps, e.governance.filter((alert) => isFresh(governanceAlertIdentity(alert), alert.inEffect)));
       }
-      log('error', 'watcher_poll_failed', { error: failureName(e) });
+      log('error', 'watcher_poll_failed', { error: failureName(e), code: failureCode(e) });
     }
   };
 }
@@ -746,7 +767,7 @@ async function main(): Promise<void> {
       if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
         log('error', 'watcher_state_refused', { error: message });
         code = 1;
-      } else log('error', 'watcher_poll_failed', { error: failureName(e) });
+      } else log('error', 'watcher_poll_failed', { error: failureName(e), code: failureCode(e) });
     }
     process.exit(code);
   }
