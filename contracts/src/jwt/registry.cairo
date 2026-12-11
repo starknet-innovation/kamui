@@ -9,8 +9,9 @@ use garaga::signatures::rsa::RSA2048PublicKey;
 use starknet::storage_access::StorePacking;
 use crate::jwt::types::Issuer;
 
-/// May add issuer keys for new kids (`set_key`, which never overwrites) and seed the registry once (`initialize`). Nothing
-/// else: no role administration, no upgrade, no audience policy after `initialize`, no removal.
+/// May add issuer keys for new kids (`set_key`, which never overwrites) and seed the registry once
+/// (`initialize`). Nothing else: no role administration, no upgrade, no audience policy after
+/// `initialize`, no removal.
 /// Kamui: split from `DEFAULT_ADMIN_ROLE` so the key that follows the issuers' rotations (an
 /// operational, single-signer key) is not the key that governs the registry. `DEFAULT_ADMIN_ROLE`
 /// can revoke this role at once, and can grant it only through `IDelayedKeyWriter`: a key writer
