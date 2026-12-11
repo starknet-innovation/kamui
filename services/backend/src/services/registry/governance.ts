@@ -3,7 +3,10 @@
 // chain; it does not prove custody of other keys, a timelock, or general host isolation.
 import { hash, type RpcProvider } from 'starknet';
 
-export const PINNED_SEPOLIA_REGISTRY = '0x4bc2b2afcce053e788511a851e6aeb004d18adb243df4fe852e1b727bd09808';
+// The hosted Sepolia registry: the no-overwrite rehearsal registry (contracts/src/social/component.cairo
+// `sepolia`, infra/aws/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry). Until December 2026
+// it was 0x4bc2b2af…9808.
+export const PINNED_SEPOLIA_REGISTRY = '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2';
 const SEPOLIA_CHAIN_ID = '0x534e5f5345504f4c4941';
 const MAINNET_CHAIN_ID = '0x534e5f4d41494e';
 /**

@@ -80,7 +80,8 @@ export const SEPOLIA_REHEARSAL_PINS: Readonly<MainnetPins> = Object.freeze({
   // The registry the planner derives today: UDC, unique = false, the current JwkRegistry class
   // (0x265e8523…d558, with set_key's no-overwrite rule) and this admin as constructor argument. It
   // changes whenever that class does; services/backend/src/scripts/mainnet-registry-plan.test.ts
-  // checks this pin against the planner. Not deployed on Sepolia yet: the 10 December 2026 rehearsal
+  // checks this pin against the planner. Deployed on Sepolia on 11 December 2026 (block 19487744),
+  // run through C1, C2 and D, and now the hosted Sepolia registry. The 10 December 2026 rehearsal
   // deployed earlier classes at 0x7652fd18…e761 and 0x4a5464ae…a4e (see the runbook).
   registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
   // OAuth client of the hosted Sepolia keychain (kamui-offchain envs/sepolia google_client_id).

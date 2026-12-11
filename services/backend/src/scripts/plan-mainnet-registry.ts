@@ -61,7 +61,8 @@ const SEPOLIA_REHEARSAL_ADMIN_PUBLIC_KEY =
  */
 const PLACEHOLDER_DEV_SENDER = '0x5dfd1daa10b20cd7a50b1d321b435451e7685abf95f0fc668418c265f72f787';
 const PROXY_REGISTRY = '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237';
-/** contracts/src/social/component.cairo's Sepolia JWK_REGISTRY_ADDRESS: a build that carries it is a Sepolia build. */
+/** The hosted Sepolia registry before December 2026 (component.cairo's `sepolia` constant until then): a build
+ * that carries it is a stale Sepolia build. The `sepolia` constant is now the rehearsal registry itself. */
 const SEPOLIA_REGISTRY = '0x4bc2b2afcce053e788511a851e6aeb004d18adb243df4fe852e1b727bd09808';
 const PROXY_REGISTRY_ADMIN = '0x22f9d7d5a5d1d49c726dc5a9d4605d01901f92f320027fc1e81150ad38670a9';
 
