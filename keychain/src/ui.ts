@@ -17,19 +17,12 @@ export const status = (text: string) => (statusLine.textContent = text);
 /**
  * A button that disables every button on the page while its action runs. An action normally
  * ends by drawing another page or leaving this one. One that does neither (a declined
- * confirmation, a download) returns false, and the buttons work again. While its action runs the
- * button is marked `data-running`, and a second click does nothing: frame mode's consent guard
- * (src/frame.ts) re-checks a button on every resize or visibility change and must not hand back
- * a button whose approval is still being signed or sent.
+ * confirmation, a download) returns false, and the buttons work again.
  */
-/** Sent to a button when its action has ended and the buttons are handed back (src/frame.ts listens). */
-export const CONSENT_RECHECK = 'kamui:consent-recheck';
-
 export function button(label: string, onClick: () => void | false | Promise<void | false>, primary = false): HTMLButtonElement {
   const node = el('button', label, primary ? 'primary' : '');
-  // A consent button held back by frame mode (src/frame.ts) stays held.
   const enable = () => {
-    for (const b of view.querySelectorAll('button')) b.disabled = b.dataset.consent === 'held';
+    for (const b of view.querySelectorAll('button')) b.disabled = false;
   };
   node.onclick = async () => {
     if (node.dataset.running === 'true') return;
@@ -45,11 +38,7 @@ export function button(label: string, onClick: () => void | false | Promise<void
     } finally {
       delete node.dataset.running;
     }
-    if (!handedBack) return;
-    enable();
-    // Frame mode's consent guard may have held this button while it ran (a resize, a visibility
-    // change); now that it is idle again, the guard looks at it afresh.
-    node.dispatchEvent(new Event(CONSENT_RECHECK));
+    if (handedBack) enable();
   };
   return node;
 }

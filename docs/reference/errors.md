@@ -35,18 +35,6 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 | `aborted` | `the request was cancelled` | The `signal` was aborted |
 | `blocked` | `the browser blocked the popup` | Only with `fallback: 'none'`; otherwise a blocked popup becomes a redirect |
 
-## From frame mode
-
-`connectWithFrame`, `extendWithFrame`, `executeWithFrame` and `signMessageWithFrame` reject with the errors above when the keychain answered, and with a `KeychainFrameError` when it did not. See [Frame mode](/guide/frame#when-it-does-not-answer).
-
-| `code` | Message | Cause |
-|---|---|---|
-| `unavailable` | `the frame did not load` | The keychain in the frame never said it was ready within `readyTimeoutMs` |
-| `timeout` | `no answer from the frame in time` | No answer within `timeoutMs` |
-| `aborted` | `the request was cancelled` | The `signal` was aborted |
-
-A `redirectUri` on another origin than the page rejects with `Error('keychain: the redirect address must be on this page's origin (<origin>)')` before anything is posted. Inside the frame, the keychain answers a request it cannot read with `the keychain could not read the request` or the parser's reason, and a request posted while another is pending with `the keychain is busy with another request`.
-
 ## From the sponsor endpoint
 
 `sponsor()` throws `Error('sponsor: <CODE>')`. HTTP status in brackets.

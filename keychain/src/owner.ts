@@ -22,7 +22,6 @@ import {
 } from '../../sdk/src';
 import type { Call, TypedData } from 'starknet';
 import { config, provider } from './context';
-import { framed } from './frame';
 import type { AccountRecord } from './vault';
 
 /** How long the keychain waits for the session registry to answer a signed request. */
@@ -69,7 +68,6 @@ function passkeySigner(owner: Extract<StoredOwner, { kind: 'WEBAUTHN_P256' }>, o
     publicKey: { x: hexToBytes(owner.publicKey.x, 32), y: hexToBytes(owner.publicKey.y, 32) },
     rpId: rpId(),
     origin: location.origin,
-    framed: framed(),
     onSignCount,
   });
 }

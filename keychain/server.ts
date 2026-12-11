@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
-import { keychainOrigin, apiProxyAllowed, frameAncestor, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -149,9 +149,8 @@ const page = await Bun.file(`${import.meta.dir}/index.html`).text();
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
-// pepper service, and nothing may put it in a frame, except /frame, which the one app its address
-// names may (frameAncestor).
-const csp = (frameAncestors: string) => [
+// pepper service, and nothing may put it in a frame.
+const csp = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
@@ -159,10 +158,10 @@ const csp = (frameAncestors: string) => [
   `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
-  `frame-ancestors ${frameAncestors}`,
+  "frame-ancestors 'none'",
 ].join('; ');
 const security = {
-  'content-security-policy': csp("'none'"),
+  'content-security-policy': csp,
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
@@ -224,12 +223,6 @@ Bun.serve({
         // Do not expose backend cookies, cache directives or arbitrary upstream headers.
         return new Response(response.body, { status: response.status, headers: { ...security, 'content-type': 'application/json' } });
       } catch { return new Response('{"error":"API_UNAVAILABLE"}', { status: 502, headers: { ...security, 'content-type': 'application/json' } }); }
-    }
-    if (url.pathname === '/frame') {
-      // The frame page: embeddable by the one origin its address names, and by no one else.
-      const app = frameAncestor(url.searchParams.get('app'));
-      if (!app) return new Response('frame: app must be a bare https origin, or http on localhost', { status: 400, headers: security });
-      return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8', ...security, 'content-security-policy': csp(app) } });
     }
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
       return respond(page, 'text/html; charset=utf-8');

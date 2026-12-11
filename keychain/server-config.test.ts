@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, frameAncestor, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -132,20 +132,6 @@ test('forwarded address behind a Google load balancer (2): only the client, neve
   expect(forwardedFor('6.6.6.6, 203.0.113.7, 34.111.1.1', '169.254.1.1', lb)).toBe('203.0.113.7');
   expect(forwardedFor('34.111.1.1', '169.254.1.1', lb)).toBeUndefined();
   expect(forwardedFor(null, '169.254.1.1', lb)).toBeUndefined();
-});
-
-test('a frame ancestor is a bare origin: https anywhere, http on localhost only', () => {
-  expect(frameAncestor('https://game.example')).toBe('https://game.example');
-  expect(frameAncestor('https://game.example:8443')).toBe('https://game.example:8443');
-  expect(frameAncestor('http://localhost:5199')).toBe('http://localhost:5199');
-  expect(frameAncestor('http://app.localhost:5199')).toBe('http://app.localhost:5199');
-  expect(frameAncestor('http://127.0.0.1:5199')).toBe('http://127.0.0.1:5199');
-  expect(frameAncestor('http://[::1]:5199')).toBe('http://[::1]:5199');
-  for (const bad of [
-    null, '', 'http://game.example', 'https://game.example/', 'https://game.example/play', 'https://game.example?x=1', 'https://game.example#x',
-    'https://user@game.example', 'game.example', "https://game.example; script-src 'unsafe-inline'", 'https://game.example https://evil.example',
-    'null', 'file:///tmp', 'data:text/html,x', 'http://localhost.evil.example', 'http://127.0.0.2:5199', 'http://10.0.0.5', `https://${'a'.repeat(300)}.example`,
-  ]) expect(frameAncestor(bad)).toBeNull();
 });
 
 describe('chain profile', () => {

@@ -53,4 +53,3 @@ While the popup is open, the keychain (and an issuer that does not isolate its p
 - **Mobile browsers** open a "popup" as a new tab. The flow is the same, but in-app browsers (webviews) often block new windows altogether, and you get the redirect.
 - **Tested in Chromium only**, against a fake issuer. The browser tests cover Chrome, including an issuer that isolates its pages. Firefox, Safari and the real Google sign-in have not been exercised in popup mode.
 - **The wallet interface uses it only when asked.** `KamuiWallet` redirects by default; `mode: 'popup'` makes `connect`, `renew` and `approveInKeychain` settle through a popup. The Starknet Start wallet (`KamuiStandardWallet`) follows the `KamuiWallet` it wraps.
-- **A frame instead of a popup** is [frame mode](/guide/frame): no window, no reload, and sign-in inside the frame with a passkey or with the browser's storage access.

@@ -157,27 +157,27 @@ The SNIP-12 message hash the account signs. It commits to the account address.
 
 The helpers above, behind the interface wallet libraries expect. Walkthrough: [Starknet Start](/examples/starknet-start).
 
-### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, store?, page?, mode?, popup?, frame? })`
+### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, store?, page?, mode?, popup? })`
 
 A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session.
 
 | Member | |
 |---|---|
 | `resume(): Promise<Connection \| null>` | Once per page load: reads the keychain's answer, loads the stored connection, checks it on chain. Never redirects, never throws. |
-| `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise, in redirect mode, navigates to the keychain and never settles; in popup or frame mode, settles with the keychain's answer. |
-| `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup or frame mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
+| `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise, in redirect mode, navigates to the keychain and never settles; in popup mode, settles with the keychain's answer. |
+| `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
 | `disconnect(): void` | Forgets the session key and emits `accountsChanged` with `[]`. |
 | `execute(calls): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. |
 | `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
-| `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then fills `lastApproved`. In popup or frame mode it settles with the hash. |
+| `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then fills `lastApproved`. In popup mode it settles with the hash. |
 | `account(provider?)` | A starknet.js account whose `execute` is the wallet's. |
 | `request({ type, params })` | The wallet API. `wallet_signTypedData` returns `UNSUPPORTED` because it requires owner approval. |
 | `connection`, `error`, `lastApproved`, `lastEnd` | The live session, why the last trip to the keychain failed, the hash of a one-off transaction just approved, and how a watched session ended. |
 
 `page` replaces how the wallet reads the URL fragment and navigates (`fragment`, `clearFragment`, `redirectUri`, `navigate`); the default uses `window`. Tests pass their own.
 
-`mode` is `'redirect'` (default), `'popup'` or `'frame'`: how the keychain is shown for `connect`, `renew` and `approveInKeychain`. `popup` and `frame` carry the [`PopupOptions`](#popupoptions) or [`FrameOptions`](#frameoptions) for it. In frame mode `resume()` also mounts the keychain's frame, hidden, so the first request finds it loaded. A blocked popup falls back to the redirect as `connectWithPopup` does.
+`mode` is `'redirect'` (default) or `'popup'`: how the keychain is shown for `connect`, `renew` and `approveInKeychain`. `popup` carries the [`PopupOptions`](#popupoptions) for it. A blocked popup falls back to the redirect as `connectWithPopup` does.
 
 ### `KamuiWalletError`
 
@@ -247,51 +247,6 @@ Call first on the page `redirectUri` names. Returns `true` when the page is the 
 ### `KeychainPopupError`
 
 Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'closed'`, `'timeout'` or `'aborted'`.
-
-## Frame mode
-
-The keychain's requests, in an iframe over the page, without leaving it and without a window. See [Frame mode](/guide/frame).
-
-### `prepareFrame(keychainUrl, frame?): void`
-
-Mounts the keychain's frame for `keychainUrl`, hidden, if the page has none yet. Call it at page load so that the first request finds the keychain loaded. One frame per keychain per page.
-
-### `connectWithFrame(options, store, frame?): Promise<Connection>`
-
-Posts a `beginConnect` request into the frame, shows it, and resolves with the connection, which is also stored (`kamui.connection`). The pending request stays in memory. `options.redirectUri` must be on the page's origin.
-
-### `extendWithFrame(connection, options, store, frame?): Promise<Connection>`
-
-`beginExtend` in the frame.
-
-### `executeWithFrame({ keychainUrl, redirectUri, appName?, calls }, frame?): Promise<{ transactionHash }>`
-
-One approved transaction in the frame.
-
-### `signMessageWithFrame({ keychainUrl, redirectUri, appName?, typedData }, frame?): Promise<{ account, chainId, signature }>`
-
-One owner-signed message in the frame. Verify the signature as after `finishSignMessage`.
-
-### `frameUrl(keychainUrl, appOrigin): string`
-
-The address of the framed keychain for an app: `<keychain>/frame?app=<origin>`.
-
-### `FrameOptions`
-
-| Option | Default | Meaning |
-|---|---|---|
-| `timeoutMs` | 10 minutes | How long to wait for the answer |
-| `readyTimeoutMs` | 20 seconds | How long to wait for the keychain to load in the frame |
-| `signal` | none | An `AbortSignal`; aborting hides the frame, withdraws the request and rejects with `aborted` |
-| `environment` | the page | What frame mode needs from the browser (`origin`, `mount`, `onWindowMessage`). Tests pass their own |
-
-### `KeychainFrameError`
-
-Thrown when a framed request ends without an answer. `code` is `'unavailable'`, `'timeout'` or `'aborted'`.
-
-### `FRAME_PATH`, `FRAME_READY`, `FRAME_REQUEST`, `FRAME_RESULT`, `FRAME_CANCEL`, `FRAME_ALLOW`
-
-The frame page's path, the `kamui` field of the four messages between page and frame, and the permissions the iframe delegates (`publickey-credentials-get; publickey-credentials-create`).
 
 ## Owners and signers
 

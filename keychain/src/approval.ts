@@ -25,9 +25,8 @@ import {
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import { config, presets, provider } from './context';
-import { guardConsent } from './frame';
 import { scopeNodes } from './presets';
-import { answer, send, withdrawn } from './request';
+import { answer } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { button, code, el, short, show, status, table } from './ui';
@@ -106,45 +105,25 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not approve this request:'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    // The app may have withdrawn the request while this page was being prepared.
-    if (!withdrawn(request)) show(...nodes);
+    show(...nodes);
     return;
   }
 
   const approve = button('Approve', async () => {
-      status('Approving the session…');
-      const calls = createSessionCalls(record.account, params, limits);
-      const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
-      // Withdrawn by the app while it was being signed: nothing is sent. Otherwise the request is
-      // committed, and the app waits for this answer even if it cancels (src/request.ts).
-      await send(request, async (sent) => {
-        const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
-        sent(transaction);
-        status('Waiting for the network…');
-        await provider.waitForTransaction(transaction);
-        const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
-        if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-        await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
-        // With a preset, the site learns what the session covers: it did not choose it.
-        answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
-      });
-    }, true);
-  nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
-  if (!withdrawn(request)) show(...nodes);
-}
-
-/** The consent button, its refusal and the line frame mode writes when it holds the consent back. */
-function consent(yes: HTMLButtonElement, no: HTMLButtonElement): Node[] {
-  const held = el('p', '', 'warn');
-  held.hidden = true;
-  // The card is the page's <main>: it holds the request's details and these buttons, and must be
-  // wholly in view and uncovered for the consent to be taken.
-  guardConsent(yes, held, document.querySelector('main')!);
-  // Shown only while there is something to say.
-  const sync = new MutationObserver(() => (held.hidden = held.textContent === ''));
-  sync.observe(held, { childList: true, characterData: true, subtree: true });
-  held.hidden = held.textContent === '';
-  return [held, yes, no];
+    status('Approving the session…');
+    const calls = createSessionCalls(record.account, params, limits);
+    const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
+    const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
+    status('Waiting for the network…');
+    await provider.waitForTransaction(transaction);
+    const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
+    if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
+    await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
+    // With a preset, the site learns what the session covers: it did not choose it.
+    answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
+  }, true);
+  nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  show(...nodes);
 }
 
 //
@@ -201,26 +180,20 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    // The app may have withdrawn the request while this page was being prepared.
-    if (!withdrawn(request)) show(...nodes);
+    show(...nodes);
     return;
   }
 
   const approve = button('Approve', async () => {
-      status('Sending the transaction…');
-      const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
-      // Withdrawn by the app while it was being signed: nothing is sent. Otherwise the request is
-      // committed, and the app waits for this answer even if it cancels (src/request.ts).
-      await send(request, async (sent) => {
-        const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
-        sent(transactionHash);
-        status('Waiting for the network…');
-        await provider.waitForTransaction(transactionHash);
-        answer(request, { ok: true, transactionHash });
-      });
-    }, true);
-  nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
-  if (!withdrawn(request)) show(...nodes);
+    status('Sending the transaction…');
+    const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
+    const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
+    status('Waiting for the network…');
+    await provider.waitForTransaction(transactionHash);
+    answer(request, { ok: true, transactionHash });
+  }, true);
+  nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  show(...nodes);
 }
 
 //
@@ -274,21 +247,20 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not sign this message:'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    // The app may have withdrawn the request while this page was being prepared.
-    if (!withdrawn(request)) show(...nodes);
+    show(...nodes);
     return;
   }
 
   const sign = button('Sign', async () => {
-      status('Signing…');
-      const signature = await signing.typedData(data);
-      // What the site's verifier will ask the account. If it says no, do not hand the site a
-      // signature that will not verify.
-      if (!(await verifyMessageSignature(provider, record.account, data, signature))) {
-        throw new Error('Your account does not accept this device\'s signature. Sign in again and retry.');
-      }
-      answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
-    }, true);
-  nodes.push(...consent(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
-  if (!withdrawn(request)) show(...nodes);
+    status('Signing…');
+    const signature = await signing.typedData(data);
+    // What the site's verifier will ask the account. If it says no, do not hand the site a
+    // signature that will not verify.
+    if (!(await verifyMessageSignature(provider, record.account, data, signature))) {
+      throw new Error('Your account does not accept this device\'s signature. Sign in again and retry.');
+    }
+    answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
+  }, true);
+  nodes.push(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  show(...nodes);
 }
