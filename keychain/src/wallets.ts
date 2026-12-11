@@ -1,7 +1,7 @@
 // Wallets as owners, from the account page: a Starknet wallet extension (Ready, Braavos, Bramble)
 // under the STARK_SNIP12 kind, and an Ethereum wallet (MetaMask, Rabby, Coinbase Wallet) under
-// the EIP191_SECP256K1 kind. Both verifier classes are pinned in the KamuiAccount class, so
-// either wallet can be added at once. The device signed in here sends the change through wallet
+// the EIP191_SECP256K1 kind. Current KamuiAccount classes pin both verifiers. The account page
+// checks EIP-191 support for older accounts. The device signed in here sends the change through wallet
 // sponsorship; the wallet only signs the ownership acceptance.
 import {
   addOwnerOfKindCall,

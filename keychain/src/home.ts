@@ -191,7 +191,7 @@ function passkeysToExclude(signing: Signing, record: AccountRecord, owners: Owne
 }
 
 /** The "Wallets" part of the account page: a Starknet or an Ethereum wallet as an owner. */
-async function walletsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, resume: Resume): Promise<Node[]> {
+async function walletsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, resume: Resume, canAddEthereum: boolean): Promise<Node[]> {
   const nodes: Node[] = [el('h2', 'Wallets')];
   const room = owners.length < MAX_OWNERS;
   const [wallets, ethereum] = [await starknetWallets(), ethereumProvider()];
@@ -219,7 +219,9 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
       }),
     );
   }
-  if (ethereum && room) {
+  if (ethereum && !canAddEthereum) {
+    nodes.push(el('p', 'Ethereum wallets are currently unavailable as owners or guardians for this account.', 'note'));
+  } else if (ethereum && room) {
     nodes.push(
       button('Add an Ethereum wallet', async () => {
         if (!(await ask('Add your Ethereum wallet as an owner of your account? It will ask you to sign a message once. Every session on your account will end.', 'Yes, add it'))) return false;
@@ -235,7 +237,7 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
 }
 
 /** The "Guardians" part of the account page. */
-async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume): Promise<Node[]> {
+async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume, canAddEthereum: boolean): Promise<Node[]> {
   const nodes: Node[] = [el('h2', 'Guardians')];
   // The Starknet wallet extensions, found without asking them anything: drawing this page must
   // never open a wallet's unlock or connection prompt (that would hold the whole page until it is
@@ -322,7 +324,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
         await propose(await starknetWalletGuardian(wallet, record.chainId, record.account));
       }));
     }
-    if (ethereumProvider()) {
+    if (canAddEthereum) {
       nodes.push(button('Add an Ethereum wallet as a guardian', async () => {
         if (!(await ask('Add your Ethereum wallet as a guardian? It signs one message now so its key is known, and can then recover your account together with the other guardians, after 48 hours.', 'Yes, add it'))) return false;
         status('The Ethereum wallet reveals its key…');
@@ -345,7 +347,14 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
 
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
   const reader = new KamuiReader(provider, record.account);
-  const [owners, anchor] = await Promise.all([reader.ownersDetailed(), reader.ownersAnchor()]);
+  // Older accounts may still use the runtime registry. A failed lookup must leave the rest of the page usable.
+  const [owners, anchor, canAddEthereum] = await Promise.all([
+    reader.ownersDetailed(),
+    reader.ownersAnchor(),
+    ethereumProvider()
+      ? reader.verifierClass(OWNER_KINDS.EIP191_SECP256K1).then((classHash) => BigInt(classHash) !== 0n).catch(() => false)
+      : false,
+  ]);
   // Any WebAuthn browser can register a passkey: on this device, a security key, a phone or a
   // password manager, which a platform-authenticator check does not see.
   const canAddPasskey = webAuthnAvailable();
@@ -407,8 +416,8 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       );
     }
   }
-  nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume)));
-  nodes.push(...(await guardiansSection(signing, record, reader, resume)));
+  nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume, canAddEthereum)));
+  nodes.push(...(await guardiansSection(signing, record, reader, resume, canAddEthereum)));
   nodes.push(...(await sessionsSection(signing, record, reader, resume)));
 
   nodes.push(el('h2', 'Recovery file'));

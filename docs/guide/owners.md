@@ -73,7 +73,7 @@ An Ethereum wallet owns an account with its uncompressed secp256k1 point. The wa
 
 <<< @/snippets/owners/evm.ts
 
-From the keychain, "Add an Ethereum wallet" appears directly on the account page when an Ethereum wallet is detected in the browser.
+From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. Current account classes pin the verifier. Older accounts may still require it to have been enabled through their registry.
 
 Signing uses `personal_sign` (kind `EIP191_SECP256K1`), which hashes our 32-byte hash behind the `\x19Ethereum Signed Message:\n32` prefix; the wallet shows that hash as hex, so the owner approves an opaque value, as with a Starknet wallet. The verifier recomputes the digest on chain from the hash the account passes it, recovers the point from `[r, s, y_parity]` and compares it with the stored one; `s` is folded to low form by `parseEvmSignature` before it leaves the page.
 
