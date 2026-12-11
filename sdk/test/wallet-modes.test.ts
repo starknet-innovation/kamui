@@ -113,6 +113,47 @@ describe('KamuiWallet modes', () => {
     expect(wallet.error).toBe('keychain: denied by the user');
   });
 
+  for (const otherTab of [false, true]) {
+    test(`popup mode: watcher sees ${otherTab ? 'another tab’s' : 'its own'} renewal before adoption`, async () => {
+      let deadline = FUTURE;
+      const w = world({ mode: 'popup', session: () => sessionRequest({ validUntil: deadline }), popup: { environment: fakePopup().environment } });
+      const wallet = new KamuiWallet(w.options);
+      const original = await wallet.connect();
+      const accounts: string[][] = [];
+      wallet.on('accountsChanged', (list) => accounts.push(list));
+      let push!: (event: { keys: string[]; data: string[] }) => void;
+      const stop = wallet.watch(undefined, {
+        channel: { subscribeEvents: async () => ({ on(handler) { push = handler; }, async unsubscribe() {} }) },
+      });
+      await tick();
+      deadline += 3600;
+      const write = w.store.setItem.bind(w.store);
+      w.store.setItem = (key, value) => {
+        write(key, value);
+        // Deliver the event after finishConnect writes but before adopt resumes.
+        queueMicrotask(() => {
+          if (otherTab) write(key, JSON.stringify({ ...original, session: { ...original.session, validUntil: deadline, maxCalls: 123 } }));
+          w.node.state.validUntil = deadline;
+          push({ keys: [hash.getSelectorFromName('SessionKeySet'), original.session.publicKey], data: [String(deadline)] });
+        });
+      };
+      try {
+        const renewal = wallet.renew();
+        if (otherTab) {
+          await expect(renewal).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
+          expect(wallet.connection?.session.maxCalls).toBe(123);
+          expect(accounts).toEqual([]);
+        } else {
+          const renewed = await renewal;
+          expect(wallet.connection).toBe(renewed);
+          expect(accounts).toEqual([[ACCOUNT]]);
+        }
+        expect(wallet.connection).toEqual(loadConnection(w.store));
+        expect(wallet.connection?.session.validUntil).toBe(deadline);
+      } finally { stop(); }
+    });
+  }
+
   test('popup mode: a watch carries on with the renewed session and still reports its end', async () => {
     const later = FUTURE + 3600;
     let asked = 0;

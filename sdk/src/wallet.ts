@@ -145,7 +145,7 @@ type WalletState =
   | { kind: 'disconnected' }
   | { kind: 'connecting'; result: Promise<Connection> }
   | { kind: 'connected'; connection: Connection }
-  | { kind: 'renewing'; connection: Connection; result: Promise<Connection> };
+  | { kind: 'renewing'; connection: Connection; result: Promise<Connection>; popupWrite?: string };
 
 export class KamuiWallet {
   readonly id = KAMUI_WALLET_ID;
@@ -297,7 +297,11 @@ export class KamuiWallet {
     const store = this.store;
     const guarded: KeyValueStore = {
       getItem: (key) => store.getItem(key),
-      setItem: (key, value) => { this.requireCurrent(generation); store.setItem(key, value); },
+      setItem: (key, value) => {
+        this.requireCurrent(generation);
+        if (this.state.kind === 'renewing') this.state.popupWrite = value;
+        store.setItem(key, value);
+      },
       removeItem: (key) => { this.requireCurrent(generation); store.removeItem(key); },
     };
     // Open synchronously for browser activation. A synchronous failure (e.g.
@@ -476,8 +480,12 @@ export class KamuiWallet {
       const ended = (end: SessionEnd): void => {
         if (stopped || this.connection !== connection) return;
         const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
-        // Moves this watch, and any other, onto the renewed session.
-        if (renewed) return this.carryOn(renewed);
+        // finishConnect can publish our own renewal before adopt resumes. Let adopt
+        // move the watches and notify listeners once. A different stored renewal
+        // still supersedes the popup, even if it has the same key and deadline.
+        if (renewed && (this.state.kind !== 'renewing' || this.state.popupWrite !== JSON.stringify(renewed))) {
+          return this.carryOn(renewed);
+        }
         // This wallet's own renewal is in flight: seen on chain before the keychain answered
         // (`replaced`), or still waiting for the user when the old deadline passed (`expired`).
         // The watch stays listed: a renewal that is adopted moves it (and `current` changes, so
