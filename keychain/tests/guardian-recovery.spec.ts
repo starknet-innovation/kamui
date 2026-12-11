@@ -192,6 +192,7 @@ test.describe('guardian recovery', () => {
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
     await page.reload();
     await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
+    await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
 
     // It lands after all: the key kept here completes it.
