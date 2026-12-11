@@ -8,7 +8,7 @@ import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
 import { isNetworkVolume, type VolumeProbe } from '../../storage/volume';
-import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure } from './job-runner';
+import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
 import type { RecoverRequest, RecoverResult } from './recover';
 
 export type RecoveryStatus =
@@ -30,7 +30,7 @@ export interface RecoveryJobsService {
   submit(id: string, request: JobRequest, work: RecoveryWork, failure: RecoveryFailure): Awaitable<void>;
   status(id: string): Awaitable<RecoveryStatus>;
   assertAccountAvailable(account: string): Awaitable<void>;
-  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, id?: string): Promise<void>;
+  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void>;
   resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void>;
   close(): Awaitable<void>;
 }
@@ -138,8 +138,8 @@ export class RecoveryJobs {
     this.runner.start(key, work, failure);
   }
 
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, id?: string): Promise<void> {
-    await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id));
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void> {
+    await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id), dropCheck);
   }
 
   async resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void> {

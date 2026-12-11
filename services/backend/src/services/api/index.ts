@@ -153,8 +153,11 @@ async function main(): Promise<void> {
   }
 
   // Only orphaned metadata is reconciled. No JWT, pepper or proof is resumed from disk.
-  void recoveryJobs.reconcile(provider).catch(() => log('error', 'recovery_reconciliation_failed'));
-  setInterval(() => { void recoveryJobs.reconcile(provider).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
+  // Deciding that a journaled transaction was dropped reads the nonce and the receipt from one
+  // endpoint: the fallback provider could answer them from nodes at different heights.
+  const dropCheck = makeProvider({ singleAttempt: true });
+  void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed'));
+  setInterval(() => { void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
 
   const budgets = storage.fundingPolicy ? sponsorBudgetsFromFundingPolicy(storage.fundingPolicy) : loadBudgets(chain, { file: process.env.SPONSOR_BUDGETS_FILE, sponsoredPerHour: process.env.SPONSORED_PER_HOUR });
   const presets = loadPresetsFor(budgets, chain);

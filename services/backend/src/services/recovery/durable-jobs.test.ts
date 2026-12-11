@@ -103,7 +103,8 @@ test('a journaled recovery the node never saw is finished once another transacti
   const jobs = new RecoveryJobs({ path: temp.path });
   try {
     let nonceRead = '';
-    await jobs.reconcile({
+    const lagging = { getTransactionReceipt: async () => { throw notFound(); } };
+    await jobs.reconcile(lagging as any, undefined, {
       getNonceForAddress: async (address: string) => { nonceRead = address; return '0x5'; },
       getTransactionReceipt: async () => { throw notFound(); },
     } as any);
@@ -115,24 +116,47 @@ test('a journaled recovery the node never saw is finished once another transacti
   } finally { jobs.close(); temp.remove(); }
 });
 
-test('a missing receipt keeps the lock while its nonce is unused, unreadable, or the error is not TXN_HASH_NOT_FOUND', async () => {
+test('a missing receipt keeps the lock while its nonce is unused, unreadable, or the single-endpoint answer is not TXN_HASH_NOT_FOUND', async () => {
   const cases: [string, unknown][] = [
     ['nonce not yet used', { getNonceForAddress: async () => '0x4', getTransactionReceipt: async () => { throw notFound(); } }],
     ['nonce unreadable', { getNonceForAddress: async () => { throw Error('rpc down'); }, getTransactionReceipt: async () => { throw notFound(); } }],
     ['other receipt error', { getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw Error('timeout'); } }],
     ['other rpc error', { getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw new RpcError({ code: 24, message: 'Block not found' } as never, 'starknet_getTransactionReceipt', {}); } }],
-    ['no nonce reader', { getTransactionReceipt: async () => { throw notFound(); } }],
   ];
-  for (const [name, provider] of cases) {
+  for (const [name, dropCheck] of cases) {
     const temp = directory();
     await crash(temp.path, 'recover');
     const jobs = new RecoveryJobs({ path: temp.path });
     try {
-      await jobs.reconcile(provider as any);
+      await jobs.reconcile({ getTransactionReceipt: async () => { throw notFound(); } } as any, undefined, dropCheck as any);
       expect({ name, status: jobs.status(id()) }).toEqual({ name, status: { status: 'running', phase: 'reconciling', transaction_hash: result.transaction_hash } });
       expect(() => jobs.submit(id(2), request, async () => result, failure)).toThrow('IN_PROGRESS');
     } finally { jobs.close(); temp.remove(); }
   }
+});
+
+test('a missing receipt is never treated as dropped without a single-endpoint provider', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    // A provider that could answer the nonce from another node is not used for the decision.
+    await jobs.reconcile({ getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw notFound(); } } as any);
+    expect(jobs.status(id())).toEqual({ status: 'running', phase: 'reconciling', transaction_hash: result.transaction_hash });
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('a receipt that the fallback missed but the single endpoint has finishes the job normally', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    await jobs.reconcile({ getTransactionReceipt: async () => { throw notFound(); } } as any, undefined, {
+      getNonceForAddress: async () => '0x5',
+      getTransactionReceipt: async () => ({ finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' }),
+    } as any);
+    expect(jobs.status(id()).status).toBe('succeeded');
+  } finally { jobs.close(); temp.remove(); }
 });
 
 test('active uncertainty does not expire under terminal retention or temporarily missing receipt status', async () => {

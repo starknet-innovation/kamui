@@ -8,6 +8,8 @@ import type { RecoverResult } from './recover';
 import type { RecoveryJournal, RecoveryStatus, TransactionIntent } from './jobs';
 
 export type Awaitable<T> = T | Promise<T>;
+/** A provider bound to one RPC endpoint, with no per-request fallback. */
+export type DropCheckProvider = Pick<RpcProvider, 'getTransactionReceipt' | 'getNonceForAddress'>;
 export type RecoveryRow = { id: string; fingerprint: string; account: string; state: string; finished_at: number | null; intent: string | null };
 type InvalidProofStatus = { status: 'failed'; error: 'RECOVERY_INVALID_PROOF'; httpStatus: 400; transaction_hash: string };
 
@@ -90,11 +92,12 @@ export class RecoveryJobRunner {
    *
    * A journaled transaction that the node does not know keeps the account locked, because it may
    * still land. It is finished as RECOVERY_INTERRUPTED only once it can never land: the node answers
-   * TXN_HASH_NOT_FOUND and the sender's nonce, read before that answer, is already past the nonce
-   * the transaction was signed with, so another transaction has used that nonce. Any other error
-   * or an intent without a nonce leaves the lock as before (resolveSuperseded is the operator path).
+   * TXN_HASH_NOT_FOUND and the sender's nonce, read before that answer from the same endpoint
+   * (`dropCheck`), is already past the nonce the transaction was signed with, so another transaction
+   * has used that nonce. Without `dropCheck`, on any other error, or for an intent without a nonce
+   * the lock stays as before (resolveSuperseded is the operator path).
    */
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'> & Partial<Pick<RpcProvider, 'getNonceForAddress'>>, key?: string): Promise<void> {
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, key?: string, dropCheck?: DropCheckProvider): Promise<void> {
     const single = key === undefined ? null : await this.store.row(key);
     const rows = key === undefined ? await this.store.unfinished() : single && single.finished_at === null ? [single] : [];
     await Promise.all(rows.map(async (row) => {
@@ -111,25 +114,23 @@ export class RecoveryJobRunner {
           return;
         }
         if (!await this.store.markReconciling(row, intent.transaction_hash)) return;
-        // Read before the receipt: if the transaction lands in between, its receipt is found.
-        let senderNonce: bigint | undefined;
-        if (intent.sender_address && intent.nonce !== undefined && provider.getNonceForAddress) {
-          try { senderNonce = BigInt(await provider.getNonceForAddress(intent.sender_address, 'latest')); } catch { senderNonce = undefined; }
-        }
         let receipt;
         try { receipt = await provider.getTransactionReceipt(intent.transaction_hash); }
         catch (error) {
-          if (senderNonce !== undefined && senderNonce > BigInt(intent.nonce!)
-            && error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND')) {
+          const dropped = await this.checkDropped(intent, dropCheck);
+          if (dropped.state === 'dropped') {
             log('warn', 'recovery_transaction_dropped', { tx: intent.transaction_hash });
             if (await this.store.finishExpected(row, { status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409, transaction_hash: intent.transaction_hash }, this.now())) metrics.recoveryJobs.inc({ result: 'failed' });
             return;
           }
-          this.noteWaiting(row.id, intent, senderNonce, errorCode(error));
-          return;
+          if (dropped.state === 'found') receipt = dropped.receipt;
+          else {
+            this.noteWaiting(row.id, intent, dropped.senderNonce, errorCode(error));
+            return;
+          }
         }
         if (!('finality_status' in receipt) || !['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'].includes(receipt.finality_status)) {
-          this.noteWaiting(row.id, intent, senderNonce, 'finality' in receipt || 'finality_status' in receipt ? String((receipt as { finality_status?: unknown }).finality_status) : 'NO_FINALITY');
+          this.noteWaiting(row.id, intent, undefined, 'finality' in receipt || 'finality_status' in receipt ? String((receipt as { finality_status?: unknown }).finality_status) : 'NO_FINALITY');
           return;
         }
         if ('execution_status' in receipt && receipt.execution_status === 'SUCCEEDED') {
@@ -144,6 +145,25 @@ export class RecoveryJobRunner {
         }
       } finally { this.reconciling.delete(row.id); }
     }));
+  }
+
+  /**
+   * Whether a journaled transaction provably can never land. Both reads go to `dropCheck`, a provider
+   * bound to one endpoint (no fallback): with a per-request fallback the nonce could come from an
+   * up-to-date node and the "not found" from a lagging one. The nonce is read first, so on one node a
+   * transaction that lands in between shows up in the receipt read. Without `dropCheck`, or on any
+   * other answer, nothing is decided.
+   */
+  private async checkDropped(intent: TransactionIntent, dropCheck: DropCheckProvider | undefined):
+    Promise<{ state: 'dropped' } | { state: 'found'; receipt: Awaited<ReturnType<RpcProvider['getTransactionReceipt']>> } | { state: 'unknown'; senderNonce?: bigint }> {
+    if (!dropCheck || !intent.sender_address || intent.nonce === undefined) return { state: 'unknown' };
+    let senderNonce: bigint;
+    try { senderNonce = BigInt(await dropCheck.getNonceForAddress(intent.sender_address, 'latest')); } catch { return { state: 'unknown' }; }
+    try { return { state: 'found', receipt: await dropCheck.getTransactionReceipt(intent.transaction_hash) }; }
+    catch (error) {
+      if (senderNonce > BigInt(intent.nonce) && error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND')) return { state: 'dropped' };
+      return { state: 'unknown', senderNonce };
+    }
   }
 
   /**
