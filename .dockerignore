@@ -8,6 +8,7 @@
 **/evidence
 **/playwright-report
 **/dist
+spikes
 contracts/**
 !contracts/scripts/package.json
 docs

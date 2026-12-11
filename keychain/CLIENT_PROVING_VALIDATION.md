@@ -1,6 +1,6 @@
 # Client-proving validation — 12 November 2026
 
-Existing-account Google recovery now passed live on Sepolia in [run 11](../spikes/s1/results/run-11-client-proving.md). No commit, push or cloud deployment was performed. The API and Google-only keychain were restarted on ports 3000 and 5173 with the new code. The unused local Docker prover was stopped. The live test enrolled one new browser device, retained all three prior keys, and advanced the session epoch from 6 to 7.
+Existing-account Google recovery now passed live on Sepolia in [run 11](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/run-11-client-proving.md). No commit, push or cloud deployment was performed. The API and Google-only keychain were restarted on ports 3000 and 5173 with the new code. The unused local Docker prover was stopped. The live test enrolled one new browser device, retained all three prior keys, and advanced the session epoch from 6 to 7.
 
 ## Checks completed
 
@@ -21,7 +21,7 @@ The pin moved from v1.0.2 to [v1.1.2](https://github.com/starknet-innovation/sni
 
 ## Real Worker proof
 
-[Recorded public runtime measurements](../spikes/s1/results/client-proving-runtime-2026-11-12.json) came from the opt-in [runtime test](tests/prover-runtime.spec.ts) against the keychain's actual pinned asset server and CSP. It executes upstream's public balance capture offline, then proves in real Workers. It does not use a JWT, device key, remote prover or paid transaction.
+[Recorded public runtime measurements](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/client-proving-runtime-2026-11-12.json) came from the opt-in [runtime test](tests/prover-runtime.spec.ts) against the keychain's actual pinned asset server and CSP. It executes upstream's public balance capture offline, then proves in real Workers. It does not use a JWT, device key, remote prover or paid transaction.
 
 - Upstream v1.0.1, commit `32596db806409e8e24008cc922bc80ae164854b8`, V2 standard build; the expected Wasm hash, byte count and full 35-byte circuit header matched.
 - Proof: 231,440 bytes; recursive proving: 71.01 seconds; execution: 2.26 seconds.

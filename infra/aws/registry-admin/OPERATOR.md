@@ -4,7 +4,7 @@
 
 Copy [operator-input.example.json](operator-input.example.json) outside Git, in an operator-owned directory with mode `0700`, and give the input mode `0600`. Every `FILL_...` value is deliberately invalid. Do not paste the completed file into chat or Git. KMS references and authenticated RPC URLs stay private; no private signing key, AWS credential, JWT, proof, cookie or pepper field is accepted by this schema.
 
-Use Bun 1.4.4 from the repository, or another independently reviewed compatible installation:
+Use Bun 1.4.4, the version CI pins (`bun-version` in `.github/workflows/unit-tests.yml`), or another independently reviewed compatible installation. Check it before signing: `bun --version` must print `1.4.4`.
 
 ```sh
 # Run from infra/aws/registry-admin. These commands are operator-run, not executed by preparation.

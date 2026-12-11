@@ -55,8 +55,8 @@ export function isQueryVersion(version: unknown): boolean {
   try { return BigInt(version as string) === QUERY_VERSION; } catch { return false; }
 }
 /**
- * Mainnet signature output. A different schema from v1 so the Sepolia submitter (submit.ts) refuses
- * it outright; `unsentRequest` is for the operator to send by hand after the checks in the runbook: a
+ * Mainnet signature output, a different schema from v1 so no v1 consumer takes it for a Sepolia
+ * artifact; `unsentRequest` is for the operator to send by hand after the checks in the runbook: a
  * `starknet_add*Transaction` for a real signature, a `starknet_estimateFee` for a query-version one.
  */
 export interface MainnetSignedArtifact extends Omit<SignedArtifact, 'schema'> {
@@ -357,7 +357,7 @@ export async function reviewAndSign(raw: OperatorInput, dependencies: {
     signature: signature as string[], account: input.accountAddress, classHash: input.classHash,
     chainId: signedReview.chainId, transaction: tx, observation };
   // A pinned signature (mainnet, or the Sepolia rehearsal admin) is submitted by hand, as the runbook
-  // says: v2, with the unsent request. The legacy Sepolia path keeps v1 for submit.ts.
+  // says: v2, with the unsent request. The legacy Sepolia path keeps v1.
   if (!pinsFor(input.network, input.accountAddress, pins, sepoliaPins)) return signed;
   return { ...signed, schema: 'kamui.kms-signed.v2', network: input.network,
     unsentRequest: broadcastRequest(input, signedReview.hash, signature as string[]) };

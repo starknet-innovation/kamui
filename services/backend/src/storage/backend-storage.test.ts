@@ -2,6 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { randomUUID } from 'node:crypto';
 import { openBackendStorage } from './backend-storage';
+import { setLogSink } from '../log';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
 const binding = '0x534e5f5345504f4c4941:0x123';
@@ -9,6 +13,24 @@ const binding = '0x534e5f5345504f4c4941:0x123';
 test('PostgreSQL factory refuses ambiguous SQLite paths before opening any store', async () => {
   await expect(openBackendStorage({ STORAGE_BACKEND: 'postgres', DATABASE_URL: 'postgres://localhost/unused', REGISTRY_DB: '/unused/registry.sqlite' }, binding, () => {})).rejects.toThrow('SQLITE_PATHS_WITH_POSTGRES');
   await expect(openBackendStorage({ STORAGE_BACKEND: 'postgres' }, binding, () => {})).rejects.toThrow('DATABASE_URL_REQUIRED');
+});
+
+test('a leftover REGISTRY_JOURNAL_MODE other than DELETE is logged as ignored', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-journal-'));
+  const lines: string[] = [];
+  const previous = setLogSink((line) => { lines.push(line); });
+  try {
+    const storage = await openBackendStorage({ REGISTRY_DB: join(dir, 'registry.sqlite'), REGISTRY_JOURNAL_MODE: 'WAL' }, binding, () => {});
+    expect((storage.store as { journalMode: string }).journalMode).toBe('delete');
+    await storage.close();
+    expect(lines.map((line) => JSON.parse(line).event)).toContain('registry_journal_mode_ignored');
+    lines.length = 0;
+    await (await openBackendStorage({ REGISTRY_DB: join(dir, 'registry.sqlite'), REGISTRY_JOURNAL_MODE: 'delete' }, binding, () => {})).close();
+    expect(lines).toHaveLength(0);
+  } finally {
+    setLogSink(previous);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe.skipIf(!url)('PostgreSQL backend storage factory (explicit disposable database)', () => {

@@ -36,6 +36,6 @@ Integration tests run only when `KAMUI_TEST_POSTGRES_URL` is explicitly set to a
 
 The PostgreSQL suites exercise live store concurrency, funding debits, and recovery lifecycle behavior. This is local database evidence, not cloud deployment, power-loss durability or cloud backup validation.
 
-## Validation — migration step, 12 November 2026
+## Validation, 12 November 2026
 
-With the bundled Bun 1.4.4 and a disposable local PostgreSQL 16 container, the complete backend suite passed: **188 tests, zero failures**. Backend TypeScript (`tsc --noEmit`), local Compose configuration validation and `git diff --check` passed. Tests exercise both the existing SQLite implementation and explicit PostgreSQL paths. At that migration step no signing transaction, existing-database cutover, EC2 deployment, physical power-loss trial or backup restore drill was run. The later lean backup package adds a disposable local base-backup/WAL restore drill; see its evidence/runbook. No AWS/S3 validation follows from that local drill. The disposable test database was removed after validation.
+With Bun 1.4.4 and a disposable local PostgreSQL 16 container, the complete backend suite passed: **188 tests, zero failures**. Backend TypeScript (`tsc --noEmit`), local Compose configuration validation and `git diff --check` passed. Tests exercise both the SQLite implementation and explicit PostgreSQL paths. No signing transaction, EC2 deployment, physical power-loss trial or backup restore drill was run, and no cloud backup was validated. The disposable test database was removed after validation.

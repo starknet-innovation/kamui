@@ -5,9 +5,14 @@ import { PostgresRegistryStore } from '../services/registry/postgres-store';
 import { RecoveryJobs, type RecoveryJobsService } from '../services/recovery/jobs';
 import { PostgresRecoveryJobs } from '../services/recovery/postgres-store';
 import { acquirePostgresWriterLock, initializePostgres, storageBackend } from './postgres';
+import { log } from '../log';
 
 export async function openBackendStorage(env: Record<string, string | undefined>, binding: string, onLeaseLost: () => void) {
   const backend = storageBackend(env);
+  // REGISTRY_JOURNAL_MODE was removed: SQLite always uses DELETE. Say so when an old config still sets it.
+  if (env.REGISTRY_JOURNAL_MODE && env.REGISTRY_JOURNAL_MODE.toUpperCase() !== 'DELETE') {
+    log('warn', 'registry_journal_mode_ignored', { journal_mode: env.REGISTRY_JOURNAL_MODE, used: 'DELETE' });
+  }
   if (backend === 'sqlite') {
     const store = new RegistryStore(env.REGISTRY_DB || undefined);
     try {

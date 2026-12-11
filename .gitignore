@@ -1,4 +1,6 @@
 node_modules/
+# Leftovers of the removed S1 spike (local upstream checkout and tooling)
+spikes/
 # Secrets and local config
 .env
 .env.*

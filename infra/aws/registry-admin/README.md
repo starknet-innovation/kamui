@@ -48,7 +48,7 @@ The key exists and its policy/public metadata are verified. The native signing p
 
 ## Local verification
 
-Use the repository's Bun 1.4.4 executable:
+Use Bun 1.4.4, the version CI pins (check with `bun --version`):
 
 ```sh
 cd infra/aws/registry-admin

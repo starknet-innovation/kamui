@@ -44,7 +44,7 @@ Conclusion: write Kamui's own `execute_from_outside_v2`. The owner path keeps OZ
 
 ## S1. Proof time: first measurements in
 
-Measured on 2026-11-11, one run each, Apple M3 Max with 36 GB, Sepolia. Details in [spikes/s1/results/RESULTS.md](spikes/s1/results/RESULTS.md).
+Measured on 2026-11-11, one run each, Apple M3 Max with 36 GB, Sepolia. Details in [spikes/s1/results/RESULTS.md](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md).
 
 | | Backend prover | Browser, memory build |
 |---|---:|---:|
@@ -80,7 +80,7 @@ What this means for the plan:
 - Backend proving is the only path that works for most users in v1. The backend then sees the JWT. It cannot redirect the recovery, since the nonce binds the new key, but it learns the user's identity. Add this to section 7.
 - At about 30 s plus the 10-block wait, single-owner (D4 option a) sits right at the plan's threshold. A second device costing a fresh 30 s proof and invalidating the first device points towards the owner set (option b).
 
-Measurement setup: ready in [spikes/s1](spikes/s1/README.md), no proof run yet. Upstream's Sepolia deployment can be reused (class declared, executor deployed, registry holds Google's current keys, public RPC serves storage proofs), so the run only needs a Google OAuth client, one funded Sepolia relayer account and one unfunded prover account.
+Measurement setup: ready in [spikes/s1](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/README.md), no proof run yet. Upstream's Sepolia deployment can be reused (class declared, executor deployed, registry holds Google's current keys, public RPC serves storage proofs), so the run only needs a Google OAuth client, one funded Sepolia relayer account and one unfunded prover account.
 
 ## Smaller findings
 

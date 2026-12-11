@@ -187,11 +187,11 @@ bun test test/devnet.test.ts          # 10 tests against the devnet
 
 Bun 1.2 or later. The devnet tests deploy `DevAccount` (the production owner, session and spending code with a first key set at deployment) and the real `KamuiAccount` class for the address check. They are skipped when no devnet answers.
 
-`examples/sepolia-smoke.ts` runs the same flow against an existing account on Sepolia. It passed on 2026-11-12 against the account from run 4 in `../spikes/s1/results/RESULTS.md`.
+`examples/sepolia-smoke.ts` runs the same flow against an existing account on Sepolia. It passed on 2026-11-12 against the account from run 4 in [`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived).
 
 ## Not here yet
 
-- More than one live run. The login ran end to end on Sepolia once, through `../apps/login-demo` (`../spikes/s1/results/RESULTS.md`, run 5): a first login, a returning device and a new device.
+- More than one live run. The login ran end to end on Sepolia once, through [`apps/login-demo`](https://github.com/starknet-innovation/kamui/tree/c0c664394f70989050479a94a7456f82116c6bbc/apps/login-demo) (archived) ([`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived), run 5): a first login, a returning device and a new device.
 - Browser proving (the backend proves; plan D9).
 - A wallet-standard connector. Apps connect with the redirect helpers in `keychain`; see `../keychain/README.md` and `../apps/demo-dapp`.
 - Override recovery calls.

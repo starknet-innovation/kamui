@@ -343,7 +343,7 @@ Anyone who controls the rotator (its code, its image, its service identity or it
 
 ## Signing C1 and C2 with Cloud KMS
 
-`infra/aws/registry-admin/operator.ts` signs the admin transactions on mainnet. It signs and writes a file; it **sends nothing**. Its RPC transport refuses every `starknet_add*Transaction` method, and the Sepolia submitter (`submit.ts`) refuses any mainnet input (`SUBMIT_NETWORK_FORBIDDEN`). The operator submits each signed transaction by hand, after the checks below.
+`infra/aws/registry-admin/operator.ts` signs the admin transactions on mainnet. It signs and writes a file; it **sends nothing**. Its RPC transport refuses every `starknet_add*Transaction` method, and the repository has no submitter: the Sepolia one (`submit.ts`) was removed in #102. The operator submits each signed transaction by hand, after the checks below.
 
 ### What the tooling enforces on mainnet
 
@@ -443,7 +443,7 @@ Wait for the receipt (`starknet_getTransactionReceipt`) until `finality_status` 
 - **Audiences.** Only the Google audience of `initialize` is pinned. Other audiences are shown decoded and checked against nothing.
 - **Automatic fee estimation.** The validation-enabled estimate in step 4 is done by hand. The tooling signs the query, and its RPC transport does not call `starknet_estimateFee` itself.
 - **A KMS-signed `DEPLOY_ACCOUNT`** for the admin. The signer supports it on mainnet (pinned class, key and address), but `prepare` does not build it. The runbook deploys the admin through the UDC in step A instead, which needs no KMS signature.
-- **The Sepolia live-budget journal and paid submitter** (`submit.ts`) stay Sepolia-only on purpose.
+- **Any submitter.** The Sepolia live-budget journal and paid submitter (`submit.ts`) were removed in #102; nothing in the repository sends a signed admin transaction.
 
 ## The planner
 
