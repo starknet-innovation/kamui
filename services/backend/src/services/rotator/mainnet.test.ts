@@ -1,0 +1,357 @@
+// Kamui: the rotator on SN_MAIN as a KEY_WRITER_ROLE-only signer (mainnet.ts). Fakes only: no
+// network, no KMS, no key. The public key below is the secp256k1 generator, a public point.
+import { describe, expect, test } from 'bun:test';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { CallData, byteArray, type Call } from 'starknet';
+import { JWKS_STRICT_MAX_BYTES, fetchJwksStrict } from '../../jwk/verification';
+import { KEY_SET_SELECTOR, modulusLimbs } from '../../jwk/modulus';
+import { ozEthPublicKeyCalldata } from '../../kms/gcp-kms-signer';
+import type { Secp256k1Kms } from '../../kms/gcp-kms';
+import { setLogSink } from '../../log';
+import { DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REVOKER_ROLE } from '../../scripts/mainnet-registry-plan';
+import { TEST_JWK } from '../../test-fixtures';
+import { syncOnce, type Ctx } from './jwk-rotator';
+import {
+  DEFAULT_MAX_FEE_FRI, KeyWriterSigner, MAINNET_PINS, MAINNET_REGISTRY_ADMIN, MAINNET_REGISTRY_PIN,
+  assertKeyWriterCalls, keyWriterSubmitter, mainnetStartup, parseMainnetEnv, type MainnetRotatorConfig,
+} from './mainnet';
+
+const GOOGLE = 'https://accounts.google.com';
+const APPLE = 'https://appleid.apple.com';
+const CERTS = 'https://www.googleapis.com/oauth2/v3/certs';
+const ACCOUNT = '0x123456789abcdef';
+const KEY_VERSION = 'projects/kamui-test/locations/global/keyRings/ring/cryptoKeys/key/cryptoKeyVersions/1';
+const PUBLIC_KEY = '0x' + secp256k1.Point.BASE.toHex(false);
+const STRK = 10n ** 18n;
+
+const ENV = {
+  ROTATOR_KMS_KEY_VERSION: KEY_VERSION,
+  ROTATOR_ACCOUNT_ADDRESS: ACCOUNT,
+  ROTATOR_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN,
+  ROTATOR_REGISTRY_CLASS_HASH: JWK_REGISTRY_CLASS,
+  ROTATOR_REGISTRY_BLOCK: '1000',
+};
+const CONFIG: MainnetRotatorConfig = parseMainnetEnv(ENV);
+
+const jwk = (kid: string, n = TEST_JWK.n, extra: Record<string, string> = {}) => ({ kid, kty: 'RSA', alg: 'RS256', use: 'sig', e: 'AQAB', n, ...extra });
+const withBytes = (edit: (b: Buffer) => void) => { const b = Buffer.from(TEST_JWK.n, 'base64url'); edit(b); return b.toString('base64url'); };
+/** Another valid odd 2048-bit modulus. */
+const OTHER_N = withBytes((b) => { b[200] ^= 0x55; });
+const EVEN_N = withBytes((b) => { b[255] &= 0xfe; });
+const SHORT_TOP_N = withBytes((b) => { b[0] &= 0x7f; });
+const LIMBS = modulusLimbs(TEST_JWK.n);
+const OTHER_LIMBS = modulusLimbs(OTHER_N);
+
+const setKeyCall = (kid: string, limbs = LIMBS, variant = 0, registry = MAINNET_REGISTRY_PIN): Call => ({
+  contractAddress: registry, entrypoint: 'set_key', calldata: CallData.compile([variant, byteArray.byteArrayFromString(kid), ...limbs]),
+});
+
+/** The mainnet registry, the key-writer account and Google, in memory. */
+function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint } = {}) {
+  const storage = new Map<string, bigint[]>(Object.entries(initial));
+  const roles = new Map<string, boolean>([[KEY_WRITER_ROLE, true], [DEFAULT_ADMIN_ROLE, false], [REVOKER_ROLE, false]]);
+  const chain = { classHash: JWK_REGISTRY_CLASS, publicKey: PUBLIC_KEY };
+  const sent: Call[][] = [];
+  const executed: { resourceBounds: unknown; tip: bigint }[] = [];
+  const provider = {
+    getEvents: async () => ({ events: [] }),
+    getClassHashAt: async () => chain.classHash,
+    callContract: async ({ entrypoint, calldata }: { contractAddress: string; entrypoint: string; calldata: string[] }) => {
+      if (entrypoint === 'has_role') return [[...roles].some(([role, held]) => held && BigInt(role) === BigInt(calldata[0]!)) ? '0x1' : '0x0'];
+      if (entrypoint === 'get_public_key') return ozEthPublicKeyCalldata(chain.publicKey);
+      if (entrypoint === 'get_key') {
+        const kid = byteArray.stringFromByteArray({ data: [], pending_word: calldata[calldata.length - 2]!, pending_word_len: Number(calldata[calldata.length - 1]) });
+        const key = storage.get(kid);
+        if (!key) throw new Error("execution failed: 'UNKNOWN_KID'");
+        return key.map((limb) => '0x' + limb.toString(16));
+      }
+      throw new Error('unexpected call ' + entrypoint);
+    },
+    waitForTransaction: async () => ({}),
+  };
+  // ~0.03 STRK by default: 1e6 l2 gas at 3e10 fri.
+  const fee = opts.fee ?? 30_000_000_000_000_000n;
+  const account = {
+    estimateInvokeFee: async () => ({ unit: 'FRI', resourceBounds: {
+      l1_gas: { max_amount: 0n, max_price_per_unit: 0n },
+      l2_gas: { max_amount: 1_000_000n, max_price_per_unit: fee / 1_000_000n },
+      l1_data_gas: { max_amount: 0n, max_price_per_unit: 0n },
+    } }),
+    execute: async (calls: Call[], details: { resourceBounds: unknown; tip: bigint }) => {
+      sent.push(calls);
+      executed.push(details);
+      for (const call of calls) {
+        const data = call.calldata as string[];
+        storage.set(byteArray.stringFromByteArray({ data: [], pending_word: data[2]!, pending_word_len: Number(data[3]) }), data.slice(4).map(BigInt));
+      }
+      return { transaction_hash: '0xabc' };
+    },
+  };
+  const ctx: Ctx = {
+    registryContractAddress: CONFIG.registry,
+    fromBlock: CONFIG.fromBlock,
+    provider,
+    registryOwner: keyWriterSubmitter({ account, provider: provider as never, config: CONFIG }),
+    mainnet: { registry: CONFIG.registry },
+  };
+  const publish = (keys: unknown[]) => {
+    ctx.fetchJwks = async (iss) => ({ iss, keys: keys as never, headers: new Headers({ 'cache-control': 'max-age=600' }) });
+  };
+  return { ctx, provider, account, storage, roles, chain, sent, executed, publish };
+}
+
+async function logged(work: () => Promise<unknown>): Promise<any[]> {
+  const lines: any[] = [];
+  const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+  try { await work(); } finally { setLogSink(previous); }
+  return lines;
+}
+
+const fakeKms = (publicKey = PUBLIC_KEY): ((v: string) => Secp256k1Kms) => (keyVersion) => ({
+  keyVersion,
+  describe: async () => ({ name: keyVersion, algorithm: 'EC_SIGN_SECP256K1_SHA256', protectionLevel: 'HSM', state: 'ENABLED', publicKey }),
+  signDigest: async () => { throw new Error('not in these tests'); },
+});
+
+describe('pins', () => {
+  test('the pinned registry is the one the operator tooling pins (networks.ts MAINNET_PINS)', async () => {
+    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/aws/registry-admin/networks.ts`).text();
+    const block = source.slice(source.indexOf('export const MAINNET_PINS'), source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
+    expect(BigInt(/\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_ADMIN));
+    expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_PIN));
+    expect(MAINNET_PINS.registryClass).toBe(JWK_REGISTRY_CLASS);
+  });
+});
+
+describe('startup refusals on SN_MAIN', () => {
+  test('each required variable is required; there is no fallback', () => {
+    for (const name of Object.keys(ENV)) {
+      const env: Record<string, string | undefined> = { ...ENV, [name]: undefined, SN_MAIN_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN };
+      expect(() => parseMainnetEnv(env)).toThrow(`ROTATOR_MAINNET_CONFIG_MISSING: ${name}`);
+    }
+  });
+
+  test('a raw private key is refused', () => {
+    expect(() => parseMainnetEnv({ ...ENV, OWNER_PRIVATE_KEY: '0x1' })).toThrow('ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN');
+  });
+
+  test('a registry other than the pinned one is refused, configured or in SN_MAIN_REGISTRY_ADDRESS', () => {
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_REGISTRY_ADDRESS: '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237' })).toThrow('ROTATOR_REGISTRY_NOT_PINNED');
+    expect(() => parseMainnetEnv({ ...ENV, SN_MAIN_REGISTRY_ADDRESS: '0x1234' })).toThrow('ROTATOR_REGISTRY_CONFLICT');
+  });
+
+  test('a class other than the pinned JwkRegistry class is refused', () => {
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_REGISTRY_CLASS_HASH: '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506' })).toThrow('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
+  });
+
+  test('the fee cap defaults to 1 STRK and cannot exceed 5 STRK', () => {
+    expect(CONFIG.maxFeeFri).toBe(DEFAULT_MAX_FEE_FRI);
+    expect(parseMainnetEnv({ ...ENV, ROTATOR_MAX_FEE_FRI: String(2n * STRK) }).maxFeeFri).toBe(2n * STRK);
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_MAX_FEE_FRI: String(6n * STRK) })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID');
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_MAX_FEE_FRI: '0' })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID');
+  });
+
+  test('a key version that is not a full version name is refused', () => {
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_KMS_KEY_VERSION: KEY_VERSION.replace(/\/cryptoKeyVersions\/1$/, '') })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID');
+  });
+
+  test('the class on chain must be the configured class', async () => {
+    const { provider, chain } = mainnet();
+    chain.classHash = '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506';
+    await expect(mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 })).rejects.toThrow('ROTATOR_REGISTRY_CLASS_MISMATCH');
+  });
+
+  test('an account without KEY_WRITER_ROLE is refused', async () => {
+    const { provider, roles } = mainnet();
+    roles.set(KEY_WRITER_ROLE, false);
+    await expect(mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 })).rejects.toThrow('ROTATOR_NOT_KEY_WRITER');
+  });
+
+  test('an account that also holds DEFAULT_ADMIN_ROLE or REVOKER_ROLE is refused', async () => {
+    for (const role of [DEFAULT_ADMIN_ROLE, REVOKER_ROLE]) {
+      const { provider, roles } = mainnet();
+      roles.set(role, true);
+      await expect(mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 })).rejects.toThrow('ROTATOR_ACCOUNT_OVERPRIVILEGED');
+    }
+  });
+
+  test('an account whose on-chain key is not the KMS key is refused', async () => {
+    const { provider, chain } = mainnet();
+    chain.publicKey = '0x' + secp256k1.Point.BASE.double().toHex(false);
+    await expect(mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 })).rejects.toThrow('RELAYER_PUBLIC_KEY_MISMATCH');
+  });
+
+  test('a key-writer-only account on the pinned registry starts', async () => {
+    const { provider } = mainnet();
+    const { config, signer } = await mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 });
+    expect(config.registry).toBe(CONFIG.registry);
+    expect(signer).toBeInstanceOf(KeyWriterSigner);
+  });
+});
+
+describe('Google keys on mainnet', () => {
+  test('a new Google kid produces exactly one set_key call, on the pinned registry, with bounded fees', async () => {
+    const { ctx, sent, executed, storage, publish } = mainnet({ 'kid-1': LIMBS });
+    publish([jwk('kid-1'), jwk('kid-2', OTHER_N)]);
+    const lines = await logged(() => syncOnce(ctx, GOOGLE));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toEqual([setKeyCall('kid-2', OTHER_LIMBS)]);
+    expect(storage.get('kid-2')).toEqual(OTHER_LIMBS);
+    expect(executed[0]!.tip).toBe(0n);
+    expect(executed[0]!.resourceBounds).toMatchObject({ l2_gas: { max_amount: 1_000_000n } });
+    expect(lines.find((l) => l.event === 'registry_updated')).toMatchObject({ added: 1, replaced: 0, removed: 0 });
+  });
+
+  test('a non-Google issuer is refused before anything is read', async () => {
+    const { ctx, sent, publish } = mainnet();
+    publish([jwk('kid-1')]);
+    let reads = 0;
+    ctx.provider.getEvents = async () => { reads += 1; return { events: [] }; };
+    await expect(syncOnce(ctx, APPLE)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
+    expect(reads).toBe(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('ineligible keys are never written: wrong alg, use, exponent, size, even or short modulus, bad kid, duplicate kid', async () => {
+    const { ctx, sent, publish } = mainnet();
+    publish([
+      jwk('alg', TEST_JWK.n, { alg: 'RS512' }),
+      jwk('use', TEST_JWK.n, { use: 'enc' }),
+      jwk('exp', TEST_JWK.n, { e: 'AQAC' }),
+      jwk('size', Buffer.from(TEST_JWK.n, 'base64url').subarray(0, 255).toString('base64url')),
+      jwk('even', EVEN_N),
+      jwk('top-bit', SHORT_TOP_N),
+      jwk('padded', TEST_JWK.n + '='),
+      jwk('has space'),
+      jwk('dup'), jwk('dup', OTHER_N),
+    ]);
+    const lines = await logged(() => syncOnce(ctx, GOOGLE));
+    expect(sent).toHaveLength(0);
+    const reasons = Object.fromEntries(lines.filter((l) => l.event === 'issuer_key_ineligible').map((l) => [l.kid, l.reason]));
+    expect(reasons).toEqual({ alg: 'not_rs256_sig', use: 'not_rs256_sig', exp: 'exponent', size: 'modulus', even: 'modulus', 'top-bit': 'modulus', padded: 'modulus', 'has space': 'kid', dup: 'duplicate_kid' });
+  });
+
+  test('a kid the registry holds with different material is not overwritten; it is logged at error level', async () => {
+    const { ctx, sent, storage, publish } = mainnet({ 'kid-1': LIMBS });
+    publish([jwk('kid-1', OTHER_N)]);
+    const lines = await logged(() => syncOnce(ctx, GOOGLE));
+    expect(sent).toHaveLength(0);
+    expect(storage.get('kid-1')).toEqual(LIMBS);
+    expect(lines.find((l) => l.event === 'key_material_changed_not_replaced')).toMatchObject({ level: 'error', kid: 'kid-1' });
+  });
+
+  test('a kid Google retired is not removed', async () => {
+    const { ctx, sent, storage, publish } = mainnet({ 'kid-1': LIMBS, 'kid-old': OTHER_LIMBS });
+    // The retired kid is only known from the registry's events.
+    ctx.provider.getEvents = async () => ({ events: [{ keys: [KEY_SET_SELECTOR], data: CallData.compile([byteArray.byteArrayFromString(GOOGLE), byteArray.byteArrayFromString('kid-old')]) as string[] }] });
+    publish([jwk('kid-1')]);
+    const lines = await logged(() => syncOnce(ctx, GOOGLE));
+    expect(sent).toHaveLength(0);
+    expect(storage.get('kid-old')).toEqual(OTHER_LIMBS);
+    expect(lines.find((l) => l.event === 'retired_key_not_removed')).toMatchObject({ level: 'warn', kid: 'kid-old' });
+  });
+
+  test('a fee estimate above the cap is refused and nothing is sent', async () => {
+    const { ctx, sent, publish } = mainnet({}, { fee: 2n * STRK });
+    publish([jwk('kid-1')]);
+    const lines = await logged(async () => { await expect(syncOnce(ctx, GOOGLE)).rejects.toThrow('ROTATOR_FEE_ABOVE_CAP'); });
+    expect(sent).toHaveLength(0);
+    expect(lines.some((l) => l.event === 'rotator_fee_above_cap' && l.level === 'error')).toBe(true);
+  });
+
+  test('roles and class are checked again before each transaction', async () => {
+    const { ctx, sent, roles, publish } = mainnet();
+    publish([jwk('kid-1')]);
+    roles.set(DEFAULT_ADMIN_ROLE, true);
+    await expect(syncOnce(ctx, GOOGLE)).rejects.toThrow('ROTATOR_ACCOUNT_OVERPRIVILEGED');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a context whose registry is not the pinned one is refused', async () => {
+    const { ctx, sent, publish } = mainnet();
+    publish([jwk('kid-1')]);
+    ctx.registryContractAddress = '0x1234';
+    await expect(syncOnce(ctx, GOOGLE)).rejects.toThrow('ROTATOR_REGISTRY_NOT_PINNED');
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('the call guard', () => {
+  const R = MAINNET_REGISTRY_PIN;
+  test('accepts set_key(Google, kid, odd 2048-bit modulus) on the pinned registry', () => {
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1'), setKeyCall('kid-2', OTHER_LIMBS)], R)).not.toThrow();
+  });
+
+  test('refuses every other call', () => {
+    const refused: Call[][] = [
+      [],
+      [{ contractAddress: R, entrypoint: 'remove_key', calldata: CallData.compile([0, byteArray.byteArrayFromString('kid-1')]) }],
+      [{ contractAddress: R, entrypoint: 'grant_role', calldata: [KEY_WRITER_ROLE, ACCOUNT] }],
+      [{ contractAddress: R, entrypoint: 'upgrade', calldata: ['0x1'] }],
+      [setKeyCall('kid-1', LIMBS, 1)], // Apple
+      [setKeyCall('kid-1', LIMBS, 0, '0x1234')], // another contract
+      [setKeyCall('kid-1', modulusLimbs(EVEN_N))],
+      [{ ...setKeyCall('kid-1'), calldata: [...(setKeyCall('kid-1').calldata as string[]), '0x0'] }], // trailing felt
+      [setKeyCall('kid-1'), { contractAddress: R, entrypoint: 'remove_key', calldata: [] }],
+    ];
+    for (const calls of refused) expect(() => assertKeyWriterCalls(calls, R)).toThrow('ROTATOR_CALL_FORBIDDEN');
+  });
+
+  test('the submitter refuses a non-set_key call before estimating or sending', async () => {
+    const { account, provider, sent } = mainnet();
+    let estimates = 0;
+    const counting = { ...account, estimateInvokeFee: async (...a: Parameters<typeof account.estimateInvokeFee>) => { estimates += 1; return account.estimateInvokeFee(...a); } };
+    const submitter = keyWriterSubmitter({ account: counting, provider: provider as never, config: CONFIG });
+    await expect(submitter.execute([{ contractAddress: R, entrypoint: 'remove_key', calldata: CallData.compile([0, byteArray.byteArrayFromString('kid-1')]) }])).rejects.toThrow('ROTATOR_CALL_FORBIDDEN');
+    expect(estimates).toBe(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('the signer refuses a non-set_key call or bounds above the cap before KMS is asked', async () => {
+    let signed = 0;
+    const inner = { getPubKey: async () => '0x0', signTransaction: async () => { signed += 1; return ['0x1']; } } as never;
+    const signer = new KeyWriterSigner(inner, R, 1n * STRK);
+    const bounds = (price: bigint) => ({ l1_gas: { max_amount: 0n, max_price_per_unit: 0n }, l2_gas: { max_amount: 1_000_000n, max_price_per_unit: price }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 0n } });
+    const details = (price: bigint) => ({ resourceBounds: bounds(price), tip: 0n }) as never;
+    await expect(signer.signTransaction([{ contractAddress: R, entrypoint: 'renounce_role', calldata: [] }], details(1n))).rejects.toThrow('ROTATOR_CALL_FORBIDDEN');
+    await expect(signer.signTransaction([setKeyCall('kid-1')], details(2n * STRK / 1_000_000n))).rejects.toThrow('ROTATOR_FEE_ABOVE_CAP');
+    // A tip counts against the cap too.
+    await expect(signer.signTransaction([setKeyCall('kid-1')], { resourceBounds: bounds(STRK / 1_000_000n), tip: 1n } as never)).rejects.toThrow('ROTATOR_FEE_ABOVE_CAP');
+    await expect(signer.signMessage()).rejects.toThrow('ROTATOR_SIGNING_FORBIDDEN');
+    expect(signed).toBe(0);
+    await signer.signTransaction([setKeyCall('kid-1')], details(1n));
+    expect(signed).toBe(1);
+  });
+});
+
+describe('the strict JWKS fetch', () => {
+  const body = JSON.stringify({ keys: [jwk('kid-1')] });
+
+  test('fetches exactly Google certs with redirect: error', async () => {
+    const seen: { url: string; redirect?: string }[] = [];
+    const send = async (url: string, init?: RequestInit) => { seen.push({ url, redirect: init?.redirect }); return new Response(body, { headers: { 'cache-control': 'max-age=60' } }); };
+    const { keys } = await fetchJwksStrict(GOOGLE, send);
+    expect(keys.map((k) => k.kid)).toEqual(['kid-1']);
+    expect(seen).toEqual([{ url: CERTS, redirect: 'error' }]);
+  });
+
+  test('only Google', async () => {
+    await expect(fetchJwksStrict(APPLE, async () => new Response(body))).rejects.toThrow('WRONG_ISSUER');
+  });
+
+  test('a redirect is refused, whether fetch throws on it or returns it', async () => {
+    await expect(fetchJwksStrict(GOOGLE, async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/certs' } }))).rejects.toThrow('JWKS_REDIRECT_REFUSED');
+    await expect(fetchJwksStrict(GOOGLE, async () => { throw new TypeError('redirect mode is set to error'); })).rejects.toThrow('JWKS_FETCH_FAILED');
+  });
+
+  test('an oversized response is refused, declared or streamed', async () => {
+    const big = JSON.stringify({ keys: [jwk('kid-1')], pad: 'x'.repeat(JWKS_STRICT_MAX_BYTES) });
+    await expect(fetchJwksStrict(GOOGLE, async () => new Response(big, { headers: { 'content-length': String(big.length) } }))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
+    const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(big)); c.close(); } });
+    await expect(fetchJwksStrict(GOOGLE, async () => new Response(stream))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
+  });
+
+  test('a body that is not a key set is refused', async () => {
+    await expect(fetchJwksStrict(GOOGLE, async () => new Response('{"keys":"no"}'))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
+  });
+});

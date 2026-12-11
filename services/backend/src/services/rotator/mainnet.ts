@@ -1,0 +1,273 @@
+// Kamui: the rotator on SN_MAIN, as a KEY_WRITER_ROLE-only signer on the Foundation's JwkRegistry.
+//
+// What it may do there, and nothing else: `set_key(Google, kid, modulus)` on the pinned registry,
+// for a kid Google publishes and the registry's storage lacks. Never `remove_key`, never a role or
+// upgrade function, never a replacement (the registry refuses one too: KEY_EXISTS). A kid whose
+// stored material differs from Google's, and a kid Google no longer publishes, are logged and left
+// to the watcher and the REVOKER_ROLE holder.
+//
+// Signing reuses the relayer's Cloud KMS code (src/kms/): `gcpSecp256k1Kms` (REST client, CRC32C
+// checks, HSM / ENABLED / not-imported key) and `GcpKmsEthSigner` (V3 invoke hash -> KMS ->
+// low-s, verified against the pinned public key -> [r.low, r.high, s.low, s.high]). That 4-felt
+// signature over the transaction hash is exactly what KmsK1Admin (contracts/src/kms_admin.cairo)
+// and an OZ EthAccount verify, and both expose `get_public_key() -> (u256, u256)`, so
+// `assertRelayerAccountKey` checks the account's on-chain key against KMS as it does for the relayer.
+// `KeyWriterSigner` wraps it: the call guard and the fee cap are checked again on every hash it
+// is asked to sign, fee estimates included.
+//
+// Env (all required on SN_MAIN except ROTATOR_MAX_FEE_FRI; nothing is read from deployments.env):
+//   ROTATOR_KMS_KEY_VERSION      full Cloud KMS key *version* name (EC_SIGN_SECP256K1_SHA256, HSM)
+//   ROTATOR_ACCOUNT_ADDRESS      the key-writer account (KmsK1Admin or OZ EthAccount) for that key
+//   ROTATOR_REGISTRY_ADDRESS     must equal the pinned mainnet registry (MAINNET_REGISTRY_PIN)
+//   ROTATOR_REGISTRY_CLASS_HASH  must equal the pinned JwkRegistry class (planner JWK_REGISTRY_CLASS)
+//                                and the class deployed at the registry
+//   ROTATOR_REGISTRY_BLOCK       block the registry was deployed at (event scan start)
+//   ROTATOR_MAX_FEE_FRI          per-transaction ceiling, default 1 STRK, at most 5 STRK
+// OWNER_PRIVATE_KEY must be unset on SN_MAIN: a raw key is refused.
+import type { Call, InvocationsSignerDetails, RpcProvider, Signature, SignerInterface } from 'starknet';
+import { CallData } from 'starknet';
+import { ISSUERS } from '../../jwk/verification';
+import { GCP_KEY_VERSION, gcpSecp256k1Kms, type Secp256k1Kms } from '../../kms/gcp-kms';
+import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
+import { assertRelayerAccountKey } from '../../kms/relayer-signer';
+import { log } from '../../log';
+import {
+  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID,
+  maxFeeFri, udcDeploy, type Bounds,
+} from '../../scripts/mainnet-registry-plan';
+
+export const GOOGLE = ISSUERS[0];
+const STRK = 10n ** 18n;
+export const DEFAULT_MAX_FEE_FRI = 1n * STRK;
+/** The operator tooling's hard ceiling (infra/aws/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
+export const MAX_FEE_CEILING_FRI = 5n * STRK;
+
+/**
+ * The mainnet KmsK1Admin that deploys and first owns the registry: the planner's
+ * udcDeploy(KMS_K1_ADMIN_CLASS, ADMIN_SALT, key) for the mainnet registry-admin key, as
+ * networks.ts MAINNET_PINS.account. Public, on chain. Only an input to the registry address.
+ */
+export const MAINNET_REGISTRY_ADMIN = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
+/** The Foundation registry: derived like the planner does, so it follows JWK_REGISTRY_CLASS. */
+export const MAINNET_REGISTRY_PIN = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [MAINNET_REGISTRY_ADMIN]).address;
+export const MAINNET_REGISTRY_CLASS_PIN = JWK_REGISTRY_CLASS;
+
+export type MainnetPins = { registry: string; registryClass: string };
+export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN };
+
+export type MainnetRotatorConfig = {
+  keyVersion: string;
+  account: string;
+  registry: string;
+  registryClass: string;
+  fromBlock: number;
+  maxFeeFri: bigint;
+};
+
+const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
+const ADDRESS_BOUND = 1n << 251n;
+const HEX = /^0x[0-9a-fA-F]{1,64}$/;
+const same = (a: string, b: string) => BigInt(a) === BigInt(b);
+const hex = (n: bigint) => '0x' + n.toString(16);
+
+/** Reads and checks the SN_MAIN configuration. No defaults except the fee cap; no fallbacks. */
+export function parseMainnetEnv(env: Record<string, string | undefined>, pins: MainnetPins = MAINNET_PINS): MainnetRotatorConfig {
+  if (env.OWNER_PRIVATE_KEY) throw new Error('ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN');
+  const required = (name: string) => {
+    const value = env[name];
+    if (!value) throw new Error(`ROTATOR_MAINNET_CONFIG_MISSING: ${name}`);
+    return value;
+  };
+  const felt = (name: string, bound: bigint) => {
+    const value = required(name);
+    if (!HEX.test(value) || BigInt(value) === 0n || BigInt(value) >= bound) throw new Error(`ROTATOR_MAINNET_CONFIG_INVALID: ${name}`);
+    return hex(BigInt(value));
+  };
+
+  const keyVersion = required('ROTATOR_KMS_KEY_VERSION');
+  if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_KMS_KEY_VERSION');
+  const account = felt('ROTATOR_ACCOUNT_ADDRESS', ADDRESS_BOUND);
+  const registry = felt('ROTATOR_REGISTRY_ADDRESS', ADDRESS_BOUND);
+  const registryClass = felt('ROTATOR_REGISTRY_CLASS_HASH', FIELD);
+  const block = required('ROTATOR_REGISTRY_BLOCK');
+  if (!/^(0|[1-9][0-9]{0,11})$/.test(block)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_REGISTRY_BLOCK');
+
+  if (!same(registry, pins.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
+  if (!same(registryClass, pins.registryClass)) throw new Error('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
+  // deployments.env or the deployment may also name a mainnet registry; it must be the same one.
+  if (env.SN_MAIN_REGISTRY_ADDRESS && (!HEX.test(env.SN_MAIN_REGISTRY_ADDRESS) || !same(env.SN_MAIN_REGISTRY_ADDRESS, registry)))
+    throw new Error('ROTATOR_REGISTRY_CONFLICT');
+  if (same(account, registry)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_ACCOUNT_ADDRESS');
+
+  let maxFee = DEFAULT_MAX_FEE_FRI;
+  if (env.ROTATOR_MAX_FEE_FRI) {
+    if (!/^[1-9][0-9]{0,30}$/.test(env.ROTATOR_MAX_FEE_FRI)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
+    maxFee = BigInt(env.ROTATOR_MAX_FEE_FRI);
+  }
+  if (maxFee > MAX_FEE_CEILING_FRI) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
+
+  return { keyVersion, account, registry, registryClass, fromBlock: Number(block), maxFeeFri: maxFee };
+}
+
+type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
+
+/**
+ * The registry is the configured class, and the account holds KEY_WRITER_ROLE and neither
+ * DEFAULT_ADMIN_ROLE nor REVOKER_ROLE. Checked at startup and again before every transaction.
+ */
+export async function assertRegistryState(provider: RegistryReader, config: Pick<MainnetRotatorConfig, 'registry' | 'registryClass' | 'account'>): Promise<void> {
+  let classHash: string;
+  try { classHash = await provider.getClassHashAt(config.registry, 'latest'); }
+  catch { throw new Error('ROTATOR_REGISTRY_UNAVAILABLE'); }
+  if (typeof classHash !== 'string' || !HEX.test(classHash) || !same(classHash, config.registryClass)) throw new Error('ROTATOR_REGISTRY_CLASS_MISMATCH');
+
+  const hasRole = async (role: string) => {
+    let result: string[];
+    try { result = await provider.callContract({ contractAddress: config.registry, entrypoint: 'has_role', calldata: [role, config.account] }, 'latest'); }
+    catch { throw new Error('ROTATOR_REGISTRY_UNAVAILABLE'); }
+    if (!Array.isArray(result) || result.length !== 1 || typeof result[0] !== 'string' || !HEX.test(result[0]) || BigInt(result[0]) > 1n)
+      throw new Error('ROTATOR_ROLE_MALFORMED');
+    return BigInt(result[0]) === 1n;
+  };
+  if (!(await hasRole(KEY_WRITER_ROLE))) throw new Error('ROTATOR_NOT_KEY_WRITER');
+  if ((await hasRole(DEFAULT_ADMIN_ROLE)) || (await hasRole(REVOKER_ROLE))) throw new Error('ROTATOR_ACCOUNT_OVERPRIVILEGED');
+}
+
+function forbidden(): never { throw new Error('ROTATOR_CALL_FORBIDDEN'); }
+
+/**
+ * The last check before anything is signed or sent: every call is `set_key` on the pinned
+ * registry with the Google variant, a printable-ASCII kid ByteArray and 24 u96 limbs of an odd
+ * 2048-bit modulus, and nothing more. Anything else throws ROTATOR_CALL_FORBIDDEN.
+ */
+export function assertKeyWriterCalls(calls: Call[], registry: string): void {
+  if (!Array.isArray(calls) || calls.length === 0) forbidden();
+  for (const call of calls) {
+    if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
+    if (call.entrypoint !== 'set_key') forbidden();
+    let data: bigint[];
+    try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
+    let i = 0;
+    const next = () => (i < data.length ? data[i++]! : forbidden());
+    if (next() !== BigInt(GOOGLE.variant)) forbidden();
+    // kid: ByteArray [full words, ...words, pending word, pending length], printable ASCII, no spaces.
+    const words = next();
+    if (words > 16n) forbidden();
+    const bytes: number[] = [];
+    const push = (word: bigint, size: number) => {
+      if (word >> BigInt(8 * size) !== 0n) forbidden();
+      for (let b = size - 1; b >= 0; b--) bytes.push(Number((word >> BigInt(8 * b)) & 0xffn));
+    };
+    for (let w = 0n; w < words; w++) push(next(), 31);
+    const pending = next(), size = next();
+    if (size >= 31n) forbidden();
+    push(pending, Number(size));
+    if (bytes.length === 0 || bytes.some((byte) => byte < 0x21 || byte > 0x7e)) forbidden();
+    let n = 0n;
+    for (let limb = 0; limb < 24; limb++) {
+      const value = next();
+      if (value < 0n || value >> 96n !== 0n) forbidden();
+      n |= value << (96n * BigInt(limb));
+    }
+    if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
+    if (i !== data.length) forbidden();
+  }
+}
+
+type BoundsLike = Record<'l1_gas' | 'l2_gas' | 'l1_data_gas', { max_amount: unknown; max_price_per_unit: unknown }>;
+
+/** Bounds as bigints, or ROTATOR_FEE_INVALID for anything missing or not an integer. */
+export function boundsOf(raw: unknown): Bounds {
+  const out = {} as Bounds;
+  const r = raw as Partial<BoundsLike> | undefined;
+  for (const name of ['l1_gas', 'l2_gas', 'l1_data_gas'] as const) {
+    const bound = r?.[name];
+    try {
+      const amount = BigInt(bound!.max_amount as bigint), price = BigInt(bound!.max_price_per_unit as bigint);
+      if (amount < 0n || price < 0n) throw new Error();
+      out[name] = { max_amount: amount, max_price_per_unit: price };
+    } catch { throw new Error('ROTATOR_FEE_INVALID'); }
+  }
+  return out;
+}
+
+/** The most `bounds` and `tip` can cost (planner `maxFeeFri`); throws ROTATOR_FEE_ABOVE_CAP above `cap`. */
+export function assertFeeWithinCap(bounds: unknown, tip: unknown, cap: bigint): bigint {
+  let t: bigint;
+  try { t = BigInt((tip ?? 0) as bigint); } catch { throw new Error('ROTATOR_FEE_INVALID'); }
+  if (t < 0n) throw new Error('ROTATOR_FEE_INVALID');
+  const most = maxFeeFri(boundsOf(bounds), t);
+  if (most > cap) throw new Error('ROTATOR_FEE_ABOVE_CAP');
+  return most;
+}
+
+/**
+ * The KMS signer behind the call guard and the fee cap. Invokes only: no typed messages, no
+ * declare, no account deployment.
+ */
+export class KeyWriterSigner implements SignerInterface {
+  constructor(private readonly inner: SignerInterface, private readonly registry: string, private readonly cap: bigint) {}
+
+  getPubKey(): Promise<string> { return this.inner.getPubKey(); }
+
+  async signTransaction(calls: Call[], details: InvocationsSignerDetails): Promise<Signature> {
+    assertKeyWriterCalls(calls, this.registry);
+    assertFeeWithinCap(details.resourceBounds, details.tip, this.cap);
+    return this.inner.signTransaction(calls, details);
+  }
+
+  async signMessage(): Promise<Signature> { throw new Error('ROTATOR_SIGNING_FORBIDDEN'); }
+  async signDeployAccountTransaction(): Promise<Signature> { throw new Error('ROTATOR_SIGNING_FORBIDDEN'); }
+  async signDeclareTransaction(): Promise<Signature> { throw new Error('ROTATOR_SIGNING_FORBIDDEN'); }
+}
+
+/** What the submitter needs from a starknet.js Account. */
+export type KeyWriterAccount = {
+  estimateInvokeFee(calls: Call[], details: { skipValidate?: boolean; tip?: bigint }): Promise<{ resourceBounds: unknown; unit?: string }>;
+  execute(calls: Call[], details: { resourceBounds: Bounds; tip: bigint }): Promise<{ transaction_hash: string }>;
+};
+
+/**
+ * `registryOwner.execute` on mainnet: guard, registry state again, fee estimate (with
+ * `__validate__`, so the KMS signature's cost is in it), refusal above the cap, then the
+ * transaction with exactly those resource bounds and no tip, so it cannot cost more than the cap.
+ */
+export function keyWriterSubmitter(deps: { account: KeyWriterAccount; provider: RegistryReader; config: MainnetRotatorConfig }) {
+  const { account, provider, config } = deps;
+  return {
+    async execute(calls: Call[]): Promise<{ transaction_hash: string }> {
+      assertKeyWriterCalls(calls, config.registry);
+      await assertRegistryState(provider, config);
+      const estimate = await account.estimateInvokeFee(calls, { skipValidate: false, tip: 0n });
+      if (estimate.unit !== undefined && estimate.unit !== 'FRI') throw new Error('ROTATOR_FEE_INVALID');
+      const resourceBounds = boundsOf(estimate.resourceBounds);
+      try { assertFeeWithinCap(resourceBounds, 0n, config.maxFeeFri); }
+      catch (e) {
+        log('error', 'rotator_fee_above_cap', { max_fee_fri: maxFeeFri(resourceBounds).toString(), cap_fri: config.maxFeeFri.toString() });
+        throw e;
+      }
+      return account.execute(calls, { resourceBounds, tip: 0n });
+    },
+  };
+}
+
+/**
+ * SN_MAIN startup: configuration, then the KMS key (HSM, enabled, generated in KMS), the
+ * account's on-chain key, the registry's class and the account's roles. Fails closed; reads no
+ * private key. Returns the guarded signer for `new Account(...)`.
+ */
+export async function mainnetStartup(deps: {
+  env: Record<string, string | undefined>;
+  provider: RegistryReader;
+  kms?: (keyVersion: string) => Secp256k1Kms;
+  pins?: MainnetPins;
+  retryMs?: number;
+}): Promise<{ config: MainnetRotatorConfig; signer: KeyWriterSigner }> {
+  const config = parseMainnetEnv(deps.env, deps.pins);
+  const kms = (deps.kms ?? ((name: string) => gcpSecp256k1Kms(name)))(config.keyVersion);
+  const { publicKey } = await kms.describe();
+  const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: SN_MAIN_CHAIN_ID });
+  await assertRelayerAccountKey(deps.provider, config.account, publicKey, 3, deps.retryMs ?? 2_000);
+  await assertRegistryState(deps.provider, config);
+  return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri) };
+}

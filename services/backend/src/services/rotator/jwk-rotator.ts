@@ -12,17 +12,33 @@
 //   ok when every issuer has synced at least once and its last attempt succeeded.
 // GET /live => { ok: true } whenever the process is up (Kamui).
 //
-// Env: 
-// - RPC_URL, 
-// - OWNER_ADDRESS, 
+// Env (every chain but SN_MAIN, e.g. Sepolia; unchanged):
+// - RPC_URL,
+// - OWNER_ADDRESS,
 // - OWNER_PRIVATE_KEY
-// - <CHAIN>_REGISTRY_ADDRESS 
+// - <CHAIN>_REGISTRY_ADDRESS
 // - <CHAIN>_REGISTRY_BLOCK.
+//
+// SN_MAIN (mainnet.ts): a KEY_WRITER_ROLE-only signer whose secp256k1 key is in Cloud KMS.
+// - Google only; its keys fetched strictly (exact URL, no redirect, size cap) and filtered as the
+//   operator tooling does (RS256, e = 65537, odd 2048-bit modulus, unique printable kid).
+// - Sends only `set_key(Google, kid, modulus)` to the pinned registry, for kids its storage lacks.
+//   A kid whose stored material differs, or that Google retired, is logged and left alone: no
+//   remove_key, no replacement (the registry refuses overwrites: KEY_EXISTS), no role or upgrade call.
+// - Every call passes `assertKeyWriterCalls` before it is estimated, signed and sent.
+// - Fee estimated per transaction; refused above ROTATOR_MAX_FEE_FRI (default 1 STRK, max 5 STRK);
+//   the transaction carries those resource bounds, so it cannot cost more.
+// - Startup refuses OWNER_PRIVATE_KEY, and needs ROTATOR_KMS_KEY_VERSION, ROTATOR_ACCOUNT_ADDRESS,
+//   ROTATOR_REGISTRY_ADDRESS (= the pinned registry), ROTATOR_REGISTRY_CLASS_HASH (= the pinned
+//   class = the class on chain) and ROTATOR_REGISTRY_BLOCK; then checks the KMS key, the account's
+//   on-chain key, and that the account has KEY_WRITER_ROLE and neither DEFAULT_ADMIN_ROLE nor
+//   REVOKER_ROLE. Class and roles are checked again before every transaction.
 
 import { Account, CallData, byteArray, type Call } from 'starknet';
 import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
-import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey } from '../../jwk/modulus';
-import { ISSUERS, fetchJwks, type IssuerJwks } from '../../jwk/verification';
+import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, strictEligibleKeys } from '../../jwk/modulus';
+import { ISSUERS, fetchJwks, fetchJwksStrict, type IssuerJwks } from '../../jwk/verification';
+import { GOOGLE, assertKeyWriterCalls, keyWriterSubmitter, mainnetStartup } from './mainnet';
 import { errorCode, log } from '../../log';
 import { secretSource } from '../../secrets';
 import { assertRestoreReady } from '../../storage/restore-fence';
@@ -52,6 +68,11 @@ export type Ctx = {
   registryContractAddress: string;
   fromBlock: number;
   fetchJwks?: (iss: string) => Promise<IssuerJwks>;
+  /**
+   * Mainnet key-writer mode (mainnet.ts): Google only, strict fetch and filter, additions only,
+   * every call guarded. `registry` is the pinned registry and must be `registryContractAddress`.
+   */
+  mainnet?: { registry: string };
 };
 
 export type SyncPlan = { add: string[]; replace: string[]; remove: string[] };
@@ -101,8 +122,20 @@ const hex = (value: bigint) => '0x' + value.toString(16);
  *   users. It happens only when the stored limbs differ, and it is logged at error level.
  */
 export async function syncOnce(ctx: Ctx, iss: string) {
-  const { keys, headers } = await (ctx.fetchJwks ?? fetchJwks)(iss);
-  const upToDateKeys = filterEligibleKeys(keys);
+  const mainnet = ctx.mainnet;
+  if (mainnet) {
+    if (iss !== GOOGLE.iss) throw new Error('ROTATOR_ISSUER_FORBIDDEN');
+    if (BigInt(ctx.registryContractAddress) !== BigInt(mainnet.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
+  }
+  const { keys, headers } = await (ctx.fetchJwks ?? (mainnet ? (i: string) => fetchJwksStrict(i) : fetchJwks))(iss);
+  let upToDateKeys: Map<string, bigint[]>;
+  if (mainnet) {
+    const { eligible, ineligible } = strictEligibleKeys(keys);
+    for (const { kid, reason } of ineligible) log('warn', 'issuer_key_ineligible', { iss, kid, reason });
+    upToDateKeys = eligible;
+  } else {
+    upToDateKeys = filterEligibleKeys(keys);
+  }
   const issuer = ISSUERS.find((i) => i.iss === iss)!.variant;
 
   // The latest event per kid: the hash of the last key set, or null after a removal.
@@ -137,6 +170,8 @@ export async function syncOnce(ctx: Ctx, iss: string) {
     calldata: CallData.compile([issuer, kidCalldata(kid)]),
   });
 
+  if (mainnet) return mainnetSync(ctx, iss, plan, setKey, stored, upToDateKeys, headers);
+
   for (const kid of plan.replace) {
     log('error', 'key_material_changed', {
       iss,
@@ -155,6 +190,31 @@ export async function syncOnce(ctx: Ctx, iss: string) {
     const tx = await submitKeyUpdates(ctx, calls);
     log(plan.replace.length ? 'error' : 'info', 'registry_updated', { iss, added: plan.add.length, replaced: plan.replace.length, removed: plan.remove.length, tx });
   }
+  return extractRefreshDelay(headers);
+}
+
+/** Mainnet: additions only. Replacements and removals are reported, never sent. */
+async function mainnetSync(ctx: Ctx, iss: string, plan: SyncPlan, setKey: (kid: string) => Call, stored: Map<string, bigint[] | null>, upToDateKeys: Map<string, bigint[]>, headers: Headers) {
+  for (const kid of plan.replace) {
+    log('error', 'key_material_changed_not_replaced', {
+      iss,
+      kid,
+      old_hash: hex(modulusHash(stored.get(kid)!)),
+      new_hash: hex(modulusHash(upToDateKeys.get(kid)!)),
+      note: 'the issuer publishes different key material under a kid the registry holds; the mainnet rotator never overwrites: the REVOKER_ROLE holder must remove_key, then the rotator sets the new key',
+    });
+  }
+  for (const kid of plan.remove) {
+    log('warn', 'retired_key_not_removed', { iss, kid, note: 'the issuer no longer publishes this kid; the mainnet rotator never removes keys' });
+  }
+  const calls = plan.add.map(setKey);
+  if (calls.length === 0) {
+    log('info', 'registry_in_sync', { iss, keys: upToDateKeys.size, not_replaced: plan.replace.length, not_removed: plan.remove.length });
+    return extractRefreshDelay(headers);
+  }
+  assertKeyWriterCalls(calls, ctx.mainnet!.registry);
+  const tx = await submitKeyUpdates(ctx, calls);
+  log('info', 'registry_updated', { iss, added: plan.add.length, replaced: 0, removed: 0, tx });
   return extractRefreshDelay(headers);
 }
 
@@ -190,18 +250,37 @@ async function main(): Promise<void> {
   const provider = makeProvider();
   const { chain, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
-  const ctx: Ctx = {
-    assertPaidAvailable: () => assertRestoreReady(process.env),
-    provider,
-    registryOwner: new Account({
+  let ctx: Ctx;
+  let issuers: readonly string[] = ISSUERS.map((i) => i.iss);
+  if (chain === 'SN_MAIN') {
+    // Nothing is signed before the node is known to be on mainnet.
+    await confirmed;
+    const { config, signer } = await mainnetStartup({ env: process.env, provider });
+    const account = new Account({ provider, address: config.account, signer, cairoVersion: '1' });
+    ctx = {
+      assertPaidAvailable: () => assertRestoreReady(process.env),
       provider,
-      address: env('OWNER_ADDRESS'),
-      // Kamui: through the secret source (secrets.ts).
-      signer: await secretSource().get('OWNER_PRIVATE_KEY'),
-    }),
-    registryContractAddress: env(`${chain}_REGISTRY_ADDRESS`),
-    fromBlock: Number(env(`${chain}_REGISTRY_BLOCK`)),
-  };
+      registryOwner: keyWriterSubmitter({ account, provider, config }),
+      registryContractAddress: config.registry,
+      fromBlock: config.fromBlock,
+      mainnet: { registry: config.registry },
+    };
+    issuers = [GOOGLE.iss];
+    log('info', 'rotator_mainnet_key_writer', { account: config.account, registry: config.registry, max_fee_fri: config.maxFeeFri.toString() });
+  } else {
+    ctx = {
+      assertPaidAvailable: () => assertRestoreReady(process.env),
+      provider,
+      registryOwner: new Account({
+        provider,
+        address: env('OWNER_ADDRESS'),
+        // Kamui: through the secret source (secrets.ts).
+        signer: await secretSource().get('OWNER_PRIVATE_KEY'),
+      }),
+      registryContractAddress: env(`${chain}_REGISTRY_ADDRESS`),
+      fromBlock: Number(env(`${chain}_REGISTRY_BLOCK`)),
+    };
+  }
   const once = process.argv.includes('--once');
 
   if (!once) {
@@ -217,7 +296,7 @@ async function main(): Promise<void> {
     log('info', 'rotator_started', { port: server.port ?? 0, chain });
   }
 
-  await Promise.all(ISSUERS.map((i) => syncForever(ctx, i.iss, once)));
+  await Promise.all(issuers.map((iss) => syncForever(ctx, iss, once)));
 }
 
-if (import.meta.main) void main().catch(() => { log('error', 'rotator_startup_failed'); process.exit(1); });
+if (import.meta.main) void main().catch((e) => { log('error', 'rotator_startup_failed', { error: errorCode(e) }); process.exit(1); });

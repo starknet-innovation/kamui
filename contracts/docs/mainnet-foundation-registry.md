@@ -4,7 +4,7 @@ Status: **prepared, nothing sent.** Every transaction below is unsigned. Adrien 
 
 Decided 10 December 2026: production mainnet gets a Foundation-owned `JwkRegistry` and a new `KamuiAccount` class compiled for it. Carlos's registry `0x1c3441b8…f8237` and class `0x10af11fa…52d0` stay proof artifacts (`mainnet-proof.md`, `mainnet-proof-final-class.md`).
 
-The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19293464**, after the registry got its `KEY_WRITER_ROLE`, its delayed upgrade and its delayed key-writer grant (see [Roles](#roles)). The registry class, the registry address and the KamuiAccount class changed again when the registry got its delayed revoker removal. **Everything was read again at block 19298752** (10 December 2026), on main at `e86b0a0` with the class `0x471aadfa…409a`: the addresses, the classes and compiled hashes, Google's kids, the fee table and the C1 hash below. Before you sign anything, run the planner again: fees, nonces and Google's keys change.
+The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19293464**, after the registry got its `KEY_WRITER_ROLE`, its delayed upgrade and its delayed key-writer grant (see [Roles](#roles)). The registry class, the registry address and the KamuiAccount class changed again when the registry got its delayed revoker removal. **Everything was read again at block 19298752** (10 December 2026), on main at `e86b0a0` with the class `0x471aadfa…409a`: the addresses, the classes and compiled hashes, Google's kids, the fee table and the C1 hash below. **On 11 December 2026 the registry class changed again**: `set_key` no longer overwrites a kid (decision 7, [Google key rotation on mainnet](#google-key-rotation-on-mainnet)). The registry class, the registry address and the KamuiAccount class in the table below were rebuilt offline with scarb 2.22.0 for that change and have not been read through the planner on a mainnet block; the fee figures and the C1 hash below were computed for the earlier registry address `0x75c83742…f7f6`. Before you sign anything, run the planner again: fees, nonces and Google's keys change.
 
 ## Addresses and classes
 
@@ -14,10 +14,10 @@ The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.
 | KMS admin public key | `0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d` | Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, version 1 (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Read with `infra/aws/registry-admin/gcp-admin-key.ts describe` and checked against `gcloud kms keys versions get-public-key`: they match. The full key-version name stays in the operator's private input (GCP.md). |
 | KMS admin salt | `0x6b616d75695f72656769737472795f61646d696e5f7631` (`'kamui_registry_admin_v1'`) | proposed here |
 | **KMS admin account** | **`0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f`** | `gcp-admin-key.ts describe` and the planner agree. Not deployed. |
-| JwkRegistry class | `0x471aadfa2d19911f29617e9ee1984e8facb039c708b9a24ed87c68630c9409a`, compiled class hash `0x271c10a58b419c6d82230d59e931a98de849869c16585562b9518827a3904a` | `scarb build` (scarb 2.22.0). **Not declared on mainnet**: step B0 declares it. The class declared on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
+| JwkRegistry class | `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558`, compiled class hash `0xee68a0fea1205e85eb2df2b9e578f8046cd11183c380c663b7e3d1a98182d4` (Blake2s) | `scarb build` (scarb 2.22.0), with `set_key`'s no-overwrite rule. **Not declared on mainnet**: step B0 declares it. The previous class `0x471aadfa…409a` (no such rule) was only declared on Sepolia. The class declared on mainnet on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
 | Registry salt | `0x6a776b5f72656769737472795f736e665f7631` (`'jwk_registry_snf_v1'`) | proposed here |
-| **JwkRegistry** | **`0x75c837427cece6708a244ec2280602fe8ebdc6b8928bd3e136ac9cdf5a7f7f6`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Not deployed. |
-| **KamuiAccount class** | **`0x200db6722459157b966ee13bdfa6ca89a8247f19a695f7a74f277f818687a15`**, compiled class hash `0x41c94766d2bab340621d9d340a2cd0ca3bedd65ba1c8c4712f243b32cd9e487` (Blake2s) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
+| **JwkRegistry** | **`0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Not deployed. |
+| **KamuiAccount class** | **`0x21dc6c289831ce1ee40f93b6ba95732f9ac380c14504a4d2ca48e225a36e55a`**, compiled class hash `0x568b6b34a97c1e359bec5a5b1db701503b913e68470163b01873a533c3f9bb` (Blake2s) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
 | ProverExecutor class | `0x7cd70481617236b1f51c391a7e514995ba937a11ffec590bb489d8b1f1e631a`, compiled `0x13414bad2fb13db8e7ef9bdd6ee54065f9ee936616d3e132d507010417708e7` | `scarb build`. **Not declared on mainnet** (`starknet_getClass` returns `CLASS_HASH_NOT_FOUND`). |
 | **ProverExecutor** | **`0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67`** | UDC, `unique = false`, salt `'prover_executor_v1'`, no calldata (as `deploy-executor.ts`). This is **not** Sepolia's `0x44c92150…bd4c`: today's toolchain gives a different class hash than the Sepolia deploy, although `prover_executor.cairo` has not changed. |
 
@@ -42,11 +42,11 @@ The registry has three roles (`contracts/src/jwt/registry.cairo`, `rec_aud_compo
 |---|---|---|
 | `DEFAULT_ADMIN_ROLE` (`0x0`) | revoke `DEFAULT_ADMIN_ROLE` and `KEY_WRITER_ROLE` at once; grant `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE`; `add_whitelisted`; `propose_upgrade`, then `upgrade` 48 hours later; `propose_key_writer`, then `grant_key_writer` 48 hours later; `propose_revoker_removal`, then `remove_revoker` 48 hours later, and `cancel_revoker_removal` | the governance account (a multisig, decision 9) |
 | `REVOKER_ROLE` | `remove_key`, `remove_whitelisted`, `cancel_upgrade` and `cancel_key_writer`, with no delay; `renounce_role` for itself at any time. It cannot cancel its own removal | the governance account, or a separate holder (decision 2) |
-| `KEY_WRITER_ROLE` | `initialize` (once) and `set_key` | the KMS admin |
+| `KEY_WRITER_ROLE` | `initialize` (once) and `set_key` for a kid that holds no key (`KEY_EXISTS` otherwise) | the KMS admin (manual backup) and, once onboarded, the rotator's account (decision 7) |
 
 The constructor gives its owner, the KMS admin, all three, so the registry's address still depends only on the owner. C2 then moves the first two to governance in one transaction, and the KMS admin keeps `KEY_WRITER_ROLE` only. After C2:
 - **If the Cloud KMS key is lost, disabled or destroyed**, governance withdraws the old key writer at once with `revoke_role` and names a new one in two steps 48 hours apart (see [Replacing the key writer](#replacing-the-key-writer)). Before this split, the KMS account was the only admin and nothing could replace it.
-- **The KMS key cannot upgrade the registry**, name another role holder or add a recovery audience. It can still add a key or replace an existing key's modulus, which is what decides whose tokens the accounts accept: a stolen signature with this key is still serious, and governance answers it by revoking the role.
+- **The KMS key cannot upgrade the registry**, name another role holder or add a recovery audience. It can still add a key under a new kid, which is what decides whose tokens the accounts accept: a stolen signature with this key is still serious, and governance answers it by revoking the role and the revoker by removing the key. It can no longer replace a key that is already trusted: `set_key` fails with `KEY_EXISTS` on any kid that holds a key, even with the same modulus.
 - **An upgrade takes 48 hours and is announced on chain.** `upgrade(class)` only accepts the class that `propose_upgrade(class)` announced at least `UPGRADE_DELAY` (172800 s) earlier; the proposal emits `UpgradeProposed(class_hash, ready_at)`. The admin or a revoker can drop it with `cancel_upgrade()`, so a REVOKER holder separate from governance (decision 2) is an independent brake. 
 - **A new key writer takes 48 hours too.** Without this, the admin could grant itself `KEY_WRITER_ROLE` and write a forged key in one transaction, and the upgrade delay would protect nothing. `grant_role(KEY_WRITER_ROLE, ·)` fails with `KEY_WRITER_NEEDS_DELAY`; the only path is `propose_key_writer(account)`, then `grant_key_writer()` after the delay, and the admin or a revoker can drop the proposal with `cancel_key_writer()`. Every role's admin is `DEFAULT_ADMIN_ROLE` and nothing can change that, and OpenZeppelin's `grantRole` and `grant_role_with_delay` are not entrypoints of this contract. Revoking `DEFAULT_ADMIN_ROLE` or `KEY_WRITER_ROLE` is instant. Grants of the other two roles and `add_whitelisted` are not delayed: an added audience only opens the override path, which has its own 7-day delay in the account, and a new admin or revoker still meets both delays before it can change a key.
 - **Removing a revoker takes 48 hours too.** Otherwise a compromised governance account could remove an independent revoker and then propose an upgrade the revoker can no longer cancel. `revoke_role(REVOKER_ROLE, ·)` fails with `REVOKER_NEEDS_DELAY`; the only path is `propose_revoker_removal(account)`, which emits `RevokerRemovalProposed(account, ready_at)`, then `remove_revoker()` after the delay. `remove_revoker()` also fails with `PROPOSAL_PENDING` while an upgrade or a key writer is proposed, so anything proposed while the revoker still holds the role stays cancellable by it. Only the admin can cancel a removal (`cancel_revoker_removal()`, `RevokerRemovalCancelled(account)`): a revoker that could cancel its own removal could never be removed if it were compromised. A revoker can still `renounce_role` itself at once.
@@ -56,7 +56,7 @@ The constructor gives its owner, the KMS admin, all three, so the registry's add
 ## Order of operations
 
 **Prerequisites before A** (from the independent check of 10 December 2026):
-- **Rebuild and re-check the class before D.** Done after #68 merged (`b354bcd`): rebuilt on main with scarb 2.22.0, the class was `0xbaceb0a5…2aab`. It was `0x6c0a1536…ac92` (compiled `0x74be6139…f9f4`) once it pinned the registry with `KEY_WRITER_ROLE`, the delayed upgrade and the delayed key-writer grant. It is `0x200db672…7a15` (compiled `0x41c94766…e487`) now that it pins the registry whose class also delays the removal of a revoker. Any later change to the contracts on main changes it again: rebuild and compare with the planner's output immediately before D.
+- **Rebuild and re-check the class before D.** Done after #68 merged (`b354bcd`): rebuilt on main with scarb 2.22.0, the class was `0xbaceb0a5…2aab`. It was `0x6c0a1536…ac92` (compiled `0x74be6139…f9f4`) once it pinned the registry with `KEY_WRITER_ROLE`, the delayed upgrade and the delayed key-writer grant. It was `0x200db672…7a15` (compiled `0x41c94766…e487`) once it pinned the registry whose class also delays the removal of a revoker. It is `0x21dc6c28…55a` (compiled `0x568b6b34…bb`) now that it pins the registry whose `set_key` never overwrites. Any later change to the contracts on main changes it again: rebuild and compare with the planner's output immediately before D.
 - **The `kms_admin.cairo` review and the mainnet KMS operator tooling, both before B** (decisions 3 and 4). B gives the unaudited KMS admin all three roles, and `DEFAULT_ADMIN_ROLE` can also upgrade the registry (after the 48-hour delay), so until C2 lands one KMS key can announce a replacement of its code. C2 needs the governance account (decision 9), so that decision is a prerequisite of B too: do not deploy a registry whose admin role has nowhere to go. The tooling now accepts `SN_MAIN` behind an explicit `--network mainnet` (see [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms)); the review is still open.
 
 | # | Transaction | Signed by | Estimate (STRK) | Max with planner bounds (STRK) |
@@ -111,16 +111,16 @@ Check after A2: `STRK.balance_of(admin)` is at least the C1 and C2 maxima plus 2
 
 ### B0. Declare the JwkRegistry class (dev wallet)
 
-Declare `target/dev/kamui_JwkRegistry.contract_class.json` from the same `scarb build` as D: class `0x471aadfa…409a`, compiled class hash `0x271c10a5…904a`. The planner refuses B0 if the local build gives another class.
+Declare `target/dev/kamui_JwkRegistry.contract_class.json` from the same `scarb build` as D: class `0x265e8523…d558`, compiled class hash `0xee68a0fe…82d4`. The planner refuses B0 if the local build gives another class.
 
-Check after B0: `starknet_getClass(0x471aadfa…409a)` returns the class.
+Check after B0: `starknet_getClass(0x265e8523…d558)` returns the class.
 
 ### B. Deploy the JwkRegistry (dev wallet)
 
 ```
 to       0x02ceed65a4bd731034c01113685c831b01c15d7d432f71afb1cf1634b53a2125
 selector deploy_contract
-calldata [0x471aadfa2d19911f29617e9ee1984e8facb039c708b9a24ed87c68630c9409a,    class
+calldata [0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558,     class
           0x6a776b5f72656769737472795f736e665f7631,                              salt
           0x0, 0x1,
           0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f]   owner
@@ -129,7 +129,7 @@ calldata [0x471aadfa2d19911f29617e9ee1984e8facb039c708b9a24ed87c68630c9409a,    
 The constructor gives the owner `DEFAULT_ADMIN_ROLE`, `REVOKER_ROLE` and `KEY_WRITER_ROLE` (`contracts/src/jwt/registry.cairo`, `constructor`), and refuses a zero owner. No one else gets any role, and only the admin can grant one.
 
 Checks after B:
-- `getClassHashAt(0x75c83742…f7f6)` returns `0x471aadfa…409a`.
+- `getClassHashAt(0x42af5e31…d403)` returns `0x265e8523…d558`.
 - `has_role(0x0, admin)`, `has_role(REVOKER_ROLE, admin)` and `has_role(KEY_WRITER_ROLE, admin)` return 1. `REVOKER_ROLE` is `0x23f34913921da558f105cefb578d87278debbbd073a8d552b5de0d168deee30`; `KEY_WRITER_ROLE` is `starknet_keccak("KEY_WRITER_ROLE")`, which the planner uses (`KEY_WRITER_ROLE` in `mainnet-registry-plan.ts`).
 - `has_role(·, dev wallet)` returns 0 for the three roles.
 - `has_role(·, API relayer)` returns 0 for the three roles. Read this on chain; the planner's `--relayer` flag only compares addresses.
@@ -148,7 +148,7 @@ One multicall from the admin, nonce 0:
 
 The operator tooling does not take these calls on trust from the plan file. It decodes each one and shows the issuer, audience, kid and a fingerprint of each modulus before the confirmation phrase. It refuses an `initialize` whose Google audience is not the one above, and it refuses a `set_key` whose modulus is not the key Google publishes under that kid when the tool itself fetches `https://www.googleapis.com/oauth2/v3/certs`. See [What the tooling enforces on mainnet](#what-the-tooling-enforces-on-mainnet). The `KeySet modulus_hash` it prints for each key is the value to compare with the `KeySet` events in the checks below.
 
-What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19298752 (nonce 0, tip 0, L1 DA, no paymaster) and the current registry `0x75c83742…f7f6`, that hash was `0x18176890cf95649c2473f6232a8762af6e48a2271f6884adc496cf3db91ffab`; at block 19279844 it was `0x1933e17e…6a9`; for the previous registry address `0x5dbb76de…c7e8`, at block 19293464, it was `0x148c6704f69001dc98af0d55af57024765306e4fc046c5e1c08368c6469393d`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
+What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19298752 (nonce 0, tip 0, L1 DA, no paymaster) and the registry address of that day `0x75c83742…f7f6` (before the no-overwrite class), that hash was `0x18176890cf95649c2473f6232a8762af6e48a2271f6884adc496cf3db91ffab`; at block 19279844 it was `0x1933e17e…6a9`; for the previous registry address `0x5dbb76de…c7e8`, at block 19293464, it was `0x148c6704f69001dc98af0d55af57024765306e4fc046c5e1c08368c6469393d`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
 
 Checks after C1:
 - `is_initialized()` returns 1.
@@ -217,11 +217,11 @@ Checks after C2:
 
 ### D. Declare the KamuiAccount class (dev wallet)
 
-Build it with `cd contracts && scarb build`. The default features are `mainnet`, and the toolchain is scarb 2.22.0 (`.tool-versions`). Declare `target/dev/kamui_KamuiAccount.contract_class.json` with compiled class hash `0x41c94766d2bab340621d9d340a2cd0ca3bedd65ba1c8c4712f243b32cd9e487`. Expect class hash `0x200db6722459157b966ee13bdfa6ca89a8247f19a695f7a74f277f818687a15`. `bun run declare:account` does this with `OWNER_*` env keys. Under this runbook, use Adrien's wallet tool instead (sncast or starknet.js), so that no key sits in an env file.
+Build it with `cd contracts && scarb build`. The default features are `mainnet`, and the toolchain is scarb 2.22.0 (`.tool-versions`). Declare `target/dev/kamui_KamuiAccount.contract_class.json` with compiled class hash `0x568b6b34a97c1e359bec5a5b1db701503b913e68470163b01873a533c3f9bb`. Expect class hash `0x21dc6c289831ce1ee40f93b6ba95732f9ac380c14504a4d2ca48e225a36e55a`. `bun run declare:account` does this with `OWNER_*` env keys. Under this runbook, use Adrien's wallet tool instead (sncast or starknet.js), so that no key sits in an env file.
 
 Checks after D:
-- `starknet_getClass(0x200db672…7a15)` returns the class.
-- Deploy one throwaway KamuiAccount and check that a login proof is verified against `0x75c83742…f7f6`. This is the same check as `mainnet-proof-final-class.md`.
+- `starknet_getClass(0x21dc6c28…55a)` returns the class.
+- Deploy one throwaway KamuiAccount and check that a login proof is verified against `0x42af5e31…d403`. This is the same check as `mainnet-proof-final-class.md`.
 
 #### `PROOF_VALIDITY_BLOCKS` stays 1000
 
@@ -256,7 +256,7 @@ If the Cloud KMS key is lost, disabled, destroyed or suspected stolen, the gover
 
 `pending_key_writer()` returns the proposed account and `ready_at`, or zeros. The admin or a revoker can drop a proposal with `cancel_key_writer()`, which emits `KeyWriterCancelled(account)`. A proposal nobody expected means the admin is compromised or mistaken: cancel it and find out.
 
-**For 48 hours nobody can write a key.** Google publishes a new signing key ahead of using it, so one missed rotation is normally absorbed (how far ahead is not guaranteed: verify before relying on it); check the JWKS against the registry before step 1 if there is a choice of when to act. If Google starts signing with a key the registry does not hold before the new writer is in place, sign-in and recovery with tokens under that key fail until `set_key` lands; existing keys keep working. There is no faster path, on purpose: a faster path would be the bypass this delay closes.
+**For 48 hours this key writer cannot be replaced.** With two key writers (the rotator and the manual KMS backup, decision 7), revoking one leaves the other able to write. If both are revoked, nobody can write a key for those 48 hours. Google publishes a new signing key ahead of using it, so one missed rotation is normally absorbed (how far ahead is not guaranteed: verify before relying on it); check the JWKS against the registry before step 1 if there is a choice of when to act. If Google starts signing with a key the registry does not hold before the new writer is in place, sign-in and recovery with tokens under that key fail until `set_key` lands; existing keys keep working. There is no faster path, on purpose: a faster path would be the bypass this delay closes.
 
 ## Removing a revoker
 
@@ -275,7 +275,70 @@ The API's governance gate enforces this at startup (`services/backend/src/servic
 
 The planner's `relayerIsNotAdminOrRevoker` only compares addresses. Once the registry exists it also reads the relayer's three roles (`relayerRoles`); still run the `has_role` reads yourself after B and after C2.
 
-**Key rotation follows from this.** Neither the API nor a hot rotator holds a role, so on mainnet no service will write Google's (or Apple's) key rotations. Adding a new kid needs a KMS-signed `set_key` (the KMS admin is the key writer). Removing a retired kid needs the `REVOKER_ROLE` holder (`remove_key` is revoker-only). Until the new kid is set, users who sign in with a token under that kid cannot recover. See decision 7.
+**Key rotation.** The API relayer holds no role and must not. Google's new kids are written by the rotator, a separate service with its own Cloud KMS key that holds `KEY_WRITER_ROLE` only, with the manual KMS admin as backup; retired kids are removed by the `REVOKER_ROLE` holder. See [Google key rotation on mainnet](#google-key-rotation-on-mainnet) (decision 7). Before the rotator is onboarded, every new kid needs a KMS-signed `set_key` by hand.
+
+## Google key rotation on mainnet
+
+Decision 7, taken 11 December 2026. Google rotates its signing keys, and its JWKS carries a cache max-age of about 6.7 hours. A token signed under a kid the registry does not hold cannot sign in or recover until that kid is written. Writing each new kid by hand would need an on-call rota, so:
+
+- **The rotator writes new Google kids automatically.** On `SN_MAIN` it runs as a key-writer-only signer (`services/backend/src/services/rotator/`, mainnet mode). It signs with its own Cloud KMS secp256k1 key through its own KmsK1Admin account, reusing the KMS signer code the operator tooling uses.
+- **`set_key` never overwrites.** The registry refuses a `set_key` on any `(issuer, kid)` that already holds a key, with `KEY_EXISTS`, even when the modulus is the same. The key writer can only add.
+- **The watcher is the independent check.** It fetches Google's JWKS itself, and never reads the rotator's state. It alerts on any key in effect in the registry that Google does not publish (`KID_NOT_PUBLISHED`), on any key whose modulus differs from Google's (`MODULUS_MISMATCH`), and on a key Google publishes that has been missing from the registry for longer than a configurable grace period (`REGISTRY_KEY_MISSING`; `WATCHER_MISSING_KEY_GRACE_SECONDS`, default 8 hours: one JWKS cache cycle, the rotator's normal lag, plus headroom). The first two alert at once.
+- **The manual Cloud KMS key writer stays as the backup.** The KMS admin keeps `KEY_WRITER_ROLE` after C2. If the rotator is down, revoked or distrusted, an operator writes the missing kid by hand, as in C1: `operator.ts` with `--network mainnet`, which decodes the `set_key` and checks it against Google's JWKS before Cloud KMS is called.
+
+### What the rotator may do on mainnet
+
+On `SN_MAIN` the rotator only ever sends `set_key(Google, kid, modulus)` to the pinned registry. Everything else is refused in code, before anything is signed:
+- **Only new kids.** A kid is written only if Google publishes it and the registry's storage holds no key for it. A kid whose stored modulus differs from Google's is not replaced: the rotator logs it at error level and leaves it to the watcher and the revoker. A kid Google no longer publishes is not removed.
+- **Only Google, only well-formed keys.** The keys come from `https://www.googleapis.com/oauth2/v3/certs` and nowhere else, with redirects refused and the response size capped. Each key must be RS256, a signing key, with `e` = 65537 and an odd modulus of exactly 2048 bits: the same checks as the operator tooling's `assertIssuerKeys` and the planner's eligibility filter. No Apple key is written on mainnet.
+- **Only `set_key`.** It never calls `remove_key`, any role function (`grant_role`, `revoke_role`, `renounce_role`, `propose_key_writer`, ...), any upgrade function or `initialize`. A final guard checks every outgoing call's target, entrypoint and issuer before signing.
+- **A fee cap per transaction.** The fee is estimated first, the transaction is refused if the estimate is above the cap, and the resource bounds keep the signed transaction under it.
+- **Explicit configuration.** On `SN_MAIN` the rotator refuses to start unless the registry address, the registry class hash and the key-writer account are set explicitly, with no defaults. At startup it checks that they are the pinned ones, that the registry's on-chain class is that class hash, that the account holds `KEY_WRITER_ROLE`, and that it holds neither `DEFAULT_ADMIN_ROLE` nor `REVOKER_ROLE`. It refuses a raw private key on mainnet.
+
+Configuration on `SN_MAIN` (`services/backend/src/services/rotator/mainnet.ts`, `services/backend/.env.example`), with no defaults and nothing read from `deployments.env`:
+- `ROTATOR_KMS_KEY_VERSION`: the full Cloud KMS key-version name of the rotator's own key (`EC_SIGN_SECP256K1_SHA256`, `HSM`, generated in KMS);
+- `ROTATOR_ACCOUNT_ADDRESS`: its key-writer account, whose on-chain public key must be the KMS key's;
+- `ROTATOR_REGISTRY_ADDRESS` and `ROTATOR_REGISTRY_CLASS_HASH`: must equal the registry and class in [Addresses and classes](#addresses-and-classes) and the class deployed there;
+- `ROTATOR_REGISTRY_BLOCK`: B's block, where the rotator starts reading the registry's events;
+- `ROTATOR_MAX_FEE_FRI`: optional, the per-transaction cap, default 1 STRK, refused above 5 STRK;
+- `OWNER_PRIVATE_KEY` must be unset (`ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN`).
+
+The registry state (class, `KEY_WRITER_ROLE`, no admin or revoker role) is checked again before every transaction, and the guard and the fee cap again on every hash given to Cloud KMS, fee-estimate signatures included.
+
+### Onboarding the rotator (after C2)
+
+The rotator's account is a second key writer next to the KMS admin, and a new key writer always takes 48 hours (see [Replacing the key writer](#replacing-the-key-writer)):
+
+1. The offchain side provides the rotator's Cloud KMS key and infrastructure (see below). Its KmsK1Admin account is derived from the key's public key, like the KMS admin's in A, deployed by a dev wallet, and funded with STRK.
+2. Governance (the 2-of-3 multisig) calls `propose_key_writer(<rotator account>)`. The watcher alerts `KEY_WRITER_PROPOSED`; confirm it is the planned account, then re-baseline the watcher.
+3. During the 48 hours, anyone can compare the proposed account with the planned one, and the admin or a revoker can drop it with `cancel_key_writer()`.
+4. After `ready_at`, governance calls `grant_key_writer()`. Re-baseline the watcher after the `RoleGranted`.
+5. Check on chain: `has_role(KEY_WRITER_ROLE, rotator) == 1`, `has_role(0x0, rotator) == 0`, `has_role(REVOKER_ROLE, rotator) == 0`. The KMS admin keeps `KEY_WRITER_ROLE` as the backup.
+6. Start the rotator in mainnet mode. Its startup checks repeat step 5.
+
+To take the rotator out of service, governance calls `revoke_role(KEY_WRITER_ROLE, <rotator account>)`, which is immediate. The manual KMS key writer then writes new kids by hand until a rotator is onboarded again, with the same 48-hour delay.
+
+### What the no-overwrite rule means for rotations
+
+- **A normal rotation is unaffected.** Google publishes each new key under a new kid and does not reuse kids, so the rotator only ever adds.
+- **Retired kids stay until the revoker removes them.** When Google stops publishing a kid, the rotator leaves it in place and the watcher alerts `KID_NOT_PUBLISHED` on every pass. The `REVOKER_ROLE` holder then calls `remove_key(Google, kid)`. That counts as a revocation: it cancels the recovery proofs in flight and the pending overrides of every user, so batch these removals. A retired key is still a key Google may have lost control of, so do not leave it for long.
+- **A compromised or wrong key is removed by the revoker**, at once, with `remove_key`. If Google ever did publish different material under an existing kid, the rotator does not replace it: the watcher alerts `MODULUS_MISMATCH`, the revoker removes the kid, and the next rotator pass (or the manual key writer) writes Google's key. Neither key writer can do this alone.
+- **A forged key cannot replace a trusted one.** Whoever controls a key writer can add a forged key under a new kid, but cannot change a key accounts already rely on.
+
+### What the offchain side must provide
+
+This belongs to the `kamui-offchain` repository (the "Kamui offchain" session). Nothing here has been built:
+- **A dedicated Cloud KMS key** for the rotator, `EC_SIGN_SECP256K1_SHA256`, `HSM` protection, in its own GCP project, separate from the KMS admin's key ring `kamui-registry-admin-mainnet` and from every other Kamui key.
+- **A dedicated service identity** that holds `roles/cloudkms.signerVerifier` (plus `publicKeyViewer`) on that one key version and nothing else in that project. No human holds `signerVerifier`, `admin` or any role that could grant them on that key; break-glass access, if any, alerts and is reviewed.
+- **Attested images only.** The rotator runs from an image built by CI from a reviewed commit, referenced by digest, with Binary Authorization (or an equivalent attestation check) enforced, so that nothing else can run as the service identity.
+- **Egress only to Google and the RPC.** `www.googleapis.com` for the JWKS, the Cloud KMS API, and the mainnet RPC endpoint. Nothing else.
+- **Alerts on every signature and every IAM change.** Cloud KMS data-access audit logs for every `AsymmetricSign` on the key, alerted on, so that every signature can be matched to a `KeySet` and a rotator log line; and alerts on any IAM policy change on the key, key ring and project, and on any new key version.
+- **STRK funding** for the rotator's account: enough for a few months of `set_key` fees with headroom, and an alert on a low balance, so a rotation is never missed for lack of fees.
+- **The watcher**, running continuously or on a schedule with its state file, with its alerts routed to people who can call the revoker. It must not share the rotator's identity, project or JWKS fetch.
+
+### The risk that remains
+
+Anyone who controls the rotator (its code, its image, its service identity or its KMS key), or what it reads from Google (DNS, TLS, or the JWKS response), can write a forged key under a new kid. **That key works at once**, for every account: with it, an attacker can mint Google tokens for any user and use them as that user's Kamui accounts accept them (sign-in, and recovery within the account's own delays), until the watcher alerts and the revoker removes the key. The watcher, the revoker's response time and the account's own recovery delays are what bound the damage; the no-overwrite rule only stops existing keys from being replaced. The manual KMS key writer carries the same risk for whoever controls its key, but it only signs when an operator approves each transaction.
 
 ## Signing C1 and C2 with Cloud KMS
 
@@ -292,7 +355,7 @@ The pins live in `infra/aws/registry-admin/networks.ts`. With `network: 'mainnet
 
 With `network: 'sepolia'` the signer refuses the mainnet key ring, the mainnet public key and the mainnet admin address. Each transaction's chain id must equal the configured network's (`KMS_TRANSACTION_DOMAIN_INVALID`), and the node must report it too (`OPERATOR_CHAIN_MISMATCH`), before KMS is contacted.
 
-On mainnet the signer also only signs these calls, all on the registry `0x75c83742…f7f6` (`KMS_OPERATION_FORBIDDEN` otherwise, before the review prompt):
+On mainnet the signer also only signs these calls, all on the registry `0x42af5e31…d403` (`KMS_OPERATION_FORBIDDEN` otherwise, before the review prompt):
 - `initialize`, `set_key`, `add_whitelisted`;
 - `grant_role(DEFAULT_ADMIN_ROLE, governance)` and `grant_role(REVOKER_ROLE, holder)`, where each account is the one pinned in `networks.ts` (`MAINNET_PINS.governance`, and `MAINNET_PINS.revoker` or governance when that is unset). Any other address is `KMS_HOLDER_MISMATCH`. **No governance account is pinned yet** (decision 9), so today every grant is refused with `KMS_GOVERNANCE_UNPINNED`: C2 cannot be signed until the address is pinned in a reviewed change. C1 is not affected;
 - `renounce_role(REVOKER_ROLE, admin)`;
@@ -358,7 +421,7 @@ Check all of these in `c1-signed.json`:
 - `transactionHash` equals the hash you typed. It differs from the planner's `kmsSignsHash` because step 4 changed the bounds; everything else (calls, nonce) must equal the plan.
 - The bounds are the reviewed validation-enabled ones from step 4, not the planner's.
 - `unsentRequest.method` is `starknet_addInvokeTransaction` (never `starknet_estimateFee`: that is a query signature). In `unsentRequest.params.invoke_transaction`, `sender_address` is `0x47a69bea…5030f` and `nonce` equals `starknet_getNonce(admin)` read now.
-- Every call in `transaction.calls` targets `0x75c83742…f7f6`, with the entrypoints and arguments you reviewed: the Google audience and kids for C1; for C2, the four calls of the handoff with the decided governance account and REVOKER holder, in that order.
+- Every call in `transaction.calls` targets `0x42af5e31…d403`, with the entrypoints and arguments you reviewed: the Google audience and kids for C1; for C2, the four calls of the handoff with the decided governance account and REVOKER holder, in that order.
 - `STRK.balance_of(admin)` is at least the reviewed maximum fee.
 - Nothing else has been signed for this nonce. Two signed transactions with the same nonce can both be valid until one lands.
 - The RPC node you submit to reports `SN_MAIN`.
@@ -462,10 +525,10 @@ The rehearsal also confirmed the C-01 caveat: Sepolia CI can still reach the Sep
 
 ## After it lands (document only; not done in this PR)
 
-- `services/backend/src/services/registry/governance.ts`: add `SN_MAIN → 0x75c83742…f7f6` to `CODE_PINS`, and remove the `SN_MAIN_PINNED_REGISTRY_ADDRESS` path and its `REGISTRY_GOVERNANCE_PIN_UNSET` case for mainnet. Update the tests.
-- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x200db672…7a15`, `SN_MAIN_REGISTRY_ADDRESS=0x75c83742…f7f6`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
+- `services/backend/src/services/registry/governance.ts`: add `SN_MAIN → 0x42af5e31…d403` to `CODE_PINS`, and remove the `SN_MAIN_PINNED_REGISTRY_ADDRESS` path and its `REGISTRY_GOVERNANCE_PIN_UNSET` case for mainnet. Update the tests.
+- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x21dc6c28…55a`, `SN_MAIN_REGISTRY_ADDRESS=0x42af5e31…d403`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
 - `infra/gcp/README.md` and the top-level `README.md`: replace "not deployed / not decided" with the addresses and blocks.
-- Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x75c83742…f7f6`, and re-enable browser proving on `SN_MAIN` once both exist.
+- Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x42af5e31…d403`, and re-enable browser proving on `SN_MAIN` once both exist.
 
 ## Decisions Adrien still has to make
 
@@ -482,7 +545,7 @@ The rehearsal also confirmed the C-01 caveat: Sepolia CI can still reach the Sep
 4. **Whether to use the mainnet KMS operator tooling** described in [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms). The change that adds it (behind `--network mainnet`) has not signed anything on mainnet. It still needs its own review, and the `kms_admin.cairo` review (decision 3) still applies.
 5. **Apple's recovery audience.** Initialize with Google only and add Apple later with `add_whitelisted(1, aud)` plus Apple `set_key`s, or include Apple in C1. The operator tooling refuses every Apple audience from the KMS admin until one is pinned in `networks.ts`, so including Apple in C1 needs that pin first.
 6. **When to add D3, the override-recovery client.** It can be any time after B, with `add_whitelisted(0, <D3 aud>)` from the governance account (from the KMS admin before C2). It does not have to be in `initialize`. The operator tooling only lets the KMS admin whitelist the pinned Google audience, so in practice D3 is added by the governance account after C2, or after a reviewed change to the pin.
-7. **Who writes Google's key rotations on mainnet.** Under the offline-admin model, no service holds a role. Each new kid needs a KMS-signed `set_key`, and each retired kid a revoker `remove_key`. Users cannot recover with a token under a new kid until it is set.
+7. **Who writes Google's key rotations on mainnet. Decided 11 December 2026:** automate it. The rotator writes Google's new kids as a key-writer-only signer on its own Cloud KMS key; the contract's `set_key` never overwrites a kid; the watcher checks every key independently; and the manual Cloud KMS key writer (the KMS admin) stays as the backup. Manual signing alone would need an on-call rota: Google's JWKS has a cache max-age of about 6.7 hours, and until a new kid is written, sign-in and recovery fail for tokens signed with it. See [Google key rotation on mainnet](#google-key-rotation-on-mainnet) for the onboarding, the infrastructure it needs and the risk it leaves.
 8. **The salts** `'kamui_registry_admin_v1'` and `'jwk_registry_snf_v1'`. Both are proposals. Changing either changes the addresses and needs a rebuild of the class.
 9. **The governance account** that takes `DEFAULT_ADMIN_ROLE` in C2: a Foundation multisig (for example 3 of 5) whose signers are not the Cloud KMS operators, deployed and exercised on mainnet before B. It can upgrade the registry and replace the key writer, so it is the registry's root of trust from C2 on. It is not in the constructor, so choosing it does not change any address.
 
@@ -501,7 +564,8 @@ It does not replace the human review below.
 
 - On mainnet, the secp256k1 `__validate__` cost of the KMS admin. It was measured on Sepolia (about 18.45M L2 gas), not on mainnet.
 - The mainnet admin-transaction estimates were made on a proxy registry of the earlier class, not the real one. The Sepolia rehearsal ran C1 and C2 on real registries of both the earlier class and the current one.
-- The registry class `0x471aadfa…409a` has never been declared or deployed on mainnet. It was declared and deployed on Sepolia in the rehearsal's re-run.
+- The registry class `0x265e8523…d558` (with the no-overwrite rule) has never been declared or deployed anywhere: not on mainnet, and not on Sepolia either. The rehearsal's re-run used the previous class `0x471aadfa…409a`. C1 runs unchanged on the new class (it writes each kid once); rehearse the rotator's onboarding and a `KEY_EXISTS` refusal on Sepolia before mainnet B. The Sepolia rehearsal pin in `networks.ts` now names the registry the new class would give (`0x7cb870e5…e8a2`), which is not deployed.
+- The rotator in mainnet mode has never run against a chain, and the infrastructure it needs (see [What the offchain side must provide](#what-the-offchain-side-must-provide)) does not exist yet.
 - The independent check below predates `KEY_WRITER_ROLE` and the delayed revoker removal: its addresses and class hashes are the earlier ones.
 - The C1 and C2 mainnet estimates are still proxies on the test registry of an earlier class (no real registry exists on mainnet yet). On Sepolia, the current class's C1 and C2 cost what they did on the earlier class.
 - The dev wallet's own validation cost.

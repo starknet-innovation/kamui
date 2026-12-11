@@ -36,6 +36,38 @@ export function filterEligibleKeys(keys: Jwk[]): Map<string, bigint[]> {
   return out;
 }
 
+/** Why `strictEligibleKeys` left a key out. */
+export type IneligibleKey = { kid: string; reason: 'not_rs256_sig' | 'exponent' | 'kid' | 'modulus' | 'duplicate_kid' };
+
+/**
+ * Kamui: the mainnet rotator's filter. The checks of the operator tooling's `assertIssuerKeys`
+ * (infra/aws/registry-admin/operator.ts) and of its call decoder (networks.ts), so the rotator
+ * writes only what the operator tooling would have signed:
+ * - kty RSA, alg RS256, use sig, e = AQAB (65537);
+ * - `n` canonical unpadded base64url of exactly 256 bytes, its top bit set (2048 bits) and odd;
+ * - a kid of 1..256 printable ASCII bytes without spaces;
+ * - a kid published more than once is refused altogether, whatever its copies say.
+ */
+export function strictEligibleKeys(keys: Jwk[]): { eligible: Map<string, bigint[]>; ineligible: IneligibleKey[] } {
+  const eligible = new Map<string, bigint[]>();
+  const ineligible: IneligibleKey[] = [];
+  const count = new Map<string, number>();
+  for (const k of keys) count.set(k.kid, (count.get(k.kid) ?? 0) + 1);
+  for (const k of keys) {
+    const kid = typeof k.kid === 'string' ? k.kid : '';
+    const reject = (reason: IneligibleKey['reason']) => ineligible.push({ kid: kid.slice(0, 64), reason });
+    if (!/^[\x21-\x7e]{1,256}$/.test(kid)) { reject('kid'); continue; }
+    if (count.get(kid) !== 1) { reject('duplicate_kid'); continue; }
+    if (k.kty !== 'RSA' || k.alg !== 'RS256' || k.use !== 'sig') { reject('not_rs256_sig'); continue; }
+    if (k.e !== 'AQAB') { reject('exponent'); continue; }
+    if (typeof k.n !== 'string' || !/^[A-Za-z0-9_-]+$/.test(k.n)) { reject('modulus'); continue; }
+    const bytes = Buffer.from(k.n, 'base64url');
+    if (bytes.toString('base64url') !== k.n || bytes.length !== 256 || (bytes[0]! & 0x80) === 0 || (bytes[255]! & 1) === 0) { reject('modulus'); continue; }
+    eligible.set(kid, modulusLimbs(k.n));
+  }
+  return { eligible, ineligible };
+}
+
 /** Consecutive Cairo ByteArrays as they appear in event data: [len, ...words, pending_word, pending_word_len]... */
 export function byteArraysFromFelts(d: string[]): string[] {
   const out: string[] = [];

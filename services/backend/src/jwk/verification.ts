@@ -1,6 +1,7 @@
 import { HttpError } from '../http';
 import { metrics } from '../metrics';
 import { fetchWithTimeout, type Fetch } from '../net';
+import { readLimitedJson } from '../kms/gcp-kms';
 
 // `variant` is the index of the `Issuer` enum in social_account/src/jwt/types.cairo, the calldata form of the issuer.
 export const ISSUERS = [
@@ -28,11 +29,40 @@ export async function fetchJwks(iss: string, send: Fetch = fetch, timeoutMs = JW
   if (!issuer) throw new Error('WRONG_ISSUER');
   const res = await fetchWithTimeout(issuer.certs, {}, timeoutMs, send);
   if (!res.ok) throw new Error(`JWKS fetch failed: ${res.status}`);
-  const body = (await res.json()) as { keys?: unknown };
-  if (!Array.isArray(body.keys) || !body.keys.every((k) => k && typeof k.kid === 'string' && typeof k.n === 'string' && typeof k.e === 'string')) {
+  return { iss, keys: keySet(await res.json()), headers: res.headers };
+}
+
+function keySet(body: unknown): Jwk[] {
+  const keys = (body as { keys?: unknown } | null)?.keys;
+  if (!Array.isArray(keys) || !keys.every((k) => k && typeof k.kid === 'string' && typeof k.n === 'string' && typeof k.e === 'string')) {
     throw new Error('JWKS fetch failed: not a key set');
   }
-  return { iss, keys: body.keys as Jwk[], headers: res.headers };
+  return keys as Jwk[];
+}
+
+/** Google's key set is about 2 KiB; anything near this size is not one. */
+export const JWKS_STRICT_MAX_BYTES = 64 * 1024;
+
+/**
+ * Kamui: the mainnet rotator's fetch. Google only, from exactly its certs URL, with
+ * `redirect: 'error'` (a redirect, or any 3xx that reaches us, is refused), a body capped at
+ * `maxBytes` while it streams (a larger Content-Length is refused before reading), and the same
+ * deadline as `fetchJwks`. Errors are fixed codes (`JWKS_*`) and never quote the response.
+ */
+export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeoutMs = JWKS_TIMEOUT_MS, maxBytes = JWKS_STRICT_MAX_BYTES } = {}): Promise<IssuerJwks> {
+  const google = ISSUERS[0];
+  if (iss !== google.iss) throw new Error('WRONG_ISSUER');
+  let res: Response;
+  try { res = await fetchWithTimeout(google.certs, { redirect: 'error', headers: { accept: 'application/json' } }, timeoutMs, send); }
+  catch { throw new Error('JWKS_FETCH_FAILED'); }
+  if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== google.certs)) throw new Error('JWKS_REDIRECT_REFUSED');
+  if (!res.ok) throw new Error('JWKS_FETCH_FAILED');
+  let body: unknown;
+  try { body = await readLimitedJson(res, maxBytes); }
+  catch { throw new Error('JWKS_RESPONSE_REFUSED'); }
+  let keys: Jwk[];
+  try { keys = keySet(body); } catch { throw new Error('JWKS_RESPONSE_REFUSED'); }
+  return { iss, keys, headers: res.headers };
 }
 
 export type JwksCacheOptions = {
