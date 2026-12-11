@@ -8,7 +8,7 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 
 | Part | What it does |
 |---|---|
-| `POST /recover` | Disabled on the public API: `410 CLIENT_PROVING_REQUIRED`. Historical server-proving code remains for regression tests only. |
+| `POST /recover` | Disabled on the public API: `410 CLIENT_PROVING_REQUIRED`. |
 | `POST /recover/status` | Takes `{ jobId }` and returns a running job, its successful result, or its terminal error. |
 | `POST /relay` | Takes a client-generated `jobId` and completed pinned V2 proof, validates recovery bindings, and returns `202 { jobId }`. A durable job journals the paid recovery before broadcast. No JWT or pepper is sent to this route. |
 | `POST /deploy/authenticated` | Authenticates the token and device nonce, derives the account and confirms the pepper before a capped paid deployment; returns a polled durable job. No server proving. |
@@ -17,9 +17,9 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 | `POST /recovery/guardian` | The relayer sends one of the guardian recovery calls anyone may send: `initiate` with the guardians' approvals, `finalize` after the seven-day delay, `clear` for an expired one. Funded as `recovery`, one attempt at a time per account, action and recovery nonce (another, paid again, once the chain shows the last one failed; `409 GUARDIAN_RELAY_PENDING` until then); the account verifies the approvals. |
 | `POST /sponsor` | The relayer pays for an `execute_from_outside_v2` call on a Kamui account, out of a budget. The default development relayer, or the optional AVNU transport (Sepolia by default; any other chain needs `PAYMASTER_MAINNET=enabled`, see `PAYMASTER.md`). |
 | `POST /registry/sessions`, `/list`, `/remove` | The session registry: which sessions an account approved, and for which site. |
-| `GET /health/api`, `/health/prover`, `/health/rotator`, `/live` | Health. `/live` depends on nothing. |
+| `GET /health/api`, `/health/rotator`, `/live` | Health. `/live` depends on nothing. |
 | `GET /metrics` | Prometheus text, on its own port (9464). |
-| Prover | Runs only in the keychain browser. The old Docker service is an opt-in historical Compose profile, not an API dependency. |
+| Prover | Runs only in the keychain browser, not on the backend. |
 | Rotator | Copies the issuers' current signing keys into the on-chain registry. |
 | Watcher | Checks every key written to the registry against the issuer's published keys, and alerts. Also alerts on every change to the registry's administration: roles, upgrades, recovery audiences. |
 

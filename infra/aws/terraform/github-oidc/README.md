@@ -31,9 +31,9 @@ later change to this module:
   CloudFormation and SSM, with crash-safe private state on the operator's machine. CI has no part
   in it;**
 - delete a repository or an image, or make image tags mutable;
-- change the policy or lifecycle of a key listed in `protected_kms_key_arns`. **`pepper/kms.tf`
-  manages the policy of the live pepper HMAC key. An apply that would change it must be run by an
-  operator, not by CI**, so list that key when applying this in the pepper account;
+- change the policy or lifecycle of a key listed in `protected_kms_key_arns`. **Any change to
+  the live pepper HMAC key's policy must be run by an operator, not by CI**, so list that key
+  when applying this in the pepper account;
 - delete a bucket, or change organisation or account settings.
 
 ## What the apply role is scoped to
@@ -47,7 +47,7 @@ access it does not need.
 
 ## Before you apply
 
-1. The state bucket for the account exists (`../bootstrap`).
+1. The Terraform state bucket for the account already exists (provisioned by the operator).
 2. Decide whether this account already has a provider for `token.actions.githubusercontent.com`.
    An account may hold only one; set `create_oidc_provider = false` in the second one if another
    stack already created it.
@@ -70,7 +70,7 @@ visible in the log, which is what you want for an ARN):
 | Variable | From |
 |---|---|
 | `AWS_BACKEND_ACCOUNT_ID`, `AWS_PEPPER_ACCOUNT_ID` | the two accounts |
-| `AWS_BACKEND_STATE_BUCKET`, `AWS_PEPPER_STATE_BUCKET` | `../bootstrap` |
+| `AWS_BACKEND_STATE_BUCKET`, `AWS_PEPPER_STATE_BUCKET` | the account's Terraform state bucket |
 | `AWS_BACKEND_PLAN_ROLE_ARN`, `AWS_PEPPER_PLAN_ROLE_ARN` | `plan_role_arn` |
 | `AWS_BACKEND_APPLY_ROLE_ARN`, `AWS_PEPPER_APPLY_ROLE_ARN` | `apply_role_arn` |
 | `AWS_BACKEND_PUBLISH_ROLE_ARN` | `publish_role_arn` |
@@ -84,8 +84,7 @@ reviewers, since the apply and publish workflows wait on them.
   request that touches `infra/aws/terraform/` or on a manual run. It applies nothing. Anything but
   "No changes" means the live roles differ from this tree and an operator still has to apply it.
   It reads account-specific values from repository variables, including
-  `AWS_PEPPER_PROTECTED_KMS_KEY_ARNS` (a JSON list, the same as `protected_kms_key_arns`). The
-  `backend/` and `pepper/` root modules describe the retired Fargate design and are not planned.
+  `AWS_PEPPER_PROTECTED_KMS_KEY_ARNS` (a JSON list, the same as `protected_kms_key_arns`).
 - `.github/workflows/images.yml` — builds the images on a pull request and, on a manual run,
   pushes them to ECR as `ci-<sha>` (pushes to `main` go to Google Artifact Registry only, never
   to ECR). **This is not a release.** `infra/aws/lean/setup/07-build-release.sh`

@@ -207,7 +207,7 @@ async function classHashes(name: string) {
   const sierra = json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.contract_class.json`).text());
   const casm = json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.compiled_contract_class.json`).text());
   // The compiled class hash a declaration commits to depends on the network's Starknet version
-  // (Blake2s from 0.14.1, Poseidon before), as in infra/aws/registry-admin/live-sepolia.ts.
+  // (Blake2s from 0.14.1, Poseidon before).
   return {
     classHash: hash.computeContractClassHash(sierra), compiledClassHash: hash.computeCompiledClassHash(casm, headBlock.starknet_version),
     bytecode: new Set<bigint>((casm.bytecode as string[]).map((felt) => BigInt(felt))),

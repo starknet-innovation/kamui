@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { KmsK1Signer, digestBytes, signatureFelts, type KmsPort } from './signer';
 import { parseOperatorInput, preflight, OperatorRpcError, type OperatorInput, type SignedArtifact } from './operator';
-import { BUDGET_FILE, STRK, initializeBudget, inspectBudget, reserveAttempt, reservedTotal, PING_TARGET, prepareSubmission, submitSigned, reconcileSubmission, HttpSubmitRpc, type SubmitRpc, type SubmitMethod } from './submit';
+import { BUDGET_FILE, STRK, initializeBudget, inspectBudget, reserveAttempt, reconcileAttempt, reservedTotal, PING_TARGET, prepareSubmission, submitSigned, reconcileSubmission, HttpSubmitRpc, main, type Reservation, type SubmitRpc, type SubmitMethod } from './submit';
 async function temporary(run: (journal: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), 'kamui-kms-submit-unit-'));
   try { await chmod(directory, 0o700); const journal = join(directory, BUDGET_FILE); await initializeBudget(journal); await run(journal); }
@@ -247,4 +247,79 @@ test('mocked HTTP transport preserves not-found code through actual deploy prefl
   }) as unknown as typeof fetch);
   expect((await preflight(f.input, rpc)).nonce).toBe('0');
   expect(httpCount).toBe(4); expect(paid(f)).toHaveLength(0);
+});
+
+async function temporaryDir(run: (journal: string) => Promise<void>) {
+  const dir = await mkdtemp(join(tmpdir(), 'kamui-kms-budget-unit-'));
+  try { await chmod(dir, 0o700); await run(join(dir, BUDGET_FILE)); }
+  finally { await rm(dir, { recursive: true, force: true }); }
+}
+function budgetInput(index = 1, fee = STRK, principal = 0n): Reservation {
+  return { kind: principal > 0n ? 'fund' : 'ping', sender: '0x123', nonce: String(index),
+    transactionHash: `0x${index.toString(16)}`, maxFeeFri: String(fee), principalFri: String(principal) };
+}
+
+test('budget journal reconciliation is idempotent and refuses conflicting or over-bound receipts', async () => {
+  await temporaryDir(async path => {
+    await initializeBudget(path); await reserveAttempt(path, budgetInput());
+    await reconcileAttempt(path, '0x1', 'confirmed-success', '1', '5');
+    await reconcileAttempt(path, '0x1', 'confirmed-success', '1', '5');
+    await expect(reconcileAttempt(path, '0x1', 'confirmed-revert', '1', '5')).rejects.toThrow('LIVE_BUDGET_RECEIPT_CONFLICT');
+    await expect(reconcileAttempt(path, '0x1', 'confirmed-success', '2', '5')).rejects.toThrow('LIVE_BUDGET_RECEIPT_CONFLICT');
+    await expect(reconcileAttempt(path, '0x2', 'confirmed-success', '1', '5')).rejects.toThrow('LIVE_BUDGET_RECEIPT_INVALID');
+    await expect(reconcileAttempt(path, '0x1', 'confirmed-success', String(STRK + 1n), '5')).rejects.toThrow('LIVE_BUDGET_RECEIPT_INVALID');
+    expect(reservedTotal(await inspectBudget(path))).toBe(STRK);
+  });
+});
+
+test('corrupted budget journal fails closed with LIVE_BUDGET_CORRUPT and refuses re-init', async () => {
+  await temporaryDir(async path => {
+    await initializeBudget(path); await reserveAttempt(path, budgetInput());
+    const state = JSON.parse(await readFile(path, 'utf8')); state.maxAttempts = 5;
+    await writeFile(path, JSON.stringify(state));
+    await expect(inspectBudget(path)).rejects.toThrow('LIVE_BUDGET_CORRUPT');
+    await expect(initializeBudget(path)).rejects.toThrow();
+  });
+});
+
+test('strict fixed budget filename and private file permissions are enforced', async () => {
+  await temporaryDir(async path => {
+    await expect(initializeBudget(path + '.other')).rejects.toThrow('LIVE_BUDGET_PATH_INVALID');
+    await initializeBudget(path); await chmod(path, 0o644);
+    await expect(reserveAttempt(path, budgetInput())).rejects.toThrow('LIVE_BUDGET_FILE_INVALID');
+  });
+});
+
+test('v2 uncapped Sepolia authorization retains replay and receipt accounting', async () => {
+  await temporaryDir(async path => {
+    await initializeBudget(path, true);
+    const large = { ...budgetInput(1), kind: 'declare' as const, maxFeeFri: String(8n * STRK) };
+    await reserveAttempt(path, large);
+    await reserveAttempt(path, { ...budgetInput(2), maxFeeFri: String(8n * STRK) });
+    const observed = await inspectBudget(path);
+    expect(observed.schema).toBe('kamui.kms-live-budget.v2');
+    expect(observed.maxAttempts).toBeNull();
+    expect(observed.maxTotalFri).toBeNull();
+    expect(observed.authorization).toBe('user-explicit-sepolia-strk-2026-11-12');
+    expect(reservedTotal(observed)).toBe(16n * STRK);
+    await expect(reserveAttempt(path, large)).rejects.toThrow('LIVE_BUDGET_REPLAY');
+    await reconcileAttempt(path, '0x1', 'confirmed-success', String(7n * STRK), '1');
+    expect(reservedTotal(await inspectBudget(path))).toBe(16n * STRK);
+    await expect(initializeBudget(path, true)).rejects.toThrow();
+  });
+});
+
+test('CLI init and inspect subcommands manage v1 and v2 journals', async () => {
+  await temporaryDir(async path => {
+    expect(await main(['init', '--journal', path])).toBe(0);
+    expect((await inspectBudget(path)).schema).toBe('kamui.kms-live-budget.v1');
+    expect(await main(['init', '--journal', path])).toBe(1);
+    expect(await main(['inspect', '--journal', path])).toBe(0);
+    expect(await main(['inspect', '--journal', path, '--extra'])).toBe(1);
+  });
+  await temporaryDir(async path => {
+    expect(await main(['init', '--journal', path, '--user-authorized-sepolia'])).toBe(0);
+    expect((await inspectBudget(path)).schema).toBe('kamui.kms-live-budget.v2');
+    expect(await main(['inspect', '--journal', path])).toBe(0);
+  });
 });

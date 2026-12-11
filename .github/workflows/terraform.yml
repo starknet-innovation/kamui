@@ -3,10 +3,10 @@
 # exchanges its GitHub token for a short-lived session of the read-only plan role.
 #
 # Nothing here applies. github-oidc is applied by an operator, never by CI, because it defines
-# CI's own access (infra/aws/terraform/github-oidc/README.md). The backend/ and pepper/ root
-# modules describe the retired Fargate design and are not planned: the live Sepolia deployment is
-# the operator-run lean package (infra/aws/lean). A plan that is not "No changes" means the live
-# roles drifted from this tree, or this tree changes them and an operator still has to apply it.
+# CI's own access (infra/aws/terraform/github-oidc/README.md). The live Sepolia deployment is
+# the operator-run lean package (infra/aws/lean), not Terraform. A plan that is not "No changes"
+# means the live roles drifted from this tree, or this tree changes them and an operator still has
+# to apply it.
 #
 # Account-specific values (account ids, state buckets, the protected pepper key ARN) come from
 # repository variables, never from committed files.

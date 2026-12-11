@@ -413,7 +413,24 @@ async function readSigned(path: string): Promise<unknown> {
 }
 export async function main(args: string[]): Promise<number> {
   try {
-    const [mode, inputFlag, inputPath, signedFlag, signedPath, journalFlag, journal, ...rest] = args;
+    const [mode] = args;
+    if (mode === 'init' || mode === 'inspect') {
+      const [, flag, journal, ...rest] = args;
+      if (flag !== '--journal' || !journal) throw new Error();
+      if (mode === 'init') {
+        if (rest.length === 0) await initializeBudget(journal);
+        else if (rest.length === 1 && rest[0] === '--user-authorized-sepolia') await initializeBudget(journal, true);
+        else throw new Error();
+        console.log('LIVE_BUDGET_RECORDED');
+        return 0;
+      }
+      if (rest.length !== 0) throw new Error();
+      const state = await inspectBudget(journal);
+      console.log(JSON.stringify({ status: 'budget_observed', attemptsReserved: state.attempts.length,
+        reservedTotalFri: String(reservedTotal(state)), maxAttempts: state.maxAttempts, maxTotalFri: state.maxTotalFri }));
+      return 0;
+    }
+    const [, inputFlag, inputPath, signedFlag, signedPath, journalFlag, journal, ...rest] = args;
     if (!['send', 'reconcile'].includes(mode) || inputFlag !== '--input' || signedFlag !== '--signed'
       || journalFlag !== '--journal' || !inputPath || !signedPath || !journal || rest.length) throw new Error();
     if (mode === 'send' && (!process.stdin.isTTY || !process.stderr.isTTY)) throw new Error('SUBMIT_TTY_REQUIRED');

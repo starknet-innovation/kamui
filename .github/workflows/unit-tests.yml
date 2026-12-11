@@ -37,7 +37,6 @@ concurrency:
 
 jobs:
   # KmsK1Admin operator tooling (Sepolia and mainnet signing). Synthetic keys, fake KMS and RPC only.
-  # It typechecks against a few backend modules (live-sepolia.ts), so the backend is installed too.
   registry-admin:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -49,9 +48,8 @@ jobs:
           bun-version: 1.4.4
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          for dir in infra/aws/registry-admin services/backend; do (cd "$dir" && bun install --frozen-lockfile); done
+        working-directory: infra/aws/registry-admin
+        run: bun install --frozen-lockfile
 
       - name: Typecheck
         working-directory: infra/aws/registry-admin
