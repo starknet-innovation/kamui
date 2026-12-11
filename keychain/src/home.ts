@@ -22,7 +22,7 @@ import {
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
-import { forget, loadGuardianCandidates, loadKnownPasskeys, loadUnrecordedSessions, saveGuardianCandidates, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord, type GuardianCandidate, type KnownPasskey } from './vault';
+import { forget, loadGuardianCandidates, loadKnownPasskeys, saveGuardianCandidates, saveKnownPasskeys, saveLogin, type AccountRecord, type GuardianCandidate, type KnownPasskey } from './vault';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { isSameOwner, rpId, type Signing } from './owner';
@@ -99,8 +99,7 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
         status('Revoking the session…');
         await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)]);
         if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
-        // The session is gone. Its records are tidied here if possible, and on the next visit if not.
-        await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey))).catch(() => {});
+        // The refreshed account page prunes the revisions it observes dead.
         await registryFor(signing, record).remove(session.publicKey).catch(() => {});
         status('');
         await showHome(signing, record, resume);
@@ -114,7 +113,6 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
       if (!(await ask('Revoke every session on your account? Each site will have to ask you again.', 'Yes, revoke all'))) return false;
       status('Revoking every session…');
       await sendAsOwner(signing, record, [revokeAllSessionsCall(record.account)]);
-      await saveUnrecordedSessions([]).catch(() => {});
       status('');
       // Drawing the page again finds the registry's records dead and removes them.
       await showHome(signing, record, resume);

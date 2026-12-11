@@ -1016,6 +1016,96 @@ test.describe('sessions', () => {
     return store;
   }
 
+  test('an earlier registry acknowledgement cannot discard a renewal queued in another tab', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    const put = `${KEYCHAIN}/api/registry/sessions`;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(put, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const sending = page.waitForRequest(put);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const publicKey = (await sending).postDataJSON().session.publicKey;
+    const other = await context.newPage();
+    try {
+      const renewal = await renewalFrom(other, APP, publicKey);
+      await other.getByRole('button', { name: 'Approve' }).click();
+      expect((await answerAt(other, renewal)).ok).toBe(true);
+      // The new revision is durable, without waiting behind the first upload.
+      expect(requestsOf(world, 'put')).toHaveLength(0);
+    } finally {
+      release();
+    }
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.registry.get(felt(publicKey))).toMatchObject({ maxCalls: 20 });
+    await other.goto('/');
+    await expect.poll(() => world.registry.get(felt(publicKey))).toMatchObject({ maxCalls: 500 });
+    await expect.poll(() => vaultKeys(other)).not.toContain('unrecorded-sessions');
+  });
+
+  test('closing the uploading tab leaves its revision available for retry', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    const put = `${KEYCHAIN}/api/registry/sessions`;
+    await page.route(put, () => { /* Keep the upload in flight until the page closes. */ });
+    const sending = page.waitForRequest(put);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const publicKey = (await sending).postDataJSON().session.publicKey;
+    await page.close();
+    const other = await context.newPage();
+    await other.goto('/');
+    await expect.poll(() => world.registry.get(felt(publicKey))).toMatchObject({ maxCalls: 20 });
+    await expect.poll(() => vaultKeys(other)).not.toContain('unrecorded-sessions');
+  });
+
+  test('without Web Locks the page can still list and forget pending sessions', async ({ page, context }) => {
+    const world = await setup(context);
+    await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await signIn(page);
+    world.registryDown = true;
+    await connectAndReturn(page);
+    await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    expect(await vaultKeys(page)).toContain('unrecorded-sessions');
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
+  });
+
+  test('pending sessions saved before revisions are retried after a reload', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+    const { createdAt, ...session } = world.registry.get(felt(SESSION_KEY))!;
+    world.registry.clear();
+    await page.evaluate(async (legacy) => {
+      function read<T>(request: IDBRequest<T>): Promise<T> {
+        return new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      }
+      const db = await read(indexedDB.open('kamui-keychain'));
+      try {
+        const key = await read(db.transaction('vault').objectStore('vault').get('wrapping-key'));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify([legacy])));
+        await read(db.transaction('vault', 'readwrite').objectStore('vault').put({ iv, data }, 'unrecorded-sessions'));
+      } finally {
+        db.close();
+      }
+    }, session);
+    await page.reload();
+    await expect.poll(() => world.registry.get(felt(SESSION_KEY))).toMatchObject(session);
+    await expect.poll(() => vaultKeys(page)).not.toContain('unrecorded-sessions');
+  });
+
   test('a renewal keeps the session key, is shown as a renewal, and replaces the session and its record', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
