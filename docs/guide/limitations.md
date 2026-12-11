@@ -36,7 +36,7 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 
 - **First sign-in on a device needs desktop Chromium.** The login proof is made in the browser and needs memory64 and several GB of memory. Firefox, Safari and mobile browsers cannot complete it today; there is no server fallback. Returning users on a device that already owns the account need no proof.
 - **The first sign-in takes tens of seconds** while the proof runs.
-- **Adding or removing an owner ends every session**, whether it is a device key, a passkey or a Starknet wallet. Your app is told by [`watchSession`](/guide/sessions#being-told-when-it-ends) (reason `owners-changed`), or sees `isConnectionAlive` turn false, and must ask again.
+- **Adding or removing an owner ends every session**, whether it is this device's key, a passkey or a Starknet wallet. Your app is told by [`watchSession`](/guide/sessions#being-told-when-it-ends) (reason `owners-changed`), or sees `isConnectionAlive` turn false, and must ask again.
 - **Passkey flows are not on hosted Sepolia yet.** Adding a passkey, replacing the device key with one and signing in with one are in the code (tested in Chrome, Firefox and WebKit) and reach the hosted keychain with its next release. Signing in with a passkey needs a resident, user-verified passkey; one made without those is refused.
 - **Safari may clear the keychain's storage** after seven days of Safari use without visiting it. The user then signs in as on a new device.
 - **Referrer settings.** Browsers or extensions that strip referrers make the keychain refuse every request.
