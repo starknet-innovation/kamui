@@ -89,14 +89,9 @@ export const metrics = {
   rateLimited: new Counter('kamui_rate_limited_total', 'Requests refused by a rate limit, by route and scope.'),
   /** result: accepted, succeeded, failed, refused (job store full). No IDs or accounts. */
   recoveryJobs: new Counter('kamui_recovery_jobs_total', 'Recovery jobs by result.'),
-  /** result: started, succeeded, failed, refused (queue full or waited too long). */
-  proofs: new Counter('kamui_proofs_total', 'Backend proofs by result.'),
-  proofSeconds: new Histogram('kamui_proof_duration_seconds', 'Time the prover took for one proof.', [5, 15, 30, 60, 120, 300, 600]),
-  proofsWaiting: new Gauge('kamui_proofs_waiting', 'Proof requests waiting for the prover.'),
-  proofsRunning: new Gauge('kamui_proofs_running', 'Proofs the prover is working on.'),
   /** decision: sponsored, refused_budget, refused_account_budget, refused_fee, refused_not_sponsored, reverted, disabled, unknown_app, failed. */
   sponsor: new Counter('kamui_sponsor_decisions_total', 'Sponsor decisions by budget and decision.'),
-  /** target: jwks, pepper, prover, rpc. */
+  /** target: jwks, pepper, rpc. */
   outboundFailures: new Counter('kamui_outbound_failures_total', 'Failed calls to a service this backend depends on, by target.'),
   jwksFetches: new Counter('kamui_jwks_fetches_total', 'Issuer key fetches by issuer and result.'),
   relayerTransactions: new Counter('kamui_relayer_transactions_total', 'Transactions the relayer submitted, by kind.'),

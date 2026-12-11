@@ -12,8 +12,7 @@ import { MINUTE, type Limiter } from '../../limiter';
 import { errorCode, log } from '../../log';
 import { metrics, renderMetrics } from '../../metrics';
 import { clientAddress } from '../../net';
-import { ProverError } from '../prover/errors';
-import { prepareRecovery, type RecoverContext, type RecoverRequest } from '../recovery/recover';
+import type { RecoverContext, RecoverRequest } from '../recovery/recover';
 import { relayProof, assertProofProfileAvailable, parseRelayRequest, type RelayRequest } from '../recovery/relay';
 import { sponsorOutsideExecution, type SponsorContext, type SponsorRequest } from '../recovery/sponsor';
 import { listSessions, putSession, removeSession, type RegistryContext } from '../registry/registry';
@@ -53,8 +52,6 @@ export function parseLimits(setting: string | undefined): Record<RouteName, Rout
 
 export type AppDeps = {
   chain: string;
-  /** Historical test harness only. Public deployments never accept server proving. */
-  enableServerProving?: boolean;
   recoveryJobs?: RecoveryJobsService;
   ctx: RecoverContext;
   /** Restore fence, checked before any POST work, including status/replay reads. */
@@ -70,7 +67,7 @@ export type AppDeps = {
    * `Authorization: Bearer <token>`. index.ts serves the metrics on a separate port instead.
    */
   metricsToken?: string;
-  health?: { prover?: () => Promise<unknown>; rotator?: () => Promise<unknown> };
+  health?: { rotator?: () => Promise<unknown> };
 };
 
 type Handler = (body: any, client: string, req: Request) => Promise<unknown>;
@@ -81,7 +78,6 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 /** Status and the text the client gets. Only our own codes are echoed. */
 export function describeError(e: unknown): { status: number; error: string } {
   if (e instanceof HttpError) return { status: e.status, error: e.message };
-  if (e instanceof ProverError) return { status: 502, error: 'PROVER_FAILED' };
   // An RPC error's message repeats the request it was for (calldata, a proof), so it is not passed on.
   if (e instanceof RpcError) return { status: 502, error: 'RPC_ERROR' };
   const message = e instanceof Error ? e.message : '';
@@ -108,18 +104,7 @@ export function buildApp(deps: AppDeps) {
   const hops = deps.trustedProxyHops ?? 0;
 
   const posts: Record<string, Route> = {
-    '/recover': { limit: 'recover', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], status: 202, handler: async (b: RecoverRequest & { jobId: string }) => {
-      if (!deps.enableServerProving) throw new HttpError(410, 'CLIENT_PROVING_REQUIRED');
-      const work = await prepareRecovery(b, ctx);
-      await jobs.submit(b.jobId, b, work, (e) => {
-        const described = describeError(e);
-        if (e instanceof RpcError) metrics.outboundFailures.inc({ target: 'rpc' });
-        log(described.status >= 500 ? 'error' : 'info', 'request_failed', { route: '/recover', status: described.status, error: errorCode(e) });
-        // Only a code is retained; never store arbitrary upstream text in a job.
-        return { ...described, error: errorCode(new Error(described.error)) };
-      });
-      return { jobId: b.jobId };
-    } },
+    '/recover': { limit: 'recover', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], handler: async () => { throw new HttpError(410, 'CLIENT_PROVING_REQUIRED'); } },
     '/recover/status': { limit: 'poll', fields: ['jobId'], handler: async (b) => { await jobs.reconcile(ctx.provider, b.jobId); return jobs.status(b.jobId); } },
     '/deploy': { limit: 'deploy', fields: ['aud', 'identity'], handler: async () => { throw new HttpError(410, 'AUTHENTICATED_DEPLOYMENT_REQUIRED'); } },
     '/deploy/authenticated': { limit: 'deploy', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], status: 202, handler: async (b: RecoverRequest & { jobId: string }, client) => {
@@ -160,7 +145,6 @@ export function buildApp(deps: AppDeps) {
         sponsor: deps.sponsor.budgets.anonymous.txPerPeriod > 0 || deps.sponsor.budgets.byKey.size > 0,
         proving: 'browser',
       }),
-    '/health/prover': async () => json((await deps.health?.prover?.()) ?? { ok: false, reason: 'not configured' }),
     '/health/rotator': async () => json((await deps.health?.rotator?.()) ?? { ok: false, reason: 'not configured' }),
     // No dependencies: for a platform's liveness check.
     '/live': () => json({ ok: true }),

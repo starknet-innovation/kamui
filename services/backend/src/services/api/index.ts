@@ -11,7 +11,6 @@
 // Kamui: POST /sponsor {account, calldata}, optional x-kamui-app-key header => { transaction_hash }. See recovery/sponsor.ts.
 // Kamui: POST /registry/sessions, /registry/sessions/list, /registry/sessions/remove. See registry/registry.ts.
 // GET /health/api => { ok: true, chain, deploys, pepper_service, sponsor, proving: "browser" }
-// GET /health/prover => { ok: false, reason: "not configured" } (historical health route)
 // GET /health/rotator => { ok, chain?, issuers?, reason? }  the rotator's own /health, proxied (see rotator/jwk-rotator.ts)
 // Kamui: GET /live => { ok: true }, no dependencies.
 // Kamui: GET /metrics => Prometheus text, on METRICS_PORT (9464), not on the public port unless METRICS_TOKEN is set. See metrics.ts.
@@ -25,7 +24,6 @@ import { MemoryLimiter } from '../../limiter';
 import { log } from '../../log';
 import { fetchWithTimeout } from '../../net';
 import { loadRuntimeSecretFiles, secretSource } from '../../secrets';
-import { ProofQueue } from '../prover/queue';
 import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
@@ -125,7 +123,6 @@ async function main(): Promise<void> {
     pepper: pepperSettings(chain, process.env.PEPPER_SERVICE_URL),
     jwks: new JwksCache(),
     limiter,
-    proofs: new ProofQueue(), // Historical context only; no public proving route.
   };
   const rotatorUrl = process.env.ROTATOR_URL ?? 'http://localhost:3001';
   const storage = await openBackendStorage(process.env, `${chainId}:${ctx.classHash}`, () => {

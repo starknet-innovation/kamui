@@ -8,7 +8,6 @@ import { HttpError } from '../../http';
 import { MemoryLimiter } from '../../limiter';
 import { setLogSink } from '../../log';
 import { resetMetrics } from '../../metrics';
-import { ProofQueue } from '../prover/queue';
 import { RegistryStore } from '../registry/store';
 import { DEFAULT_MAX_FEE_PER_TX, MemoryLedger } from '../sponsor/budgets';
 import { DEFAULT_LIMITS, buildApp, describeError, metricsResponse, parseLimits, type AppDeps, type RouteName } from './app';
@@ -37,14 +36,12 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
   const ctx: any = {
     provider,
     relayer,
-    prover: { account: {}, url: 'http://prover.test' },
     classHash: CLASS,
     audiences: { 'https://accounts.google.com': 'aud' },
     deploysPerHour: 30,
     pepper: { mainnet: false },
     jwks: new JwksCache({ send: async () => (seen.issuer++, Response.json({ keys: [] })) }),
     limiter,
-    proofs: new ProofQueue(),
   };
   const anonymous = { name: 'anonymous', txPerPeriod: 1000, periodSeconds: 3600, perAccountPerPeriod: 1000, maxFeePerTx: DEFAULT_MAX_FEE_PER_TX };
   const built = buildApp({

@@ -1,13 +1,12 @@
-// Kamui: the limiter, the client address, logs, metrics and the proof queue.
+// Kamui: the limiter, the client address, logs and metrics.
 import { describe, expect, test } from 'bun:test';
 import { confirmChainWithin, resolveChain } from './env';
 import { HttpError } from './http';
 import { MemoryLimiter } from './limiter';
 import { errorCode, log, setLogSink } from './log';
-import { metrics, renderMetrics, resetMetrics } from './metrics';
+import { Histogram, metrics, renderMetrics, resetMetrics } from './metrics';
 import { clientAddress, fetchWithTimeout } from './net';
 import { EnvSecretSource, secretSource } from './secrets';
-import { ProofQueue } from './services/prover/queue';
 
 describe('limiter', () => {
   test('allows up to the limit in a window, then again once the window has passed', async () => {
@@ -80,13 +79,14 @@ describe('metrics', () => {
     resetMetrics();
     metrics.requests.inc({ route: '/recover', outcome: 'ok' });
     metrics.requests.inc({ route: '/recover', outcome: 'ok' });
-    metrics.proofSeconds.observe(42);
     const text = renderMetrics();
     expect(text).toContain('# TYPE kamui_http_requests_total counter');
     expect(text).toContain('kamui_http_requests_total{route="/recover",outcome="ok"} 2');
-    expect(text).toContain('kamui_proof_duration_seconds_bucket{le="60"} 1');
-    expect(text).toContain('kamui_proof_duration_seconds_bucket{le="30"} 0');
-    expect(text).toContain('kamui_proof_duration_seconds_count 1');
+    const hist = new Histogram('kamui_test_seconds', 'Test histogram.', [30, 60]);
+    hist.observe(42);
+    expect(hist.lines()).toContain('kamui_test_seconds_bucket{le="60"} 1');
+    expect(hist.lines()).toContain('kamui_test_seconds_bucket{le="30"} 0');
+    expect(hist.lines()).toContain('kamui_test_seconds_count 1');
     resetMetrics();
   });
 });
@@ -123,55 +123,5 @@ describe('secret source', () => {
     expect(await source.get('A')).toBe('value');
     await expect(source.get('B')).rejects.toThrow('B is not set');
     expect(() => secretSource('vault')).toThrow('not implemented');
-  });
-});
-
-describe('proof queue', () => {
-  const gate = () => {
-    let open!: () => void;
-    const promise = new Promise<void>((resolve) => (open = resolve));
-    return { promise, open };
-  };
-  const status = (p: Promise<unknown>) => p.then(() => 'done', (e: HttpError) => `${e.status} ${e.message}`);
-
-  test('runs one proof at a time, in order, and refuses when the queue is full', async () => {
-    const queue = new ProofQueue({ concurrency: 1, maxQueued: 1 });
-    const first = gate();
-    const order: string[] = [];
-    let running = 0;
-    let peak = 0;
-    const work = (name: string, wait?: Promise<void>) => async () => {
-      peak = Math.max(peak, ++running);
-      await wait;
-      order.push(name);
-      running--;
-    };
-    const a = queue.run(work('a', first.promise));
-    const b = queue.run(work('b'));
-    expect(queue.full).toBe(true);
-    expect(await status(queue.run(work('c')))).toBe('503 PROVER_BUSY');
-    first.open();
-    await Promise.all([a, b]);
-    expect(order).toEqual(['a', 'b']);
-    expect(peak).toBe(1);
-    expect(queue.full).toBe(false);
-    expect(queue.depth).toEqual({ running: 0, waiting: 0 });
-  });
-
-  test('a request that waits too long is refused and leaves the queue', async () => {
-    const queue = new ProofQueue({ concurrency: 1, maxQueued: 2, maxWaitMs: 20 });
-    const first = gate();
-    const a = queue.run(() => first.promise);
-    expect(await status(queue.run(async () => {}))).toBe('503 PROVER_BUSY');
-    expect(queue.depth).toEqual({ running: 1, waiting: 0 });
-    first.open();
-    await a;
-    expect(await status(queue.run(async () => {}))).toBe('done');
-  });
-
-  test('a failed proof frees its slot', async () => {
-    const queue = new ProofQueue({ concurrency: 1, maxQueued: 0 });
-    await expect(queue.run(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
-    expect(await status(queue.run(async () => {}))).toBe('done');
   });
 });

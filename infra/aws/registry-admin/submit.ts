@@ -1,7 +1,8 @@
 /** Single-send Sepolia acceptance helper. No KMS, private keys, funding or registry mutations. */
 import { constants as fsConstants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { dirname, join, isAbsolute } from 'node:path';
+import { lstat, open, rename, unlink } from 'node:fs/promises';
+import { basename, dirname, join, isAbsolute } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { hexToBytes } from '@noble/curves/utils.js';
@@ -9,12 +10,157 @@ import { CallData, constants, hash, stark, transaction } from 'starknet';
 import { digestBytes } from './signer';
 import { parseOperatorInput, preflight, readPrivateInput, type OperatorInput, type ReadRpc, type ReadMethod,
   type SignedArtifact, OperatorRpcError } from './operator';
-import { reserveAttempt, inspectBudget, reconcileAttempt, type Reservation, type Attempt } from './live-budget';
-import { privateDirectory } from './live-check';
 
+export const RUN_ID = 'kamui-kms-sepolia-2026-11-12-v1';
+export const BUDGET_FILE = 'kms-sepolia-budget.json';
+export const STRK = 10n ** 18n;
 export const PING_TARGET = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const LIMIT = 4 * 1024 * 1024;
+export type Kind = 'declare' | 'fund' | 'deploy' | 'ping';
+export interface Reservation {
+  kind: Kind; sender: string; nonce: string; transactionHash: string;
+  maxFeeFri: string; principalFri: string;
+}
+export interface Attempt extends Reservation {
+  index: number; status: 'reserved' | 'confirmed-success' | 'confirmed-revert';
+  actualFeeFri?: string; receiptBlock?: string;
+}
+export interface Budget {
+  schema: 'kamui.kms-live-budget.v1' | 'kamui.kms-live-budget.v2'; runId: typeof RUN_ID; chainId: '0x534e5f5345504f4c4941';
+  maxAttempts: 4 | null; maxTotalFri: '12000000000000000000' | null; maxFeePerAttemptFri: '5000000000000000000' | null;
+  authorization?: 'user-explicit-sepolia-strk-2026-11-12';
+  attempts: Attempt[];
+}
+async function privateDirectory(path: string) {
+  if (!isAbsolute(path)) throw new Error('LIVE_OUTPUT_DIRECTORY_INVALID');
+  const stat = await lstat(path);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
+    throw new Error('LIVE_OUTPUT_DIRECTORY_INVALID');
+}
+function budgetUint(value: unknown): bigint {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]{0,77})$/.test(value)) throw new Error('LIVE_BUDGET_INPUT_INVALID');
+  return BigInt(value);
+}
+function budgetFelt(value: unknown): string {
+  if (typeof value !== 'string' || !/^0x[0-9a-f]+$/.test(value)) throw new Error('LIVE_BUDGET_INPUT_INVALID');
+  const n = BigInt(value);
+  if (n <= 0n || n >= FIELD) throw new Error('LIVE_BUDGET_INPUT_INVALID');
+  return `0x${n.toString(16)}`;
+}
+function validateReservation(input: Reservation, userAuthorizedSepolia = false): Reservation {
+  if (!input || !['declare', 'fund', 'deploy', 'ping'].includes(input.kind)) throw new Error('LIVE_BUDGET_INPUT_INVALID');
+  const maxFee = budgetUint(input.maxFeeFri), principal = budgetUint(input.principalFri), nonce = budgetUint(input.nonce);
+  if (maxFee <= 0n || maxFee >= 1n << 256n || (!userAuthorizedSepolia && maxFee > 5n * STRK) || nonce >= FIELD
+    || (input.kind !== 'fund' && principal !== 0n) || (input.kind === 'fund' && principal === 0n))
+    throw new Error('LIVE_BUDGET_INPUT_INVALID');
+  return { kind: input.kind, sender: budgetFelt(input.sender), nonce: String(nonce), transactionHash: budgetFelt(input.transactionHash),
+    maxFeeFri: String(maxFee), principalFri: String(principal) };
+}
+function emptyBudget(userAuthorizedSepolia = false): Budget {
+  if (userAuthorizedSepolia) return { schema: 'kamui.kms-live-budget.v2', runId: RUN_ID, chainId: '0x534e5f5345504f4c4941', maxAttempts: null, maxTotalFri: null, maxFeePerAttemptFri: null, authorization: 'user-explicit-sepolia-strk-2026-11-12', attempts: [] };
+  return { schema: 'kamui.kms-live-budget.v1', runId: RUN_ID, chainId: '0x534e5f5345504f4c4941',
+    maxAttempts: 4, maxTotalFri: '12000000000000000000', maxFeePerAttemptFri: '5000000000000000000', attempts: [] };
+}
+export function reservedTotal(state: Budget): bigint {
+  return state.attempts.reduce((sum, attempt) => sum + budgetUint(attempt.maxFeeFri) + budgetUint(attempt.principalFri), 0n);
+}
+function parseBudget(raw: unknown): Budget {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('LIVE_BUDGET_CORRUPT');
+  const value = raw as Budget, initial = emptyBudget((raw as Budget).schema === 'kamui.kms-live-budget.v2');
+  if (Object.keys(value).sort().join(',') !== Object.keys(initial).sort().join(',')
+    || value.schema !== initial.schema || value.runId !== RUN_ID || value.chainId !== initial.chainId
+    || value.maxAttempts !== initial.maxAttempts || value.maxTotalFri !== initial.maxTotalFri
+    || value.maxFeePerAttemptFri !== initial.maxFeePerAttemptFri || value.authorization !== initial.authorization || !Array.isArray(value.attempts) || (value.maxAttempts !== null && value.attempts.length > value.maxAttempts))
+    throw new Error('LIVE_BUDGET_CORRUPT');
+  const hashes = new Set(), nonces = new Set();
+  for (const [index, attempt] of value.attempts.entries()) {
+    const checked = validateReservation(attempt, value.schema === 'kamui.kms-live-budget.v2');
+    if (Object.entries(checked).some(([key, val]) => (attempt as unknown as Record<string, unknown>)[key] !== val)
+      || attempt.index !== index + 1 || !['reserved', 'confirmed-success', 'confirmed-revert'].includes(attempt.status))
+      throw new Error('LIVE_BUDGET_CORRUPT');
+    const keys = ['kind', 'sender', 'nonce', 'transactionHash', 'maxFeeFri', 'principalFri', 'index', 'status'];
+    if (attempt.status !== 'reserved') {
+      keys.push('actualFeeFri', 'receiptBlock');
+      if (budgetUint(attempt.actualFeeFri) > budgetUint(attempt.maxFeeFri)) throw new Error('LIVE_BUDGET_CORRUPT');
+      budgetUint(attempt.receiptBlock);
+    }
+    if (Object.keys(attempt).sort().join(',') !== keys.sort().join(',')) throw new Error('LIVE_BUDGET_CORRUPT');
+    const nonce = `${attempt.sender}:${attempt.nonce}`;
+    if (hashes.has(attempt.transactionHash) || nonces.has(nonce)) throw new Error('LIVE_BUDGET_CORRUPT');
+    hashes.add(attempt.transactionHash); nonces.add(nonce);
+  }
+  if (value.maxTotalFri !== null && reservedTotal(value) > budgetUint(value.maxTotalFri)) throw new Error('LIVE_BUDGET_CORRUPT');
+  return value;
+}
+async function checkedBudgetPath(path: string) {
+  if (!isAbsolute(path) || basename(path) !== BUDGET_FILE) throw new Error('LIVE_BUDGET_PATH_INVALID');
+  await privateDirectory(dirname(path));
+}
+async function withBudgetLock<T>(path: string, run: () => Promise<T>): Promise<T> {
+  await checkedBudgetPath(path);
+  const lock = await open(`${path}.lock`, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW, 0o600);
+  try {
+    await lock.writeFile(JSON.stringify({ runId: RUN_ID, pid: process.pid }) + '\n'); await lock.sync(); await syncDirectory(dirname(path));
+    return await run();
+  } finally {
+    await lock.close(); await unlink(`${path}.lock`); await syncDirectory(dirname(path));
+  }
+}
+async function readBudgetFile(path: string): Promise<Budget> {
+  const file = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0 || stat.size > 65_536)
+      throw new Error('LIVE_BUDGET_FILE_INVALID');
+    return parseBudget(JSON.parse(await file.readFile('utf8')));
+  } finally { await file.close(); }
+}
+async function replaceBudget(path: string, state: Budget) {
+  const temp = join(dirname(path), `.kms-budget-${randomUUID()}.tmp`);
+  const file = await open(temp, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW, 0o600);
+  try { await file.writeFile(JSON.stringify(state, null, 2) + '\n'); await file.sync(); }
+  finally { await file.close(); }
+  await rename(temp, path); await syncDirectory(dirname(path));
+}
+export async function initializeBudget(path: string, userAuthorizedSepolia = false): Promise<void> {
+  await withBudgetLock(path, async () => {
+    const file = await open(path, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW, 0o600);
+    try { await file.writeFile(JSON.stringify(emptyBudget(userAuthorizedSepolia), null, 2) + '\n'); await file.sync(); }
+    finally { await file.close(); }
+    await syncDirectory(dirname(path));
+  });
+}
+export async function inspectBudget(path: string): Promise<Budget> {
+  return withBudgetLock(path, () => readBudgetFile(path));
+}
+export async function reserveAttempt(path: string, input: Reservation): Promise<Attempt> {
+  return withBudgetLock(path, async () => {
+    const state = await readBudgetFile(path);
+    const checked = validateReservation(input, state.schema === 'kamui.kms-live-budget.v2');
+    if ((state.maxAttempts !== null && state.attempts.length >= state.maxAttempts) || (state.maxTotalFri !== null && reservedTotal(state) + budgetUint(checked.maxFeeFri) + budgetUint(checked.principalFri) > budgetUint(state.maxTotalFri)))
+      throw new Error('LIVE_BUDGET_EXHAUSTED');
+    if (state.attempts.some(a => a.transactionHash === checked.transactionHash || (a.sender === checked.sender && a.nonce === checked.nonce)))
+      throw new Error('LIVE_BUDGET_REPLAY');
+    const attempt: Attempt = { ...checked, index: state.attempts.length + 1, status: 'reserved' };
+    state.attempts.push(attempt); await replaceBudget(path, state); return attempt;
+  });
+}
+export async function reconcileAttempt(path: string, transactionHash: string, status: 'confirmed-success' | 'confirmed-revert', actualFeeFri: string, receiptBlock: string): Promise<void> {
+  const tx = budgetFelt(transactionHash), fee = budgetUint(actualFeeFri), block = budgetUint(receiptBlock);
+  if (!['confirmed-success', 'confirmed-revert'].includes(status)) throw new Error('LIVE_BUDGET_INPUT_INVALID');
+  await withBudgetLock(path, async () => {
+    const state = await readBudgetFile(path), attempt = state.attempts.find(a => a.transactionHash === tx);
+    if (!attempt || fee > budgetUint(attempt.maxFeeFri)) throw new Error('LIVE_BUDGET_RECEIPT_INVALID');
+    if (attempt.status !== 'reserved') {
+      if (attempt.status !== status || attempt.actualFeeFri !== String(fee) || attempt.receiptBlock !== String(block))
+        throw new Error('LIVE_BUDGET_RECEIPT_CONFLICT');
+      return;
+    }
+    attempt.status = status; attempt.actualFeeFri = String(fee); attempt.receiptBlock = String(block);
+    await replaceBudget(path, state);
+  });
+}
 export type SubmitMethod = ReadMethod | 'starknet_addInvokeTransaction' | 'starknet_addDeployAccountTransaction'
   | 'starknet_getTransactionReceipt';
 export interface SubmitRpc { request(method: SubmitMethod, params: Record<string, unknown>): Promise<unknown>; }

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { RegistryStore, DEFAULT_REGISTRY_DB, type RegistryStorage } from '../services/registry/store';
 import { PostgresRegistryStore } from '../services/registry/postgres-store';
 import { RecoveryJobs, type RecoveryJobsService } from '../services/recovery/jobs';
-import { PostgresRecoveryJobs } from '../services/recovery/postgres-jobs';
+import { PostgresRecoveryJobs } from '../services/recovery/postgres-store';
 import { acquirePostgresWriterLock, initializePostgres, storageBackend } from './postgres';
 
 export async function openBackendStorage(env: Record<string, string | undefined>, binding: string, onLeaseLost: () => void) {

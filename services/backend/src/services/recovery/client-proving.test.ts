@@ -8,7 +8,6 @@ import { extractJwt, type Jwk } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
 import { accountAddress, expectedNonce, extractIdentity, recoverMessageHash } from '../../social-account';
 import { buildApp } from '../api/app';
-import { ProofQueue } from '../prover/queue';
 import { prepareDeployment } from './authenticated-deploy';
 import { RecoveryJobs } from './jobs';
 import { assertProofProfileAvailable, parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
@@ -57,7 +56,7 @@ function context() {
       return { ...fixture.transaction, proof: details.proof, proof_facts: details.proofFacts };
     } },
     chain: 'SN_SEPOLIA', classHash: CLASS, audiences: { [ISS]: AUD }, pepper: { mainnet: false }, deploysPerHour: 10,
-    limiter: new MemoryLimiter(), jwks: { keys: async () => [] }, proofs: new ProofQueue(),
+    limiter: new MemoryLimiter(), jwks: { keys: async () => [] },
   } as unknown as RecoverContext;
   return { ctx, seen };
 }
