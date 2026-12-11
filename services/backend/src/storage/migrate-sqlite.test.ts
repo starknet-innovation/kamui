@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrateSqliteToPostgres } from './migrate-sqlite';
-import { acquirePostgresWriterLock, initializePostgres } from './postgres';
+import { initializePostgres, openPostgresPool } from './postgres';
 
 const configured = process.env.KAMUI_TEST_POSTGRES_URL;
 const pgTest = configured ? test : test.skip;
@@ -115,11 +115,8 @@ pgTest('verification mismatch rolls all target rows back', async () => {
   expect((await sql`SELECT count(*)::int AS n FROM recovery_meta`)[0].n).toBe(0);
 });
 
-pgTest('migration refuses a running PostgreSQL API writer and requires explicit SQLite shutdown acknowledgement', async () => {
+pgTest('migration requires explicit SQLite shutdown acknowledgement', async () => {
   const source = fixture();
-  const lease = await acquirePostgresWriterLock(url);
-  try { await expect(migrateSqliteToPostgres(url, source)).rejects.toThrow('POSTGRES_WRITER_ALREADY_RUNNING'); }
-  finally { await lease.close(); }
   await expect(migrateSqliteToPostgres(url, { ...source, apiStopped:false } as any)).rejects.toThrow('SQLITE_MIGRATION_STOP_API_REQUIRED');
 });
 
@@ -137,11 +134,11 @@ pgTest('CLI errors redact driver URLs and source paths', async () => {
 pgTest('imported replay protection and uncertain intent retain live store semantics', async () => {
   const source = fixture();
   await migrateSqliteToPostgres(url, source);
-  const lease = await acquirePostgresWriterLock(url);
+  const pool = await openPostgresPool(url);
   try {
-    const registry = new PostgresRegistryStore(lease.sql);
+    const registry = new PostgresRegistryStore(pool.sql);
     expect(await registry.useOnce('0x124', 9999999999, 10)).toBe(false);
-    const jobs = await PostgresRecoveryJobs.create(lease.sql, { binding, now: () => 100 });
+    const jobs = await PostgresRecoveryJobs.create(pool.sql, { binding, now: () => 100 });
     expect(await jobs.status(jobId)).toEqual({ status:'running' });
     await jobs.reconcile({ getTransactionReceipt:async () => { throw new Error('not yet accepted'); } } as any, jobId);
     expect(await jobs.status(jobId)).toEqual({ status:'running', phase:'reconciling', transaction_hash:'0x3' });
@@ -149,7 +146,7 @@ pgTest('imported replay protection and uncertain intent retain live store semant
     await jobs.reconcile({ getTransactionReceipt:async () => ({ finality_status:'ACCEPTED_ON_L2', execution_status:'SUCCEEDED' }) } as any, jobId);
     expect(await jobs.status(jobId)).toEqual({ status:'succeeded', result:{ address:'0x1', identity:'0x2', transaction_hash:'0x3' } });
     await jobs.assertAccountAvailable('0x1');
-  } finally { await lease.close(); }
+  } finally { await pool.close(); }
 });
 
 pgTest('unknown recovery metadata is refused rather than copying unsupported or secret fields', async () => {

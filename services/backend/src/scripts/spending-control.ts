@@ -1,28 +1,28 @@
-// Operator-only, stopped-API control. No signing key or transaction is read/submitted.
+// Operator control for persisted funding pause/resume. Safe to run while the API is live
+// (serialized via pg_advisory_xact_lock). No signing key or transaction is read/submitted.
 import '../env';
 import { loadRuntimeSecretFiles } from '../secrets';
-import { acquirePostgresWriterLock, initializePostgres, storageBackend } from '../storage/postgres';
+import { initializePostgres, openPostgresPool, storageBackend } from '../storage/postgres';
 import { disabledFundingPolicy, PostgresFunding } from '../services/sponsor/funding';
 
-const [ack, command, ...extra] = process.argv.slice(2);
-if (ack !== '--api-stopped' || !['pause', 'resume', 'status'].includes(command ?? '') || extra.length) {
-  console.error('Usage: bun run src/scripts/spending-control.ts --api-stopped <pause|resume|status>');
+const rawArgs = process.argv.slice(2);
+const args = rawArgs[0] === '--api-stopped' ? rawArgs.slice(1) : rawArgs;
+const [command, ...extra] = args;
+if (!['pause', 'resume', 'status'].includes(command ?? '') || extra.length) {
+  console.error('Usage: bun run src/scripts/spending-control.ts [--api-stopped] <pause|resume|status>');
   process.exit(1);
 }
-let lease: Awaited<ReturnType<typeof acquirePostgresWriterLock>> | undefined;
+let pool: Awaited<ReturnType<typeof openPostgresPool>> | undefined;
 try {
   await loadRuntimeSecretFiles(process.env, ['DATABASE_URL']);
   if (storageBackend(process.env) !== 'postgres') throw new Error('POSTGRES_REQUIRED');
-  lease = await acquirePostgresWriterLock(process.env.DATABASE_URL!, () => {
-    console.error(JSON.stringify({ status: 'refused', error: 'POSTGRES_WRITER_LOCK_LOST' }));
-    process.exit(1);
-  });
-  await initializePostgres(lease.sql);
-  const funding = new PostgresFunding(lease.sql, disabledFundingPolicy());
+  pool = await openPostgresPool(process.env.DATABASE_URL!);
+  await initializePostgres(pool.sql);
+  const funding = new PostgresFunding(pool.sql, disabledFundingPolicy());
   if (command !== 'status') await funding.setPaused(command === 'pause');
   console.log(JSON.stringify({ status: 'ok', paused: await funding.isPaused() }));
 } catch (error) {
   const message = error instanceof Error ? error.message : '';
-  console.error(JSON.stringify({ status: 'refused', error: /^(POSTGRES_[A-Z_]+|DATABASE_URL_[A-Z_]+|DATABASE_CA_FILE_[A-Z_]+|STORAGE_BACKEND_INVALID|SQLITE_PATHS_WITH_POSTGRES)$/.test(message) ? message : 'SPENDING_CONTROL_FAILED' }));
+  console.error(JSON.stringify({ status: 'refused', error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|STORAGE_BACKEND_INVALID|SQLITE_PATHS_WITH_POSTGRES)$/.test(message) ? message : 'SPENDING_CONTROL_FAILED' }));
   process.exitCode = 1;
-} finally { await lease?.close(); }
+} finally { await pool?.close(); }

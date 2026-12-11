@@ -32,15 +32,15 @@ AVNU cannot carry Kamui's signed resource bounds through the current adapter. Ex
 
 ## Pause, resume and incidents
 
-For immediate containment, stop the API through its supervisor. Confirm it exited and cannot restart automatically. With private PostgreSQL configuration available, persist the pause:
+With private PostgreSQL configuration available, operators can persist a funding pause live without stopping the API (the legacy `--api-stopped` flag is still accepted for compatibility):
 
 ```sh
-bun run src/scripts/spending-control.ts --api-stopped pause
+bun run src/scripts/spending-control.ts pause
 ```
 
-Restarting the API then allows reads while paid work remains paused. `status` reports only the pause flag. To resume after review, stop the API again, ensure the restore gate is ready and the policy is approved, run the same command with `resume`, then start one API. The command takes the same writer lease, refuses a running API and reads no signing key. Its `--api-stopped` acknowledgement cannot discover independent signers. It loads only the database runtime file when `DATABASE_URL_FILE` is configured.
+Reads continue while paid work is refused (`503 SPENDING_PAUSED`). `status` reports only the pause flag. To resume after review, ensure the policy is approved and run the same command with `resume`. The command serializes with funding debits via `pg_advisory_xact_lock`, reads no signing key, and loads only the database runtime file when `DATABASE_URL_FILE` is configured.
 
-Database pause and the host restore fence are independent. A stale restore may lose debits or a pause; the external restore gate must remain blocked until signer history, uncertain journal intents, registry replay history and funding state are reconciled conservatively. Stop the API and rotator before restore; a database lock cannot fence a Starknet send already prepared by an old process. See [POSTGRESQL.md](POSTGRESQL.md) and the [backup runbook](../../infra/aws/lean/backup/README.md).
+For immediate containment of an already-prepared send or before restoring a database backup, stop the API and rotator through their supervisor before restoring. A stale restore may lose debits or a pause; keep paid work paused (`funding_control.paused = true`) until signer history, uncertain journal intents, registry replay history and funding state are reconciled conservatively. See [POSTGRESQL.md](POSTGRESQL.md).
 
 ## Validation
 

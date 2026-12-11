@@ -57,8 +57,6 @@ export type AppDeps = {
   enableServerProving?: boolean;
   recoveryJobs?: RecoveryJobsService;
   ctx: RecoverContext;
-  /** Restore fence, checked before any POST work, including status/replay reads. */
-  admissionGuard?: () => void | Promise<void>;
   sponsor: SponsorContext;
   registry: RegistryContext;
   limiter: Limiter;
@@ -172,8 +170,6 @@ export function buildApp(deps: AppDeps) {
   };
 
   async function post(path: string, route: Route, req: Request, socketAddress: string | undefined): Promise<Response> {
-    try { await deps.admissionGuard?.(); }
-    catch (error) { const described = describeError(error); return json({ error: described.error }, described.status); }
     const client = clientAddress(socketAddress, req.headers.get('x-forwarded-for'), hops);
     const limit = limits[route.limit];
     for (const [scope, key, max] of [['client', `${route.limit}:${client}`, limit.perClient], ['global', `${route.limit}:*`, limit.global]] as const) {

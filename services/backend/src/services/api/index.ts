@@ -28,7 +28,6 @@ import { loadRuntimeSecretFiles, secretSource } from '../../secrets';
 import { ProofQueue } from '../prover/queue';
 import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
-import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { mainnetStartupRefusal } from '../../class-registry';
 import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
@@ -63,7 +62,6 @@ function loadPresetsFor(budgets: Budgets, chain: string): SponsoredPresets {
 }
 
 async function main(): Promise<void> {
-  try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
   const provider = makeProvider();
   // Kamui: with CHAIN_ID set the api starts without the RPC and checks the chain in the background.
@@ -113,7 +111,6 @@ async function main(): Promise<void> {
     provider,
     // A definitive proof rejection only settles the intent when no other endpoint got the send.
     proofBroadcast: makeProvider({ singleAttempt: true }),
-    assertPaidAvailable: () => assertRestoreReady(process.env),
     chain,
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: accountClassHash(chain),
@@ -128,10 +125,7 @@ async function main(): Promise<void> {
     proofs: new ProofQueue(), // Historical context only; no public proving route.
   };
   const rotatorUrl = process.env.ROTATOR_URL ?? 'http://localhost:3001';
-  const storage = await openBackendStorage(process.env, `${chainId}:${ctx.classHash}`, () => {
-    log('error', 'postgres_writer_lease_lost');
-    process.exit(1);
-  }).catch((e) => {
+  const storage = await openBackendStorage(process.env, `${chainId}:${ctx.classHash}`).catch((e) => {
     // Only fixed codes: driver errors can carry the URL. TLS refusals carry a TLS code, no secrets.
     const message = e instanceof Error ? e.message : '';
     const code = e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' && /^[A-Z_]{3,60}$/.test(e.code) ? e.code : undefined;
@@ -160,7 +154,6 @@ async function main(): Promise<void> {
   const presets = loadPresetsFor(budgets, chain);
   const app = buildApp({
     recoveryJobs,
-    admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
     sponsor: { ...ctx, budgets, ledger, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
@@ -198,7 +191,7 @@ async function main(): Promise<void> {
   }
   log('info', 'api_started', { port: server.port ?? 0, metrics_port: metricsPort, storage: storage.backend, journal_mode: store.journalMode, chain, confirmation_service: Boolean(ctx.pepper.serviceUrl) });
 
-  // Stopping releases the writer lease only as the process exits. In-flight jobs remain
+  // Stopping closes the database pool as the process exits. In-flight jobs remain
   // interrupted/reconcilable metadata; no saved proof or automatic rebroadcast.
   let stopping = false;
   for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => {

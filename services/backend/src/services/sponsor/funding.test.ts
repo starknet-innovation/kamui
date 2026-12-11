@@ -248,14 +248,16 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(2);
     });
   });
-  test('a restore guard appearing after journaling prevents the prepared paid send', async () => {
+  test('pausing funding in PostgreSQL prevents journaling and broadcasting a paid send', async () => {
     await withDatabase(async sql => {
       const p = policy(); const fee = signedMaxFee(fixture.transaction as any);
       p.global = bound({ maxFeePerTx: fee, maxFeePerPeriod: fee, perAccountMaxFeePerPeriod: fee }); p.operations.recovery = { ...p.global };
-      let restored = false, sends = 0;
-      const ctx: any = { funding: new PostgresFunding(sql, p), assertPaidAvailable: () => { if (restored) throw Error('RESTORE_RECONCILIATION_REQUIRED'); }, relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async () => fixture.transaction }, provider: { getChainId: async () => fixture.chainId, invokeSignedTx: async () => { sends++; return { transaction_hash: fixture.transaction_hash }; } } };
-      await expect(journaledTransaction(ctx, {} as any, {}, { beforeSend() { restored = true; }, deploymentConfirmed() {} }, 'recover', { address: '0x1', identity: '0x2' })).rejects.toThrow('RESTORE_RECONCILIATION_REQUIRED');
-      expect(sends).toBe(0); expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(1);
+      const funding = new PostgresFunding(sql, p);
+      await funding.setPaused(true);
+      let journaled = 0, sends = 0;
+      const ctx: any = { funding, relayer: { estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async () => fixture.transaction }, provider: { getChainId: async () => fixture.chainId, invokeSignedTx: async () => { sends++; return { transaction_hash: fixture.transaction_hash }; } } };
+      await expect(journaledTransaction(ctx, {} as any, {}, { beforeSend() { journaled++; }, deploymentConfirmed() {} }, 'recover', { address: '0x1', identity: '0x2' })).rejects.toThrow('SPENDING_PAUSED');
+      expect(journaled).toBe(0); expect(sends).toBe(0); expect(Number((await sql`SELECT COUNT(*) AS n FROM funding_debits`)[0].n)).toBe(0);
     });
   });
 });

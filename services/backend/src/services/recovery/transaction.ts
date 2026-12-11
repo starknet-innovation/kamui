@@ -77,7 +77,6 @@ export async function journaledTransaction(
   ctx: {
     relayer: Account; provider: RpcProvider; funding?: FundingController;
     proofBroadcast?: Pick<RpcProvider, 'invokeSignedTx'>;
-    assertPaidAvailable?: () => void | Promise<void>;
   },
   call: Call,
   details: Parameters<Account['getSignedTransaction']>[1],
@@ -86,13 +85,10 @@ export async function journaledTransaction(
   result: Omit<RecoverResult, 'transaction_hash'>,
 ): Promise<string> {
   return withRelayerLock(ctx.relayer, async () => {
-    await ctx.assertPaidAvailable?.();
     const signed = await ctx.relayer.getSignedTransaction(call, await validatedRelayerDetails(ctx.relayer, call, details ?? {}));
     const transaction_hash = signedTransactionHash(signed, await ctx.provider.getChainId());
-    await ctx.assertPaidAvailable?.();
     if (ctx.funding) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
     await journal.beforeSend({ kind, ...result, transaction_hash, sender_address: signed.sender_address, nonce: signed.nonce });
-    await ctx.assertPaidAvailable?.();
     const proofBroadcast = kind === 'recover' && details?.proof ? ctx.proofBroadcast : undefined;
     const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch((error: unknown) => {
       if (proofBroadcast && error instanceof RpcError && error.code === INVALID_PROOF_RPC

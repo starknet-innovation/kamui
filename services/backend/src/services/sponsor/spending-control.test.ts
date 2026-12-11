@@ -3,11 +3,11 @@ import { SQL } from 'bun';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { acquirePostgresWriterLock } from '../../storage/postgres';
+import { openPostgresPool } from '../../storage/postgres';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
 const integration = url ? test : test.skip;
-integration('operator spending control requires stopped API and persists pause without signing', async () => {
+integration('operator spending control works live alongside an open API pool and accepts optional --api-stopped compat flag', async () => {
   const admin = new SQL(url!);
   const database = `kamui_funding_cli_${randomUUID().replaceAll('-', '')}`;
   const target = new URL(url!); target.pathname = `/${database}`;
@@ -18,17 +18,18 @@ integration('operator spending control requires stopped API and persists pause w
   };
   await admin.unsafe(`CREATE DATABASE ${database}`);
   try {
-    const noAck = await run('pause'); expect(noAck.exit).toBe(1);
-    expect(noAck.stderr).toContain('Usage:');
-    const first = await run('--api-stopped', 'status'); expect(first.exit).toBe(0);
+    const bad = await run('invalid'); expect(bad.exit).toBe(1);
+    expect(bad.stderr).toContain('Usage:');
+    const first = await run('status'); expect(first.exit).toBe(0);
     expect(JSON.parse(first.stdout)).toEqual({ status: 'ok', paused: true });
-    const lease = await acquirePostgresWriterLock(target.toString());
+    // Live API pool stays open while operator toggles funding pause/resume.
+    const apiPool = await openPostgresPool(target.toString());
     try {
-      const refused = await run('--api-stopped', 'resume'); expect(refused.exit).toBe(1);
-      expect(JSON.parse(refused.stderr)).toEqual({ status: 'refused', error: 'POSTGRES_WRITER_ALREADY_RUNNING' });
-    } finally { await lease.close(); }
-    expect(JSON.parse((await run('--api-stopped', 'resume')).stdout)).toEqual({ status: 'ok', paused: false });
-    expect(JSON.parse((await run('--api-stopped', 'pause')).stdout)).toEqual({ status: 'ok', paused: true });
+      const resumed = await run('resume'); expect(resumed.exit).toBe(0);
+      expect(JSON.parse(resumed.stdout)).toEqual({ status: 'ok', paused: false });
+      const paused = await run('--api-stopped', 'pause'); expect(paused.exit).toBe(0);
+      expect(JSON.parse(paused.stdout)).toEqual({ status: 'ok', paused: true });
+    } finally { await apiPool.close(); }
     const final = await run('--api-stopped', 'status'); expect(final.exit).toBe(0);
     expect(JSON.parse(final.stdout)).toEqual({ status: 'ok', paused: true });
     expect(final.stdout + final.stderr).not.toContain(target.toString());

@@ -2,7 +2,7 @@
 // cannot stop a process that is still writing the source files.
 import { Database } from 'bun:sqlite';
 import { realpathSync, statSync } from 'node:fs';
-import { acquirePostgresWriterLock, initializePostgres, postgresUrl } from './postgres';
+import { initializePostgres, openPostgresPool, postgresUrl } from './postgres';
 
 type Row = Record<string, string | bigint | null>;
 export type SqliteMigrationOptions = {
@@ -56,10 +56,8 @@ export async function migrateSqliteToPostgres(url: string, options: SqliteMigrat
   postgresUrl(url);
   let registry: Database | undefined;
   let recovery: Database | undefined;
-  let lockLost = false;
-  const assertLock = () => { if (lockLost) throw new Error('POSTGRES_WRITER_LOCK_LOST'); };
-  const lock = await acquirePostgresWriterLock(url, () => { lockLost = true; });
-  const sql = lock.sql;
+  const pool = await openPostgresPool(url);
+  const sql = pool.sql;
   try {
     registry = openSource(options.registryPath);
     recovery = openSource(options.recoveryPath);
@@ -94,16 +92,13 @@ export async function migrateSqliteToPostgres(url: string, options: SqliteMigrat
     const highestId = sessions.length ? sessions[sessions.length - 1]!.id as bigint : 0n;
     const sequence = sequenceRow?.seq ?? highestId;
     if (!integer(sequence) || sequence < highestId || sequence === BigInt(Number.MAX_SAFE_INTEGER)) invalid();
-    assertLock();
     await initializePostgres(sql, options.binding);
-    assertLock();
     const counts = await sql.begin(async (tx) => {
       await tx.unsafe('CREATE TABLE IF NOT EXISTS sqlite_migration (id INTEGER PRIMARY KEY CHECK (id = 1))');
-      // Excludes accidental target writes even by callers that did not use Kamui's writer lock.
+      // Excludes accidental target writes even by concurrent database clients.
       await tx.unsafe('LOCK TABLE registry_sessions, registry_used_messages, recovery_jobs, recovery_meta, funding_debits, sqlite_migration IN ACCESS EXCLUSIVE MODE');
       const [{ occupied }] = await tx`SELECT EXISTS(SELECT 1 FROM registry_sessions) OR EXISTS(SELECT 1 FROM registry_used_messages) OR EXISTS(SELECT 1 FROM recovery_jobs) OR EXISTS(SELECT 1 FROM sqlite_migration) OR EXISTS(SELECT 1 FROM recovery_meta) OR EXISTS(SELECT 1 FROM funding_debits) AS occupied`;
       if (occupied) throw new Error('SQLITE_MIGRATION_TARGET_NOT_EMPTY');
-      assertLock();
       for (const r of sessions) await tx`INSERT INTO registry_sessions (id, account, public_key, valid_until, created_at, session) VALUES (${r.id}, ${r.account}, ${r.public_key}, ${r.valid_until}, ${r.created_at}, ${r.session})`;
       for (const r of messages) await tx`INSERT INTO registry_used_messages (message, expires) VALUES (${r.message}, ${r.expires})`;
       for (const r of jobs) await tx`INSERT INTO recovery_jobs (id, fingerprint, account, state, finished_at, intent) VALUES (${r.id}, ${r.fingerprint}, ${r.account}, ${r.state}, ${r.finished_at}, ${r.intent})`;
@@ -118,13 +113,12 @@ export async function migrateSqliteToPostgres(url: string, options: SqliteMigrat
       // Identity restart is transactional (unlike setval), including when verification fails.
       await tx.unsafe(`ALTER TABLE registry_sessions ALTER COLUMN id RESTART WITH ${sequence + 1n}`);
       await tx`INSERT INTO sqlite_migration (id) VALUES (1)`;
-      assertLock();
       return { sessions: sessions.length, usedMessages: messages.length, recoveryJobs: jobs.length, recoveryMetadata: metadata.length };
     });
     return counts;
   } finally {
     registry?.close();
     recovery?.close();
-    await lock.close();
+    await pool.close();
   }
 }

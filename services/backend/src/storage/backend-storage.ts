@@ -4,9 +4,9 @@ import { RegistryStore, DEFAULT_REGISTRY_DB, type RegistryStorage } from '../ser
 import { PostgresRegistryStore } from '../services/registry/postgres-store';
 import { RecoveryJobs, type RecoveryJobsService } from '../services/recovery/jobs';
 import { PostgresRecoveryJobs } from '../services/recovery/postgres-jobs';
-import { acquirePostgresWriterLock, initializePostgres, storageBackend } from './postgres';
+import { initializePostgres, openPostgresPool, storageBackend } from './postgres';
 
-export async function openBackendStorage(env: Record<string, string | undefined>, binding: string, onLeaseLost: () => void) {
+export async function openBackendStorage(env: Record<string, string | undefined>, binding: string) {
   const backend = storageBackend(env);
   if (backend === 'sqlite') {
     const store = new RegistryStore(env.REGISTRY_DB || undefined, undefined, env.REGISTRY_JOURNAL_MODE || 'DELETE');
@@ -16,17 +16,17 @@ export async function openBackendStorage(env: Record<string, string | undefined>
         async close() { recoveryJobs.close(); store.close(); } };
     } catch (error) { store.close(); throw error; }
   }
-  const lease = await acquirePostgresWriterLock(env.DATABASE_URL!, onLeaseLost);
-  const sql = lease.sql;
+  const pool = await openPostgresPool(env.DATABASE_URL!, env);
+  const sql = pool.sql;
   try {
     await initializePostgres(sql);
     const recoveryJobs = await PostgresRecoveryJobs.create(sql, { binding });
     const fundingPolicy = loadFundingPolicy(env.FUNDING_POLICY_FILE);
     const funding = new PostgresFunding(sql, fundingPolicy);
     return { backend, funding, fundingPolicy, store: new PostgresRegistryStore(sql) as RegistryStorage, recoveryJobs: recoveryJobs as RecoveryJobsService,
-      async close() { await lease.close(); } };
+      async close() { await pool.close(); } };
   } catch (error) {
-    await lease.close();
+    await pool.close();
     throw error;
   }
 }

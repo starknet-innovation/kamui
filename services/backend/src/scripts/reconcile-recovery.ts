@@ -14,10 +14,7 @@ let storage: Awaited<ReturnType<typeof openBackendStorage>> | undefined;
 try {
   await loadRuntimeSecretFiles(process.env, ['DATABASE_URL']);
   const provider = makeProvider();
-  storage = await openBackendStorage(process.env, `${await provider.getChainId()}:${accountClassHash(await chainName(provider))}`, () => {
-    console.error(JSON.stringify({ status: 'refused', error: 'POSTGRES_WRITER_LEASE_LOST' }));
-    process.exit(1);
-  });
+  storage = await openBackendStorage(process.env, `${await provider.getChainId()}:${accountClassHash(await chainName(provider))}`);
   await storage.recoveryJobs.resolveSuperseded(originalHash, replacementHash, provider);
   console.log(JSON.stringify({ status: 'resolved', transaction_hash: originalHash }));
 } catch (error) {

@@ -25,7 +25,6 @@ import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, reg
 import { ISSUERS, fetchJwks, type IssuerJwks } from '../../jwk/verification';
 import { errorCode, log } from '../../log';
 import { secretSource } from '../../secrets';
-import { assertRestoreReady } from '../../storage/restore-fence';
 
 // Kamui: the limb and hash arithmetic moved to jwk/modulus.ts, shared with the watcher.
 export { byteArraysFromFelts, filterEligibleKeys, modulusLimbs, storedKey };
@@ -186,12 +185,10 @@ async function syncForever(ctx: Ctx, iss: string, once: boolean) {
 
 // MAIN SCRIPT
 async function main(): Promise<void> {
-  try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   const provider = makeProvider();
   const { chain, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
   const ctx: Ctx = {
-    assertPaidAvailable: () => assertRestoreReady(process.env),
     provider,
     registryOwner: new Account({
       provider,

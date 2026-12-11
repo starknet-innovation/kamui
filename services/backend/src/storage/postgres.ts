@@ -1,11 +1,12 @@
-// PostgreSQL bootstrap and the single API/operator writer lease. Never log the URL.
+// PostgreSQL bootstrap and resilient connection pool. Never log the URL.
 import { SQL } from 'bun';
 import { readFileSync } from 'node:fs';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL } from '../services/sponsor/funding';
 import { REGISTRY_SCHEMA_SQL } from '../services/registry/postgres-store';
 import { RECOVERY_POSTGRES_SCHEMA } from '../services/recovery/postgres-store';
 
-export const POSTGRES_WRITER_LOCK = [1262570837, 1] as const;
+export const POSTGRES_LOCK_NAMESPACE = 1262570837;
+export const DEFAULT_POSTGRES_POOL_MAX = 5;
 
 export function postgresUrl(value: string | undefined): string {
   if (!value) throw new Error('DATABASE_URL_REQUIRED');
@@ -13,6 +14,15 @@ export function postgresUrl(value: string | undefined): string {
   try { parsed = new URL(value); } catch { throw new Error('DATABASE_URL_INVALID'); }
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) throw new Error('DATABASE_URL_INVALID');
   return value;
+}
+
+export function postgresPoolMax(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.DATABASE_POOL_MAX;
+  if (!raw) return DEFAULT_POSTGRES_POOL_MAX;
+  if (!/^[1-9]\d*$/.test(raw)) throw new Error('DATABASE_POOL_MAX_INVALID');
+  const max = Number(raw);
+  if (!Number.isSafeInteger(max) || max < 1 || max > 100) throw new Error('DATABASE_POOL_MAX_INVALID');
+  return max;
 }
 
 /**
@@ -44,39 +54,33 @@ export function storageBackend(env: Record<string, string | undefined>): 'sqlite
   return backend;
 }
 
-/** One connection owns both the session lock and every data transaction. A separate
- * lease connection would leave an overlap window when only that connection died.
- * The pool is terminally closed on loss; it must never reconnect without a new lease.
+/**
+ * Resilient PostgreSQL connection pool with startup durability checks and automatic reconnect
+ * on transient connection drops. Concurrent funding debits, replay checks, and recovery job
+ * transitions serialize via transaction-scoped advisory locks (`pg_advisory_xact_lock`).
  */
-export async function acquirePostgresWriterLock(url: string, onLost: () => void = () => {}, env: Record<string, string | undefined> = process.env): Promise<{ sql: SQL; close(): Promise<void> }> {
+export async function openPostgresPool(url: string, env: Record<string, string | undefined> = process.env): Promise<{ sql: SQL; close(): Promise<void> }> {
   let closing = false;
-  let acquired = false;
-  let lost = false;
-  const fail = () => {
-    if (!acquired || closing || lost) return;
-    lost = true;
-    void sql.close({ timeout: 0 }).catch(() => {});
-    onLost();
-  };
   const sql = new SQL(postgresUrl(url), {
     ...postgresTls(env),
-    max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: 5,
-    connection: { application_name: 'kamui-writer-lease', synchronous_commit: 'on', statement_timeout: '15000', lock_timeout: '5000' },
-    onclose: fail,
-    onconnect: () => { if (acquired) fail(); },
+    max: postgresPoolMax(env),
+    idleTimeout: 30,
+    maxLifetime: 1800,
+    connectionTimeout: 5,
+    connection: { application_name: 'kamui-backend', synchronous_commit: 'on', statement_timeout: '15000', lock_timeout: '5000' },
   });
   try {
-    const [row] = await sql`SELECT pg_try_advisory_lock(${POSTGRES_WRITER_LOCK[0]}, ${POSTGRES_WRITER_LOCK[1]}) AS acquired`;
-    if (!row.acquired) throw new Error('POSTGRES_WRITER_ALREADY_RUNNING');
-    acquired = true;
     const [fsync] = await sql.unsafe('SHOW fsync');
     const [pages] = await sql.unsafe('SHOW full_page_writes');
     if (fsync.fsync !== 'on' || pages.full_page_writes !== 'on') throw new Error('POSTGRES_DURABILITY_REQUIRED');
-    return { sql, async close() {
-      if (closing) return;
-      closing = true;
-      await sql.close({ timeout: 0 });
-    } };
+    return {
+      sql,
+      async close() {
+        if (closing) return;
+        closing = true;
+        await sql.close({ timeout: 5 });
+      },
+    };
   } catch (error) {
     closing = true;
     await sql.close({ timeout: 0 });
@@ -87,7 +91,7 @@ export async function acquirePostgresWriterLock(url: string, onLost: () => void 
 /** Versioned, transactional first schema. No data cutover or replay-state reset. */
 export async function initializePostgres(sql: SQL, _binding?: string): Promise<void> {
   await sql.begin(async tx => {
-    await tx`SELECT pg_advisory_xact_lock(${POSTGRES_WRITER_LOCK[0]}, 2)`;
+    await tx`SELECT pg_advisory_xact_lock(${POSTGRES_LOCK_NAMESPACE}, 2)`;
     await tx.unsafe('CREATE TABLE IF NOT EXISTS kamui_storage_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     const [version] = await tx`SELECT value FROM kamui_storage_meta WHERE key = 'schema_version'`;
     if (version && !['1', '2', '3'].includes(version.value)) throw new Error('POSTGRES_SCHEMA_VERSION_UNSUPPORTED');
