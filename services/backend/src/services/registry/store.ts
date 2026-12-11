@@ -4,6 +4,7 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { configureSqlite } from '../../storage/sqlite';
 
 export type StoredSession = {
   publicKey: string;
@@ -48,9 +49,7 @@ export class RegistryStore implements RegistryStorage {
       mkdirSync(dirname(path), { recursive: true });
     }
     this.db = new Database(path, { create: true, strict: true });
-    this.db.exec('PRAGMA journal_mode = DELETE');
-    this.db.exec('PRAGMA synchronous = FULL');
-    this.db.exec('PRAGMA busy_timeout = 5000');
+    configureSqlite(this.db);
     this.db.exec(`CREATE TABLE IF NOT EXISTS sessions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       account TEXT NOT NULL,

@@ -9,11 +9,10 @@ import { log } from '../log';
 
 export async function openBackendStorage(env: Record<string, string | undefined>, binding: string, onLeaseLost: () => void) {
   const backend = storageBackend(env);
-  // REGISTRY_JOURNAL_MODE was removed: SQLite always uses DELETE. Say so when an old config still sets it.
-  if (env.REGISTRY_JOURNAL_MODE && env.REGISTRY_JOURNAL_MODE.toUpperCase() !== 'DELETE') {
-    log('warn', 'registry_journal_mode_ignored', { journal_mode: env.REGISTRY_JOURNAL_MODE, used: 'DELETE' });
-  }
   if (backend === 'sqlite') {
+    if (env.REGISTRY_JOURNAL_MODE && env.REGISTRY_JOURNAL_MODE.toUpperCase() !== 'DELETE') {
+      log('warn', 'registry_journal_mode_ignored', { used: 'DELETE' });
+    }
     const store = new RegistryStore(env.REGISTRY_DB || undefined);
     try {
       const recoveryJobs = new RecoveryJobs({ path: env.RECOVERY_DB || join(dirname(env.REGISTRY_DB || DEFAULT_REGISTRY_DB), 'recovery.sqlite'), binding });

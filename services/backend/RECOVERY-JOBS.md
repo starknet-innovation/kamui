@@ -4,6 +4,8 @@ Hosted deployments use PostgreSQL for recovery metadata (`STORAGE_BACKEND=postgr
 
 Exactly one API process may execute jobs against this database. The relayer mutex is process-local and keyed by the shared account instance; other processes or account instances using the same relayer key still need separate nonce coordination. Deployment must stop the old process before starting the new one. This is not a distributed queue or a database-failover design.
 
+When upgrading a local installation that used `REGISTRY_JOURNAL_MODE=WAL`, stop the old API and close every connection to the registry and recovery SQLite files before starting the new API. The new API switches those files to rollback journaling on open. If another connection blocks the switch, startup reports `SQLITE_JOURNAL_MODE_BUSY`. Close the remaining connections and retry with the existing database files intact.
+
 ## What is durable
 
 The database holds a SHA-256 hash of the random polling capability, a request fingerprint, the account address, terminal result/error, and any paid transaction's hash, sender and nonce. It does **not** hold the raw capability, JWT, pepper, blinding, device signature, proof or signed transaction. Authenticated deployment token/pepper and submitted proof inputs remain only in API process memory while their job runs. Execution/proving witnesses remain in browser memory; they are never backend jobs.

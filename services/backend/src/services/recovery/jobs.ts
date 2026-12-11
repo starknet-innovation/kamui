@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
+import { configureSqlite } from '../../storage/sqlite';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
 import type { RecoverRequest, RecoverResult } from './recover';
 
@@ -50,9 +51,7 @@ export class RecoveryJobs {
     if (this.durable) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path, { create: true, strict: true });
     if (this.durable) chmodSync(path, 0o600);
-    this.db.exec('PRAGMA journal_mode = DELETE');
-    this.db.exec('PRAGMA synchronous = FULL');
-    this.db.exec('PRAGMA busy_timeout = 5000');
+    configureSqlite(this.db);
     this.db.exec(`CREATE TABLE IF NOT EXISTS recovery_jobs (
       id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, account TEXT NOT NULL,
       state TEXT NOT NULL, finished_at INTEGER, intent TEXT
