@@ -47,7 +47,6 @@ export default defineConfig({
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
       KAMUI_ACCOUNT_CLASS_HASH: '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
-      EIP191_SECP256K1_VERIFIER_CLASS: '0x1919',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
     },

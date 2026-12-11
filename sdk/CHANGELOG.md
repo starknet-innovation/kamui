@@ -5,6 +5,8 @@
 Breaking:
 
 - Removed the iframe (`frame`) transport mode: deleted `sdk/src/frame.ts` and its exports, removed `mode: 'frame'` from `KamuiWallet`, removed the `framed` WebAuthn `crossOrigin` bypass from `checkClientData`, `webauthnPayload`, and `passkeyOwnerSigner`, and removed the keychain `/frame` route. Use `mode: 'redirect'` (default) or `mode: 'popup'` instead.
+- Pruned deleted owner kinds (`P256`, `SECP256K1`, `EIP712_SECP256K1`, `ED25519`, `JWT_ES256`, `JWT_ES256_APPLE_SUB`) from `OWNER_KINDS`, `ownerKindName`, `OWNER_VALIDATE_GAS`, and `placeholderPayload`, and removed `EVM_KINDS`, `evmTypedData`, `eip712Digest`, `evmDigest`, `passkeysAvailable`, and the `typed_data` / `envelope` option of `evmOwnerSigner` (which now signs `EIP191_SECP256K1` via `personal_sign` only).
+- Removed leftover `IVerifierRegistry` plumbing (`VERIFIER_TIMELOCK_SECONDS`, `proposeVerifierClassCall`, `executeVerifierClassCall`, `cancelRegistryOpCall`, `verifierOpId`, `verifierOpPayload`, `KamuiReader.verifierProposal`, and `KamuiReader.liveOp`). All four shipped verifier kinds (`STARK`, `WEBAUTHN_P256`, `STARK_SNIP12`, `EIP191_SECP256K1`) are pinned in the account class.
 
 ## 0.2.0 (2026-12-10)
 

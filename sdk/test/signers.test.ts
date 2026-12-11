@@ -456,17 +456,14 @@ describe('Ethereum wallets', async () => {
   const { secp256k1 } = await import('@noble/curves/secp256k1.js');
   const { keccak_256 } = await import('@noble/hashes/sha3.js');
   const {
-    EVM_KINDS,
     SECP256K1_ORDER,
     bytesToBigInt,
     eip191Digest,
-    eip712Digest,
     evmAddressOf,
     evmOwnerSigner,
     evmPubkeyFelts,
     evmPublicKeyFromFelts,
     evmSignatureFelts,
-    evmTypedData,
     parseEvmSignature,
     placeholderPayload,
     recoverEvmPublicKey,
@@ -546,22 +543,6 @@ describe('Ethereum wallets', async () => {
     expect(Buffer.from(eip191Digest(HASH)).toString('hex')).toBe(Buffer.from(expected).toString('hex'));
   });
 
-  test('the EIP-712 digest follows the Kamui domain with chain id and salt', () => {
-    const account = ACCOUNT;
-    const chainId = '0x534e5f4d41494e';
-    const h = (s: string) => keccak_256(new TextEncoder().encode(s));
-    const cat = (...parts: Uint8Array[]) => new Uint8Array(parts.flatMap((p) => [...p]));
-    const domain = keccak_256(cat(h('EIP712Domain(string name,string version,uint256 chainId,bytes32 salt)'), h('Kamui'), h('1'), be(BigInt(chainId)), be(BigInt(account))));
-    const struct = keccak_256(cat(h('MessageHash(bytes32 hash)'), be(BigInt(HASH))));
-    const expected = keccak_256(cat(new Uint8Array([0x19, 0x01]), domain, struct));
-    expect(Buffer.from(eip712Digest(chainId, account, HASH)).toString('hex')).toBe(Buffer.from(expected).toString('hex'));
-    const typed = evmTypedData(chainId, account, HASH);
-    expect(typed.domain.name).toBe('Kamui');
-    expect(typed.domain.chainId).toBe(BigInt(chainId).toString());
-    expect(typed.domain.salt).toBe('0x' + BigInt(account).toString(16).padStart(64, '0'));
-    expect(typed.primaryType).toBe('MessageHash');
-  });
-
   test('a signer learns the key from personal_sign, checks the address and refuses another key', async () => {
     const calls: unknown[][] = [];
     const provider = {
@@ -593,58 +574,27 @@ describe('Ethereum wallets', async () => {
     expect(() => evmOwnerSigner({ provider, address: 'bob' })).toThrow('not an Ethereum address');
   });
 
-  test('the typed data envelope signs the EIP-712 digest under the EIP712 kind', async () => {
-    const chainId = '0x534e5f4d41494e';
-    const provider = {
-      async request({ method, params }: { method: string; params?: unknown[] }) {
-        expect(method).toBe('eth_signTypedData_v4');
-        expect(params![0]).toBe(address);
-        const data = JSON.parse(params![1] as string);
-        expect(data.domain.name).toBe('Kamui');
-        return walletSign(eip712Digest(chainId, ACCOUNT, data.message.hash));
-      },
-    };
-    const signer = evmOwnerSigner({ provider, address, envelope: 'typed_data', chainId, account: ACCOUNT });
-    expect(signer.kind).toBe(OWNER_KINDS.EIP712_SECP256K1);
-    const payload = await signer.sign(HASH);
-    expect(verifyEvmSignature(eip712Digest(chainId, ACCOUNT, HASH), parseEvmSignature(walletSign(eip712Digest(chainId, ACCOUNT, HASH))), evmPublicKeyFromFelts(signer.pubkey))).toBe(true);
-    expect(payload[4]).toMatch(/^0x[01]$/);
-    expect(() => evmOwnerSigner({ provider, address, envelope: 'typed_data' })).toThrow('needs the chain id');
-  });
-
-  test('names, gas and placeholders cover the registry kinds', () => {
-    for (const kind of EVM_KINDS) expect(ownerKindName(kind)).toBe('Ethereum wallet');
-    expect(ownerKindName(OWNER_KINDS.ED25519)).toBe('Solana wallet');
-    expect(ownerKindName(OWNER_KINDS.JWT_ES256_APPLE_SUB)).toBe('Apple ID');
-    expect(ownerKindName(OWNER_KINDS.P256)).toBe('P-256 key');
+  test('names, gas and placeholders cover the shipped kinds', () => {
+    expect(Object.keys(OWNER_KINDS)).toEqual(['STARK', 'WEBAUTHN_P256', 'STARK_SNIP12', 'EIP191_SECP256K1']);
+    expect(ownerKindName(OWNER_KINDS.EIP191_SECP256K1)).toBe('Ethereum wallet');
     for (const kind of Object.values(OWNER_KINDS)) expect(OWNER_VALIDATE_GAS[kind]).toBeGreaterThan(0n);
     expect(placeholderPayload(OWNER_KINDS.EIP191_SECP256K1)).toHaveLength(5);
-    expect(placeholderPayload(OWNER_KINDS.P256)).toHaveLength(4);
     expect(recoverEvmPublicKey(new Uint8Array(32), { r: 1n, s: 1n, yParity: 0 })).not.toBeUndefined();
   });
 });
 
-describe('verifier registry calls', async () => {
-  const { VERIFIER_TIMELOCK_SECONDS, cancelRegistryOpCall, executeVerifierClassCall, proposeVerifierClassCall, proposedOps } = await import('../src');
+describe('proposedOps', async () => {
+  const { proposedOps } = await import('../src');
   const { hash } = await import('starknet');
-  test('build the account calls and read the proposal id from the receipt', () => {
-    const classHash = '0xabc';
-    expect(proposeVerifierClassCall(ACCOUNT, OWNER_KINDS.EIP191_SECP256K1, classHash)).toEqual({
-      contractAddress: ACCOUNT,
-      entrypoint: 'propose_verifier_class',
-      calldata: [OWNER_KINDS.EIP191_SECP256K1, classHash],
-    });
-    expect(executeVerifierClassCall(ACCOUNT, '0x77', OWNER_KINDS.EIP191_SECP256K1, classHash).calldata).toEqual(['0x77', OWNER_KINDS.EIP191_SECP256K1, classHash]);
-    expect(cancelRegistryOpCall(ACCOUNT, '0x77').entrypoint).toBe('cancel_registry_op');
-    expect(VERIFIER_TIMELOCK_SECONDS).toBe(172_800);
+  test('reads OpProposed events for the account from a receipt', () => {
     const receipt = {
       events: [
-        { from_address: '0x999', keys: [hash.getSelectorFromName('OpProposed'), '0x1', shortStringFelt('ADD_VERIFIER')], data: ['0x2', '0x3'] },
+        { from_address: '0x999', keys: [hash.getSelectorFromName('OpProposed'), '0x1', shortStringFelt('ADD_GUARDIAN')], data: ['0x2', '0x3'] },
         { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpExecuted'), '0x1'], data: [] },
-        { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpProposed'), '0x77', shortStringFelt('ADD_VERIFIER')], data: ['0x5', '0x6a4f'] },
+        { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpProposed'), '0x77', shortStringFelt('ADD_GUARDIAN')], data: ['0x5', '0x6a4f'] },
       ],
     };
-    expect(proposedOps(ACCOUNT, receipt)).toEqual([{ opId: '0x77', kind: 'ADD_VERIFIER', payload: '0x5', validAfter: 0x6a4f }]);
+    expect(proposedOps(ACCOUNT, receipt)).toEqual([{ opId: '0x77', kind: 'ADD_GUARDIAN', payload: '0x5', validAfter: 0x6a4f }]);
     expect(proposedOps(ACCOUNT, {})).toEqual([]);
   });
 });

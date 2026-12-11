@@ -23,29 +23,16 @@ export const OWNER_KINDS = {
   STARK: shortStringFelt('STARK'),
   WEBAUTHN_P256: shortStringFelt('WEBAUTHN_P256'),
   STARK_SNIP12: shortStringFelt('STARK_SNIP12'),
-  /** Kinds whose verifier classes enter an account through the timelocked registry. */
-  P256: shortStringFelt('P256'),
-  SECP256K1: shortStringFelt('SECP256K1'),
   EIP191_SECP256K1: shortStringFelt('EIP191_SECP256K1'),
-  EIP712_SECP256K1: shortStringFelt('EIP712_SECP256K1'),
-  ED25519: shortStringFelt('ED25519'),
-  JWT_ES256: shortStringFelt('JWT_ES256'),
-  JWT_ES256_APPLE_SUB: shortStringFelt('JWT_ES256_APPLE_SUB'),
 } as const;
 export type OwnerKind = (typeof OWNER_KINDS)[keyof typeof OWNER_KINDS];
-
-/** The three secp256k1 kinds an Ethereum wallet can own an account under. */
-export const EVM_KINDS: readonly OwnerKind[] = [OWNER_KINDS.SECP256K1, OWNER_KINDS.EIP191_SECP256K1, OWNER_KINDS.EIP712_SECP256K1];
 
 /** How an approval screen should name a kind. */
 export function ownerKindName(kind: string): string {
   if (sameFelt(kind, OWNER_KINDS.STARK)) return 'device key';
   if (sameFelt(kind, OWNER_KINDS.WEBAUTHN_P256)) return 'passkey';
   if (sameFelt(kind, OWNER_KINDS.STARK_SNIP12)) return 'Starknet wallet';
-  if (sameFelt(kind, OWNER_KINDS.P256)) return 'P-256 key';
-  if (EVM_KINDS.some((k) => sameFelt(kind, k))) return 'Ethereum wallet';
-  if (sameFelt(kind, OWNER_KINDS.ED25519)) return 'Solana wallet';
-  if (sameFelt(kind, OWNER_KINDS.JWT_ES256) || sameFelt(kind, OWNER_KINDS.JWT_ES256_APPLE_SUB)) return 'Apple ID';
+  if (sameFelt(kind, OWNER_KINDS.EIP191_SECP256K1)) return 'Ethereum wallet';
   return 'unknown signer';
 }
 
@@ -53,22 +40,14 @@ export function ownerKindName(kind: string): string {
  * L2 gas a fee estimate adds for `__validate__` of each kind, because the estimate itself runs
  * without the signature (an estimate with the real signature would prompt the user twice). Taken
  * from devnet receipts: a passkey transaction validates in about 89M L2 gas, a Starknet wallet
- * owner in 1.5M, a device key in 1.4M. The devnet test checks these still cover the receipts.
- * The kinds added through the registry: an EIP-191 owner's whole transaction took 25.6M L2 gas
- * on devnet (the devnet test prints it), so the three secp256k1 kinds get 60M; Ed25519 and raw
- * P-256 carry snforge figures doubled; the JWT kinds are provisional until measured on devnet.
+ * owner in 1.5M, a device key in 1.4M, and an EIP-191 owner's whole transaction in 25.6M. The
+ * devnet test checks these still cover the receipts.
  */
 export const OWNER_VALIDATE_GAS: Record<OwnerKind, bigint> = {
   [OWNER_KINDS.STARK]: 2_000_000n,
   [OWNER_KINDS.WEBAUTHN_P256]: 100_000_000n,
   [OWNER_KINDS.STARK_SNIP12]: 3_000_000n,
-  [OWNER_KINDS.P256]: 40_000_000n,
-  [OWNER_KINDS.SECP256K1]: 60_000_000n,
   [OWNER_KINDS.EIP191_SECP256K1]: 60_000_000n,
-  [OWNER_KINDS.EIP712_SECP256K1]: 60_000_000n,
-  [OWNER_KINDS.ED25519]: 50_000_000n,
-  [OWNER_KINDS.JWT_ES256]: 120_000_000n,
-  [OWNER_KINDS.JWT_ES256_APPLE_SUB]: 120_000_000n,
 };
 
 /** Curve constants. secp256r1 (P-256) for passkeys, the Stark curve order for wallets. */
@@ -558,24 +537,13 @@ function browserCredentials(): PasskeyCredentials {
 
 /**
  * Whether this browser has WebAuthn at all: enough to sign in with a passkey that lives on a
- * security key, a phone or a password manager, which `passkeysAvailable` does not see, and to
- * register one there. Gate sign-in and registration buttons on this and let the browser offer
- * whatever authenticators it has.
+ * platform authenticator, security key, phone or password manager, and to register one there.
+ * Gate sign-in and registration buttons on this and let the browser offer whatever authenticators
+ * it has.
  */
 export function webAuthnAvailable(): boolean {
   const g = globalThis as { PublicKeyCredential?: unknown; navigator?: { credentials?: { get?: unknown } } };
   return typeof g.PublicKeyCredential === 'function' && typeof g.navigator?.credentials?.get === 'function';
-}
-
-/** Whether this device has a user-verifying platform authenticator. Security keys, phones and password managers are not counted: gate neither signing in with a passkey nor registering one on this. */
-export async function passkeysAvailable(): Promise<boolean> {
-  const pkc = (globalThis as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
-  if (!pkc?.isUserVerifyingPlatformAuthenticatorAvailable) return false;
-  try {
-    return await pkc.isUserVerifyingPlatformAuthenticatorAvailable();
-  } catch {
-    return false;
-  }
 }
 
 export type PasskeyRecord = {
@@ -842,8 +810,7 @@ export function placeholderPayload(kind: string): string[] {
     const clientData = new TextEncoder().encode(`${CLIENT_DATA_PREFIX}${'A'.repeat(43)}","origin":"https://keychain.example","crossOrigin":false}`);
     return [...byteArrayFelts(authData), ...byteArrayFelts(clientData), '0x1', '0x1', '0x1', '0x1'];
   }
-  if (EVM_KINDS.some((k) => sameFelt(kind, k))) return ['0x1', '0x1', '0x1', '0x1', '0x0'];
-  if (sameFelt(kind, OWNER_KINDS.P256)) return ['0x1', '0x1', '0x1', '0x1'];
+  if (sameFelt(kind, OWNER_KINDS.EIP191_SECP256K1)) return ['0x1', '0x1', '0x1', '0x1', '0x0'];
   return ['0x1', '0x1'];
 }
 
@@ -851,10 +818,7 @@ export function placeholderPayload(kind: string): string[] {
 // Ethereum wallets as owners
 //
 // An EVM wallet (MetaMask, Rabby, Coinbase Wallet, a Ledger through them) owns a Kamui account
-// under one of three secp256k1 kinds, which differ only in what the wallet hashes before signing:
-//   SECP256K1         the hash itself (a raw signer, no wallet prompt exposes this)
-//   EIP191_SECP256K1  `personal_sign`: keccak("\x19Ethereum Signed Message:\n32" || hash)
-//   EIP712_SECP256K1  `eth_signTypedData_v4` over the Kamui domain and `MessageHash(bytes32 hash)`
+// under the EIP191_SECP256K1 kind (`personal_sign`: keccak("\x19Ethereum Signed Message:\n32" || hash)).
 // The payload is `[r_low, r_high, s_low, s_high, y_parity]` and the stored key the uncompressed
 // point `[x_low, x_high, y_low, y_high]`. The verifier recovers the point from the signature and
 // compares it with the stored one, so a wallet never has to reveal its public key up front: the
@@ -917,7 +881,7 @@ export function parseEvmSignature(hex: string): EvmSignature {
   return { r, s, yParity: v as 0 | 1 };
 }
 
-/** `[r_low, r_high, s_low, s_high, y_parity]`, what the three secp256k1 verifiers read. */
+/** `[r_low, r_high, s_low, s_high, y_parity]`, what the EIP-191 verifier reads. */
 export function evmSignatureFelts(sig: EvmSignature): string[] {
   return [...u256Felts(sig.r), ...u256Felts(sig.s), toHex(sig.yParity)];
 }
@@ -926,59 +890,6 @@ export function evmSignatureFelts(sig: EvmSignature): string[] {
 export function eip191Digest(messageHash: string): Uint8Array {
   const prefix = new TextEncoder().encode('\x19Ethereum Signed Message:\n32');
   return be32(keccak(concatBytes(prefix, be32(BigInt(messageHash)))));
-}
-
-const EIP712_DOMAIN_TYPEHASH = 0xa604fff5a27d5951f334ccda7abff3286a8af29caeeb196a6f2b40a1dce7612bn;
-const EIP712_NAME_HASH = 0x49b0c98995079c0090c8644f933868755b9d3d3d375ea5913a9ce7fc1c8b5536n; // keccak("Kamui")
-const EIP712_VERSION_HASH = 0xc89efdaa54c0f20c7adf612882df0950f5a951637e0307cdcb4c672f298b8bc6n; // keccak("1")
-const EIP712_MESSAGE_TYPEHASH = 0xddbb42c14c926ce2b204d00ecc48d770e111c85fe954c1bbbb4a7f6f4b2fbbb9n; // keccak("MessageHash(bytes32 hash)")
-
-/**
- * The typed data an EVM wallet signs for the `EIP712_SECP256K1` kind, as `eth_signTypedData_v4`
- * takes it. The domain carries the Starknet chain id as `chainId` and the account address as
- * `salt`, which is what the verifier recomputes from `get_tx_info` and `get_contract_address`.
- * MetaMask refuses a `chainId` that is not the EVM chain it is connected to, so this kind suits
- * wallets that do not enforce that; `personal_sign` works everywhere.
- */
-export function evmTypedData(chainId: string, account: string, messageHash: string) {
-  return {
-    types: {
-      EIP712Domain: [
-        { name: 'name', type: 'string' },
-        { name: 'version', type: 'string' },
-        { name: 'chainId', type: 'uint256' },
-        { name: 'salt', type: 'bytes32' },
-      ],
-      MessageHash: [{ name: 'hash', type: 'bytes32' }],
-    },
-    primaryType: 'MessageHash',
-    domain: {
-      name: 'Kamui',
-      version: '1',
-      chainId: BigInt(chainId).toString(),
-      salt: '0x' + BigInt(account).toString(16).padStart(64, '0'),
-    },
-    message: { hash: '0x' + BigInt(messageHash).toString(16).padStart(64, '0') },
-  };
-}
-
-/** The EIP-712 digest of `evmTypedData`, the bytes the wallet's key signs. */
-export function eip712Digest(chainId: string, account: string, messageHash: string): Uint8Array {
-  const keccakWords = (...words: bigint[]) => keccak(concatBytes(...words.map(be32)));
-  const domain = keccakWords(EIP712_DOMAIN_TYPEHASH, EIP712_NAME_HASH, EIP712_VERSION_HASH, BigInt(chainId), BigInt(account));
-  const struct = keccakWords(EIP712_MESSAGE_TYPEHASH, BigInt(messageHash));
-  return be32(keccak(concatBytes(new Uint8Array([0x19, 0x01]), be32(domain), be32(struct))));
-}
-
-/** The digest each kind's verifier checks the signature against. */
-export function evmDigest(kind: string, messageHash: string, context?: { chainId: string; account: string }): Uint8Array {
-  if (sameFelt(kind, OWNER_KINDS.SECP256K1)) return be32(BigInt(messageHash));
-  if (sameFelt(kind, OWNER_KINDS.EIP191_SECP256K1)) return eip191Digest(messageHash);
-  if (sameFelt(kind, OWNER_KINDS.EIP712_SECP256K1)) {
-    if (!context) throw new Error('signers: the EIP-712 kind needs the chain id and the account');
-    return eip712Digest(context.chainId, context.account, messageHash);
-  }
-  throw new Error('signers: not a secp256k1 kind');
 }
 
 /** The key that produced `sig` over `digest`, or null when the signature recovers nothing. */
@@ -1004,26 +915,20 @@ export function verifyEvmSignature(digest: Uint8Array, sig: EvmSignature, key: E
 export type Eip1193Provider = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
 
 /**
- * An Ethereum wallet as an owner. `envelope` picks the kind: `personal_sign` (the default, every
- * wallet) or `typed_data` (`eth_signTypedData_v4`, needs `chainId` and `account`). The signer
- * checks that the wallet signed with `address`, folds the signature to low form and, when the
- * key is not known yet, learns it from that first signature: sign the ownership acceptance with
- * `signNewOwnerWith`, then read `pubkey` for `addOwnerOfKindCall`. A wallet with another account
- * selected, or a signature that recovers to another key, is refused.
+ * An Ethereum wallet as an owner, signing through `personal_sign` under `EIP191_SECP256K1`. The
+ * signer checks that the wallet signed with `address`, folds the signature to low form and, when
+ * the key is not known yet, learns it from that first signature: sign the ownership acceptance
+ * with `signNewOwnerWith`, then read `pubkey` for `addOwnerOfKindCall`. A wallet with another
+ * account selected, or a signature that recovers to another key, is refused.
  */
 export function evmOwnerSigner(args: {
   provider: Eip1193Provider;
   address: string;
   publicKey?: EvmPublicKey;
-  envelope?: 'personal_sign' | 'typed_data';
-  chainId?: string;
-  account?: string;
 }): OwnerSigner & { publicKey(): EvmPublicKey | undefined } {
-  const envelope = args.envelope ?? 'personal_sign';
-  const kind = envelope === 'typed_data' ? OWNER_KINDS.EIP712_SECP256K1 : OWNER_KINDS.EIP191_SECP256K1;
+  const kind = OWNER_KINDS.EIP191_SECP256K1;
   const address = args.address.toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(address)) throw new Error('signers: not an Ethereum address');
-  if (envelope === 'typed_data' && (!args.chainId || !args.account)) throw new Error('signers: typed data needs the chain id and the account');
   let known = args.publicKey;
   if (known && evmAddressOf(known) !== address) throw new Error('signers: the public key is not the address given');
   return {
@@ -1035,13 +940,10 @@ export function evmOwnerSigner(args: {
     publicKey: () => known,
     async sign(messageHash) {
       const hash32 = '0x' + BigInt(messageHash).toString(16).padStart(64, '0');
-      const raw =
-        envelope === 'typed_data'
-          ? await args.provider.request({ method: 'eth_signTypedData_v4', params: [address, JSON.stringify(evmTypedData(args.chainId!, args.account!, messageHash))] })
-          : await args.provider.request({ method: 'personal_sign', params: [hash32, address] });
+      const raw = await args.provider.request({ method: 'personal_sign', params: [hash32, address] });
       if (typeof raw !== 'string') throw new Error('signers: the wallet returned no signature');
       const sig = parseEvmSignature(raw);
-      const digest = evmDigest(kind, messageHash, args.chainId && args.account ? { chainId: args.chainId, account: args.account } : undefined);
+      const digest = eip191Digest(messageHash);
       const recovered = recoverEvmPublicKey(digest, sig);
       if (!recovered || evmAddressOf(recovered) !== address) throw new Error('signers: the signature is not from the wallet address given');
       if (known && (known.x !== recovered.x || known.y !== recovered.y)) throw new Error('signers: the signature is from another key');

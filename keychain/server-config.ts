@@ -95,7 +95,6 @@ export type ChainProfile = {
   classHash: string | undefined;
   /** The page's RPC when none is configured. None on mainnet: it must be explicit. */
   defaultRpcUrl: string | undefined;
-  eip191VerifierClass: string;
   /** Settings this chain does not use and that were set anyway, for a warning at startup. */
   ignored: string[];
 };
@@ -128,7 +127,6 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
     jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '',
     classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH'),
     defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10',
-    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
     ignored: [],
   };
   if (chain === 'SN_MAIN') {
@@ -149,7 +147,6 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
       jwkRegistry: proving ? entry!.registry : '',
       classHash,
       defaultRpcUrl: undefined,
-      eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? prefixed('EIP191_SECP256K1_VERIFIER_CLASS') ?? '',
       ignored: proving ? [] : (['PROVER_EXECUTOR_ADDRESS', 'JWK_REGISTRY_ADDRESS'] as const).filter((name) => env[name]),
     };
   }

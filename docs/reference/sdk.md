@@ -268,25 +268,25 @@ A passkey. `sign` asks the authenticator for an assertion over the hash and retu
 
 A Starknet wallet. Pubkey `[starkPublicKey, walletAddress]`; payload `[r, s]` over `approvalTypedData`, obtained through `signTypedData` (the app's `wallet_signTypedData`) and normalised with `normalizeWalletSignature`. With `selectedAddress`, the wallet's selected account is checked against `walletAddress` before and after signing.
 
-### `evmOwnerSigner({ provider, address, publicKey?, envelope?, chainId?, account? }): OwnerSigner & { publicKey() }`
+### `evmOwnerSigner({ provider, address, publicKey? }): OwnerSigner & { publicKey() }`
 
-An Ethereum wallet through EIP-1193 (`window.ethereum`). `envelope` is `personal_sign` (default, kind `EIP191_SECP256K1`) or `typed_data` (`eth_signTypedData_v4`, kind `EIP712_SECP256K1`, needs `chainId` and `account`). Payload `[r_low, r_high, s_low, s_high, y_parity]`, `s` in low form. `pubkey` throws until the wallet has signed once or `publicKey` was given; `publicKey()` returns the point or `undefined`. A signature from another address or another key is refused.
+An Ethereum wallet through EIP-1193 (`window.ethereum`), signing with `personal_sign` under `EIP191_SECP256K1`. Payload `[r_low, r_high, s_low, s_high, y_parity]`, `s` in low form. `pubkey` throws until the wallet has signed once or `publicKey` was given; `publicKey()` returns the point or `undefined`. A signature from another address or another key is refused.
 
 ### `parseEvmSignature(hex): EvmSignature`, `evmSignatureFelts(sig): string[]`, `recoverEvmPublicKey(digest, sig): EvmPublicKey | null`, `verifyEvmSignature(digest, sig, key): boolean`
 
 The 65 bytes a wallet returns, folded to low `s` (`v` 27, 28, 0 or 1 accepted), and secp256k1 recovery over a 32-byte digest.
 
-### `eip191Digest(messageHash): Uint8Array`, `eip712Digest(chainId, account, messageHash): Uint8Array`, `evmTypedData(chainId, account, messageHash)`, `evmDigest(kind, messageHash, context?)`
+### `eip191Digest(messageHash): Uint8Array`
 
-What each secp256k1 kind's verifier recomputes from the hash: the `personal_sign` digest, the EIP-712 digest under the Kamui domain (and the typed data object `eth_signTypedData_v4` takes), or the hash itself for `SECP256K1`.
+What the `EIP191_SECP256K1` verifier recomputes from the hash: the `personal_sign` digest (`keccak("\x19Ethereum Signed Message:\n32" || hash)`).
 
 ### `evmAddressOf(key): string`, `evmPubkeyFelts(key): string[]`, `evmPublicKeyFromFelts(pubkey): EvmPublicKey`
 
 The 20-byte address of a point, and the `[x_low, x_high, y_low, y_high]` form the account stores.
 
-### `proposeVerifierClassCall(account, kind, classHash): Call`, `executeVerifierClassCall(account, opId, kind, classHash): Call`, `cancelRegistryOpCall(account, opId): Call`, `proposedOps(account, receipt): ProposedOp[]`
+### `proposedOps(account, receipt): ProposedOp[]`
 
-The timelocked registry a kind enters an account through: propose as the account, wait `VERIFIER_TIMELOCK_SECONDS` (48 hours), execute, again as the account (the contract refuses anyone else, so a proposed class never runs on a stranger's call), with the op id read from the proposal receipt's `OpProposed` event.
+Reads the `OpProposed` events emitted by `account` in a transaction receipt (op id, op kind, payload hash, and `validAfter`).
 
 ### `createOwnerAccount({ provider, address, owner, slot, validateGas? }): OwnerAccount`
 
@@ -304,13 +304,9 @@ Asks the authenticator for any passkey it holds for `rpId`. Returns `{ credentia
 
 Which of the account's passkey owners (`{ slot, pubkey }` from `ownersDetailed`) produced `assertion`: the first it verifies against, or `null`.
 
-### `passkeysAvailable(): Promise<boolean>`
-
-Whether this device has a user-verifying platform authenticator (`isUserVerifyingPlatformAuthenticatorAvailable`). It says nothing of security keys, phones or password managers, so do not gate signing in with a passkey, or registering one, on it.
-
 ### `webAuthnAvailable(): boolean`
 
-Whether this browser has WebAuthn at all. A passkey on a security key, a phone or a password manager signs in through `discoverPasskey` where `passkeysAvailable` is false, and `registerPasskey` can create one there too, so the keychain's "Use a passkey" and "Add a passkey" buttons are gated on this.
+Whether this browser has WebAuthn at all. A passkey on a platform authenticator, security key, phone or password manager signs in through `discoverPasskey` and can be created through `registerPasskey`, so the keychain's "Use a passkey" and "Add a passkey" buttons are gated on this.
 
 ### `approvalTypedData(chainId, account, messageHash): TypedData`
 
@@ -388,10 +384,8 @@ Symbol and exact amounts for display. The symbol and decimals are read from the 
 | `MAX_SESSION_SCOPE_ENTRIES` | `64` |
 | `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance` |
 | `MAX_OWNERS` | `5` |
-| `OWNER_KINDS` | `STARK`, `WEBAUTHN_P256`, `STARK_SNIP12` (seeded), `P256`, `SECP256K1`, `EIP191_SECP256K1`, `EIP712_SECP256K1`, `ED25519`, `JWT_ES256`, `JWT_ES256_APPLE_SUB` (through the registry), as short strings |
-| `EVM_KINDS` | the three secp256k1 kinds |
-| `VERIFIER_TIMELOCK_SECONDS` | `172800` |
+| `OWNER_KINDS` | `STARK`, `WEBAUTHN_P256`, `STARK_SNIP12`, `EIP191_SECP256K1` (all pinned in the account class), as short strings |
 | `SECP256K1_ORDER`, `SECP256K1_HALF_ORDER` | the secp256k1 group order and the largest low `s` |
 | `OWNER_ENVELOPE_TAG` | `KAMUI_SIGNER_V1` as a short string |
 | `OWNER_ENVELOPE_MIN_LEN`, `OWNER_ENVELOPE_MAX_LEN` | `5`, `128` |
-| `OWNER_VALIDATE_GAS` | L2 gas added to an estimate per kind: `2000000` for a device key, `100000000` for a passkey, `3000000` for a Starknet wallet, and provisional values for the registry kinds until the devnet test measures them |
+| `OWNER_VALIDATE_GAS` | L2 gas added to an estimate per kind: `2000000` for a device key, `100000000` for a passkey, `3000000` for a Starknet wallet, `60000000` for an Ethereum wallet |

@@ -12,8 +12,6 @@ type Config = {
   proverExecutor: string;
   proverRpcUrl: string;
   jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
-  /** Verifier class hashes an account may adopt on this network, by kind. Empty when the operator has not declared one. */
-  verifierClasses?: { EIP191_SECP256K1?: string };
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
 

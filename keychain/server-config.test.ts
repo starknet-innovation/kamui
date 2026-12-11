@@ -141,9 +141,7 @@ describe('chain profile', () => {
     PROVER_EXECUTOR_ADDRESS: '0xe1',
     SN_SEPOLIA_REGISTRY_ADDRESS: '0x5e',
     SN_SEPOLIA_KAMUI_ACCOUNT_CLASS_HASH: '0xc5',
-    EIP191_SECP256K1_VERIFIER_CLASS: '0x191',
     SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xc1',
-    SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS: '0x1911',
   };
 
   test('unset or SN_SEPOLIA is the Sepolia keychain, unchanged', () => {
@@ -152,7 +150,7 @@ describe('chain profile', () => {
         chain: 'SN_SEPOLIA', browserProving: true,
         proverRpcUrl: SEPOLIA_PROVER_RPC, proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
         proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5',
-        defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10', eip191VerifierClass: '0x191', ignored: [],
+        defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10', ignored: [],
       });
     }
     expect(chainProfile({ PROVER_EXECUTOR_ADDRESS: '0x123', JWK_REGISTRY_ADDRESS: '0x456', KAMUI_ACCOUNT_CLASS_HASH: '0x789' }, deployments))
@@ -163,7 +161,7 @@ describe('chain profile', () => {
     const profile = chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments);
     expect(profile).toEqual({
       chain: 'SN_MAIN', browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '',
-      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', defaultRpcUrl: undefined, eip191VerifierClass: '0x1911', ignored: [],
+      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', defaultRpcUrl: undefined, ignored: [],
     });
   });
 
@@ -186,7 +184,7 @@ describe('chain profile', () => {
     const full = {
       chain: 'SN_MAIN', browserProving: true,
       proverRpcUrl: MAINNET_PROVER_RPC, proverRpcFallbackUrl: MAINNET_PROVER_RPC_FALLBACK,
-      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', defaultRpcUrl: undefined, eip191VerifierClass: '0x1911', ignored: [],
+      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', defaultRpcUrl: undefined, ignored: [],
     };
     // Unset executor and registry take the table's values; the same values written another way are accepted.
     expect(chainProfile(on, deployments, false, registries)).toEqual(full);
@@ -226,13 +224,13 @@ describe('chain profile', () => {
   });
 
   test('chain-prefixed values are read from the environment before deployments.env, after the generic names', () => {
-    const env = { CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xe1', SN_MAIN_REGISTRY_ADDRESS: '0xe2', SN_MAIN_EIP191_SECP256K1_VERIFIER_CLASS: '0xe3' };
+    const env = { CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xe1', SN_MAIN_REGISTRY_ADDRESS: '0xe2' };
     // The production image has no deployments.env: the prefixed environment names alone are enough.
     // On mainnet the registry comes from the class (class-registry.ts), never from these settings.
-    expect(chainProfile(env, {})).toMatchObject({ classHash: '0xe1', jwkRegistry: '', eip191VerifierClass: '0xe3' });
-    expect(chainProfile(env, deployments)).toMatchObject({ classHash: '0xe1', jwkRegistry: '', eip191VerifierClass: '0xe3' });
-    expect(chainProfile({ ...env, KAMUI_ACCOUNT_CLASS_HASH: '0xf1', EIP191_SECP256K1_VERIFIER_CLASS: '0xf3' }, deployments))
-      .toMatchObject({ classHash: '0xf1', eip191VerifierClass: '0xf3' });
+    expect(chainProfile(env, {})).toMatchObject({ classHash: '0xe1', jwkRegistry: '' });
+    expect(chainProfile(env, deployments)).toMatchObject({ classHash: '0xe1', jwkRegistry: '' });
+    expect(chainProfile({ ...env, KAMUI_ACCOUNT_CLASS_HASH: '0xf1' }, deployments))
+      .toMatchObject({ classHash: '0xf1' });
     expect(chainProfile({ CHAIN_ID: 'SN_SEPOLIA', SN_SEPOLIA_REGISTRY_ADDRESS: '0xe6' }, deployments).jwkRegistry).toBe('0xe6');
     // A prefixed class in the table is bound like the generic one.
     expect(chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH: '0xc1' }, {}, false, registries))

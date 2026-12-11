@@ -2,7 +2,6 @@
 import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
 import { MAX_GUARDIANS, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
-import { verifierOpPayload } from './owners.js';
 import { ownerKey } from './signers.js';
 import { sameFelt, shortStringText, toHex } from './utils.js';
 
@@ -113,7 +112,7 @@ export class KamuiReader {
     return match ? match.slot : null;
   }
 
-  /** A timelocked proposal by its id: `kind` is the op kind (`ADD_VERIFIER`, ...), `payload` the hash of its arguments. Unknown ids read as zeros. */
+  /** A timelocked proposal by its id: `kind` is the op kind (`ADD_GUARDIAN`, ...), `payload` the hash of its arguments. Unknown ids read as zeros. */
   async pendingOp(opId: string): Promise<PendingOp> {
     const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled, generation] = await this.call('get_pending_op', [toHex(opId)]);
     return {
@@ -148,34 +147,6 @@ export class KamuiReader {
     if (BigInt(opId) === 0n) return null;
     const [op, generation] = await Promise.all([this.pendingOp(opId), this.pendingGeneration()]);
     return KamuiReader.isLive(op, shortStringText(kind), generation) ? { opId: toHex(opId), op } : null;
-  }
-
-  /**
-   * The live proposal to add `classHash` for `kind`, if one exists, read from the account's own
-   * pointer to it (`liveOpFor`), whatever the proposal count has reached. Returns the id and the
-   * op, or null when none is pending.
-   */
-  async verifierProposal(kind: string, classHash: string): Promise<{ opId: string; op: PendingOp } | null> {
-    const { kind: opKind, payload } = verifierOpPayload(kind, classHash);
-    return this.liveOpFor(opKind, payload);
-  }
-
-  /**
-   * The newest live proposal (not executed, cancelled or expired, and from the current owner set
-   * generation) among candidate ids, which are the ids of one change under successive proposal
-   * counts (`verifierOpId`, `guardianOpId`).
-   */
-  async liveOp(ids: readonly string[], opKind: string): Promise<{ opId: string; op: PendingOp } | null> {
-    // Eight reads at a time: public nodes rate-limit `starknet_call`.
-    const ops: PendingOp[] = [];
-    for (let i = 0; i < ids.length; i += 8) ops.push(...(await Promise.all(ids.slice(i, i + 8).map((opId) => this.pendingOp(opId)))));
-    const generation = await this.pendingGeneration();
-    const now = Math.floor(Date.now() / 1000);
-    for (let i = ops.length - 1; i >= 0; i--) {
-      const op = ops[i]!;
-      if (KamuiReader.isLive(op, opKind, generation, now)) return { opId: ids[i]!, op };
-    }
-    return null;
   }
 
   /** The verifier class registered for `kind`; 0 when the kind is not accepted. */

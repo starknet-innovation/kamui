@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { ec, typedData as snip12 } from 'starknet';
-import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, guardianOpId, hexToBytes, verifierOpId } from '../../sdk/src';
+import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, guardianOpId, hexToBytes } from '../../sdk/src';
 import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, newWorld, selectorOf, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
@@ -15,7 +15,6 @@ const ETH_KEY = hexToBytes('0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae4
 const ETH_PUB = secp256k1.getPublicKey(ETH_KEY, false);
 const ETH_ADDRESS = '0x' + Buffer.from(keccak_256(ETH_PUB.subarray(1)).subarray(12)).toString('hex');
 const ETH_POINT = { x: BigInt('0x' + Buffer.from(ETH_PUB.subarray(1, 33)).toString('hex')), y: BigInt('0x' + Buffer.from(ETH_PUB.subarray(33)).toString('hex')) };
-const EIP191_CLASS = '0x1919';
 
 test.describe('wallets as owners', () => {
   async function setup(page: Page, options: { starknet?: boolean; ethereum?: boolean; walletChain?: string } = {}): Promise<World> {
@@ -107,34 +106,15 @@ test.describe('wallets as owners', () => {
     expect(world.kindOwners).toHaveLength(0);
   });
 
-  test('an Ethereum wallet: the account enables the EIP-191 verifier, waits out the timelock, then adds the wallet', async ({ page }) => {
+  test('a signed-in device adds an Ethereum wallet directly as a co-owner', async ({ page }) => {
     const world = await setup(page, { starknet: false });
     await expect(page.getByRole('heading', { name: 'Wallets' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Enable Ethereum wallets (48 hours)' }).click();
-    await confirm(page);
-    await expect(page.getByText('Ethereum wallets are being enabled on your account; the change can be completed in 48 hours.')).toBeVisible({ timeout: 15_000 });
-    expect(world.sponsorRequests[0]!.endpoint).toBe('/api/wallet/sponsor');
-    expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('propose_verifier_class'));
-    expect(world.sponsorRequests[0]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(OWNER_KINDS.EIP191_SECP256K1), BigInt(EIP191_CLASS)]);
-    const opId = verifierOpId(OWNER_KINDS.EIP191_SECP256K1, EIP191_CLASS, 0);
-    expect(world.pendingOps.has('0x' + BigInt(opId).toString(16))).toBe(true);
-    // Still waiting: nothing to execute yet.
-    await expect(page.getByRole('button', { name: 'Finish enabling Ethereum wallets' })).toHaveCount(0);
-
-    // 48 hours later.
-    world.pendingOps.get('0x' + BigInt(opId).toString(16))!.validAfter = Math.floor(Date.now() / 1000) - 1;
-    await page.reload();
-    await page.getByRole('button', { name: 'Finish enabling Ethereum wallets' }).click();
-    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toBeVisible({ timeout: 15_000 });
-    expect(world.sponsorRequests[1]!.calls[0]!.selector).toBe(selectorOf('execute_verifier_class'));
-    expect(world.sponsorRequests[1]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(opId), BigInt(OWNER_KINDS.EIP191_SECP256K1), BigInt(EIP191_CLASS)]);
-    expect(world.verifierClasses.get('0x' + BigInt(OWNER_KINDS.EIP191_SECP256K1).toString(16))).toBe(EIP191_CLASS);
-
     await page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true }).click();
     await confirm(page);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible({ timeout: 15_000 });
-    expect(world.sponsorRequests[2]!.calls[0]!.selector).toBe(selectorOf('add_owner_of_kind'));
+    expect(world.sponsorRequests).toHaveLength(1);
+    expect(world.sponsorRequests[0]!.endpoint).toBe('/api/wallet/sponsor');
+    expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('add_owner_of_kind'));
     const owner = world.kindOwners[0]!;
     expect(BigInt(owner.kind)).toBe(BigInt(OWNER_KINDS.EIP191_SECP256K1));
     expect(owner.pubkey.map(BigInt)).toEqual(evmPubkeyFelts(ETH_POINT).map(BigInt));
@@ -143,8 +123,6 @@ test.describe('wallets as owners', () => {
 
   test('an Ethereum wallet proposed as a guardian can still be finished after a reload', async ({ page }) => {
     const world = await setup(page, { starknet: false });
-    world.verifierClasses.set('0x' + BigInt(OWNER_KINDS.EIP191_SECP256K1).toString(16), EIP191_CLASS);
-    await page.reload();
     await page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian' }).click();
     await confirm(page);
     await expect(page.getByText('Adding Ethereum wallet as a guardian is proposed', { exact: false })).toBeVisible();

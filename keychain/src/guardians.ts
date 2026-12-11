@@ -28,7 +28,7 @@ import { hash, type Call, type TypedData } from 'starknet';
 import { shortStringFelt } from '../../sdk/src/utils';
 import { provider } from './context';
 import { sameFelt } from './ui';
-import { eip191Status, ethereumProvider, inWords, starknetWallets, type InjectedStarknetWallet } from './wallets';
+import { ethereumProvider, inWords, starknetWallets, type InjectedStarknetWallet } from './wallets';
 
 export type GuardianState = {
   guardians: GuardianRecord[];
@@ -149,4 +149,4 @@ export const recoveryWords = (recovery: PendingGuardianRecovery) =>
       : `can be completed ${inWords(recovery.readyAt)}`;
 
 export const RECOVERY_DAYS = GUARDIAN_RECOVERY_DELAY_SECONDS / 86_400;
-export { MAX_GUARDIANS, eip191Status, starknetWallets };
+export { MAX_GUARDIANS, starknetWallets };

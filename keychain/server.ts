@@ -88,10 +88,6 @@ const config = {
   // How often the page asks the chain whether a transaction has landed. starknet.js waits 5 s
   // before its first look by default, which is felt on every approval.
   pollMs: Number(process.env.POLL_MS ?? 2000),
-  // The verifier classes declared on this network that an account may adopt through its registry.
-  verifierClasses: {
-    EIP191_SECP256K1: chain.eip191VerifierClass,
-  },
   // Raw files; the page checks them with the SDK's rules (sdk/src/presets.ts).
   presets,
 };
