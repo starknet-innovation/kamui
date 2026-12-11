@@ -351,6 +351,16 @@ describe('the strict JWKS fetch', () => {
     await expect(fetchJwksStrict(GOOGLE, async () => new Response(stream))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
   });
 
+  test('a body that stalls after the headers is cut off by the same deadline', async () => {
+    // Headers arrive, then one byte, then nothing: the stream never closes and ignores the signal.
+    const stalled = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{')); } });
+    const started = Date.now();
+    await expect(fetchJwksStrict(GOOGLE, async () => new Response(stalled), { timeoutMs: 50 })).rejects.toThrow('JWKS_TIMEOUT');
+    expect(Date.now() - started).toBeLessThan(2_000);
+    // A request that never answers at all hits it too.
+    await expect(fetchJwksStrict(GOOGLE, () => new Promise<Response>(() => {}), { timeoutMs: 50 })).rejects.toThrow('JWKS_TIMEOUT');
+  });
+
   test('a body that is not a key set is refused', async () => {
     await expect(fetchJwksStrict(GOOGLE, async () => new Response('{"keys":"no"}'))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
   });

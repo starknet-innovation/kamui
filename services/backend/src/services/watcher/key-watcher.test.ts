@@ -961,6 +961,40 @@ describe('grace period for a published key missing from the registry', () => {
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 3, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
   });
 
+  test('--once with a state file: an unrelated open alert does not restart a missing key\'s grace period', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
+    const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
+    const events: any[] = [keySet('g-1', TEST_JWK.n)];
+    const published: Record<string, ReturnType<typeof jwk>[]> = { [GOOGLE]: [jwk('g-1')] };
+    const stored = ['g-1'];
+    const { deps } = watcher(events, published);
+    const clock = { now: T0 };
+    deps.publishedIssuers = [GOOGLE];
+    deps.missingKeyGraceSeconds = 7200;
+    deps.now = () => clock.now;
+    deps.provider.callContract = async (call) => { if (stored.includes(byteArraysFromFelts(call.calldata)[1]!)) return limbs; throw new Error("'UNKNOWN_KID'"); };
+    expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
+    const boundary = JSON.parse(readFileSync(path, 'utf8'));
+    // A retired kid stays in the registry awaiting the revoker (an open KID_NOT_PUBLISHED alert),
+    // and Google publishes a new kid the registry lacks.
+    events.push(keySet('g-old', TEST_JWK.n));
+    stored.push('g-old');
+    published[GOOGLE] = [jwk('g-1'), jwk('g-new')];
+    const second = await watchOnceWithState(deps, path, binding);
+    expect(second.code).toBe(1);
+    expect(second.result!.alerts.map((a) => [a.reason, a.kid])).toEqual([['KID_NOT_PUBLISHED', 'g-old']]);
+    // The boundary stays where it was, but the first sighting is kept.
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ ...boundary, version: 4, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
+    clock.now = T0 + HOUR;
+    expect((await watchOnceWithState(deps, path, binding)).result!.alerts.map((a) => a.reason)).toEqual(['KID_NOT_PUBLISHED']);
+    // Past the grace period the missing key alerts too, counted from its first sighting.
+    clock.now = T0 + 3 * HOUR;
+    const late = await watchOnceWithState(deps, path, binding);
+    expect(late.code).toBe(1);
+    expect(late.result!.alerts.map((a) => [a.reason, a.kid, a.missingForSeconds])).toEqual([['KID_NOT_PUBLISHED', 'g-old', undefined], ['REGISTRY_KEY_MISSING', 'g-new', 10800]]);
+    expect(JSON.parse(readFileSync(path, 'utf8')).last_checked_block).toBe(boundary.last_checked_block);
+  });
+
   test('older state files (versions 1, 2, 3) are still read and start the grace period now; malformed version 4 files are refused', async () => {
     const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
     const dir = mkdtempSync(join(tmpdir(), 'kamui-watcher-'));

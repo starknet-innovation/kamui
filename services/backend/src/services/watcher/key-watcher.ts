@@ -576,10 +576,25 @@ export async function watchOnceWithState(deps: WatcherDeps, statePath: string, b
   const previousMissing = missingKeysFromState(previous);
   const remembered = previous?.version === 3 || previous?.version === 4 ? normalizeFelt(previous.registry_class_hash) : undefined;
   const { code, result } = await watchOnce(deps, liveAfterBlock, head, remembered, previousMissing);
-  if (code !== 0) return { code, result };
+  if (code !== 0) {
+    // The boundary does not move, but the first sightings of missing keys must still be kept:
+    // otherwise an unrelated alert that stays open (a retired kid awaiting the revoker, say) would
+    // restart every missing key's grace period on each run, and REGISTRY_KEY_MISSING would never
+    // fire. The previous boundary, block hash and class hash are written back unchanged. A first
+    // run, or a version 1 file, has no verified boundary to keep, so nothing is written.
+    if (result?.missingKeys && previous && previous.version !== 1 && remembered && !sameMissing(previousMissing, result.missingKeys)) {
+      writeWatcherState(statePath, binding, previous.last_checked_block, previous.last_checked_block_hash, remembered, result.missingKeys);
+      log('info', 'watcher_missing_keys_written', { last_checked_block: previous.last_checked_block, missing_keys: result.missingKeys.size });
+    }
+    return { code, result };
+  }
   writeWatcherState(statePath, binding, head, headHash, result.classHash, result.missingKeys);
   log('info', 'watcher_state_written', { last_checked_block: head, last_checked_block_hash: headHash, registry_class_hash: result.classHash, missing_keys: result.missingKeys?.size ?? 0 });
   return { code, result, boundary: head };
+}
+
+function sameMissing(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  return a.size === b.size && [...a].every(([id, since]) => b.get(id) === since);
 }
 
 function report(result: PassResult, deps: Pick<WatcherDeps, 'missingKeyGraceSeconds'>): void {

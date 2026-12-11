@@ -52,17 +52,29 @@ export const JWKS_STRICT_MAX_BYTES = 64 * 1024;
 export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeoutMs = JWKS_TIMEOUT_MS, maxBytes = JWKS_STRICT_MAX_BYTES } = {}): Promise<IssuerJwks> {
   const google = ISSUERS[0];
   if (iss !== google.iss) throw new Error('WRONG_ISSUER');
-  let res: Response;
-  try { res = await fetchWithTimeout(google.certs, { redirect: 'error', headers: { accept: 'application/json' } }, timeoutMs, send); }
-  catch { throw new Error('JWKS_FETCH_FAILED'); }
-  if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== google.certs)) throw new Error('JWKS_REDIRECT_REFUSED');
-  if (!res.ok) throw new Error('JWKS_FETCH_FAILED');
-  let body: unknown;
-  try { body = await readLimitedJson(res, maxBytes); }
-  catch { throw new Error('JWKS_RESPONSE_REFUSED'); }
-  let keys: Jwk[];
-  try { keys = keySet(body); } catch { throw new Error('JWKS_RESPONSE_REFUSED'); }
-  return { iss, keys, headers: res.headers };
+  // One deadline for the request and the whole body: a server that sends headers and then stalls
+  // must not hang the rotator. On expiry the request is aborted (which errors a real body stream)
+  // and the race rejects even if `send` ignores the signal.
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(new Error('JWKS_TIMEOUT')); }, timeoutMs);
+  });
+  const work = async (): Promise<IssuerJwks> => {
+    let res: Response;
+    try { res = await send(google.certs, { redirect: 'error', headers: { accept: 'application/json' }, signal: controller.signal }); }
+    catch { throw new Error('JWKS_FETCH_FAILED'); }
+    if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== google.certs)) throw new Error('JWKS_REDIRECT_REFUSED');
+    if (!res.ok) throw new Error('JWKS_FETCH_FAILED');
+    let body: unknown;
+    try { body = await readLimitedJson(res, maxBytes); }
+    catch { throw new Error('JWKS_RESPONSE_REFUSED'); }
+    let keys: Jwk[];
+    try { keys = keySet(body); } catch { throw new Error('JWKS_RESPONSE_REFUSED'); }
+    return { iss, keys, headers: res.headers };
+  };
+  try { return await Promise.race([work(), deadline]); }
+  finally { clearTimeout(timer); }
 }
 
 export type JwksCacheOptions = {
