@@ -61,6 +61,8 @@ test('an exported recovery file survives the modeled purge and avoids a failed p
   await page.getByRole('button', { name: 'Download recovery file' }).click();
   const file = await (await downloaded).path();
   expect(file).toBeTruthy();
+  // The download is noted in the vault; let that write finish before the purge deletes the database.
+  await expect(page.getByRole('listitem').filter({ hasText: 'Recovery file saved from this device' })).toBeVisible();
   const lookupsBefore = world.pepperRequests.length;
   await deleteFixtureStorage(page);
   world.pepperDown = true;

@@ -28,3 +28,12 @@ label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
 input[type="file"] { font: inherit; max-width: 100%; }
 .confirm { background: #f4f4f7; border: 1px solid #b9b9c4; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
 .confirm p { margin: 0 0 4px; }
+
+/* The account page's "Protect this account" list. */
+.checklist { list-style: none; padding: 0; margin: 8px 0 4px; }
+.checklist li { position: relative; padding: 7px 0 7px 28px; border-bottom: 1px solid #ececf0; }
+.checklist li::before { content: ''; position: absolute; left: 0; top: 11px; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid #b9b9c4; box-sizing: border-box; }
+.checklist li.done::before { background: #2f8f4e; border-color: #2f8f4e; }
+.checklist li.done::after { content: ''; position: absolute; left: 5.5px; top: 13px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.checklist li.done { color: #5c5c66; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

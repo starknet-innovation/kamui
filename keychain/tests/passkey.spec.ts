@@ -67,11 +67,14 @@ test.describe('passkeys', () => {
     const world = await setup(page);
     await signInWithGoogle(page);
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Add a passkey, so a cleared or lost browser' })).toBeVisible();
 
     // Add the passkey. The current device key sends add_owner_of_kind through wallet sponsorship.
     await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    // The checklist ticks the passkey off.
+    await expect(page.getByRole('listitem').filter({ hasText: 'A passkey is an owner of this account' })).toBeVisible();
     await expect(page.getByText('passkey', { exact: true })).toBeVisible();
     expect(world.kindOwners).toHaveLength(1);
     expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));

@@ -193,6 +193,8 @@ test.describe('guardians', () => {
     world.guardianThreshold = 2;
     await page.reload();
     await expect(page.getByText('2 of 3 guardians must approve a recovery.')).toBeVisible();
+    // The checklist counts them.
+    await expect(page.getByRole('listitem').filter({ hasText: '3 guardians can recover this account' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Require 1 of 3' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Require 3 of 3' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Weight' })).toHaveCount(0);

@@ -28,6 +28,8 @@ export type AccountRecord = {
   keyVersion?: number;
   /** Built at login, when the token's claims were at hand. Holds no user id. */
   pepperFile?: PepperFile;
+  /** Unix seconds of the last "Download recovery file" on this device, for the account page's checklist. */
+  recoveryFileSavedAt?: number;
 };
 
 /**
@@ -120,6 +122,12 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord): Pro
   }
   await put('account', await seal(account));
   await remove('pending-device');
+}
+
+/** Remembers that the recovery file was downloaded from this device; the record is updated in place and stored. */
+export async function noteRecoveryFileSaved(account: AccountRecord): Promise<void> {
+  account.recoveryFileSavedAt = Math.floor(Date.now() / 1000);
+  await put('account', await seal(account));
 }
 
 export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {

@@ -634,6 +634,13 @@ test.describe('the account page', () => {
   test('the recovery file downloads, belongs to this login, and holds no user id', async ({ page, context }) => {
     await setup(context);
     await signIn(page);
+    // A fresh account: the checklist has nothing done, and the file row points at the section below.
+    await expect(page.getByRole('heading', { name: 'Protect this account', exact: true })).toBeVisible();
+    await expect(page.getByText('0 of 3 done.')).toBeVisible();
+    const fileRow = page.getByRole('listitem').filter({ hasText: 'Download the recovery file' });
+    await expect(fileRow.getByRole('link', { name: 'Download recovery file' })).toHaveAttribute('href', '#recovery-file-section');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Add a passkey' }).getByRole('link')).toHaveAttribute('href', '#add-passkey');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Name a guardian' }).getByRole('link')).toHaveAttribute('href', '#guardians');
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download recovery file' }).click()]);
     expect(download.suggestedFilename()).toBe('kamui-recovery.json');
     const text = await readFile((await download.path())!, 'utf8');
@@ -644,6 +651,12 @@ test.describe('the account page', () => {
     expect(text).not.toContain(CLAIMS.sub);
     // The page is still usable after the download.
     await expect(page.getByRole('button', { name: 'Forget this device' })).toBeEnabled();
+    // The checklist now says the file is saved, and remembers it on this device.
+    await expect(page.getByText('1 of 3 done.')).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Recovery file saved from this device on' })).toBeVisible();
+    await page.goto('/');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Recovery file saved from this device on' })).toBeVisible();
+    await expect(page.getByText('1 of 3 done.')).toBeVisible();
   });
 });
 
