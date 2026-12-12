@@ -1,6 +1,6 @@
-import { filterEligibleKeys, modulusHash, registryEvents, storedKey, type RegistryEvent } from '../../jwk/modulus';
+import { filterEligibleKeys, modulusHash, parseRegistryEvent, storedKey, type RawEvent, type RegistryEvent } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
-import { checkClassHash, governanceEvents, type GovernanceAlert } from './governance';
+import { checkClassHash, parseGovernanceEvent, type GovernanceAlert } from './governance';
 import { missingKeyId, type Alert, type AlertReason, type CheckResult, type MissingKeys, type PassResult, type PendingMissingKey, type WatcherDeps } from './types';
 
 const hex = (value: bigint) => '0x' + value.toString(16);
@@ -169,8 +169,9 @@ export class IncompletePassError extends Error {
 }
 
 /** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
-async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
-  const events = await history(deps, toBlock);
+async function checkKeys(deps: WatcherDeps, raw: RawEvent[], liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
+  const events = raw.map(parseRegistryEvent).filter(event => event !== null);
+  await fillMissingHashes(events, deps, toBlock);
   const publishedIssuers = baselineIssuers(deps, events);
   const wanted = new Set([...events.map(event => event.iss), ...publishedIssuers]);
   const jwks = await issuerKeys(deps, wanted);
@@ -184,21 +185,41 @@ async function checkKeys(deps: WatcherDeps, liveAfterBlock: number, toBlock?: nu
   return result;
 }
 
+/** Fetch one unfiltered history for both decoders. Never use a partial page sequence. */
+async function fetchRegistryEvents(deps: WatcherDeps, toBlock?: number): Promise<RawEvent[]> {
+  const events: RawEvent[] = [];
+  let continuation_token: string | undefined;
+  do {
+    const page = await deps.provider.getEvents({
+      address: deps.registryAddress,
+      from_block: { block_number: deps.fromBlock },
+      to_block: toBlock === undefined ? 'latest' : { block_number: toBlock },
+      keys: [],
+      chunk_size: 1000,
+      continuation_token,
+    });
+    events.push(...page.events);
+    continuation_token = page.continuation_token;
+  } while (continuation_token);
+  return events;
+}
+
 /**
- * The governance checks run first and separately from each other and from the key checks, so a
- * failure in one does not hide what another found. If anything failed, the pass throws
- * IncompletePassError with the key and governance alerts that were collected; it never returns a partial
- * result as if it were complete.
+ * Decode governance and keys independently from the same history. A failed scan still
+ * allows a class-hash check. An incomplete pass raises the alerts from completed checks
+ * without ever returning a partial result as if it were complete.
  */
 export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>): Promise<PassResult> {
   const failures: unknown[] = [];
-  const attempt = async <T>(check: () => Promise<T>): Promise<T | undefined> => {
+  const attempt = async <T>(check: () => T | Promise<T>): Promise<T | undefined> => {
     try { return await check(); } catch (e) { failures.push(e); return undefined; }
   };
-  const administration = await attempt(() => governanceEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest', deps.knownAudiences));
+  const raw = await attempt(() => fetchRegistryEvents(deps, toBlock));
+  const administration = raw && await attempt(() =>
+    raw.map(event => parseGovernanceEvent(event, deps.knownAudiences)).filter(event => event !== null));
   const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
   const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
-  const keys = await attempt(() => checkKeys(deps, liveAfterBlock, toBlock, previousMissing));
+  const keys = raw && await attempt(() => checkKeys(deps, raw, liveAfterBlock, toBlock, previousMissing));
   if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
   return {
     ...keys,
@@ -206,10 +227,4 @@ export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, to
     governanceHistory: administration.filter((event) => !(event.blockNumber! > liveAfterBlock)),
     classHash: classHash.observed,
   };
-}
-
-async function history(deps: WatcherDeps, toBlock?: number): Promise<RegistryEvent[]> {
-  const events = await registryEvents(deps.provider, deps.registryAddress, deps.fromBlock, toBlock ?? 'latest');
-  await fillMissingHashes(events, deps, toBlock);
-  return events;
 }

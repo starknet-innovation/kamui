@@ -6,12 +6,12 @@ import { missingKeyId, type MissingKeys, type PassResult } from './types';
 
 /** What `--once` remembers between runs: the last block a successful run fully checked, its hash, and
  * the registry's class hash as of that block. Version 2 (no class hash) and version 1 (no block hash
- * either) are still read; the next successful run rewrites either as version 3. A version 1 file is
+ * either) are still read; the next successful run rewrites either as version 4. A version 1 file is
  * accepted once without a reorg check, and a file without a class hash once without a class comparison
  * (unless <CHAIN>_REGISTRY_CLASS_HASH is set). */
 export type WatcherStateV3 = { version: 3; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string; registry_class_hash: string };
 /** Version 3 plus when each published key not yet in the registry was first seen missing (ISO 8601).
- * Written only while there is such a key; otherwise the file is version 3, which older images read. */
+ * All new checkpoints use this format, including an empty list when no keys are missing. */
 export type WatcherStateV4 = Omit<WatcherStateV3, 'version'> & { version: 4; missing_keys: { iss: string; kid: string; first_seen: string }[] };
 export type WatcherState = WatcherStateV4 | WatcherStateV3;
 export type WatcherStateV2 = { version: 2; chain: string; registry_address: string; last_checked_block: number; last_checked_block_hash: string };
@@ -76,16 +76,15 @@ export function missingKeysFromState(state: WatcherState | WatcherStateV2 | Watc
  * close and the rename replaces the target object, which is likewise all-or-nothing. */
 export function writeWatcherState(path: string, binding: WatcherBinding, lastCheckedBlock: number, lastCheckedBlockHash: string, registryClassHash: string, missingKeys: ReadonlyMap<string, number> = new Map()): void {
   if (!FELT.test(lastCheckedBlockHash) || !FELT.test(registryClassHash)) throw new Error('WATCHER_STATE_HASH_INVALID');
-  const v3: WatcherStateV3 = {
-    version: 3, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress),
-    last_checked_block: lastCheckedBlock, last_checked_block_hash: normalizeFelt(lastCheckedBlockHash),
-    registry_class_hash: normalizeFelt(registryClassHash),
-  };
   const missing_keys = [...missingKeys].map(([id, since]) => {
     const [iss, kid] = id.split('\n') as [string, string];
     return { iss, kid, first_seen: new Date(since).toISOString() };
   });
-  const state: WatcherState = missing_keys.length ? { ...v3, version: 4, missing_keys } : v3;
+  const state: WatcherStateV4 = {
+    version: 4, chain: binding.chain, registry_address: normalizeAddress(binding.registryAddress),
+    last_checked_block: lastCheckedBlock, last_checked_block_hash: normalizeFelt(lastCheckedBlockHash),
+    registry_class_hash: normalizeFelt(registryClassHash), missing_keys,
+  };
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const fd = openSync(tmp, 'wx', 0o600);

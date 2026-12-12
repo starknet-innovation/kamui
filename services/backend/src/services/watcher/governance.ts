@@ -35,7 +35,7 @@
 // registry, or one of the above with another shape, is reported with its raw keys and data rather
 // than dropped: a registry class that gains events is then visible before this table knows them.
 import { CallData, byteArray, hash } from 'starknet';
-import { KEY_REMOVED_SELECTOR, KEY_SET_SELECTOR } from '../../jwk/modulus';
+import { KEY_REMOVED_SELECTOR, KEY_SET_SELECTOR, type RawEvent } from '../../jwk/modulus';
 import { ISSUERS } from '../../jwk/verification';
 
 const felt = (value: string | bigint) => '0x' + BigInt(value).toString(16);
@@ -98,8 +98,6 @@ const ROLE_FIELDS = new Set(['role', 'previous_admin_role', 'new_admin_role']);
 /** How many raw felts of an undecoded event are reported. */
 const RAW_FELTS = 16;
 
-type RawEvent = { keys: string[]; data: string[]; block_number?: number; transaction_hash?: string };
-
 function raw(event: RawEvent): Record<string, string> {
   const list = (felts: unknown) => (Array.isArray(felts) ? felts.slice(0, RAW_FELTS).map(String).join(',') : '');
   return { keys: list(event.keys), data: list(event.data) };
@@ -143,39 +141,6 @@ export function parseGovernanceEvent(event: RawEvent, knownAudiences: KnownAudie
     if (known) detail.audience = known.aud;
   }
   return { source: 'governance', reason: layout.reason, detail, ...at };
-}
-
-type EventsProvider = {
-  getEvents(filter: {
-    address: string;
-    from_block: { block_number: number };
-    to_block: 'latest' | { block_number: number };
-    keys: string[][];
-    chunk_size: number;
-    continuation_token?: string;
-  }): Promise<{ events: RawEvent[]; continuation_token?: string }>;
-};
-
-/** Every event of the registry from `fromBlock` other than `KeySet` and `KeyRemoved`, oldest first. No key filter, so unknown events are included. */
-export async function governanceEvents(provider: EventsProvider, address: string, fromBlock: number, toBlock: 'latest' | number = 'latest', knownAudiences: KnownAudience[] = []): Promise<GovernanceAlert[]> {
-  const out: GovernanceAlert[] = [];
-  let continuation_token: string | undefined;
-  do {
-    const chunk = await provider.getEvents({
-      address,
-      from_block: { block_number: fromBlock },
-      to_block: toBlock === 'latest' ? 'latest' : { block_number: toBlock },
-      keys: [],
-      chunk_size: 1000,
-      continuation_token,
-    });
-    for (const event of chunk.events) {
-      const parsed = parseGovernanceEvent(event, knownAudiences);
-      if (parsed) out.push(parsed);
-    }
-    continuation_token = chunk.continuation_token;
-  } while (continuation_token);
-  return out;
 }
 
 export type ClassHashProvider = { getClassHashAt(address: string, blockIdentifier?: number): Promise<string> };

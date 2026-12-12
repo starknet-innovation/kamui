@@ -1,4 +1,4 @@
-import type { registryEvents, storedKey, RegistryEvent } from '../../jwk/modulus';
+import type { EventsProvider, storedKey, RegistryEvent } from '../../jwk/modulus';
 import type { Jwk } from '../../jwk/verification';
 import type { Fetch } from '../../net';
 import type { ClassHashProvider, GovernanceAlert, KnownAudience } from './governance';
@@ -43,7 +43,7 @@ export type PassResult = CheckResult & {
 };
 
 export type WatcherDeps = {
-  provider: Parameters<typeof registryEvents>[0] & Parameters<typeof storedKey>[0]['provider'] & ClassHashProvider & {
+  provider: EventsProvider & Parameters<typeof storedKey>[0]['provider'] & ClassHashProvider & {
     getBlockNumber(): Promise<number>;
     /** Used by `--once` with a state file to pin the boundary to a block hash. */
     getBlock(blockNumber: number): Promise<{ block_hash?: string }>;
