@@ -1,4 +1,8 @@
 // Kamui: the rotator on SN_MAIN, as a KEY_WRITER_ROLE-only signer on the Foundation's JwkRegistry.
+// The same key-writer mode runs on SN_SEPOLIA against the hosted Sepolia registry when
+// ROTATOR_KMS_KEY_VERSION is set there (`keyWriterPins`), with its own Sepolia KMS key and pins;
+// without it, Sepolia keeps the original OWNER_PRIVATE_KEY mode. The ROTATOR_MAINNET_* error codes
+// are this mode's on either chain.
 //
 // What it may do there, and nothing else: `set_key(Google, kid, modulus)` on the pinned registry,
 // for a kid Google publishes and the registry's storage lacks. Never `remove_key`, never a role or
@@ -34,7 +38,7 @@ import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
 import { assertRelayerAccountKey } from '../../kms/relayer-signer';
 import { log } from '../../log';
 import {
-  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID,
+  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID,
   maxFeeFri, udcDeploy, type Bounds,
 } from '../../scripts/mainnet-registry-plan';
 
@@ -54,10 +58,32 @@ export const MAINNET_REGISTRY_ADMIN = '0x47a69bea97ed0561d974cf2ce78ef38aac07394
 export const MAINNET_REGISTRY_PIN = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [MAINNET_REGISTRY_ADMIN]).address;
 export const MAINNET_REGISTRY_CLASS_PIN = JWK_REGISTRY_CLASS;
 
-export type MainnetPins = { registry: string; registryClass: string };
-export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN };
+export type KeyWriterChain = 'SN_MAIN' | 'SN_SEPOLIA';
+export type MainnetPins = { registry: string; registryClass: string; chain?: KeyWriterChain };
+export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN, chain: 'SN_MAIN' };
+
+/**
+ * The hosted Sepolia registry (infra/aws/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry,
+ * deployed 11 December 2026 at block 19487744) and its class, the same JwkRegistry class as mainnet.
+ * Public, on Sepolia.
+ */
+export const SEPOLIA_REGISTRY_PIN = '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2';
+export const SEPOLIA_KEY_WRITER_PINS: MainnetPins = { registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS, chain: 'SN_SEPOLIA' };
+
+/**
+ * Which key-writer pins apply, if any: always on SN_MAIN; on SN_SEPOLIA only when
+ * ROTATOR_KMS_KEY_VERSION is set (otherwise Sepolia keeps the OWNER_PRIVATE_KEY mode); never elsewhere.
+ */
+export function keyWriterPins(chain: string, env: Record<string, string | undefined>): MainnetPins | undefined {
+  if (chain === 'SN_MAIN') return MAINNET_PINS;
+  if (chain === 'SN_SEPOLIA' && env.ROTATOR_KMS_KEY_VERSION) return SEPOLIA_KEY_WRITER_PINS;
+  return undefined;
+}
+
+const CHAIN_IDS: Record<KeyWriterChain, string> = { SN_MAIN: SN_MAIN_CHAIN_ID, SN_SEPOLIA: SN_SEPOLIA_CHAIN_ID };
 
 export type MainnetRotatorConfig = {
+  chain: KeyWriterChain;
   keyVersion: string;
   account: string;
   registry: string;
@@ -72,7 +98,7 @@ const HEX = /^0x[0-9a-fA-F]{1,64}$/;
 const same = (a: string, b: string) => BigInt(a) === BigInt(b);
 const hex = (n: bigint) => '0x' + n.toString(16);
 
-/** Reads and checks the SN_MAIN configuration. No defaults except the fee cap; no fallbacks. */
+/** Reads and checks the key-writer configuration for `pins.chain` (SN_MAIN by default). No defaults except the fee cap; no fallbacks. */
 export function parseMainnetEnv(env: Record<string, string | undefined>, pins: MainnetPins = MAINNET_PINS): MainnetRotatorConfig {
   if (env.OWNER_PRIVATE_KEY) throw new Error('ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN');
   const required = (name: string) => {
@@ -87,7 +113,8 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   };
 
   // The chain is named, not inferred from whatever node RPC_URL points at.
-  if (required('CHAIN_ID') !== 'SN_MAIN') throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
+  const chain = pins.chain ?? 'SN_MAIN';
+  if (required('CHAIN_ID') !== chain) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
   const keyVersion = required('ROTATOR_KMS_KEY_VERSION');
   if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_KMS_KEY_VERSION');
   const account = felt('ROTATOR_ACCOUNT_ADDRESS', ADDRESS_BOUND);
@@ -98,9 +125,9 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
 
   if (!same(registry, pins.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
   if (!same(registryClass, pins.registryClass)) throw new Error('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
-  // deployments.env or the deployment may also name a mainnet registry; it must be the same one.
-  if (env.SN_MAIN_REGISTRY_ADDRESS && (!HEX.test(env.SN_MAIN_REGISTRY_ADDRESS) || !same(env.SN_MAIN_REGISTRY_ADDRESS, registry)))
-    throw new Error('ROTATOR_REGISTRY_CONFLICT');
+  // deployments.env or the deployment may also name this chain's registry; it must be the same one.
+  const named = env[`${chain}_REGISTRY_ADDRESS`];
+  if (named && (!HEX.test(named) || !same(named, registry))) throw new Error('ROTATOR_REGISTRY_CONFLICT');
   if (same(account, registry)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_ACCOUNT_ADDRESS');
 
   let maxFee = DEFAULT_MAX_FEE_FRI;
@@ -110,7 +137,7 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   }
   if (maxFee > MAX_FEE_CEILING_FRI) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
 
-  return { keyVersion, account, registry, registryClass, fromBlock: Number(block), maxFeeFri: maxFee };
+  return { chain, keyVersion, account, registry, registryClass, fromBlock: Number(block), maxFeeFri: maxFee };
 }
 
 type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
@@ -256,7 +283,7 @@ export function keyWriterSubmitter(deps: { account: KeyWriterAccount; provider: 
 }
 
 /**
- * SN_MAIN startup: configuration, then the KMS key (HSM, enabled, generated in KMS), the
+ * Key-writer startup (SN_MAIN, or SN_SEPOLIA with the Sepolia pins): configuration, then the KMS key (HSM, enabled, generated in KMS), the
  * account's on-chain key, the registry's class and the account's roles. Fails closed; reads no
  * private key. Returns the guarded signer for `new Account(...)`.
  */
@@ -270,7 +297,7 @@ export async function mainnetStartup(deps: {
   const config = parseMainnetEnv(deps.env, deps.pins);
   const kms = (deps.kms ?? ((name: string) => gcpSecp256k1Kms(name)))(config.keyVersion);
   const { publicKey } = await kms.describe();
-  const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: SN_MAIN_CHAIN_ID });
+  const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: CHAIN_IDS[config.chain] });
   await assertRelayerAccountKey(deps.provider, config.account, publicKey, 3, deps.retryMs ?? 2_000);
   await assertRegistryState(deps.provider, config);
   return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri) };

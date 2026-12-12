@@ -103,6 +103,39 @@ The file is written to a temporary object unique to each write (`watcher-state.j
 
 Exit codes: `0` every key in effect verified, `1` at least one alert or a startup failure, `2` something could not be checked (an issuer or the RPC unavailable). Any non-zero code fails the job execution, which is what the Cloud Monitoring alert should watch.
 
+## Rotator on Sepolia: Cloud Run job `kamui-rotator-sepolia`
+
+Writes Google's new keys to the hosted Sepolia registry `0x7cb870e5…e8a2` without a person, in the key-writer mode built for mainnet (`services/backend/src/services/rotator/mainnet.ts`): its own Cloud KMS key, an account that holds `KEY_WRITER_ROLE` and nothing else, `set_key(Google, kid, modulus)` only for a kid the registry lacks, never `remove_key` or an overwrite. Every call is checked before it is estimated, signed and sent; class and roles are checked again before each transaction; the fee is capped per transaction. Running it on Sepolia is also the first live run of the mainnet rotator code.
+
+Backend image, command `bun run src/services/rotator/jwk-rotator.ts --once`, triggered every 30 minutes by Cloud Scheduler. Job parallelism 1, task timeout under the schedule interval. A run exits `1` when the sync failed (an RPC, KMS or Google error, a refused call, a fee above the cap), so the job-failure alert covers it. The API keeps `ROTATOR_URL` empty: a job serves no `/health`.
+
+| Variable | Value |
+|---|---|
+| `CHAIN_ID` | `SN_SEPOLIA`, set explicitly |
+| `RPC_URL` | Secret |
+| `ROTATOR_KMS_KEY_VERSION` | Full key-version name of the rotator's own key. Setting it is what selects the key-writer mode on Sepolia. |
+| `ROTATOR_ACCOUNT_ADDRESS` | The rotator's KmsK1Admin account for that key |
+| `ROTATOR_REGISTRY_ADDRESS` | `0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2` (pinned in code; any other value is refused) |
+| `ROTATOR_REGISTRY_CLASS_HASH` | `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558` (pinned; must also be the class on chain) |
+| `ROTATOR_REGISTRY_BLOCK` | `19487744` |
+| `ROTATOR_MAX_FEE_FRI` | Optional, default 3 STRK, at most 5 STRK |
+| `OWNER_PRIVATE_KEY` | Must be unset (`ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN`) |
+
+**Key and identity.** A Cloud KMS key `EC_SIGN_SECP256K1_SHA256`, protection `HSM`, generated in KMS, in its own key ring (for example `kamui-rotator-sepolia`), not the registry-admin ring. Only the job's service account gets `roles/cloudkms.signerVerifier` and `roles/cloudkms.viewer` on that key; nobody else signs with it. No CI identity gets either role.
+
+**Onboarding, in order:**
+1. Create the key and the service account (above).
+2. Derive the account: `bun run infra/aws/registry-admin/gcp-admin-key.ts describe --key-version <version> --class-hash 0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0 --salt <salt>`, with the KmsK1Admin class and a salt of its own as a hex felt (for example `0x6b616d75695f726f7461746f725f7631`, the short string `'kamui_rotator_v1'`), so the account is not the registry admin's.
+3. Deploy that account through the UDC (`unique = false`, the class, salt and constructor calldata from step 2) from any funded Sepolia account, and send it STRK for fees (10 STRK covers months of `set_key`; one is about 0.65 STRK).
+4. The registry admin (on Sepolia the `deployer` stand-in for governance) calls `propose_key_writer(<rotator account>)`. The registry holds one pending key writer at a time, so this waits until a pending proposal is granted or cancelled. The watcher alerts `KEY_WRITER_PROPOSED`: confirm it and re-baseline.
+5. After 48 hours, the admin calls `grant_key_writer()`. Confirm the watcher alert and re-baseline.
+6. Check on chain: `has_role(KEY_WRITER_ROLE, rotator) == 1`, and `0` for `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE`.
+7. Create the job and its schedule, run it once by hand and check it exits `0`. The startup checks repeat step 6 and refuse to sign otherwise.
+
+**Alerts:** job execution failed; every `AsymmetricSign` on the rotator key (each one should match a `set_key`, which happens only when Google publishes a new kid); IAM changes on the key; the account's STRK balance below 2 STRK. The watcher stays the independent check: a key Google does not publish is an alert at once, and a key still missing after `WATCHER_MISSING_KEY_GRACE_SECONDS` means the rotator did not write it.
+
+**Taking it out of service:** the admin calls `revoke_role(KEY_WRITER_ROLE, <rotator account>)`, which is immediate, and disables the schedule. The manual key writers (the KMS admin, and `sepolia-master` once granted) still write by hand.
+
 ## Keychain: Cloud Run service `kamui-keychain-<net>` (project `kamui-offchain`)
 
 Public only through the load balancer (ingress `internal-and-cloud-load-balancing`), Direct VPC egress to reach the internal API. On mainnet the keychain offers sign-in with an existing passkey and guardian recovery, and also Google and Apple sign-in once the configured class is marked production in `class-registry.ts` (see "Mainnet: what works and what is missing").

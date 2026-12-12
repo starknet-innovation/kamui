@@ -12,14 +12,15 @@
 //   ok when every issuer has synced at least once and its last attempt succeeded.
 // GET /live => { ok: true } whenever the process is up (Kamui).
 //
-// Env (every chain but SN_MAIN, e.g. Sepolia; unchanged):
+// Env (every chain but SN_MAIN, e.g. Sepolia without ROTATOR_KMS_KEY_VERSION; unchanged):
 // - RPC_URL,
 // - OWNER_ADDRESS,
 // - OWNER_PRIVATE_KEY
 // - <CHAIN>_REGISTRY_ADDRESS
 // - <CHAIN>_REGISTRY_BLOCK.
 //
-// SN_MAIN (mainnet.ts): a KEY_WRITER_ROLE-only signer whose secp256k1 key is in Cloud KMS.
+// SN_MAIN, and SN_SEPOLIA when ROTATOR_KMS_KEY_VERSION is set (mainnet.ts, pinned to that chain's
+// registry): a KEY_WRITER_ROLE-only signer whose secp256k1 key is in Cloud KMS.
 // - Google only; its keys fetched strictly (exact URL, no redirect, size cap) and filtered as the
 //   operator tooling does (RS256, e = 65537, odd 2048-bit modulus, unique printable kid).
 // - Sends only `set_key(Google, kid, modulus)` to the pinned registry, for kids its storage lacks.
@@ -38,7 +39,7 @@ import { Account, CallData, byteArray, type Call } from 'starknet';
 import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
 import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, strictEligibleKeys } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, fetchJwksStrict, type IssuerJwks } from '../../jwk/verification';
-import { GOOGLE, assertKeyWriterCalls, keyWriterSubmitter, mainnetStartup } from './mainnet';
+import { GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, mainnetStartup } from './mainnet';
 import { errorCode, log } from '../../log';
 import { secretSource } from '../../secrets';
 import { assertRestoreReady } from '../../storage/restore-fence';
@@ -266,10 +267,11 @@ async function main(): Promise<void> {
   exitOnWrongChain(confirmed);
   let ctx: Ctx;
   let issuers: readonly string[] = ISSUERS.map((i) => i.iss);
-  if (chain === 'SN_MAIN') {
-    // Nothing is signed before the node is known to be on mainnet.
+  const pins = keyWriterPins(chain, process.env);
+  if (pins) {
+    // Nothing is signed before the node is known to be on the configured chain.
     await confirmed;
-    const { config, signer } = await mainnetStartup({ env: process.env, provider });
+    const { config, signer } = await mainnetStartup({ env: process.env, provider, pins });
     const account = new Account({ provider, address: config.account, signer, cairoVersion: '1' });
     ctx = {
       assertPaidAvailable: () => assertRestoreReady(process.env),
@@ -280,7 +282,7 @@ async function main(): Promise<void> {
       mainnet: { registry: config.registry },
     };
     issuers = [GOOGLE.iss];
-    log('info', 'rotator_mainnet_key_writer', { account: config.account, registry: config.registry, max_fee_fri: config.maxFeeFri.toString() });
+    log('info', 'rotator_mainnet_key_writer', { chain: config.chain, account: config.account, registry: config.registry, max_fee_fri: config.maxFeeFri.toString() });
   } else {
     ctx = {
       assertPaidAvailable: () => assertRestoreReady(process.env),
@@ -311,6 +313,9 @@ async function main(): Promise<void> {
   }
 
   await Promise.all(issuers.map((iss) => syncForever(ctx, iss, once)));
+  // Kamui: `--once` as a scheduled job fails the execution when any issuer's sync failed, so the
+  // job-failure alert sees it.
+  if (once && Object.values(state).some((s) => s.error)) process.exitCode = 1;
 }
 
 if (import.meta.main) void main().catch((e) => { log('error', 'rotator_startup_failed', { error: errorCode(e) }); process.exit(1); });
