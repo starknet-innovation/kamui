@@ -341,12 +341,13 @@ export class PostgresFunding implements FundingController {
       assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
       const cutoff = now - bound.periodSeconds * 1000;
       const [counts] = scope === 'global'
-        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff}`
+        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff}`
         : scope === 'operation'
-        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
-        : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
-      if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
-      if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
+        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
+        : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
+      const oldest = (value: string | null) => (value === null ? null : Number(value));
+      if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest(counts.oldest), bound.periodSeconds, now));
+      if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(oldest(counts.account_oldest), bound.periodSeconds, now));
     };
     await check(this.policy.global, 'global');
     await check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
@@ -383,6 +384,17 @@ type MemoryDebitRecord = {
   createdAt: number;
   external: boolean;
 };
+
+/**
+ * The `retry-after` for a spent cap, in seconds. The window slides, so the soonest a retry can pass
+ * is when the oldest debit counted against the cap leaves it; a fee cap may need more than one to
+ * leave, so this is a lower bound, never past the period. With nothing counted (one call larger
+ * than the whole cap) waiting a period changes nothing, and the period is sent.
+ */
+export function capRetryAfterSeconds(oldest: number | null, periodSeconds: number, now: number): number {
+  if (oldest === null) return periodSeconds;
+  return Math.min(periodSeconds, Math.max(1, Math.ceil((oldest + periodSeconds * 1000 - now) / 1000)));
+}
 
 /**
  * In-memory FundingController for local development and tests. Enforces the same FundingPolicy
@@ -492,19 +504,23 @@ export class MemoryFunding implements FundingController {
       let fee = 0n;
       let accountN = 0;
       let accountFee = 0n;
+      let oldest: number | null = null;
+      let accountOldest: number | null = null;
       for (const d of this.debits) {
         if (d.createdAt <= cutoff) continue;
         if (scope === 'operation' && d.kind !== request.kind) continue;
         if (scope === 'app' && d.app !== app) continue;
         n += 1;
         fee += d.fee;
+        if (oldest === null || d.createdAt < oldest) oldest = d.createdAt;
         if (d.account === account) {
           accountN += 1;
           accountFee += d.fee;
+          if (accountOldest === null || d.createdAt < accountOldest) accountOldest = d.createdAt;
         }
       }
-      if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
-      if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
+      if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest, bound.periodSeconds, now));
+      if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(accountOldest, bound.periodSeconds, now));
     };
     check(this.policy.global, 'global');
     check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');

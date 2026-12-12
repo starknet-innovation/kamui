@@ -110,8 +110,8 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `CALL_NOT_SPONSORED` | 403 | Your app's [preset](/guide/presets) does not mark one of the calls as sponsored on this network | Pay for it yourself, or ask for the method to be marked sponsored | no |
 | `PRESETS_UNAVAILABLE` | 503 | Your app's budget names a preset but the backend has no registry for this network; an operator problem | Retry later | no |
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The most the transaction can cost is above the per-transaction ceiling (your app's, or a global or operation bound) | Split the work into smaller calls, or ask for a higher ceiling | no |
-| `FUNDING_CAP` | 429 | The count or fee sum for the period is reached, at the global, operation or app scope. `retry-after` is set | Wait for the period, or ask for a larger budget | no |
-| `ACCOUNT_FUNDING_CAP` | 429 | The same, for this account alone | Wait for the period, or let the user pay | no |
+| `FUNDING_CAP` | 429 | The count or fee sum for the period is reached, at the global, operation or app scope. The window slides: `retry-after` is the seconds until the oldest debit counted against that cap leaves it, the soonest a retry can pass | Wait for the period, or ask for a larger budget | no |
+| `ACCOUNT_FUNDING_CAP` | 429 | The same, for this account alone, with `retry-after` from this account's oldest debit | Wait for the period, or let the user pay | no |
 | `FUNDING_DISABLED` | 403 | A funding bound has a zero field (global, the `sponsor` operation, or your app) | Ask the Kamui team | no |
 | `SPENDING_PAUSED` | 503 | The operator paused all paid work | Retry later | no |
 | `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | 403 | The backend uses an external paymaster and the policy does not allow it | An operator setting | no |

@@ -159,6 +159,10 @@ describe('sponsor over HTTP', () => {
       expect(await (await post('/sponsor', BODIES['/sponsor'], headers)).json()).toEqual({ transaction_hash: '0xabc' });
       const spent = await post('/sponsor', BODIES['/sponsor'], headers);
       expect([spent.status, await spent.json()]).toEqual([429, { error: 'FUNDING_CAP' }]);
+      // The budget's window slides: a retry can pass once the one debit in it leaves, about an hour from now.
+      const retryAfter = Number(spent.headers.get('retry-after'));
+      expect(retryAfter).toBeGreaterThan(3500);
+      expect(retryAfter).toBeLessThanOrEqual(3600);
       expect((await post('/sponsor', BODIES['/sponsor'])).status).toBe(200);
       const unknown = await post('/sponsor', BODIES['/sponsor'], { 'x-kamui-app-key': 'kamui_app_nobody_0123456789' });
       expect([unknown.status, await unknown.json()]).toEqual([403, { error: 'UNKNOWN_APP_KEY' }]);

@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
-import { FUNDING_SCHEMA_SQL, MemoryFunding, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
+import { FUNDING_SCHEMA_SQL, MemoryFunding, capRetryAfterSeconds, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
 import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
 import { RpcError } from 'starknet';
 import { setLogSink } from '../../log';
+import { HttpError } from '../../http';
 import fixture from '../recovery/fixtures/invoke-v3.json';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
@@ -59,6 +60,53 @@ test('funding policy is explicitly disabled by default and malformed configurati
   const p = policy(); p.apps[appKey]!.credentialHash = createHash('sha256').update(overlong).digest('hex');
   expect(() => new PostgresFunding({} as SQL, p).authorizeApp(appKey, overlong)).toThrow('APP_AUTH_REQUIRED');
   expect(() => new MemoryFunding(p).authorizeApp(appKey, overlong)).toThrow('APP_AUTH_REQUIRED');
+});
+
+/** The refusal a debit ends in, with its status and retry-after. */
+async function refusal(work: Promise<unknown>): Promise<[string, number, number | undefined]> {
+  const error = await work.then(() => null, (e: unknown) => e);
+  if (!(error instanceof HttpError)) throw new Error(`expected an HttpError, got ${String(error)}`);
+  return [error.message, error.status, error.retryAfterSeconds];
+}
+
+describe('a spent cap says when a retry can pass', () => {
+  test('the seconds until the oldest counted debit leaves the window, rounded up, within the period', () => {
+    expect(capRetryAfterSeconds(1_000_000, 3600, 1_900_000)).toBe(2700);
+    expect(capRetryAfterSeconds(1_000_000, 3600, 1_000_500)).toBe(3600);
+    expect(capRetryAfterSeconds(1_000_000, 3600, 4_599_999)).toBe(1);
+    // A clock that went back never sends more than the period, and a debit at the edge never 0.
+    expect(capRetryAfterSeconds(1_000_000, 3600, 900_000)).toBe(3600);
+    expect(capRetryAfterSeconds(1_000_000, 3600, 4_600_000)).toBe(1);
+    // Nothing counted: one call larger than the whole cap.
+    expect(capRetryAfterSeconds(null, 3600, 1_000_000)).toBe(3600);
+  });
+
+  test('MemoryFunding: FUNDING_CAP counts its own scope, ACCOUNT_FUNDING_CAP the account', async () => {
+    let now = 1_000_000;
+    const p = policy();
+    p.apps[appKey]!.txPerPeriod = 3;
+    p.apps[appKey]!.perAccountPerPeriod = 1;
+    const funding = new MemoryFunding(p, { now: () => now, paused: false });
+    // An older debit outside the app's scope does not count toward the app's cap.
+    await funding.debit({ kind: 'deployment', account: '0x9', maxFee: 1n });
+    now += 300_000;
+    await funding.debit(sponsorDebit({ account: '0x1' }));
+    now += 300_000;
+    await funding.debit(sponsorDebit({ account: '0x2' }));
+    now += 300_000;
+    expect(await refusal(funding.debit(sponsorDebit({ account: '0x2' })))).toEqual(['ACCOUNT_FUNDING_CAP', 429, 3600 - 300]);
+    await funding.debit(sponsorDebit({ account: '0x3' }));
+    expect(await refusal(funding.debit(sponsorDebit({ account: '0x4' })))).toEqual(['FUNDING_CAP', 429, 3600 - 600]);
+    now = 1_000_000 + 300_000 + 3_600_000;
+    await funding.debit(sponsorDebit({ account: '0x4' }));
+  });
+
+  test('a fee cap with nothing counted sends the period', async () => {
+    const p = policy();
+    p.apps[appKey]!.maxFeePerPeriod = 5n;
+    const funding = new MemoryFunding(p, { paused: false });
+    expect(await refusal(funding.debit(sponsorDebit({ maxFee: 6n })))).toEqual(['FUNDING_CAP', 429, 3600]);
+  });
 });
 
 describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
@@ -179,6 +227,22 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
     });
   });
 
+  test('a spent cap sends the seconds until its oldest counted debit leaves the window', async () => {
+    await withDatabase(async (sql) => {
+      const p = policy(); p.apps[appKey]!.txPerPeriod = 3; p.apps[appKey]!.perAccountPerPeriod = 1;
+      let now = 1_000_000;
+      const funding = new PostgresFunding(sql, p, () => now);
+      await funding.debit({ kind: 'deployment', account: '0x9', maxFee: 1n });
+      now += 300_000;
+      await funding.debit(sponsorDebit({ account: '0x1' }));
+      now += 300_000;
+      await funding.debit(sponsorDebit({ account: '0x2' }));
+      now += 300_000;
+      expect(await refusal(funding.debit(sponsorDebit({ account: '0x2' })))).toEqual(['ACCOUNT_FUNDING_CAP', 429, 3600 - 300]);
+      await funding.debit(sponsorDebit({ account: '0x3' }));
+      expect(await refusal(funding.debit(sponsorDebit({ account: '0x4' })))).toEqual(['FUNDING_CAP', 429, 3600 - 600]);
+    });
+  });
   test('concurrent cross-connection debits enforce the combined global count atomically', async () => {
     await withDatabase(async (sql, other) => {
       const p = policy(); p.global.txPerPeriod = 3;
