@@ -15,6 +15,14 @@ export const ONCE_CHAIN_CONFIRM_MS = 30_000;
  */
 export const DEFAULT_MISSING_KEY_GRACE_SECONDS = 28800;
 
+/**
+ * WATCHER_HEAD_LAG_BLOCKS default: 10. `starknet_blockNumber` and the reads that follow it can reach
+ * different nodes behind one RPC URL; on 12 December 2026 about 1 run in 20 on Sepolia read a head
+ * another node did not have yet ("Block not found"). Ten blocks is well past that spread and holds
+ * detection back by about a minute.
+ */
+export const DEFAULT_HEAD_LAG_BLOCKS = 10;
+
 const GOOGLE_ISS = 'https://accounts.google.com';
 const APPLE_ISS = 'https://appleid.apple.com';
 
@@ -24,7 +32,7 @@ const APPLE_ISS = 'https://appleid.apple.com';
  * remembered from the first read would make a planned, confirmed upgrade an alert until the next
  * restart, and would accept whatever class the registry had when the watcher first started.
  */
-export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHash' | 'knownAudiences' | 'missingKeyGraceSeconds'> {
+export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHash' | 'knownAudiences' | 'missingKeyGraceSeconds' | 'headLagBlocks'> {
   const apple = vars.WATCHER_APPLE_KEYS || 'auto';
   if (!['auto', 'on', 'off'].includes(apple)) throw new Error('WATCHER_CONFIG_INVALID');
   const classHash = vars[`${chain}_REGISTRY_CLASS_HASH`] || undefined;
@@ -32,6 +40,8 @@ export function watcherConfig(chain: string, vars: Record<string, string | undef
   if (classHash === undefined && chain === 'SN_MAIN') throw new Error('WATCHER_CLASS_HASH_REQUIRED');
   const grace = vars.WATCHER_MISSING_KEY_GRACE_SECONDS || String(DEFAULT_MISSING_KEY_GRACE_SECONDS);
   if (!/^\d+$/.test(grace) || !Number.isSafeInteger(Number(grace))) throw new Error('WATCHER_CONFIG_INVALID');
+  const lag = vars.WATCHER_HEAD_LAG_BLOCKS || String(DEFAULT_HEAD_LAG_BLOCKS);
+  if (!/^\d+$/.test(lag) || Number(lag) > 1000) throw new Error('WATCHER_CONFIG_INVALID');
   const audiences = (iss: string, value: string | undefined) => (value ?? '').split(',').map((aud) => aud.trim()).filter(Boolean).map((aud) => ({ iss, aud }));
   return {
     // Google is always checked, on every chain (mainnet included).
@@ -40,5 +50,6 @@ export function watcherConfig(chain: string, vars: Record<string, string | undef
     expectedClassHash: classHash === undefined ? undefined : normalizeFelt(classHash),
     knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID)],
     missingKeyGraceSeconds: Number(grace),
+    headLagBlocks: Number(lag),
   };
 }

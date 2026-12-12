@@ -261,6 +261,55 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(toBlocks).toEqual([{ block_number: head }, { block_number: head }]);
   });
 
+  test('with WATCHER_HEAD_LAG_BLOCKS, reads stop that many blocks behind the head, and that block becomes the boundary', async () => {
+    const path = stateFile();
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
+    const head = block + 25;
+    const toBlocks: unknown[] = [];
+    const hashed: number[] = [];
+    const getEvents = deps.provider.getEvents.bind(deps.provider);
+    deps.headLagBlocks = 10;
+    deps.provider.getBlockNumber = async () => head;
+    deps.provider.getEvents = async (filter: any) => { toBlocks.push(filter.to_block); return getEvents(filter); };
+    deps.provider.getBlock = async (n: number) => { hashed.push(n); return { block_hash: blockHashOf(n) }; };
+    const run = await stateful(deps, path);
+    expect(run).toMatchObject({ code: 0, boundary: head - 10 });
+    expect(toBlocks).toEqual([{ block_number: head - 10 }, { block_number: head - 10 }]);
+    expect(hashed).toEqual([head - 10]);
+    expect(run.lines.find((l) => l.event === 'watcher_once_started')).toMatchObject({ to_block: head - 10, head });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ last_checked_block: head - 10, last_checked_block_hash: blockHashOf(head - 10) });
+  });
+
+  test('the head lag never reads before the stored boundary or the start block', async () => {
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
+    deps.headLagBlocks = 10;
+    // A boundary 3 blocks behind the head: the pass stays at the boundary instead of going back.
+    const atBoundary = stateFile();
+    writeFileSync(atBoundary, JSON.stringify({ version: 2, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block) }));
+    deps.provider.getBlockNumber = async () => block + 3;
+    expect(await stateful(deps, atBoundary)).toMatchObject({ code: 0, boundary: block });
+    // A first run just after the registry was deployed: the start block, not before it.
+    deps.fromBlock = block - 2;
+    expect(await stateful(deps, stateFile())).toMatchObject({ code: 0, boundary: block - 2 });
+  });
+
+  test('a block hash the first node cannot return is read again before the run fails', async () => {
+    const path = stateFile();
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
+    let calls = 0;
+    deps.provider.getBlock = async (n: number) => {
+      if (++calls < 3) throw new RpcError({ code: 24, message: 'Block not found' } as any, 'starknet_getBlockWithTxHashes', {});
+      return { block_hash: blockHashOf(n) };
+    };
+    expect(await stateful(deps, path)).toMatchObject({ code: 0, boundary: block });
+    expect(calls).toBe(3);
+    // Still missing after every attempt: the run fails as before, without a boundary.
+    deps.provider.getBlock = async () => { throw new RpcError({ code: 24, message: 'Block not found' } as any, 'starknet_getBlockWithTxHashes', {}); };
+    const fresh = stateFile();
+    await expect(stateful(deps, fresh)).rejects.toThrow('WATCHER_HEAD_INVALID');
+    expect(existsSync(fresh)).toBe(false);
+  });
+
   test('a node behind the stored boundary cannot be checked: exit 2, state untouched', async () => {
     const path = stateFile();
     writeFileSync(path, JSON.stringify({ version: 1, chain: 'SN_SEPOLIA', registry_address: '0x01', last_checked_block: block + 100 }));
@@ -801,7 +850,10 @@ describe('Apple in the published-key baseline', () => {
   });
 
   test('configuration: defaults, the per-chain class hash, known audiences, and refused values', () => {
-    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE], expectedClassHash: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800 });
+    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE], expectedClassHash: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, headLagBlocks: 10 });
+    expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '0' }).headLagBlocks).toBe(0);
+    expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '25' }).headLagBlocks).toBe(25);
+    for (const bad of ['-1', '1.5', 'ten', '1001']) expect(() => watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: bad })).toThrow('WATCHER_CONFIG_INVALID');
     // Mainnet has no remembered-hash fallback: the class the registry must have is configuration.
     expect(() => watcherConfig('SN_MAIN', {})).toThrow('WATCHER_CLASS_HASH_REQUIRED');
     expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '', SN_SEPOLIA_REGISTRY_CLASS_HASH: '0x1' })).toThrow('WATCHER_CLASS_HASH_REQUIRED');
