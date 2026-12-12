@@ -163,7 +163,7 @@ bun run test:package   # npm pack, then use the tarball from a scratch project
 
 Relative imports in `src/` carry a `.js` extension (`./utils.js`). That is what makes the built files load in plain Node; `tsconfig.build.json` rejects an import without it, and `test:package` looks for one in `dist/` as well.
 
-The package is public on npm as `@starknetfoundation/kamui-sdk` once the first version is released. A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `starknetfoundation-kamui-sdk-<version>.tgz`.
+The package is public on npm as [`@starknetfoundation/kamui-sdk`](https://www.npmjs.com/package/@starknetfoundation/kamui-sdk), 0.2.0 since 10 December 2026. A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `starknetfoundation-kamui-sdk-<version>.tgz`.
 
 ## Tests
 

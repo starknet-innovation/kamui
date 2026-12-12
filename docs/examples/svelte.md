@@ -6,7 +6,7 @@ The full files are in [`docs/snippets/svelte`](https://github.com/starknet-innov
 
 ## Installation
 
-Install the SDK and `starknet`. Before the first npm release, install the SDK from a file as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
+Install the SDK and `starknet` ([Quickstart](/guide/quickstart#_1-add-the-sdk) has the package details).
 
 ::: code-group
 

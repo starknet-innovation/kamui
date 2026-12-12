@@ -10,7 +10,7 @@ Written and tested against `@starknetfoundation/starknet-start-react` 2.0.3 with
 
 ## Installation
 
-Install the SDK with `starknet`, React and Starknet Start. Before the first npm release, install the SDK from a file as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
+Install the SDK with `starknet`, React and Starknet Start ([Quickstart](/guide/quickstart#_1-add-the-sdk) has the package details).
 
 ::: code-group
 
