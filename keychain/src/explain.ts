@@ -377,11 +377,37 @@ export function explain(error: unknown): Explained {
   if (/^\d{3}$/.test(message)) return sentence(codeSentence(message)!, message);
   if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return sentence(codeSentence(message) ?? `Kamui could not finish this. ${TRY_LATER}`, message);
 
-  // A sentence the keychain wrote for the user passes through.
-  if (message && isSentence(message)) return { title: message, raw: message };
+  // A sentence the keychain wrote for the user passes through. When it was written over another
+  // error (`new Error(sentence, { cause })`), that error's text is what Details shows.
+  if (message && isSentence(message)) {
+    const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : undefined;
+    return { title: message, raw: cause === undefined ? message : explain(cause).raw || message };
+  }
 
   // Anything else: say that it failed, and keep what it said.
   return sentence('Kamui could not finish this. Try again; if it keeps happening, the details below say why.', message || String(error));
+}
+
+/** The service's codes after which a transaction may be on its way all the same. */
+const UNCERTAIN_CODES = /^(WALLET_SUBMISSION_UNCERTAIN|PAYMASTER_SUBMISSION_UNCERTAIN|RPC_ERROR|UPSTREAM_UNAVAILABLE|API_UNAVAILABLE|BAD_GATEWAY|INTERNAL)$/;
+
+/**
+ * Whether an error from sending a transaction (the SDK's `sponsor()`, or waiting for the network
+ * afterwards) leaves it unknown if the transaction was sent. False only when something said that
+ * nothing went out: the service refused before submitting (a 4xx code), or the network ran the
+ * transaction and reverted it. A service that did not answer, answered 5xx, or answered with a
+ * code this page does not know, and a wait that ended without a receipt, are all uncertain.
+ */
+export function mayHaveBeenSent(error: unknown): boolean {
+  const message = messageOf(error).trim();
+  if (/^REVERTED: (ACCEPTED_ON_L2|ACCEPTED_ON_L1|PRE_CONFIRMED|RECEIVED)$/.test(message)) return false;
+  const sponsored = /^sponsor: ?(.*)$/s.exec(message);
+  if (!sponsored) return true;
+  const code = sponsored[1]!;
+  if (/^\d{3}$/.test(code)) return Number(code) >= 500;
+  if (/^REVERTED/.test(code) || code === 'only outside executions can be sponsored') return false;
+  if (UNCERTAIN_CODES.test(code) || code === 'no transaction hash in the answer') return true;
+  return !(code in CODES);
 }
 
 /**

@@ -25,6 +25,16 @@ const EXPLORERS: Record<string, string> = {
   [BigInt('0x534e5f5345504f4c4941').toString()]: 'https://sepolia.voyager.online/tx/',
 };
 
+/** The network a chain id names, as the pages say it: "Starknet mainnet", "Starknet Sepolia (testnet)". */
+export function networkName(chainId: string): string {
+  try {
+    const value = BigInt(chainId);
+    if (value === BigInt('0x534e5f4d41494e')) return 'Starknet mainnet';
+    if (value === BigInt('0x534e5f5345504f4c4941')) return 'Starknet Sepolia (testnet)';
+  } catch { /* not a chain id */ }
+  return `Starknet (${chainId})`;
+}
+
 /** The shortened transaction hash, linked to the network's explorer when there is one for it. */
 export function transactionLink(chainId: string, hash: string): Node {
   const text = `Transaction ${short(hash)}`;

@@ -8,8 +8,40 @@ import {
 } from '../../sdk/src';
 import { pendingUploads, queueSession, transitionUpload, type SessionUpload, type AccountRecord } from './vault';
 import type { Signing } from './owner';
+import { loadCommitted, saveCommitted, type Committed } from './request';
 import type { Limit } from './tokens';
 import { sameFelt } from './ui';
+
+/** How long after its window a signed call is still taken as able to land, in seconds (approval.ts). */
+const WINDOW_MARGIN_SECONDS = 60;
+
+/**
+ * Settles what this keychain sent for sites earlier and may never have answered (`Committed`,
+ * request.ts) against the account. A call whose nonce the account has used landed: a session
+ * that landed is written to this device's records, so the account page lists it and sends it to
+ * the registry, and a transaction is just reported. A call whose window closed with its nonce
+ * unused never will land, and is dropped. One still in flight is kept for a later visit. Returns
+ * what landed for `origin`, each once. Never throws.
+ */
+export async function settleCommitted(reader: KamuiReader, origin: string): Promise<Committed[]> {
+  try {
+    const all = loadCommitted();
+    if (all.length === 0) return [];
+    const now = Math.floor(Date.now() / 1000);
+    const used = await Promise.all(all.map(async (record) => !(await reader.isOutsideNonceAvailable(record.nonce))));
+    const landed = all.filter((_, index) => used[index]);
+    const inFlight = all.filter((record, index) => !used[index] && now <= record.executeBefore + WINDOW_MARGIN_SECONDS);
+    const sessions = landed.flatMap((record) => (record.kind === 'connect' ? [record.session] : []));
+    // Queued for the registry: the account page lists it and sends it on its next visit.
+    for (const session of sessions) await queueSession(session);
+    // What landed for another site is kept until that site asks again, so it is told too, or
+    // until the session it is about has expired.
+    saveCommitted([...inFlight, ...landed.filter((record) => record.origin !== origin && !(record.kind === 'connect' && record.session.validUntil < now))]);
+    return landed.filter((record) => record.origin === origin);
+  } catch {
+    return [];
+  }
+}
 
 export const registryFor = (signing: Signing, _record: AccountRecord) => signing.registry();
 
@@ -71,6 +103,38 @@ export async function recordedOrigin(signing: Signing, record: AccountRecord, pu
     return listed.find((entry) => sameFelt(entry.publicKey, publicKey))?.origin ?? null;
   } catch {
     return null;
+  }
+}
+
+/** A live session recorded for a site, as the approval page names it. `calls` is what the record claims. */
+export type RecordedLiveSession = { publicKey: string; validUntil: number; calls: ScopedCall[] };
+
+/**
+ * The live sessions recorded for `origin` on this account, other than the key `except`: this
+ * device's own records and, when this owner is a device key, the registry's. A passkey owner
+ * would have to sign the registry request, and a passkey prompt before the request is even shown
+ * is not worth a line of text, so for one only this device's records are read. Each record is
+ * checked against the account. Never throws; a registry that cannot be reached adds nothing.
+ */
+export async function recordedSessionsFor(signing: Signing, record: AccountRecord, reader: KamuiReader, origin: string, except: string): Promise<RecordedLiveSession[]> {
+  try {
+    const waiting = (await pendingUploads()).map(({ session }) => session);
+    const listed: RegistrySession[] = signing.owner.kind === 'STARK' ? await registryFor(signing, record).list().catch(() => []) : [];
+    const seen = new Set<string>();
+    const claimed = [...waiting, ...listed].filter((session) => {
+      const key = BigInt(session.publicKey).toString();
+      if (session.origin !== origin || sameFelt(session.publicKey, except) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const data = await Promise.all(claimed.map((session) => reader.session(session.publicKey)));
+    const now = Math.floor(Date.now() / 1000);
+    return claimed.flatMap((session, index) => {
+      const live = data[index]!;
+      return live.exists && live.validUntil >= now ? [{ publicKey: session.publicKey, validUntil: live.validUntil, calls: session.calls }] : [];
+    });
+  } catch {
+    return [];
   }
 }
 

@@ -106,7 +106,7 @@ test.describe('reviewed presets', () => {
     await expect(page.getByText('Kamui will not approve this request:')).toBeVisible();
     await expect(page.getByText(`The reviewed description "example-game" the site asked for was not made for ${OTHER_SITE}`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     const answer = await answerAt(page, OTHER_SITE, store);
     expect(answer.ok).toBe(false);
     expect(answer.ok || answer.error).toContain('is not for');

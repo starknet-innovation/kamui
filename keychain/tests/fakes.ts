@@ -53,7 +53,9 @@ export type World = {
   tokens: Map<bigint, { symbol: string; decimals: number }>;
   /** What the keychain asked the outside world to do. */
   recoverRequests: any[];
-  sponsorRequests: { endpoint: string; account: string; calls: { to: string; selector: bigint; data: string[] }[]; signature: string[] }[];
+  sponsorRequests: { endpoint: string; account: string; nonce: string; calls: { to: string; selector: bigint; data: string[] }[]; signature: string[] }[];
+  /** Outside-execution nonces the account has taken, as `is_valid_outside_execution_nonce` reports them. */
+  usedNonces: Set<string>;
   pepperRequests: any[];
   /** Every signature the account was asked about (`is_valid_signature`). */
   signatureChecks: { hash: string; signature: string[] }[];
@@ -62,6 +64,13 @@ export type World = {
   appleVisits: Record<string, string>[];
   /** Make the next /sponsor fail with this error. */
   sponsorError?: string;
+  /**
+   * The next /sponsor answers 502 WALLET_SUBMISSION_UNCERTAIN: after sending the transaction all
+   * the same (`applied`), or without having sent it (`dropped`).
+   */
+  sponsorUncertain?: 'applied' | 'dropped';
+  /** Every /sponsor waits this long before doing anything, so a page can be closed meanwhile. */
+  sponsorDelayMs?: number;
   /** Apple answers with this error instead of a token. */
   appleError?: string;
   /** Google's page sets Cross-Origin-Opener-Policy, which cuts a popup off from the page that opened it. */
@@ -122,7 +131,7 @@ function startRecovery(world: World, body: any): void {
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -282,6 +291,8 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       const session = world.sessions.get(hex(BigInt(calldata[0]!)));
       return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
     }
+    case selector('is_valid_outside_execution_nonce'):
+      return [world.usedNonces.has(hex(BigInt(calldata[0]!))) ? '0x0' : '0x1'];
     case selector('is_session_call_allowed'): {
       const session = world.sessions.get(hex(BigInt(calldata[0]!)));
       const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));
@@ -538,15 +549,26 @@ export async function installFakes(context: BrowserContext, world: World) {
 
   await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
     const request = route.request().postDataJSON();
+    if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
+    // The page that asked may have been closed during the delay: the chain moves on all the same.
+    const reply = (body: unknown, status = 200) => json(route, body, status).catch(() => {});
     if (world.sponsorError) {
       const error = world.sponsorError;
       world.sponsorError = undefined;
-      return json(route, { error }, 400);
+      return reply({ error }, 400);
     }
+    const uncertain = world.sponsorUncertain;
+    world.sponsorUncertain = undefined;
+    const nonce = hex(BigInt(request.calldata[1]));
     const calls = outsideCalls(request.calldata);
-    world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, calls, signature: outsideSignature(request.calldata) });
+    world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, nonce, calls, signature: outsideSignature(request.calldata) });
+    if (uncertain === 'dropped') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    // The account takes a nonce once; the relayer's preflight sees the second use revert, as the chain would.
+    if (world.usedNonces.has(nonce)) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
     applySponsored(world, calls);
-    return json(route, { transaction_hash: '0xbbb' });
+    world.usedNonces.add(nonce);
+    if (uncertain === 'applied') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    return reply({ transaction_hash: '0xbbb' });
   });
 
   // The backend's guardian recovery route: anyone's call, relayed; the fake account checks the
