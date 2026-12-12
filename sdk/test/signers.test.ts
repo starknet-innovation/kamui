@@ -20,7 +20,9 @@ import {
   findPasskeyOwner,
   fromBase64Url,
   hexToBytes,
+  isOnP256,
   isOwnerEnvelope,
+  normalizeP256Signature,
   normalizeWalletSignature,
   ownerCommitment,
   ownerEnvelope,
@@ -47,6 +49,7 @@ import {
   webauthnPayload,
   newKeyPair,
   type P256PublicKey,
+  type P256Signature,
   type WebAuthnAssertion,
 } from '../src';
 import { ORIGIN, RP_ID, SoftwarePasskeys, cbor, derSignature } from './passkey-helpers';
@@ -164,6 +167,13 @@ describe('bytes', () => {
 });
 
 describe('P-256 keys', () => {
+  test('non-bigint coordinates from JavaScript are invalid points', () => {
+    for (const value of [undefined, null, 1, '1', true, Symbol(), Object(1n)]) {
+      expect(isOnP256(value as bigint, 1n)).toBe(false);
+      expect(isOnP256(1n, value as bigint)).toBe(false);
+    }
+  });
+
   test('the fixture key packs to the fixture felts and back', () => {
     expect(p256PubkeyFelts(fixtureKey)).toEqual(fixturePubkeyFelts);
     expect(p256PublicKeyFromFelts(fixturePubkeyFelts)).toEqual(fixtureKey);
@@ -208,6 +218,19 @@ describe('P-256 keys', () => {
 
 describe('P-256 signatures', () => {
   const { r, s } = full.assertion.signature;
+
+  test('normalization refuses missing or non-bigint scalars from JavaScript', () => {
+    for (const value of [null, undefined, 1, '1', false, Object.assign(() => {}, { r, s })]) {
+      expect(() => normalizeP256Signature(value as unknown as P256Signature)).toThrow(TypeError);
+    }
+    const invalid: unknown[] = [{}, { r }, { s }];
+    for (const value of [1, '1', true, NaN, Symbol(), Object(1n)]) {
+      invalid.push({ r: value, s }, { r, s: value });
+    }
+    for (const sig of invalid) {
+      expect(() => normalizeP256Signature(sig as P256Signature)).toThrow(/bigint/);
+    }
+  });
 
   test('strict DER parses to the fixture values and refuses sloppy encodings', () => {
     expect(parseDerSignature(derSignature(r, s))).toEqual({ r, s });
