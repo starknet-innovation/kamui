@@ -38,7 +38,7 @@ import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
 import { assertRelayerAccountKey } from '../../kms/relayer-signer';
 import { log } from '../../log';
 import {
-  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID,
+  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID, STRK_TOKEN,
   maxFeeFri, udcDeploy, type Bounds,
 } from '../../scripts/mainnet-registry-plan';
 
@@ -301,4 +301,21 @@ export async function mainnetStartup(deps: {
   await assertRelayerAccountKey(deps.provider, config.account, publicKey, 3, deps.retryMs ?? 2_000);
   await assertRegistryState(deps.provider, config);
   return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri) };
+}
+
+/**
+ * Logs the key-writer account's STRK balance, in fri, as `rotator_balance {chain, account, balance_fri}`
+ * (info), for a log-based low-balance alert. A balance that cannot be read logs
+ * `rotator_balance_unavailable` (warn) and never fails the sync: the fee estimate does that.
+ */
+export async function logKeyWriterBalance(provider: Pick<RpcProvider, 'callContract'>, config: Pick<MainnetRotatorConfig, 'chain' | 'account'>): Promise<void> {
+  try {
+    const result = await provider.callContract({ contractAddress: STRK_TOKEN, entrypoint: 'balance_of', calldata: [config.account] }, 'latest');
+    if (!Array.isArray(result) || result.length !== 2 || !result.every((v) => typeof v === 'string' && HEX.test(v))) throw new Error();
+    const [low, high] = result.map(BigInt) as [bigint, bigint];
+    if (low >> 128n !== 0n || high >> 128n !== 0n) throw new Error();
+    log('info', 'rotator_balance', { chain: config.chain, account: config.account, balance_fri: ((high << 128n) | low).toString() });
+  } catch {
+    log('warn', 'rotator_balance_unavailable', { chain: config.chain, account: config.account });
+  }
 }

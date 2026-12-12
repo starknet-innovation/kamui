@@ -132,7 +132,7 @@ Backend image, command `bun run src/services/rotator/jwk-rotator.ts --once`, tri
 6. Check on chain: `has_role(KEY_WRITER_ROLE, rotator) == 1`, and `0` for `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE`.
 7. Create the job and its schedule, run it once by hand and check it exits `0`. The startup checks repeat step 6 and refuse to sign otherwise.
 
-**Alerts:** job execution failed; every `AsymmetricSign` on the rotator key (each one should match a `set_key`, which happens only when Google publishes a new kid); IAM changes on the key; the account's STRK balance below 2 STRK. The watcher stays the independent check: a key Google does not publish is an alert at once, and a key still missing after `WATCHER_MISSING_KEY_GRACE_SECONDS` means the rotator did not write it.
+**Alerts:** job execution failed; every `AsymmetricSign` on the rotator key (each one should match a `set_key`, which happens only when Google publishes a new kid); IAM changes on the key; the account's STRK balance below 2 STRK, from a log-based metric on the line each sync cycle writes: `jsonPayload.event="rotator_balance"`, field `jsonPayload.balance_fri` (a decimal string, in fri; `chain` and `account` alongside). A balance it cannot read logs `rotator_balance_unavailable` at warn and does not fail the run. The watcher stays the independent check: a key Google does not publish is an alert at once, and a key still missing after `WATCHER_MISSING_KEY_GRACE_SECONDS` means the rotator did not write it.
 
 **Taking it out of service:** the admin calls `revoke_role(KEY_WRITER_ROLE, <rotator account>)`, which is immediate, and disables the schedule. The manual key writers (the KMS admin, and `sepolia-master` once granted) still write by hand.
 

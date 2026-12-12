@@ -39,7 +39,7 @@ import { Account, CallData, byteArray, type Call } from 'starknet';
 import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
 import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, strictEligibleKeys } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, fetchJwksStrict, type IssuerJwks } from '../../jwk/verification';
-import { GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, mainnetStartup } from './mainnet';
+import { GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup } from './mainnet';
 import { errorCode, log } from '../../log';
 import { secretSource } from '../../secrets';
 import { assertRestoreReady } from '../../storage/restore-fence';
@@ -74,6 +74,8 @@ export type Ctx = {
    * every call guarded. `registry` is the pinned registry and must be `registryContractAddress`.
    */
   mainnet?: { registry: string };
+  /** Kamui: called before each sync cycle (key-writer mode logs the account's STRK balance). Never throws. */
+  beforeSync?: () => Promise<void>;
 };
 
 export type SyncPlan = { add: string[]; replace: string[]; remove: string[] };
@@ -242,6 +244,7 @@ async function syncForever(ctx: Ctx, iss: string, once: boolean) {
   const s: IssuerState = (state[iss] = { lastSync: null, nextSync: null, error: null });
   while (true) {
     let delay = RETRY_MS;
+    await ctx.beforeSync?.().catch(() => undefined);
     try {
       delay = await syncOnce(ctx, iss);
       s.lastSync = new Date().toISOString();
@@ -280,6 +283,7 @@ async function main(): Promise<void> {
       registryContractAddress: config.registry,
       fromBlock: config.fromBlock,
       mainnet: { registry: config.registry },
+      beforeSync: () => logKeyWriterBalance(provider, config),
     };
     issuers = [GOOGLE.iss];
     log('info', 'rotator_mainnet_key_writer', { chain: config.chain, account: config.account, registry: config.registry, max_fee_fri: config.maxFeeFri.toString() });

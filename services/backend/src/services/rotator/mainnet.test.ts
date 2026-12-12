@@ -14,7 +14,7 @@ import { syncOnce, type Ctx } from './jwk-rotator';
 import {
   DEFAULT_MAX_FEE_FRI, KeyWriterSigner, MAINNET_PINS, MAINNET_REGISTRY_ADMIN, MAINNET_REGISTRY_PIN,
   SEPOLIA_KEY_WRITER_PINS, SEPOLIA_REGISTRY_PIN,
-  assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, mainnetStartup, parseMainnetEnv, type MainnetRotatorConfig,
+  assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup, parseMainnetEnv, type MainnetRotatorConfig,
 } from './mainnet';
 import { SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID } from '../../scripts/mainnet-registry-plan';
 
@@ -439,5 +439,27 @@ describe('key-writer mode on SN_SEPOLIA', () => {
     await expect(signer.signTransaction([setKeyCall('kid-1')], details(SN_SEPOLIA_CHAIN_ID))).rejects.toThrow('ROTATOR_CALL_FORBIDDEN');
     roles.set(DEFAULT_ADMIN_ROLE, true);
     await expect(mainnetStartup({ env: SEPOLIA_ENV, provider: provider as never, kms: fakeKms(), retryMs: 0, pins: SEPOLIA_KEY_WRITER_PINS })).rejects.toThrow('ROTATOR_ACCOUNT_OVERPRIVILEGED');
+  });
+});
+
+describe('the key-writer balance line', () => {
+  const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
+  const reader = (answer: () => unknown) => ({ callContract: async (call: any) => {
+    expect(BigInt(call.contractAddress)).toBe(BigInt(STRK_TOKEN));
+    expect(call.entrypoint).toBe('balance_of');
+    expect(call.calldata).toEqual([CONFIG.account]);
+    return answer();
+  } }) as never;
+
+  test('logs rotator_balance with chain, account and the balance in fri (u256 low and high)', async () => {
+    const lines = await logged(() => logKeyWriterBalance(reader(() => ['0x1bc16d674ec80000', '0x1']), CONFIG));
+    expect(lines).toEqual([expect.objectContaining({ level: 'info', event: 'rotator_balance', chain: 'SN_MAIN', account: CONFIG.account, balance_fri: ((1n << 128n) + 2n * STRK).toString() })]);
+  });
+
+  test('a failed or malformed read logs rotator_balance_unavailable and does not throw', async () => {
+    for (const answer of [() => { throw new Error('rpc down'); }, () => ['0x1'], () => ['0x1', 'nope'], () => ['0x' + (1n << 128n).toString(16), '0x0']]) {
+      const lines = await logged(() => logKeyWriterBalance(reader(answer), CONFIG));
+      expect(lines).toEqual([expect.objectContaining({ level: 'warn', event: 'rotator_balance_unavailable', chain: 'SN_MAIN', account: CONFIG.account })]);
+    }
   });
 });
