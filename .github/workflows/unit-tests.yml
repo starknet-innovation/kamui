@@ -26,6 +26,8 @@ on:
       - 'presets/**'
       - 'infra/aws/registry-admin/**'
       - '!**/*.md'
+      # The SDK tests read the agent skill, so a change to it runs them.
+      - 'skills/**'
       - '.github/workflows/unit-tests.yml'
   push:
     branches:

@@ -1,7 +1,10 @@
 import { defineConfig } from 'vitepress';
+import { writeLlmsFiles } from './llms';
 
 // GitHub Pages serves a project site under /<repo>/. Override with DOCS_BASE for a custom domain.
 const base = process.env.DOCS_BASE ?? '/kamui/';
+// Where the site is served, for the absolute links in llms.txt.
+const siteUrl = process.env.DOCS_SITE_URL ?? 'https://starknet-innovation.github.io';
 
 export default defineConfig({
   title: 'Kamui',
@@ -13,6 +16,8 @@ export default defineConfig({
   // into pages as snippets.
   srcExclude: ['legal/**', 'snippets/**', 'README.md'],
   head: [['meta', { name: 'theme-color', content: '#e2502f' }]],
+  // The whole site as plain text at /llms.txt and /llms-full.txt, for coding agents.
+  buildEnd: (config) => writeLlmsFiles(config, siteUrl),
   themeConfig: {
     nav: [
       { text: 'Guide', link: '/guide/introduction' },
@@ -33,6 +38,7 @@ export default defineConfig({
           { text: 'Presets', link: '/guide/presets' },
           { text: 'Build a game', link: '/guide/games' },
           { text: 'Popup mode', link: '/guide/popup' },
+          { text: 'Coding agents', link: '/guide/agents' },
           { text: 'Status and limitations', link: '/guide/limitations' },
         ],
       },
