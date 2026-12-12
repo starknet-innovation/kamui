@@ -106,6 +106,13 @@ The same holds when the registry answers but refuses the record. A full registry
 | `/callback` | Where the issuer returns after a sign-in. |
 | `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, sessions with revocation, the recovery file, and "forget this device". |
 
+## Theme
+
+How the keychain looks is a theme folder: `theme/tokens.css` (custom properties, the only thing
+`style.css` reads) and `theme/fonts/`. An operator mounts a folder of their own and points
+`KAMUI_THEME_DIR` at it; `KAMUI_THEME` picks `auto` or any theme the folder offers. The contract
+and the JSON token source are described in [theme/README.md](theme/README.md).
+
 ## Run
 
 With the prover, the backend api and the pepper service running locally (see `../services/backend/README.md` and `../services/pepper/README.md`):

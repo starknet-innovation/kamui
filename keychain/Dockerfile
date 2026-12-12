@@ -28,7 +28,8 @@ WORKDIR /app
 COPY --from=build /workspace/keychain/dist ./dist
 COPY --from=build /workspace/keychain/prover ./prover
 COPY packages/shared ./node_modules/@kamui/shared
-COPY keychain/server.ts keychain/server-config.ts keychain/index.html keychain/style.css ./
+COPY keychain/server.ts keychain/server-config.ts keychain/theme-config.ts keychain/index.html keychain/style.css ./
+COPY keychain/theme ./theme
 COPY presets ./presets
 COPY LICENSE ./LICENSE
 # This image contains public code/assets only; private runtime files are separate mounts.

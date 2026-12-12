@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -141,7 +142,15 @@ else {
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
   script = await build.outputs[0]!.text();
 }
-const page = await Bun.file(`${import.meta.dir}/index.html`).text();
+// The theme (theme/README.md): KAMUI_THEME_DIR is a folder with tokens.css and fonts/*.woff2,
+// by default the one bundled with the keychain; KAMUI_THEME picks one of the names that
+// tokens.css offers (auto, the default, follows the device). The fonts served are exactly the
+// woff2 files in that folder (an allow-list, no listing).
+const themeDir = process.env.KAMUI_THEME_DIR ?? `${import.meta.dir}/theme`;
+const { tokens, themes: themeChoices, fonts } = await loadTheme(themeDir);
+const theme = pickTheme(process.env.KAMUI_THEME, themeChoices);
+if (process.env.KAMUI_THEME && theme !== process.env.KAMUI_THEME) console.warn(`KAMUI_THEME=${process.env.KAMUI_THEME} is not a theme in ${themeDir}/tokens.css (${themeChoices.join(', ')}); using auto`);
+const page = (await Bun.file(`${import.meta.dir}/index.html`).text()).replace('data-theme="auto"', `data-theme="${theme}"`);
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
@@ -151,6 +160,7 @@ const csp = [
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self'",
+  "font-src 'self'",
   `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
@@ -204,6 +214,9 @@ Bun.serve({
     }
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
+    if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
+    // Theme deployments can replace a font at the same URL, so keep the default no-store.
+    if (fonts.has(url.pathname) && request.method === 'GET') return new Response(fonts.get(url.pathname)!, { headers: { ...security, 'content-type': 'font/woff2' } });
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);

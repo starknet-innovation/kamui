@@ -1,30 +1,169 @@
-body { font: 15px/1.5 system-ui, sans-serif; color: #1b1b1f; background: #fafafa; margin: 0; }
+/*
+ * The keychain's styles. Every colour, font, radius and duration comes from theme/tokens.css;
+ * change the look there, not here. This file only maps the page's elements to tokens.
+ */
+
+* { box-sizing: border-box; }
+html { background: var(--k-bg); }
+body {
+  font: 15px/1.5 var(--k-font-body);
+  color: var(--k-ink);
+  background: var(--k-bg);
+  margin: 0;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  /* A stacking context, so body::before (z-index: -1) paints above this background, not under it. */
+  isolation: isolate;
+}
+/* The backdrop: fixed, behind everything. */
+body::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  left: 50%;
+  top: -50vmax;
+  width: 100vmax;
+  height: 100vmax;
+  translate: -50% 0;
+  background: var(--k-backdrop);
+  opacity: var(--k-backdrop-opacity);
+  filter: blur(60px);
+  mask: radial-gradient(circle, transparent 30%, #000 46%, #000 60%, transparent 72%);
+  pointer-events: none;
+  animation: k-drift 40s linear infinite;
+}
+@keyframes k-drift { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+
 main { max-width: 620px; margin: 48px auto; padding: 0 20px; }
-h1 { font-size: 20px; letter-spacing: 0.02em; }
-h2 { font-size: 17px; margin: 24px 0 8px; }
-button { font: inherit; padding: 9px 16px; margin: 8px 8px 0 0; border-radius: 6px; border: 1px solid #b9b9c4; background: #fff; cursor: pointer; }
-button.primary { background: #1b1b1f; color: #fff; border-color: #1b1b1f; }
-button:disabled { opacity: 0.5; cursor: default; }
+
+h1 {
+  font: var(--k-weight-display) 22px/1 var(--k-font-display);
+  letter-spacing: var(--k-tracking-display);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 28px;
+}
+/* The mark: two arcs of the gradient. */
+h1::before {
+  content: '';
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: conic-gradient(from 180deg, var(--k-accent), var(--k-accent-2), transparent 70%);
+  mask: radial-gradient(circle, transparent 42%, #000 46%, #000 70%, transparent 74%);
+}
+h2 {
+  font: var(--k-weight-display) 24px/1.15 var(--k-font-display);
+  letter-spacing: var(--k-tracking-display);
+  margin: 28px 0 10px;
+}
+h2:first-child { margin-top: 0; }
+p { margin: 8px 0; }
+a { color: var(--k-accent); }
+
+button {
+  font: 600 15px/1 var(--k-font-body);
+  color: var(--k-ink);
+  padding: 13px 18px;
+  margin: 8px 8px 0 0;
+  border-radius: var(--k-radius-m);
+  border: 1px solid var(--k-line-strong);
+  background: var(--k-surface);
+  cursor: pointer;
+  position: relative;
+  transition: transform var(--k-dur-fast) var(--k-ease), box-shadow var(--k-dur) var(--k-ease), background var(--k-dur) var(--k-ease), border-color var(--k-dur) var(--k-ease);
+}
+button:hover { border-color: var(--k-accent); transform: translateY(-1px); }
+button:active { transform: translateY(0) scale(0.985); }
+button:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px; }
+button.primary {
+  background: var(--k-gradient);
+  color: var(--k-on-accent);
+  border-color: transparent;
+  box-shadow: var(--k-glow);
+}
+button.primary:hover { box-shadow: var(--k-glow), 0 0 0 1px rgba(255, 255, 255, 0.18) inset; }
+button:disabled { color: var(--k-mute); background: var(--k-surface-2); border-color: var(--k-line); cursor: default; transform: none; box-shadow: none; }
+
 table { border-collapse: collapse; width: 100%; margin: 8px 0; }
-td, th { text-align: left; padding: 5px 12px 5px 0; vertical-align: top; border-bottom: 1px solid #ececf0; }
-th { font-weight: 600; color: #5c5c66; font-size: 13px; }
-code { font: 13px/1.5 ui-monospace, monospace; word-break: break-all; }
-pre { font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
-.origin { font-size: 18px; font-weight: 600; }
-.note { color: #5c5c66; font-size: 14px; }
-.warn { background: #fff7e0; border: 1px solid #e8c766; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
-.error { background: #fdecec; border: 1px solid #e59a9a; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
-.reviewed { background: #e9f6ec; border: 1px solid #7fc48f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
-.done { background: #e9f6ec; border: 1px solid #7fc48f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
-.contract { margin: 12px 0; }
-.contract-name { margin: 4px 0; }
-#status { color: #5c5c66; min-height: 1.5em; position: sticky; bottom: 0; background: #fafafa; padding: 6px 0; margin: 0; }
+td, th { text-align: left; padding: 9px 12px 9px 0; vertical-align: top; border-bottom: 1px solid var(--k-line); }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 600; color: var(--k-mute); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
+code {
+  font: 500 12.5px/1.5 var(--k-font-mono);
+  word-break: break-all;
+  background: var(--k-surface-2);
+  border: 1px solid var(--k-line);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+pre { font: 12px/1.5 var(--k-font-mono); white-space: pre-wrap; word-break: break-all; margin: 8px 0; color: var(--k-mute); }
+
+.origin { font: var(--k-weight-display) 20px/1.2 var(--k-font-display); letter-spacing: var(--k-tracking-display); word-break: break-all; }
+.note { color: var(--k-mute); font-size: 14px; }
+.warn, .error, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
+.warn { background: var(--k-warn-bg); border-color: var(--k-warn-line); }
+.error { background: var(--k-danger-bg); border-color: var(--k-danger-line); }
 .error details { margin-top: 6px; font-size: 13px; }
-.error summary { cursor: pointer; color: #5c5c66; }
+.error summary { cursor: pointer; color: var(--k-mute); }
+.reviewed, .done { background: var(--k-ok-bg); border-color: var(--k-ok-line); }
+.reviewed::before { content: '✓  '; color: var(--k-ok); font-weight: 700; }
+.contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.contract-name { margin: 0 0 4px; font-weight: 600; }
+#status {
+  color: var(--k-mute);
+  min-height: 1.5em;
+  font-size: 14px;
+  position: sticky;
+  bottom: 0;
+  background: var(--k-bg);
+  padding: 6px 0;
+  margin: 0;
+}
 ul { padding-left: 20px; }
-.session { border-top: 2px solid #1b1b1f; margin: 16px 0; padding-top: 4px; }
-.session .origin { margin: 8px 0 0; word-break: break-all; }
 label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
-input[type="file"] { font: inherit; max-width: 100%; }
-.confirm { background: #f4f4f7; border: 1px solid #b9b9c4; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
-.confirm p { margin: 0 0 4px; }
+input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
+
+/* A session: a card whose border carries a slow travelling light. */
+.session {
+  position: relative;
+  margin: 14px 0;
+  padding: 14px 16px 10px;
+  border-radius: var(--k-radius-m);
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  animation: k-rise var(--k-dur) var(--k-ease) backwards;
+}
+.session::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(from var(--k-angle), transparent 0 70%, var(--k-accent) 85%, var(--k-accent-2) 92%, transparent 100%);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  pointer-events: none;
+  animation: k-beam 8s linear infinite;
+}
+@keyframes k-beam { to { --k-angle: 360deg; } }
+@keyframes k-rise { from { transform: translateY(8px); } }
+.session:nth-child(2) { animation-delay: 40ms; }
+.session:nth-child(3) { animation-delay: 80ms; }
+.session:nth-child(4) { animation-delay: 120ms; }
+.session .origin { margin: 0 0 2px; font-size: 17px; }
+@media (prefers-reduced-motion: reduce) { .session::after { animation: none; } .session { animation: none; } }
+
+/* The in-page confirmation (src/ui.ts ask): an elevated card under the button that asked. */
+.confirm { background: var(--k-surface-2); border-color: var(--k-line-strong); box-shadow: var(--k-shadow); animation: k-rise var(--k-dur) var(--k-ease); }
+.confirm p { margin: 0 0 6px; }
+
+/*
+ * The Starknet mark under the page: the official symbol from the media kit (its clear space is a
+ * quarter of its height on every side; the gap here is larger).
+ */
+.on-starknet { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 auto 32px; padding: 6px; color: var(--k-mute); font-size: 13px; }
+.on-starknet .sn-symbol { flex: none; }
