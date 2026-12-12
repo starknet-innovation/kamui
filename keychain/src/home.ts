@@ -31,13 +31,13 @@ import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, g
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
-import { plural } from './time';
+import { localTime, plural } from './time';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
 const RETURN_WITHOUT_KEY = config.browserProving === false
   ? `getting back in needs a passkey added to the account, or guardian recovery (${signInServices()} sign-in is not available on this network yet)`
-  : 'signing in again means proving again';
+  : 'signing in again means verifying your sign-in again, which takes a few minutes';
 
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
@@ -52,7 +52,7 @@ type Resume = () => Promise<void>;
 async function sendAsOwner(signing: Signing, record: AccountRecord, calls: Call[], done: string, confirm?: () => Promise<void>): Promise<string> {
   const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
   const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
-  status('Waiting for the network…');
+  status('Waiting for Starknet…');
   await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
   await confirm?.();
   noteDone(done, { hash: transaction, chainId: record.chainId });
@@ -88,7 +88,7 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     if (session.calls.length) {
       // Named by the reviewed preset for the site, when there is one (presets/README.md).
       const reviewed = presetForOrigin(presets, session.origin, record.chainId);
-      if (reviewed) box.append(el('p', `Reviewed preset: ${reviewed.preset.name}.`, 'note'));
+      if (reviewed) box.append(el('p', `Reviewed by Kamui: ${reviewed.preset.name}.`, 'note'));
       box.append(...scopeNodes(session.calls, reviewed?.chain ?? null));
     }
     if (session.scopeEntries !== session.calls.length) {
@@ -159,11 +159,11 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
   if (owners.some((owner) => sameFelt(ownerKey(owner.kind, owner.pubkey), key))) throw new Error('This passkey is already an owner of your account.');
   if (passkey.discoverable === false) {
     status('');
-    throw new Error('Your authenticator made a passkey that cannot sign you in on another device. Nothing was added. Try another authenticator, or a password manager that syncs passkeys.');
+    throw new Error('This device made a passkey that cannot sign you in on another device. Nothing was added. Try a security key, or a password manager that syncs passkeys.');
   }
   status('The passkey accepts ownership…');
   const acceptance = await signNewOwnerWith(signer, record.account, anchor);
-  status(retire ? 'Adding the passkey and retiring this device key…' : 'Adding the passkey to your account…');
+  status(retire ? 'Adding the passkey and retiring this device\'s key…' : 'Adding the passkey to your account…');
   const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
   if (retire) calls.push(removeOwnerCall(record.account, retire));
   await sendAsOwner(signing, record, calls, retire ? 'Done: this device now signs with the passkey, and its old key was removed from your account.' : 'Passkey added to your account.', async () => {
@@ -384,25 +384,47 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // password manager, which a platform-authenticator check does not see.
   const canAddPasskey = webAuthnAvailable();
 
+  /** The button that removes `owner` from the account, for the owners table and the note after a recovery. */
+  const removeButton = (owner: OwnerRecord) => button('Remove', async () => {
+    const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK) ? 'this device\'s key' : `this ${ownerKindName(owner.kind)}`;
+    if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
+    status('Removing the owner…');
+    await sendAsOwner(signing, record, [removeOwnerCall(record.account, ownerKey(owner.kind, owner.pubkey))], 'Owner removed. Every session on your account has ended.');
+    await showHome(signing, record, resume);
+  });
   const ownerRows = owners.map((owner): (string | Node)[] => {
     const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
-    const key = ownerKey(owner.kind, owner.pubkey);
-    const action = mine || owners.length === 1
-      ? el('span', '', 'note')
-      : button('Remove', async () => {
-          const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK) ? 'this device key' : `this ${ownerKindName(owner.kind)}`;
-          if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
-          status('Removing the owner…');
-          await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)], 'Owner removed. Every session on your account has ended.');
-          await showHome(signing, record, resume);
-        });
-    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), addressCode(key), action];
+    const action = mine || owners.length === 1 ? el('span', '', 'note') : removeButton(owner);
+    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), addressCode(ownerKey(owner.kind, owner.pubkey)), action];
   });
+
+  // After a guardian recovery, the owners from before are still listed: finalizing adds a key, it
+  // removes none. They are pointed at, each with its Remove, until they are gone or the user
+  // dismisses the note. Nothing is said once none is left.
+  const others = owners.filter((owner) => !isSameOwner(signing.owner, owner.kind, owner.pubkey));
+  const recovered: Node[] = [];
+  if (record.recoveredAt && others.length) {
+    const forgetNote = async () => {
+      const kept = { ...record, recoveredAt: undefined };
+      await saveLogin(signing.owner, kept);
+      await showHome(signing, kept, resume);
+    };
+    const note = el('div', '', 'warn');
+    note.append(
+      el('p', `This device got into your account through a guardian recovery (${localTime(record.recoveredAt)}). ${others.length === 1 ? 'The owner from before is' : `The ${others.length} owners from before are`} still listed and can still sign for your account: remove the ones you no longer hold.`),
+      table(['', 'Key', ''], others.map((owner) => [ownerKindName(owner.kind), addressCode(ownerKey(owner.kind, owner.pubkey)), removeButton(owner)])),
+      button('Dismiss, I still hold them', forgetNote),
+    );
+    recovered.push(note);
+  } else if (record.recoveredAt) {
+    await saveLogin(signing.owner, { ...record, recoveredAt: undefined }).catch(() => {});
+  }
 
   // What the action before this draw achieved, if there was one.
   const done = takeDone();
   const nodes: Node[] = [
     ...(done ? [done] : []),
+    ...recovered,
     el('h2', 'Your account'),
     table([], [['Address', copyable(record.account)]]),
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
@@ -417,13 +439,13 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       // make the passkey the owner instead, so nothing secret stays in browser storage.
       nodes.push(
         el('h2', 'Protect this account with a passkey'),
-        el('p', `This device signs with a key kept in this browser. Clearing site data loses it, and ${RETURN_WITHOUT_KEY}. A passkey lives in an authenticator (this device's, a security key, your phone or your password manager), often syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.`, 'note'),
-        button('Replace this device key with a passkey', async () => {
+        el('p', `This device signs with a key kept in this browser. Clearing site data loses it, and ${RETURN_WITHOUT_KEY}. A passkey lives on this device, a security key, your phone or in your password manager, often syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.`, 'note'),
+        button('Replace this device\'s key with a passkey', async () => {
           if (!(await ask('Replace this device\'s key with a passkey? The key in this browser stops being an owner, and every session on your account will end.', 'Yes, use a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor, device.publicKey);
           await resume(); // This device now signs as the passkey; main.ts reads the vault again.
         }, true),
-        button('Add a passkey and keep this device key', async () => {
+        button('Add a passkey and keep this device\'s key', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor);
           await showHome(signing, record, resume);
@@ -431,7 +453,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       );
     } else {
       nodes.push(
-        el('p', 'A passkey lives in this device\'s authenticator, a security key, your phone or your password manager and can sign you in on another device without proving again. Adding one ends every session on your account.', 'note'),
+        el('p', 'A passkey lives on this device, a security key, your phone or in your password manager, and signs you in on another device at once. Adding one ends every session on your account.', 'note'),
         button('Add a passkey', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor);
@@ -449,7 +471,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     const pepperFile = record.pepperFile;
     nodes.push(
       el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
-      el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own lookup service is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
+      el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own account lookup is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
       button('Download recovery file', () => {
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
@@ -474,12 +496,15 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // Forgetting removes the account record, and with it the recovery file this device holds.
   const fileWarning = record.pepperFile ? ' The recovery file stored on this device is deleted too; download it first if you have no copy.' : '';
   nodes.push(
-    el('h2', 'This device'),
-    button('Forget this device', async () => {
+    el('h2', 'Sign out'),
+    el('p', passkeyHere
+      ? 'Signing out forgets your account on this device. The passkey stays where it was made and stays an owner of your account.'
+      : 'Signing out forgets this device\'s key here. The key stays an owner of your account on Starknet until you remove it from a device that is still signed in.', 'note'),
+    button('Sign out', async () => {
       const question = passkeyHere
-        ? 'Forget this account on this device? The passkey stays in your authenticator and stays an owner of your account; it can be removed from the owners list on a device that is still signed in.' + fileWarning
-        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
-      if (!(await ask(question, 'Yes, forget it'))) return false;
+        ? 'Sign out on this device? Kamui forgets your account here; the passkey stays where it was made and stays an owner of your account, and can be removed from the owners list on a device that is still signed in.' + fileWarning
+        : 'Sign out on this device? Kamui forgets this device\'s key here; the key stays an owner of your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
+      if (!(await ask(question, 'Yes, sign out'))) return false;
       await forget();
       await resume();
     }),

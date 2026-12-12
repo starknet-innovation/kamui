@@ -12,6 +12,7 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
+import { noteAlso } from './ui';
 import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
 const DATABASE = 'kamui-keychain';
@@ -28,6 +29,12 @@ export type AccountRecord = {
   keyVersion?: number;
   /** Built at login, when the token's claims were at hand. Holds no user id. */
   pepperFile?: PepperFile;
+  /**
+   * When this device got in through a guardian recovery, if it did. The account page then points
+   * at the owners from before, which the recovery left listed, until they are removed or the
+   * note is dismissed.
+   */
+  recoveredAt?: number;
 };
 
 /**
@@ -37,12 +44,25 @@ export type AccountRecord = {
  */
 export type KnownPasskey = { account?: string; credentialId: string; publicKey: { x: string; y: string } };
 
+/** What the browser said when its storage refused, behind a prefix explain.ts turns into a sentence. */
+const storageError = (error: unknown) => {
+  const named = error as { name?: unknown; message?: unknown } | null;
+  return new Error(`storage: ${typeof named?.name === 'string' ? named.name : 'Error'}: ${typeof named?.message === 'string' ? named.message : String(error)}`);
+};
+
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
+    // Storage switched off, or a webview without IndexedDB: nothing can be kept here.
+    if (typeof indexedDB === 'undefined') return reject(new Error('storage: indexedDB is unavailable'));
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(DATABASE, 1);
+    } catch (error) {
+      return reject(storageError(error));
+    }
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(storageError(request.error));
   });
 }
 
@@ -106,6 +126,20 @@ export async function loadPendingDevice(): Promise<KeyPair | null> {
 }
 
 /**
+ * The account a pending key is being added to, known once the issuer has answered and before
+ * the proof starts. It is what lets the next visit tell whether a sign-in that was interrupted
+ * between proving and the account change landing did land after all. Null removes it.
+ */
+export async function savePendingAccount(record: AccountRecord | null): Promise<void> {
+  if (record) await put('pending-account', await seal(record));
+  else await remove('pending-account');
+}
+
+export async function loadPendingAccount(): Promise<AccountRecord | null> {
+  return unseal<AccountRecord>(await get<Sealed>('pending-account'));
+}
+
+/**
  * After a sign-in: the owner this device signs as (the pending key, or a passkey), with its
  * account. A device key is stored under `device`, as every earlier version of the keychain
  * stored it; a passkey under `owner`.
@@ -120,6 +154,7 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord): Pro
   }
   await put('account', await seal(account));
   await remove('pending-device');
+  await remove('pending-account');
 }
 
 export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {
@@ -251,8 +286,26 @@ export async function forget(): Promise<void> {
   await remove('owner');
   await remove('account');
   await remove('pending-device');
+  await remove('pending-account');
   await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await withQueueLock(() => remove(SESSION_QUEUE));
   await remove('guardian-candidates');
+}
+
+const STORAGE_HINT = 'This browser has not promised to keep Kamui\'s data for this site. A private window drops it when it closes, and clearing site data removes it; either signs this device out until you sign in again.';
+
+/**
+ * Asks the browser to keep this site's storage, now that this device holds a key worth keeping.
+ * Browsers decide on their own rules (Chrome often says no without asking, Firefox may ask); a
+ * browser that says no, or cannot be asked, gets one line under the success line saying what
+ * removes the key. Called once per sign-in, after `noteDone`.
+ */
+export async function askToKeepStorage(): Promise<void> {
+  let kept = false;
+  try {
+    const storage = navigator.storage;
+    kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
+  } catch { /* not available here: the hint says so */ }
+  if (!kept) noteAlso(STORAGE_HINT);
 }

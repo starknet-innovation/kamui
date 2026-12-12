@@ -1,7 +1,7 @@
 // Explicit deletion models the consequence of storage loss. It does NOT exercise Safari ITP
 // or its seven-Safari-use-day clock. The contract, issuers and services below are fakes.
 import { expect, test, type Page } from '@playwright/test';
-import { ACCOUNT, installFakes, newWorld } from './fakes';
+import { ACCOUNT, installFakes, moreWaysToSignIn, newWorld } from './fakes';
 
 async function signIn(page: Page) {
   await page.goto('/');
@@ -64,6 +64,7 @@ test('an exported recovery file survives the modeled purge and avoids a failed p
   const lookupsBefore = world.pepperRequests.length;
   await deleteFixtureStorage(page);
   world.pepperDown = true;
+  await moreWaysToSignIn(page);
   await page.getByLabel('Recovery file (optional)').setInputFiles(file!);
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();

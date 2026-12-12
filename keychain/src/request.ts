@@ -1,8 +1,50 @@
-// The pending connect, execute or sign-message request (survives the trip to the issuer), and the
-// answer sent back.
-import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type ScopedCall, type SignMessageRequest } from '../../sdk/src';
+// The pending connect, execute or sign-message request (survives the trip to the issuer), the
+// answer sent back, and the record of what was sent for a site but may never have been answered.
+import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type RegistrySession, type ScopedCall, type SignMessageRequest } from '../../sdk/src';
 
 export const REQUEST = 'kamui.keychain.request';
+/** In localStorage, not sessionStorage: it has to outlive the tab or popup that was closed. */
+export const COMMITTED = 'kamui.keychain.committed';
+const MAX_COMMITTED = 10;
+
+/**
+ * A grant or transaction this keychain handed to the relayer for a site, noted just before it
+ * goes out and forgotten once the answer is on its way back to the site. When the tab or popup is
+ * closed in between, the site never hears what happened; the next request from that site finds
+ * the note here and settles it against the account (sessions.ts). `nonce` and `executeBefore`
+ * are the signed call's: a used nonce means it landed, a closed window with the nonce unused
+ * means it never will.
+ */
+export type Committed =
+  | { kind: 'connect'; origin: string; nonce: string; executeBefore: number; at: number; session: RegistrySession }
+  | { kind: 'execute'; origin: string; nonce: string; executeBefore: number; at: number };
+
+export function loadCommitted(): Committed[] {
+  try {
+    const text = localStorage.getItem(COMMITTED);
+    const list = text ? (JSON.parse(text) as unknown) : [];
+    return Array.isArray(list) ? (list as Committed[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCommitted(list: Committed[]): void {
+  try {
+    if (list.length === 0) localStorage.removeItem(COMMITTED);
+    else localStorage.setItem(COMMITTED, JSON.stringify(list.slice(-MAX_COMMITTED)));
+  } catch { /* storage is full or off: the account page still shows what landed */ }
+}
+
+/** Notes a call about to go to the relayer. */
+export function noteCommitted(record: Committed): void {
+  saveCommitted([...loadCommitted().filter((other) => other.nonce !== record.nonce), record]);
+}
+
+/** Forgets a call whose answer is on its way to the site. */
+export function forgetCommitted(nonce: string): void {
+  saveCommitted(loadCommitted().filter((other) => other.nonce !== nonce));
+}
 
 export type Pending =
   | { kind: 'connect'; request: ConnectRequest }
@@ -23,6 +65,20 @@ type Answer =
 export function answer(request: { id: string; redirectUri: string }, result: Answer) {
   sessionStorage.removeItem(REQUEST);
   location.assign(resultUrl(request, { v: 1, id: request.id, ...result }));
+}
+
+/**
+ * The way back from a refused request: a link to the site, "Back to <host>", that carries the
+ * refusal to the site as `answer` would. A link, not a button: nothing is about to be done, and
+ * the address shows where it goes.
+ */
+export function refusalLink(request: { id: string; redirectUri: string }, error: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.className = 'back';
+  link.textContent = `Back to ${new URL(request.redirectUri).host}`;
+  link.href = resultUrl(request, { v: 1, id: request.id, ok: false, error });
+  link.onclick = () => sessionStorage.removeItem(REQUEST);
+  return link;
 }
 
 /**

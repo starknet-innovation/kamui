@@ -25,6 +25,16 @@ const EXPLORERS: Record<string, string> = {
   [BigInt('0x534e5f5345504f4c4941').toString()]: 'https://sepolia.voyager.online/tx/',
 };
 
+/** The network a chain id names, as the pages say it: "Starknet mainnet", "Starknet Sepolia (testnet)". */
+export function networkName(chainId: string): string {
+  try {
+    const value = BigInt(chainId);
+    if (value === BigInt('0x534e5f4d41494e')) return 'Starknet mainnet';
+    if (value === BigInt('0x534e5f5345504f4c4941')) return 'Starknet Sepolia (testnet)';
+  } catch { /* not a chain id */ }
+  return `Starknet (${chainId})`;
+}
+
 /** The shortened transaction hash, linked to the network's explorer when there is one for it. */
 export function transactionLink(chainId: string, hash: string): Node {
   const text = `Transaction ${short(hash)}`;
@@ -71,17 +81,24 @@ export function copyable(value: string): Node {
   return cell;
 }
 
-let done: Node | null = null;
+let done: HTMLElement | null = null;
 
 /**
  * What just succeeded, for the next page to show once: one line, with the transaction linked to
  * the explorer when there was one. Pages that redraw after an action take it with `takeDone`.
  */
 export function noteDone(text: string, transaction?: { hash: string; chainId: string }) {
-  const node = el('p', text, 'done');
+  const node = el('div', '', 'done');
   node.setAttribute('role', 'status');
-  if (transaction) node.append(' ', transactionLink(transaction.chainId, transaction.hash));
+  const line = el('p', text);
+  if (transaction) line.append(' ', transactionLink(transaction.chainId, transaction.hash));
+  node.append(line);
   done = node;
+}
+
+/** A line under the success line, for something worth knowing with it (a hint, not a failure). */
+export function noteAlso(text: string) {
+  done?.append(el('p', text, 'note'));
 }
 
 export function takeDone(): Node | null {

@@ -20,7 +20,7 @@
 //   approval.ts  the connect, execute and sign-message approval pages
 //   home.ts      the account page
 //   main.ts      routing (this file)
-import { finishLogin, showSignIn } from './login';
+import { finishLogin, resumeInterruptedLogin, showSignIn } from './login';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
 import { loadLogin, saveSignCount } from './vault';
 import { signingFor } from './owner';
@@ -38,7 +38,12 @@ import { explain } from './explain';
 async function resume() {
   status('Loading…');
   const login = await loadLogin();
-  if (!login) return showSignIn(resume);
+  if (!login) {
+    // A sign-in interrupted during its submission may have landed since: then this device is signed in.
+    const interrupted = await resumeInterruptedLogin();
+    if (interrupted === 'signed-in') return resume();
+    return showSignIn(resume, interrupted ?? '');
+  }
   // The key or passkey may have been removed from another device since the last visit.
   const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
   if (!(await signing.isOwner())) {

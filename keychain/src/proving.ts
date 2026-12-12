@@ -133,12 +133,12 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
             // No raw worker errors, panics, captures or request data in UI/logs/telemetry.
             if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
             else if (s.kind === 'cancelled') fail(interruption().message);
-            else if (s.kind === 'phase') args.onStatus(s.phase === 'recursive proving' ? 'Proving in this browser. Keep this page open…' : 'Executing the recovery in this browser…');
+            else if (s.kind === 'phase') args.onStatus(s.phase === 'recursive proving' ? 'Verifying your sign-in in this browser. Keep this page open…' : 'Preparing your sign-in in this browser…');
           },
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the browser prover (about 98 MiB on first use)…');
+        args.onStatus('Loading the verifier (about 98 MiB on first use)…');
         controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } });
       });
       check();

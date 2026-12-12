@@ -44,8 +44,8 @@ const CODES: Record<string, string> = {
   FUNDING_DISABLED: 'Kamui has paused paying for transactions. Try again later.',
   SPONSOR_DISABLED: 'Kamui has paused paying for transactions. Try again later.',
   SPENDING_PAUSED: 'Kamui has paused paying for transactions. Try again later.',
-  FUNDING_FEE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when the network is quieter.',
-  FEE_ABOVE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when the network is quieter.',
+  FUNDING_FEE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
+  FEE_ABOVE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
   FUNDING_ALREADY_DEBITED: ALREADY_SENT,
   DURABLE_FUNDING_REQUIRED: `Kamui's service is not ready to pay for transactions right now. Nothing was sent. ${TRY_LATER}`,
   DURABLE_JOURNAL_REQUIRED: `Kamui's service is not ready to add devices right now. Nothing was sent. ${TRY_LATER}`,
@@ -162,12 +162,12 @@ const ISSUER_CANCELLED = /^(access_denied|user_cancelled_authorize|consent_requi
 const DOM_EXCEPTIONS: Record<string, Explained> = {
   NotAllowedError: { title: 'You cancelled, or the passkey prompt timed out. Try again when you are ready.', raw: '', cancelled: true },
   AbortError: { title: 'The passkey prompt was interrupted. Try again.', raw: '', cancelled: true },
-  InvalidStateError: { title: 'This passkey is already registered on this authenticator for your account. Nothing was added.', raw: '' },
+  InvalidStateError: { title: 'This passkey is already registered on this device for your account. Nothing was added.', raw: '' },
   SecurityError: { title: 'This browser does not allow passkeys for this site from here. Open Kamui in its own tab and try again.', raw: '' },
-  NotSupportedError: { title: 'This browser or authenticator cannot make the kind of passkey Kamui needs. Try another authenticator, or a password manager that syncs passkeys.', raw: '' },
-  ConstraintError: { title: 'This browser or authenticator cannot make the kind of passkey Kamui needs. Try another authenticator, or a password manager that syncs passkeys.', raw: '' },
+  NotSupportedError: { title: 'This browser or device cannot make the kind of passkey Kamui needs. Try another device or a security key, or a password manager that syncs passkeys.', raw: '' },
+  ConstraintError: { title: 'This browser or device cannot make the kind of passkey Kamui needs. Try another device or a security key, or a password manager that syncs passkeys.', raw: '' },
   QuotaExceededError: { title: 'This browser has no room left to store Kamui\'s data. Free some storage, or allow site data for this site, and try again.', raw: '' },
-  UnknownError: { title: 'The authenticator failed without saying why. Try again.', raw: '' },
+  UnknownError: { title: 'Your device or security key failed without saying why. Try again.', raw: '' },
 };
 
 const sentence = (title: string, raw: string, detail?: string): Explained => (detail ? { title, detail, raw } : { title, raw });
@@ -270,14 +270,29 @@ function signersSentence(text: string): Explained {
   const raw = `signers: ${text}`;
   if (/did not verify the user/.test(text)) return sentence('The passkey did not confirm it was you (no PIN, fingerprint or face check). Try again and complete the check.', raw);
   if (/used from|inside a frame/.test(text)) return sentence('This passkey answered for another site, so Kamui cannot use its signature here. Open Kamui in its own tab and try again.', raw);
-  if (/answered with another passkey/.test(text)) return sentence('Your authenticator answered with a different passkey than the one this device signs with. Choose the passkey for this account.', raw);
+  if (/answered with another passkey/.test(text)) return sentence('Your device answered with a different passkey than the one it signs with here. Choose the passkey for this account.', raw);
   if (/no credentials API|returned no credential|returned no assertion/.test(text)) return sentence('This browser did not return a passkey. Try again, or use another browser.', raw);
-  if (/chose algorithm/.test(text)) return sentence('Your authenticator made a kind of passkey Kamui cannot use. Try another authenticator, or a password manager that syncs passkeys.', raw);
+  if (/chose algorithm/.test(text)) return sentence('This device made a kind of passkey Kamui cannot use. Try another device or a security key, or a password manager that syncs passkeys.', raw);
   if (/another account selected/.test(text)) return sentence('Your wallet has another account selected than the one that started this. Select it again and retry.', raw);
   if (/is not supported|out of range/.test(text)) return sentence('Your wallet signed in a way Kamui cannot use. An account with a guardian, a hardware signer or several signers is not supported.', raw);
   if (/returned no signature/.test(text)) return sentence('Your wallet returned no signature. Try again.', raw);
   if (/does not verify|not from the wallet address|from another key/.test(text)) return sentence('The wallet\'s signature did not match its account. Check which account is selected in the wallet and try again.', raw);
   return sentence('The signature did not check out. Try again.', raw);
+}
+
+/** The browser's storage for this site: `storage: ...` from vault.ts, where the device's key lives. */
+function storageSentence(text: string): Explained {
+  const raw = `storage: ${text}`;
+  if (/unavailable|SecurityError|not defined/.test(text)) return sentence('This browser does not let Kamui keep anything for this site, so it cannot sign you in here. Allow site data for this site, or open Kamui outside a private window, then reload the page.', raw);
+  if (/QuotaExceededError/.test(text)) return sentence(DOM_EXCEPTIONS.QuotaExceededError!.title, raw);
+  return sentence('This browser\'s storage for Kamui is not working right now: a private window, or a browser low on space, can do that. Open Kamui in a regular window, or free some space, then reload the page.', raw);
+}
+
+/** The site's own settings: `config: <status or reason>` from context.ts, before any page is drawn. */
+function configSentence(text: string): Explained {
+  const raw = `config: ${text}`;
+  if (/fetch|network|load failed/i.test(text)) return sentence('Kamui could not reach its own site to load its settings. Check your connection, then reload the page.', raw);
+  return sentence('Kamui could not load this site\'s settings, so nothing can be shown. Reload the page; if it keeps happening, the site is down.', raw);
 }
 
 /** The relay of a guardian recovery: "Kamui could not send the recovery (<CODE>)." */
@@ -334,7 +349,7 @@ export function explain(error: unknown): Explained {
   for (const [pattern, words] of PROVING) if (pattern.test(message)) return { ...words, raw: message };
 
   // The SDK's prefixes.
-  const prefixed = /^(sponsor|recover API|pepper service|prover|login|keychain|signers|registry|pepper file|session|token amount): ?(.*)$/s.exec(message);
+  const prefixed = /^(sponsor|recover API|pepper service|prover|login|keychain|signers|registry|pepper file|session|token amount|storage|config): ?(.*)$/s.exec(message);
   if (prefixed) {
     const prefix = prefixed[1]!;
     const rest = prefixed[2]!;
@@ -347,6 +362,8 @@ export function explain(error: unknown): Explained {
       case 'keychain': return keychainSentence(rest);
       case 'signers': return signersSentence(rest);
       case 'registry': return sentence('Kamui could not reach its list of your sessions. The session itself is unaffected. Reload the page to try again.', message);
+      case 'storage': return storageSentence(rest);
+      case 'config': return configSentence(rest);
       case 'session': return sentence(explainProblem(message), message);
       default: return sentence(`Kamui could not finish this. Try again; if it keeps happening, the details below say why.`, message);
     }
@@ -377,11 +394,37 @@ export function explain(error: unknown): Explained {
   if (/^\d{3}$/.test(message)) return sentence(codeSentence(message)!, message);
   if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return sentence(codeSentence(message) ?? `Kamui could not finish this. ${TRY_LATER}`, message);
 
-  // A sentence the keychain wrote for the user passes through.
-  if (message && isSentence(message)) return { title: message, raw: message };
+  // A sentence the keychain wrote for the user passes through. When it was written over another
+  // error (`new Error(sentence, { cause })`), that error's text is what Details shows.
+  if (message && isSentence(message)) {
+    const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : undefined;
+    return { title: message, raw: cause === undefined ? message : explain(cause).raw || message };
+  }
 
   // Anything else: say that it failed, and keep what it said.
   return sentence('Kamui could not finish this. Try again; if it keeps happening, the details below say why.', message || String(error));
+}
+
+/** The service's codes after which a transaction may be on its way all the same. */
+const UNCERTAIN_CODES = /^(WALLET_SUBMISSION_UNCERTAIN|PAYMASTER_SUBMISSION_UNCERTAIN|RPC_ERROR|UPSTREAM_UNAVAILABLE|API_UNAVAILABLE|BAD_GATEWAY|INTERNAL)$/;
+
+/**
+ * Whether an error from sending a transaction (the SDK's `sponsor()`, or waiting for the network
+ * afterwards) leaves it unknown if the transaction was sent. False only when something said that
+ * nothing went out: the service refused before submitting (a 4xx code), or the network ran the
+ * transaction and reverted it. A service that did not answer, answered 5xx, or answered with a
+ * code this page does not know, and a wait that ended without a receipt, are all uncertain.
+ */
+export function mayHaveBeenSent(error: unknown): boolean {
+  const message = messageOf(error).trim();
+  if (/^REVERTED: (ACCEPTED_ON_L2|ACCEPTED_ON_L1|PRE_CONFIRMED|RECEIVED)$/.test(message)) return false;
+  const sponsored = /^sponsor: ?(.*)$/s.exec(message);
+  if (!sponsored) return true;
+  const code = sponsored[1]!;
+  if (/^\d{3}$/.test(code)) return Number(code) >= 500;
+  if (/^REVERTED/.test(code) || code === 'only outside executions can be sponsored') return false;
+  if (UNCERTAIN_CODES.test(code) || code === 'no transaction hash in the answer') return true;
+  return !(code in CODES);
 }
 
 /**
