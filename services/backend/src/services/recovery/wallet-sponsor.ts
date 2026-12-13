@@ -7,7 +7,8 @@ import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
-import { maxFee, relayerRefusal, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
+import { maxFee, requireSignedFeeBounds } from './fees';
+import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
 import { shortStringFelt } from '../../short-string';
 

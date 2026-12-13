@@ -9,7 +9,8 @@ import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiat
 import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
-import { relayerRefusal, requireSignedFeeBounds, type SponsorResult } from './sponsor';
+import { requireSignedFeeBounds } from './fees';
+import { relayerRefusal, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, relayerSendOutcome, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';

@@ -99,10 +99,10 @@ describe('describeSponsorError', () => {
   });
 
   test('has an entry for every code the backend source can answer on /sponsor', () => {
-    // The files on the /sponsor path: the handler, the funding controller and the paymaster it
+    // The files on the /sponsor path: the handler, the fee checks, the funding controller and the paymaster it
     // calls, the restore fence the route wrapper checks, and the wrapper's own answers.
     const backend = join(import.meta.dir, '../../services/backend/src');
-    const files = ['services/recovery/sponsor.ts', 'services/sponsor/funding.ts', 'services/sponsor/paymaster.ts', 'storage/restore-fence.ts'];
+    const files = ['services/recovery/sponsor.ts', 'services/recovery/fees.ts', 'services/sponsor/funding.ts', 'services/sponsor/paymaster.ts', 'storage/restore-fence.ts'];
     const codes = new Set<string>();
     for (const file of files) {
       const source = readFileSync(join(backend, file), 'utf8');
@@ -112,7 +112,7 @@ describe('describeSponsorError', () => {
     const app = readFileSync(join(backend, 'services/api/app.ts'), 'utf8');
     for (const match of app.matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1]!);
     expect(codes.size).toBeGreaterThan(25);
-    for (const expected of ['REVERTED', 'RELAYER_BUSY', 'RELAYER_UNFUNDED', 'RELAYER_VALIDATION_FAILED', 'RATE_LIMITED', 'RPC_ERROR', 'UPSTREAM_UNAVAILABLE', 'FUNDING_CAP', 'PAYMASTER_SUBMISSION_UNCERTAIN']) expect(codes.has(expected)).toBe(true);
+    for (const expected of ['REVERTED', 'SIGNED_FEE_BOUNDS_REQUIRED', 'RELAYER_BUSY', 'RELAYER_UNFUNDED', 'RELAYER_VALIDATION_FAILED', 'RATE_LIMITED', 'RPC_ERROR', 'UPSTREAM_UNAVAILABLE', 'FUNDING_CAP', 'PAYMASTER_SUBMISSION_UNCERTAIN']) expect(codes.has(expected)).toBe(true);
     const missing = [...codes].filter((code) => !(code in SPONSOR_ERRORS));
     expect(missing).toEqual([]);
   });

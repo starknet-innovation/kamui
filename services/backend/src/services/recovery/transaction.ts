@@ -5,7 +5,7 @@ import { hash, RpcError, stark, type Account, type Call, type RpcProvider } from
 import type { RecoveryJournal } from './jobs';
 import type { RecoverResult } from './recover';
 import type { FundingController } from '../sponsor/funding';
-import { requireSignedFeeBounds } from './sponsor';
+import { requireSignedFeeBounds } from './fees';
 
 export class ConfirmedTransactionReverted extends HttpError {
   constructor(readonly transactionHash: string) { super(400, 'RECOVERY_REVERTED'); }

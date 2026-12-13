@@ -11,7 +11,8 @@ import {
   type FundingPolicy,
 } from '../sponsor/funding';
 import { setLogSink } from '../../log';
-import { MAX_SPONSORED_CALLDATA, maxFee, relayerRefusal, requireSignedFeeBounds, revertReason, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
+import { maxFee, requireSignedFeeBounds } from './fees';
+import { MAX_SPONSORED_CALLDATA, relayerRefusal, revertReason, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
 import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce, relayerSendOutcome } from './transaction';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
