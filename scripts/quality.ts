@@ -1,7 +1,7 @@
 // Check both versions with the same pinned Biome config. An unrelated edit need not
 // reformat an entire legacy file or simplify functions outside the change.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -96,13 +96,23 @@ function compare(path: string, before: Diagnostic[], after: Diagnostic[]) {
   }
 }
 
+// Inspect and read the same open file, even if the working tree changes mid-check.
+function readSource(path: string) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`Expected a regular file: ${path}`);
+    return readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 if (files.size) {
   const dir = mkdtempSync(join(tmpdir(), 'kamui-quality-'));
   try {
     const snapshots = new Map<string, Diagnostic[]>();
     const pairs = [];
     for (const [path, existing] of files) {
-      if (!lstatSync(path).isFile()) throw new Error(`Expected a regular file: ${path}`);
       const snapshot = (contents: string) => {
         const name = `${snapshots.size}-${basename(path)}`;
         const diagnostics: Diagnostic[] = [];
@@ -111,7 +121,7 @@ if (files.size) {
         return diagnostics;
       };
       const before = existing ? snapshot(git('show', `${base}:${path}`)) : [];
-      pairs.push({ path, before, after: snapshot(readFileSync(path, 'utf8')) });
+      pairs.push({ path, before, after: snapshot(readSource(path)) });
     }
     for (const d of check(dir, snapshots.size)) snapshots.get(basename(d.location.path.file))!.push(d);
     for (const { path, before, after } of pairs) compare(path, before, after);
