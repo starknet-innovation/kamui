@@ -3,34 +3,27 @@
 import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
-  callsFromWire,
-  createSessionCalls,
   describeAmount,
-  describeCall,
-  executeProblems,
-  presetScope,
-  resolvePreset,
-  sessionFromWire,
-  sessionProblems,
-  signMessageProblems,
-  sponsor,
   typedDataFields,
   typedDataHash,
   verifyMessageSignature,
   type ConnectRequest,
   type ExecuteRequest,
   type SignMessageRequest,
-  type WireSession,
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
-import { config, presets, provider } from './context';
+import { messageApproval, sessionApproval, transactionApproval } from './approval-controller';
+import { ownerSubmission } from './owner-submission';
+import { presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { answer } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
-import { button, code, el, short, show, status, table } from './ui';
+import { button, code, el, show, status, table } from './ui';
 import { explainProblem } from './explain';
+
+const waiting = () => status('Waiting for the network…');
 
 //
 // Session approval
@@ -38,28 +31,15 @@ import { explainProblem } from './explain';
 
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
-  const origin = new URL(request.redirectUri).origin;
-  // A reviewed preset (presets/README.md). When the request names one that this keychain has,
-  // for this origin and this network, its scope and spending limits replace the request's and
-  // the screen shows its names. A preset the keychain does not have, or that is not for this
-  // origin, refuses the request: the site asked for something the keychain cannot vouch for.
-  const resolution = request.preset ? resolvePreset(presets, request.preset, origin, record.chainId) : null;
-  const reviewed = resolution?.status === 'ok' && !request.override ? resolution : null;
-  const session: WireSession = reviewed ? { ...request.session, ...presetScope(reviewed.chain) } : request.session;
-  const problems = sessionProblems(record.account, session);
-  if (resolution?.status === 'unknown') problems.unshift(`the keychain has no preset named "${request.preset}"`);
-  if (resolution?.status === 'origin') problems.unshift(`the preset "${request.preset}" is not for ${origin}`);
-  const { params, limits } = sessionFromWire(session);
-  const tokenOf = await lookUpTokens(limits.map((limit) => limit.token));
-
-  // A request for a key the account already has a session for is a renewal: approving it
-  // replaces that session. Only the site the session was approved for may ask for that; the
-  // flag is read from the account, not from the request.
-  const renewal = (await new KamuiReader(provider, record.account).session(session.publicKey)).exists;
-  const approvedFor = renewal ? await recordedOrigin(signing, record, session.publicKey) : null;
-  if (approvedFor !== null && approvedFor !== origin) {
-    problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
-  }
+  const reader = new KamuiReader(provider, record.account);
+  const { origin, resolution, reviewed, session, problems, limits, tokenOf, renewal, approvedFor, approve: submit } =
+    await sessionApproval(request, record, presets, {
+      lookUpTokens,
+      readSession: (key) => reader.session(key),
+      recordedOrigin: (key) => recordedOrigin(signing, record, key),
+      recordSession: (session) => recordSession(signing, record, session),
+      submit: ownerSubmission(signing, waiting),
+    });
 
   const nodes: Node[] = [
     el('h2', renewal ? 'Session renewal' : 'Connection request'),
@@ -114,16 +94,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 
   const approve = button('Approve', async () => {
     status('Approving the session…');
-    const calls = createSessionCalls(record.account, params, limits);
-    const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
-    const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
-    status('Waiting for the network…');
-    await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
-    const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
-    if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-    await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
-    // With a preset, the site learns what the session covers: it did not choose it.
-    answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
+    answer(request, await submit());
   }, true);
   nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
   show(...nodes);
@@ -136,9 +107,8 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
-  const problems = executeProblems(record.account, request.calls);
-  const described = request.calls.map(describeCall);
-  const tokenOf = await lookUpTokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
+  const { problems, described, tokenOf, approve: submit } =
+    await transactionApproval(request, record.account, lookUpTokens, ownerSubmission(signing, waiting));
 
   const nodes: Node[] = [
     el('h2', 'Transaction request'),
@@ -190,11 +160,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
 
   const approve = button('Approve', async () => {
     status('Sending the transaction…');
-    const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
-    const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
-    status('Waiting for the network…');
-    await provider.waitForTransaction(transactionHash, { errorStates: ['REVERTED'] });
-    answer(request, { ok: true, transactionHash });
+    answer(request, await submit());
   }, true);
   nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
   show(...nodes);
@@ -221,7 +187,8 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
-  const problems = signMessageProblems(record.chainId, data);
+  const { problems, approve } = messageApproval(request, record, signing,
+    (signature) => verifyMessageSignature(provider, record.account, data, signature));
   const domain = data.domain as Record<string, unknown>;
 
   const nodes: Node[] = [
@@ -258,13 +225,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
 
   const sign = button('Sign', async () => {
     status('Signing…');
-    const signature = await signing.typedData(data);
-    // What the site's verifier will ask the account. If it says no, do not hand the site a
-    // signature that will not verify.
-    if (!(await verifyMessageSignature(provider, record.account, data, signature))) {
-      throw new Error('Your account does not accept this device\'s signature. Sign in again and retry.');
-    }
-    answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
+    answer(request, await approve());
   }, true);
   nodes.push(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
   show(...nodes);
