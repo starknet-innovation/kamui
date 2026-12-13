@@ -7,6 +7,8 @@ import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
+import { validateManagementCall } from './management';
+import { CONTRACT_BOUND, bad } from './management/shapes';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
@@ -25,89 +27,8 @@ export type WalletSponsorContext = {
 };
 export const MAX_WALLET_CALLS = 33;
 export const MAX_WALLET_OUTSIDE_SECONDS = 900;
-const CONTRACT_BOUND = 1n << 251n;
 const FELT_BOUND = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const VALID = BigInt(shortStringFelt('VALID'));
-const selectors = Object.fromEntries([
-  'add_or_update_session_key', 'add_or_update_scoped_session_key', 'set_spending_policy',
-  'remove_spending_policy', 'revoke_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
-  'propose_verifier_class', 'execute_verifier_class', 'cancel_registry_op',
-  'propose_add_guardian', 'execute_add_guardian', 'propose_remove_guardian', 'execute_remove_guardian',
-  'propose_guardian_threshold', 'execute_guardian_threshold', 'cancel_guardians_op', 'cancel_guardian_recovery',
-].map(name => [hash.getSelectorFromName(name), name]));
-// Mirrors `is_blocked_selector` in contracts/src/session/interface.cairo.
-const blockedScope = new Set([
-  'upgrade', 'add_or_update_session_key', 'revoke_session_key', '__execute__', 'set_public_key',
-  'setPublicKey', 'execute_from_outside_v2', 'set_spending_policy', 'remove_spending_policy',
-  'add_or_update_scoped_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
-  'propose_verifier_class', 'execute_verifier_class', 'propose_remove_verifier_class', 'execute_remove_verifier_class', 'cancel_registry_op',
-  'propose_add_guardian', 'execute_add_guardian', 'propose_remove_guardian', 'execute_remove_guardian', 'propose_guardian_threshold',
-  'execute_guardian_threshold', 'cancel_guardians_op', 'initiate_guardian_recovery', 'finalize_guardian_recovery', 'cancel_guardian_recovery',
-  'clear_expired_guardian_recovery',
-  '__validate__', '__validate_declare__', '__validate_deploy__', 'recover', 'prove_jwt',
-  'finalize_override_recovery', 'cancel_override_recovery',
-].map(name => BigInt(hash.getSelectorFromName(name)).toString()));
-const MAX_PUBKEY_FELTS = 8;
-const bad = (): never => { throw new HttpError(400, 'WALLET_CALL_NOT_ALLOWED'); };
-const uint = (value: bigint, bits: number, positive = false) => value >= (positive ? 1n : 0n) && value < (1n << BigInt(bits));
-
-function validateManagementCall(account: bigint, selector: string, calldata: string[], now: number): void {
-  const name = selectors['0x' + BigInt(selector).toString(16)];
-  if (!name) bad();
-  const data = calldata.map(BigInt);
-  if (name === 'revoke_all_sessions' || name === 'cancel_guardian_recovery') { if (data.length) bad(); return; }
-  if (name === 'revoke_session_key' || name === 'remove_owner' || name === 'cancel_registry_op') { if (data.length !== 1 || !data[0]) bad(); return; }
-  // The verifier registry: a kind tag and a class hash, plus the op id for the execution.
-  if (name === 'propose_verifier_class') { if (data.length !== 2 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND) bad(); return; }
-  if (name === 'execute_verifier_class') { if (data.length !== 3 || !data[0] || !data[1] || !data[2] || data[2]! >= CONTRACT_BOUND) bad(); return; }
-  // Guardians: proposals and executions through the same timelocked registry, and the owner's veto.
-  if (name === 'propose_add_guardian' || name === 'execute_add_guardian') {
-    // [op_id,] kind, pubkey span, weight (u8, non-zero)
-    const d = name === 'execute_add_guardian' ? data.slice(1) : data;
-    if (name === 'execute_add_guardian' && !data[0]) bad();
-    if (d.length < 3 || !d[0] || !uint(d[1]!, 8, true) || d[1]! > BigInt(MAX_PUBKEY_FELTS)) bad();
-    const keyLength = Number(d[1]);
-    if (d.length !== 3 + keyLength || d.slice(2, 2 + keyLength).every(v => !v) || !uint(d[2 + keyLength]!, 8, true)) bad();
-    return;
-  }
-  if (name === 'propose_remove_guardian') { if (data.length !== 1 || !uint(data[0]!, 32)) bad(); return; }
-  if (name === 'execute_remove_guardian') { if (data.length !== 2 || !data[0] || !uint(data[1]!, 32)) bad(); return; }
-  if (name === 'propose_guardian_threshold') { if (data.length !== 1 || !uint(data[0]!, 8, true)) bad(); return; }
-  if (name === 'execute_guardian_threshold') { if (data.length !== 2 || !data[0] || !uint(data[1]!, 8, true)) bad(); return; }
-  if (name === 'cancel_guardians_op') { if (data.length !== 1 || !data[0]) bad(); return; }
-  if (name === 'add_owner') { if (data.length !== 4 || !data[0] || data[1] !== 2n || !data[2] || !data[3]) bad(); return; }
-  if (name === 'add_owner_of_kind') {
-    // kind, pubkey span, acceptance span: as many felts as the spans say, a kind and a key that are not zero.
-    if (data.length < 3 || !data[0] || !uint(data[1]!, 8, true) || data[1]! > BigInt(MAX_PUBKEY_FELTS)) bad();
-    const keyLength = Number(data[1]);
-    if (data.length < 3 + keyLength || data.slice(2, 2 + keyLength).every(v => !v)) bad();
-    const acceptanceLength = data[2 + keyLength]!;
-    if (!uint(acceptanceLength, 8, true) || acceptanceLength < 2n || data.length !== 3 + keyLength + Number(acceptanceLength)) bad();
-    return;
-  }
-  if (name === 'remove_spending_policy') {
-    if (data.length !== 2 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND) bad();
-    return;
-  }
-  if (name === 'set_spending_policy') {
-    if (data.length !== 7 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND
-      || !data.slice(2,6).every(v => uint(v,128)) || !(data[4]! || data[5]!) || !uint(data[6]!,64)) bad();
-    return;
-  }
-  if (data.length < 5 || !data[0] || !uint(data[1]!,64) || data[1]! <= BigInt(now)
-    || !uint(data[2]!,32,true) || !uint(data[3]!,128) || data[4]! > 64n) bad();
-  const count = Number(data[4]);
-  const scoped = name === 'add_or_update_scoped_session_key';
-  if (scoped && count === 0 || data.length !== 5 + count * (scoped ? 2 : 1)) bad();
-  for (let i=0; i<count; i++) {
-    const entry = data[5+i*(scoped?2:1)+(scoped?1:0)]!;
-    if (!entry || blockedScope.has(entry.toString())) bad();
-    if (scoped) {
-      const target=data[5+i*2]!;
-      if (!target || target >= CONTRACT_BOUND || target === account) bad();
-    }
-  }
-}
 
 function assertWindow(execution: ReturnType<typeof decodeOutsideExecution>, now: number): void {
   const message=execution.typedData.message as Record<string,unknown>;
