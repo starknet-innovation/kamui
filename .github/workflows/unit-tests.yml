@@ -1,6 +1,4 @@
-# Typechecks and runs the SDK and backend test suites on every pull request that touches them.
-# Before this, CI ran only the SDK's preset-registry test (sdk-package.yml) and the keychain's
-# browser suite (keychain-tests.yml); everything else ran by hand.
+# Typecheck and test the SDK, backend, pepper service and registry administrator.
 #
 # The suites reach into each other: SDK tests pin the backend's copies of shared code
 # (backend-parity, presets-parity) and use services/pepper/test/helpers; backend tests import
@@ -87,6 +85,29 @@ jobs:
 
       - name: Test
         working-directory: sdk
+        run: bun test
+
+  pepper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/pepper
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
         run: bun test
 
   backend:

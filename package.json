@@ -1,6 +1,11 @@
 {
   "name": "kamui-workspace",
   "private": true,
+  "scripts": {
+    "typecheck": "bun run --workspaces --if-present typecheck",
+    "test:unit": "bun test --cwd sdk && bun test --cwd services/backend && bun test --cwd services/pepper && bun test --cwd infra/aws/registry-admin && bun test --cwd apps/demo-dapp && bun run --cwd keychain test:unit",
+    "verify": "bun run typecheck && bun run test:unit"
+  },
   "workspaces": [
     "packages/shared",
     "sdk",
