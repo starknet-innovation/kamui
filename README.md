@@ -55,10 +55,20 @@ scarb fmt --check
 snforge test
 ```
 
+### TypeScript formatting and complexity
+
+Run `bun run quality` before opening a PR. It checks changed `.ts` and `.tsx` files, including untracked files, against the merge base with `origin/main`. Pass a different base with `bun run quality <ref>`. This Git-based check is separate from `bun run verify`.
+
+- New and renamed files must pass Biome formatting. Once a file is formatted on the base branch, later changes must keep it formatted. Adopt legacy files individually with `bun run format path/to/file.ts`, ideally in a formatting-only PR.
+- Functions have a cognitive complexity limit of 20. Existing functions above 20 may retain or reduce their score. The check compares scores by file and function name, grouping duplicate names and anonymous callbacks by descending score. Renaming a function or moving it to another file starts it at the standard limit.
+
+The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrading it because the comparison reads Biome’s JSON diagnostics.
+
 ## CI
 
 | Workflow | Runs on | What it checks |
 |---|---|---|
+| [quality](.github/workflows/quality.yml) | PRs touching TypeScript, Biome, the root manifest or lockfile | Checks formatting and cognitive complexity against the PR base |
 | [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests, plus pushes to `main` | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
 | [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
 | [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests | Type checks, unit tests and Chromium browser tests |
