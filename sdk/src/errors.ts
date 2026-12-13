@@ -1,3 +1,5 @@
+export { KamuiServiceError, KamuiSponsorError, parseRetryAfter } from './service-error.js';
+
 // What the sponsor route's refusals mean, as fields an app can branch on instead of parsing
 // `Error.message`. The codes are the backend's (services/backend/src, every HttpError the
 // /sponsor route can answer, and the route wrapper's), plus three of the SDK's own for answers
@@ -24,50 +26,6 @@ export type SponsorErrorDescription = {
    */
   spent: boolean | 'unknown';
 };
-
-/**
- * Thrown by `sponsor()`. `message` is `sponsor: <error>` with the backend's body `error` as is
- * (`sponsor: RATE_LIMITED`, `sponsor: REVERTED: Kamui: invalid session`), or `sponsor: <status>`
- * when the answer carried no code, so apps that matched on the text keep working. `name` is
- * always `KamuiSponsorError`.
- */
-export class KamuiSponsorError extends Error {
-  override readonly name = 'KamuiSponsorError';
-  /**
-   * The backend's code: the token before the first colon of its `error` (`REVERTED` for
-   * `REVERTED: Kamui: invalid session`). `NETWORK` when the request never got an answer,
-   * `HTTP_ERROR` when the answer had a status but no `{ error }`, `NO_TRANSACTION_HASH` when
-   * a 2xx answer had no transaction hash.
-   */
-  readonly code: string;
-  /** The HTTP status; 0 when the request never got an answer. */
-  readonly status: number;
-  /**
-   * From the `retry-after` header, when the answer sent one (429 and 503 do). A browser reads it
-   * from another origin only if the route sends `Access-Control-Expose-Headers: retry-after`;
-   * without it, a 429 or 503 gets the backend's own defaults (1 s for `RELAYER_BUSY`, 60 s otherwise).
-   */
-  readonly retryAfterMs?: number;
-  /** What followed the code in the backend's `error` (`Kamui: invalid session`), or the fetch failure's text for `NETWORK`. */
-  readonly detail?: string;
-
-  constructor(code: string, status: number, options: { retryAfterMs?: number; detail?: string; message?: string; cause?: unknown } = {}) {
-    super(options.message ?? `sponsor: ${code}${options.detail ? `: ${options.detail}` : ''}`, options.cause === undefined ? undefined : { cause: options.cause });
-    this.code = code;
-    this.status = status;
-    if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
-    if (options.detail !== undefined) this.detail = options.detail;
-  }
-}
-
-/** The `retry-after` header as milliseconds: seconds, or an HTTP date. `undefined` when absent or unreadable. */
-export function parseRetryAfter(header: string | null | undefined, now = Date.now()): number | undefined {
-  if (!header) return undefined;
-  const value = header.trim();
-  if (/^\d+$/.test(value)) return Number(value) * 1000;
-  const date = Date.parse(value);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
-}
 
 const never = (title: string, hint: string): SponsorErrorDescription => ({ title, hint, retry: 'never', spent: false });
 const later = (title: string, hint: string, spent: boolean | 'unknown' = false): SponsorErrorDescription => ({ title, hint, retry: 'later', spent });

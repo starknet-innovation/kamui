@@ -1,13 +1,25 @@
 # Errors
 
-Four ways an error reaches your app:
+Errors reach your app in five ways.
 
 1. The keychain answers a request with `{ ok: false, error }`, and `finishConnect`, `finishExecute` and `finishSignMessage` throw it as `Error('keychain: <reason>')`.
 2. Popup mode fails to get an answer at all: a `KeychainPopupError` with a `code`.
 3. A wallet connector refuses before anything is signed: a `KamuiWalletError` with a `code`.
 4. The sponsor route refuses or fails. The unreleased SDK throws a `KamuiSponsorError` with a `code`, a `status` and, when the backend sent one, `retryAfterMs`.
+5. Recovery, pepper lookup and the session registry report service failures through `KamuiServiceError` in the unreleased SDK.
 
 The backend answers every refusal as `{ "error": "CODE" }` with an HTTP status, and nothing else: no free text, except the contract's own reason after `REVERTED: ` and the pepper service's code after `PEPPER_SERVICE: `. The tables below are checked against the backend source by a test (`services/backend/src/errors-documented.test.ts`): every code the backend can answer is here, and every code here exists.
+
+## Service errors
+
+In the unreleased SDK, check `error instanceof KamuiServiceError` and branch on `error.service` and `error.code`. Existing message prefixes and recovery advice remain available in `message`. `KamuiSponsorError` extends this class and keeps its existing constructor and name.
+
+- `service` is `sponsor`, `recovery`, `pepper` or `registry`.
+- `code` is the part of the service's error before the first colon. For `PEPPER_SERVICE: BAD_JWT`, the code is `PEPPER_SERVICE` and `detail` is `BAD_JWT`. An HTTP refusal without a code uses `HTTP_ERROR`.
+- `status` is the HTTP status, or the job's reported HTTP status for a failed recovery returned by a successful poll. It is zero when no response is available.
+- `retryAfterMs` is the delay from an exposed `Retry-After` header. The sponsor route also supplies defaults.
+
+The SDK uses `POLL_TIMEOUT` and `SUBMISSION_UNAVAILABLE` when recovery could still complete. Check ownership before signing in again. Other client codes include `INVALID_POLLING_OPTIONS`, `MALFORMED_JOB_STATUS`, `INVALID_PEPPER`, `MISSING_KEY_VERSION` and `MALFORMED_SESSION_LIST`. A fetch rejection from the pepper or registry client still passes through as the original error.
 
 ## From the keychain
 
@@ -185,7 +197,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 
 ### `/registry/sessions`, `/registry/sessions/list`, `/registry/sessions/remove`: the session registry
 
-Reached through the SDK's `registryClient`, which throws `Error('registry: <CODE>')`.
+Reached through the SDK's `registryClient`, which preserves the message `registry: <CODE>`.
 
 | Code | Status | Meaning |
 |---|---|---|

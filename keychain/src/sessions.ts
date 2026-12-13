@@ -1,6 +1,7 @@
 // Sessions: the registry, and what the account says.
 import {
   KamuiReader,
+  KamuiServiceError,
   SPENDING_ENTRYPOINTS,
   type RegistryEntry,
   type RegistrySession,
@@ -33,9 +34,11 @@ async function upload(registry: ReturnType<typeof registryFor>, { session, revis
     try {
       await registry.put(session);
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
-      const current = await transitionUpload(revision, message.includes('SESSION_EXPIRED') ? 'expired' : 'failed');
-      if (current && message.includes('REGISTRY_FULL')) onFull?.();
+      const refused = (code: string) => error instanceof KamuiServiceError
+        ? error.service === 'registry' && error.code === code
+        : error instanceof Error && error.message.includes(code);
+      const current = await transitionUpload(revision, refused('SESSION_EXPIRED') ? 'expired' : 'failed');
+      if (current && refused('REGISTRY_FULL')) onFull?.();
       return;
     }
     await transitionUpload(revision, 'registered');

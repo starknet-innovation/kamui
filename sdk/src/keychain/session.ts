@@ -1,5 +1,5 @@
 import type { Call, ProviderInterface } from 'starknet';
-import { KamuiSponsorError, parseRetryAfter } from '../errors.js';
+import { KamuiSponsorError, serviceRefusal } from '../service-error.js';
 import { searchSessionNonce, sessionOutsideExecution } from '../outside.js';
 import { KamuiReader } from '../reader.js';
 import { sameFelt } from '../utils.js';
@@ -77,17 +77,7 @@ export async function sponsor(url: string, call: Call, send: (url: string, init:
     throw new KamuiSponsorError('NETWORK', 0, { detail: cause instanceof Error ? cause.message : String(cause), cause });
   }
   const body = (await response.json().catch(() => ({}))) as { transaction_hash?: unknown; error?: unknown };
-  if (!response.ok) {
-    // A cross-origin answer hides `retry-after` unless the route exposes it: fall back to the backend's own values.
-    const fallbackMs = (code: string) => (code === 'RELAYER_BUSY' ? 1_000 : response.status === 429 || response.status === 503 ? 60_000 : undefined);
-    const header = parseRetryAfter(response.headers?.get('retry-after'));
-    if (typeof body.error !== 'string') throw new KamuiSponsorError('HTTP_ERROR', response.status, { retryAfterMs: header ?? fallbackMs(''), message: `sponsor: ${response.status}` });
-    // `REVERTED: Kamui: invalid session` is the code, then the contract's reason.
-    const colon = body.error.indexOf(':');
-    const code = colon < 0 ? body.error : body.error.slice(0, colon);
-    const detail = colon < 0 ? undefined : body.error.slice(colon + 1).trim();
-    throw new KamuiSponsorError(code, response.status, { retryAfterMs: header ?? fallbackMs(code), detail, message: `sponsor: ${body.error}` });
-  }
-  if (typeof body.transaction_hash !== 'string') throw new KamuiSponsorError('NO_TRANSACTION_HASH', response.status, { message: 'sponsor: no transaction hash in the answer' });
+  if (!response.ok) throw serviceRefusal('sponsor', response, body?.error);
+  if (typeof body?.transaction_hash !== 'string') throw new KamuiSponsorError('NO_TRANSACTION_HASH', response.status, { message: 'sponsor: no transaction hash in the answer' });
   return body.transaction_hash;
 }

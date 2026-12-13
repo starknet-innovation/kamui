@@ -9,7 +9,8 @@
 // transaction from waitForTransaction) and the browser's fetch failures. A sentence the keychain
 // wrote itself passes through unchanged.
 //
-// No imports: this module is pure, so every page can use it.
+// Prefer structured service errors. Older SDKs and plain strings still use the prefixes below.
+import { KamuiServiceError } from '../../sdk/src';
 
 export type Explained = {
   /** One or two sentences: what happened, in the user's terms, and what to do next. */
@@ -182,7 +183,7 @@ function revertSentence(text: string): string | null {
 
 /** A code from the backend, or an HTTP status, as a sentence. Null when neither is known. */
 function codeSentence(code: string, silent = SERVICE_SILENT): string | null {
-  if (CODES[code]) return CODES[code];
+  if (Object.hasOwn(CODES, code)) return CODES[code]!;
   const reverted = /^REVERTED(?::\s*(.*))?$/.exec(code);
   if (reverted) return revertSentence(reverted[1] ?? '') ?? 'Your account refused this transaction, so nothing changed. If another device changed your account meanwhile, reload the page and try again.';
   if (/^\d{3}$/.test(code)) {
@@ -195,32 +196,28 @@ function codeSentence(code: string, silent = SERVICE_SILENT): string | null {
 }
 
 /** What Kamui pays for: `sponsor: <CODE>` from the SDK's `sponsor()`. */
-function sponsorSentence(code: string): Explained {
-  const raw = `sponsor: ${code}`;
-  if (code === 'no transaction hash in the answer') return sentence(SERVICE_SILENT, raw);
+function sponsorSentence(code: string, raw = `sponsor: ${code}`): Explained {
+  if (code === 'NO_TRANSACTION_HASH' || code === 'no transaction hash in the answer') return sentence(SERVICE_SILENT, raw);
   if (code === 'only outside executions can be sponsored') return sentence(`This page asked Kamui to pay for something it cannot. ${OUT_OF_DATE}`, raw);
   return sentence(codeSentence(code) ?? `Kamui's service refused to send this. ${TRY_LATER}`, raw);
 }
 
 /** Adding a device: `recover API: <CODE>[; advice]` from the SDK's backend client. */
-function recoverSentence(text: string): Explained {
-  const raw = `recover API: ${text}`;
-  const code = text.split(';')[0]!.trim();
-  if (/polling timed out|request timed out/.test(text)) return sentence('Kamui\'s service is taking too long to add this device. It may still complete: wait a few minutes, then reload the page before signing in again.', raw);
-  if (/submission unavailable/.test(text)) return sentence('Kamui\'s service could not be reached. Adding this device may still complete: wait a few minutes, then reload the page before signing in again.', raw);
-  if (/malformed job status|invalid polling options/.test(text)) return sentence(`Kamui's service answered in a way this page could not read. ${OUT_OF_DATE}`, raw);
+function recoverSentence(code: string, raw: string): Explained {
+  if (code === 'POLL_TIMEOUT' || code === 'polling timed out' || code === 'request timed out') return sentence('Kamui\'s service is taking too long to add this device. It may still complete: wait a few minutes, then reload the page before signing in again.', raw);
+  if (code === 'SUBMISSION_UNAVAILABLE' || code === 'submission unavailable') return sentence('Kamui\'s service could not be reached. Adding this device may still complete: wait a few minutes, then reload the page before signing in again.', raw);
+  if (['MALFORMED_JOB_STATUS', 'INVALID_POLLING_OPTIONS', 'malformed job status', 'invalid polling options'].includes(code)) return sentence(`Kamui's service answered in a way this page could not read. ${OUT_OF_DATE}`, raw);
   return sentence(codeSentence(code, 'Kamui\'s service did not answer. Adding this device may still complete: wait a few minutes, then reload the page before signing in again.') ?? `Kamui's service could not add this device. ${TRY_LATER}`, raw);
 }
 
 /** The account lookup service: `pepper service: <CODE or status>`. */
-function pepperSentence(code: string): Explained {
-  const raw = `pepper service: ${code}`;
+function pepperSentence(code: string, raw = `pepper service: ${code}`): Explained {
   const alternative = 'If you have a recovery file, choose it on the sign-in page and sign in again.';
-  if (/no usable pepper|no key version/.test(code)) return sentence(`Kamui's account lookup answered in a way this page could not read. ${OUT_OF_DATE}`, raw);
+  if (code === 'INVALID_PEPPER' || code === 'MISSING_KEY_VERSION' || /no usable pepper|no key version/.test(code)) return sentence(`Kamui's account lookup answered in a way this page could not read. ${OUT_OF_DATE}`, raw);
   if (code === 'RATE_LIMITED' || code === '429') return sentence('Too many sign-ins reached Kamui\'s account lookup in a short time. Wait a minute and sign in again.', raw);
   if (/^5\d\d$/.test(code) || code === 'INTERNAL') return sentence(`Kamui's account lookup is not answering. ${TRY_LATER} ${alternative}`, raw);
   if (/^\d{3}$/.test(code)) return sentence(`Kamui's account lookup refused this sign-in. Sign in again. ${alternative}`, raw);
-  return sentence(CODES[code] ?? `Kamui's account lookup refused this sign-in. Sign in again. ${alternative}`, raw);
+  return sentence(Object.hasOwn(CODES, code) ? CODES[code]! : `Kamui's account lookup refused this sign-in. Sign in again. ${alternative}`, raw);
 }
 
 /** Verifying the sign-in in this browser: `prover: ...`. */
@@ -303,7 +300,52 @@ const isDomException = (error: unknown) => (typeof DOMException !== 'undefined' 
 /** Whether a message is a sentence the keychain wrote for the user: it starts with a capital and carries no code or prefix. */
 const isSentence = (message: string) => /^[A-Z]/.test(message) && !/\b[A-Z][A-Z0-9_]{3,}\b/.test(message.replace(/\([^)]*\)/g, ''));
 
+const registrySentence = (message: string) => sentence('Kamui could not reach its list of your sessions. The session itself is unaffected. Reload the page to try again.', message);
+
+function explainService(error: KamuiServiceError): Explained {
+  const { service, message, status, detail } = error;
+  const code = error.code === 'HTTP_ERROR' ? String(status) : error.code;
+  switch (service) {
+    case 'sponsor': return sponsorSentence(code === 'REVERTED' && detail ? `REVERTED: ${detail}` : code, message);
+    case 'recovery': return recoverSentence(code, message);
+    case 'pepper': return pepperSentence(code, message);
+    case 'registry': return registrySentence(message);
+  }
+}
+
+// Plain SDK messages and errors from clients predating structured service errors.
+function explainSdkMessage(message: string): Explained | null {
+  const prefixed = /^(sponsor|recover API|pepper service|prover|login|keychain|signers|registry|pepper file|session|token amount): ?(.*)$/s.exec(message);
+  if (!prefixed) return null;
+  const prefix = prefixed[1]!;
+  const rest = prefixed[2]!;
+  switch (prefix) {
+    case 'sponsor': return sponsorSentence(rest);
+    case 'recover API': return recoverSentence(rest.split(';')[0]!.trim(), message);
+    case 'pepper service': return pepperSentence(rest);
+    case 'prover': return proverSentence(rest);
+    case 'login': return loginSentence(rest);
+    case 'keychain': return keychainSentence(rest);
+    case 'signers': return signersSentence(rest);
+    case 'registry': return registrySentence(message);
+    case 'session': return sentence(explainProblem(message), message);
+    default: return sentence(`Kamui could not finish this. Try again; if it keeps happening, the details below say why.`, message);
+  }
+}
+
+function explainNode(message: string): Explained {
+  const node = /429|Too Many Requests|rate limit/i.test(message)
+    ? 'Starknet\'s node is busy right now (too many requests). Wait a moment and try again.'
+    : /CONTRACT_NOT_FOUND|Contract not found/i.test(message)
+      ? 'That account does not exist on this network.'
+      : /CONTRACT_ERROR|execution error|revert/i.test(message)
+        ? revertSentence(message) ?? 'Starknet refused this call. If you changed your account from another device, reload the page and try again.'
+        : 'Could not reach Starknet right now. Try again in a moment.';
+  return sentence(node, message);
+}
+
 export function explain(error: unknown): Explained {
+  if (error instanceof KamuiServiceError) return explainService(error);
   const message = messageOf(error).trim();
   const name = errorName(error);
 
@@ -331,26 +373,14 @@ export function explain(error: unknown): Explained {
     return sentence(revertSentence(reason) ?? 'Starknet accepted the transaction, but your account refused the change, so nothing changed. If another device changed your account meanwhile, reload the page and try again.', reason ? `${message}; ${reason}` : message);
   }
 
+  return explainMessage(error, name, message);
+}
+
+function explainMessage(error: unknown, name: string, message: string): Explained {
   for (const [pattern, words] of PROVING) if (pattern.test(message)) return { ...words, raw: message };
 
-  // The SDK's prefixes.
-  const prefixed = /^(sponsor|recover API|pepper service|prover|login|keychain|signers|registry|pepper file|session|token amount): ?(.*)$/s.exec(message);
-  if (prefixed) {
-    const prefix = prefixed[1]!;
-    const rest = prefixed[2]!;
-    switch (prefix) {
-      case 'sponsor': return sponsorSentence(rest);
-      case 'recover API': return recoverSentence(rest);
-      case 'pepper service': return pepperSentence(rest);
-      case 'prover': return proverSentence(rest);
-      case 'login': return loginSentence(rest);
-      case 'keychain': return keychainSentence(rest);
-      case 'signers': return signersSentence(rest);
-      case 'registry': return sentence('Kamui could not reach its list of your sessions. The session itself is unaffected. Reload the page to try again.', message);
-      case 'session': return sentence(explainProblem(message), message);
-      default: return sentence(`Kamui could not finish this. Try again; if it keeps happening, the details below say why.`, message);
-    }
-  }
+  const sdk = explainSdkMessage(message);
+  if (sdk) return sdk;
 
   // The recovery relay's sentence, with the backend's code or the HTTP status in brackets.
   const relayed = /^Kamui could not send the recovery \((.+)\)\.?$/.exec(message);
@@ -358,14 +388,7 @@ export function explain(error: unknown): Explained {
 
   // starknet.js talking to a node.
   if (name === 'RpcError' || /^RPC: /.test(message) || /\bstarknet_\w+\b/.test(message)) {
-    const node = /429|Too Many Requests|rate limit/i.test(message)
-      ? 'Starknet\'s node is busy right now (too many requests). Wait a moment and try again.'
-      : /CONTRACT_NOT_FOUND|Contract not found/i.test(message)
-        ? 'That account does not exist on this network.'
-        : /CONTRACT_ERROR|execution error|revert/i.test(message)
-          ? revertSentence(message) ?? 'Starknet refused this call. If you changed your account from another device, reload the page and try again.'
-          : 'Could not reach Starknet right now. Try again in a moment.';
-    return sentence(node, message);
+    return explainNode(message);
   }
 
   // The browser could not fetch something.

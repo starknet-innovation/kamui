@@ -16,6 +16,7 @@ import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { signNewOwner } from './owners.js';
 import { pepperFileMatchesLogin, type PepperFile } from './pepper.js';
+import { KamuiServiceError, serviceRefusal } from './service-error.js';
 import { KamuiReader } from './reader.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
@@ -147,11 +148,11 @@ export async function fetchPepper(args: {
     body: JSON.stringify({ jwt: args.idToken, ...keyProof(args.attempt, args.device) }),
   });
   const body = (await response.json().catch(() => ({}))) as { pepper?: unknown; key_version?: unknown; error?: unknown };
-  if (!response.ok) throw new Error(`pepper service: ${typeof body.error === 'string' ? body.error : response.status}`);
-  if (typeof body.pepper !== 'string' || !/^0x[0-9a-f]{1,64}$/.test(body.pepper) || BigInt(body.pepper) === 0n) {
-    throw new Error('pepper service: no usable pepper in the answer');
+  if (!response.ok) throw serviceRefusal('pepper', response, body?.error);
+  if (typeof body?.pepper !== 'string' || !/^0x[0-9a-f]{1,64}$/.test(body.pepper) || BigInt(body.pepper) === 0n) {
+    throw new KamuiServiceError('pepper', 'INVALID_PEPPER', response.status, { message: 'pepper service: no usable pepper in the answer' });
   }
-  if (typeof body.key_version !== 'number') throw new Error('pepper service: no key version in the answer');
+  if (typeof body.key_version !== 'number') throw new KamuiServiceError('pepper', 'MISSING_KEY_VERSION', response.status, { message: 'pepper service: no key version in the answer' });
   return { pepper: body.pepper, keyVersion: body.key_version };
 }
 
@@ -197,6 +198,18 @@ export type RecoveryPollingOptions = {
   requestTimeoutMs?: number;
 };
 
+function failRecovery(answer: { error?: unknown } | null, response: Response, jobStatus?: unknown): never {
+  const status = typeof jobStatus === 'number' ? jobStatus : response.status;
+  const advice: Record<string, string> = {
+    RECOVERY_INTERRUPTED: '; recovery was interrupted. Start a fresh sign-in to continue',
+    RECOVERY_SUPERSEDED: '; the recovery transaction was replaced. Start a fresh sign-in to continue',
+    RECOVERY_REVERTED: '; the recovery transaction reverted. Start a fresh sign-in to continue',
+    RECOVERY_JOB_NOT_FOUND: '; recovery may still have completed. Check account ownership before signing in again',
+  };
+  const hint = typeof answer?.error === 'string' && Object.hasOwn(advice, answer.error) ? advice[answer.error] : '';
+  throw serviceRefusal('recovery', response, answer?.error, status, hint);
+}
+
 /** Submit once, then poll. Lost submissions are retried with the same random job capability. */
 export function httpRecoverBackend<T = RecoverRequest>(
   apiUrl: string,
@@ -209,7 +222,7 @@ export function httpRecoverBackend<T = RecoverRequest>(
   const timeout = options.timeoutMs ?? 20 * 60_000;
   const requestTimeout = options.requestTimeoutMs ?? 15_000;
   if (interval < 0 || timeout <= 0 || requestTimeout <= 0 || ![interval, timeout, requestTimeout].every(Number.isFinite)) {
-    throw new Error('recover API: invalid polling options');
+    throw new KamuiServiceError('recovery', 'INVALID_POLLING_OPTIONS', 0, { message: 'recover API: invalid polling options' });
   }
   return {
     async recover(request) {
@@ -217,7 +230,7 @@ export function httpRecoverBackend<T = RecoverRequest>(
       const deadline = Date.now() + timeout;
       const remaining = () => {
         const ms = deadline - Date.now();
-        if (ms <= 0) throw new Error('recover API: polling timed out; recovery may still complete');
+        if (ms <= 0) throw new KamuiServiceError('recovery', 'POLL_TIMEOUT', 0, { message: 'recover API: polling timed out; recovery may still complete' });
         return ms;
       };
       const pause = async (ms = interval) => {
@@ -247,26 +260,16 @@ export function httpRecoverBackend<T = RecoverRequest>(
         }
       };
       const retryable = (status: number) => [429, 502, 503, 504].includes(status);
-      const fail = (answer: any, status: number): never => {
-        const code = typeof answer?.error === 'string' ? answer.error : String(status);
-        const advice: Record<string, string> = {
-          RECOVERY_INTERRUPTED: '; recovery was interrupted. Start a fresh sign-in to continue',
-          RECOVERY_SUPERSEDED: '; the recovery transaction was replaced. Start a fresh sign-in to continue',
-          RECOVERY_REVERTED: '; the recovery transaction reverted. Start a fresh sign-in to continue',
-          RECOVERY_JOB_NOT_FOUND: '; recovery may still have completed. Check account ownership before signing in again',
-        };
-        throw new Error(`recover API: ${code}${advice[code] ?? ''}`);
-      };
       for (let attempt = 0; ; attempt++) {
         let reply;
         try { reply = await post(submissionPath, { ...request, jobId }); }
         catch {
-          if (attempt >= 2) throw new Error('recover API: submission unavailable; recovery may still complete');
+          if (attempt >= 2) throw new KamuiServiceError('recovery', 'SUBMISSION_UNAVAILABLE', 0, { message: 'recover API: submission unavailable; recovery may still complete' });
           await pause(); continue;
         }
         const { response, answer } = reply;
         if (response.status === 202 && answer?.jobId === jobId) break;
-        if (!retryable(response.status) || attempt >= 2) fail(answer, response.status);
+        if (!retryable(response.status) || attempt >= 2) failRecovery(answer, response);
         await pause(response.status === 429 ? 60_000 : interval);
       }
       for (;;) {
@@ -275,14 +278,14 @@ export function httpRecoverBackend<T = RecoverRequest>(
         catch { await pause(); continue; }
         const { response, answer } = reply;
         if (!response.ok) {
-          if (!retryable(response.status)) fail(answer, response.status);
+          if (!retryable(response.status)) failRecovery(answer, response);
           await pause(response.status === 429 ? 60_000 : interval); continue;
         }
-        if (answer?.status === 'failed') fail(answer, answer.httpStatus);
+        if (answer?.status === 'failed') failRecovery(answer, response, answer.httpStatus);
         if (answer?.status === 'succeeded' && typeof answer.result?.transaction_hash === 'string') {
           return { transaction_hash: answer.result.transaction_hash };
         }
-        if (answer?.status !== 'running') throw new Error('recover API: malformed job status');
+        if (answer?.status !== 'running') throw new KamuiServiceError('recovery', 'MALFORMED_JOB_STATUS', response.status, { message: 'recover API: malformed job status' });
         await pause();
       }
     },
