@@ -113,6 +113,35 @@ describe('sponsoring', () => {
     expect(sent).toEqual([{ call: { contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', calldata: ['0x1', '0x2'] }, details: { resourceBounds: bounds, tip: 0n } }]);
   });
 
+  test('rechecks availability before reserving a nonce and after debiting, before broadcast', async () => {
+    const { ctx, funding, sent, state } = context();
+    const events: string[] = [];
+    ctx.assertPaidAvailable = async () => {
+      events.push('gate');
+      if (funding.used('sponsor', 3_600_000, null)) throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED');
+    };
+    ctx.relayer.getNonce = async () => {
+      expect(state.estimates).toBe(1);
+      events.push('nonce');
+      return '0x7';
+    };
+    const debit = funding.debit.bind(funding);
+    funding.debit = async request => {
+      events.push('debit');
+      await debit(request);
+    };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RESTORE_RECONCILIATION_REQUIRED');
+    expect(events).toEqual(['gate', 'gate', 'nonce', 'debit', 'gate']);
+    expect(sent).toHaveLength(0);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
+
+    // The failed check returns the unsent nonce even though the debit stands.
+    ctx.assertPaidAvailable = undefined;
+    ctx.relayer.getNonce = async () => '0x7';
+    await sponsorOutsideExecution(call(), null, ctx);
+    expect(sent[0].details.nonce).toBe(7n);
+  });
+
   test('refuses a contract that is not a Kamui account', async () => {
     const { ctx, sent, state } = context({ classHash: '0x1' });
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 WRONG_CLASS');
@@ -402,6 +431,16 @@ describe('the relayer\'s failures keep their causes apart', () => {
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(sent).toHaveLength(1);
+  });
+
+  test('failed release keeps the debit and reports the original nonce refusal', async () => {
+    const { ctx, funding } = context();
+    ctx.relayer.execute = async () => { throw rpc(NONCE_REFUSED); };
+    funding.release = async () => { throw new Error('ledger offline'); };
+    const { result, lines } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
+    expect(result).toBe('503 RELAYER_BUSY');
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
+    expect(lines.map(line => JSON.parse(line).event)).toContain('funding_release_failed');
   });
 
   test('a funding controller without release keeps the attempt debited', async () => {
