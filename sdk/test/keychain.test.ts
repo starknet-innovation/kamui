@@ -70,6 +70,32 @@ function requestFrom(store: KeyValueStore, over: Partial<ConnectOptions> = {}) {
   return { url, request: parseConnectRequest(url.hash, `${APP}/lobby`)! };
 }
 
+describe('pending redirects', () => {
+  test('each answer consumes only its own pending request, including refusals and malformed results', () => {
+    const store = memoryStore();
+    const { request } = requestFrom(store);
+    // A redirect may have started on an older SDK. Pin the stored keys and payloads.
+    store.setItem('kamui.pending.execute', JSON.stringify({ id: '0x1' }));
+    store.setItem('kamui.pending.sign', JSON.stringify({ id: '0x2' }));
+    expect(pendingRequestKind(store)).toBe('signMessage');
+
+    const denied = toFragment({ v: 1, id: '0x2', ok: false, error: 'declined' });
+    expect(() => finishExecute(denied, store)).toThrow(/not for this request/);
+    expect(() => finishSignMessage(denied, store)).toThrow(/declined/);
+    expect(() => finishSignMessage(denied, store)).toThrow(/nothing was asked/);
+    expect(pendingRequestKind(store)).toBe('execute');
+
+    const malformed = toFragment({ v: 1, id: '0x1', ok: true, transactionHash: 'invalid' });
+    expect(() => finishExecute(malformed, store)).toThrow(/malformed/);
+    expect(() => finishExecute(malformed, store)).toThrow(/nothing was asked/);
+    expect(pendingRequestKind(store)).toBe('connect');
+
+    const accepted = toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, chainId: '0x1', classHash: '0x2' });
+    expect(finishConnect(accepted, store)?.session.publicKey).toBe(request.session.publicKey);
+    expect(pendingRequestKind(store)).toBeNull();
+  });
+});
+
 describe('app to keychain', () => {
   test('the request reaches the keychain intact, without the session private key', () => {
     const store = memoryStore();
