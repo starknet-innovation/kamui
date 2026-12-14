@@ -207,7 +207,7 @@ refused apart from any other failure. Full list, with what was spent: the Errors
 
 Use the keychain's names so the user reads one story across your screens and Kamui's.
 `references/vocabulary.md` has the table: "this device's key", "passkey", "session", "this
-site", "Starknet mainnet" or "Starknet Sepolia", "paid by <app>", "48-hour waiting period",
+site", "Starknet mainnet" or "Starknet Sepolia", "paid by <app>", "waiting period",
 "recovery". Never show a felt, a selector, calldata, a nonce, a class hash, an HTTP status or a
 `SCREAMING_CASE` code; one or two sentences, what happened and what to do, raw text under a
 collapsed "Details".

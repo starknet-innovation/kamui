@@ -12,7 +12,7 @@ the user wonder whether they are the same thing.
 | The app that asked | this site, or the app's name | the dapp, the client, the origin |
 | The chain | Starknet mainnet, Starknet Sepolia | the network, L2, chain id |
 | Who pays the fee | paid by Kamui, paid by <app name> | sponsored, gasless, paymaster |
-| The delay before an owner change takes effect | 48-hour waiting period | timelock, delay, cooldown |
+| The delay before a guardian or verifier change takes effect (owner changes have none) | waiting period: 48 hours to add or change, 24 hours to remove | timelock, delay, cooldown |
 | Getting an account back without its keys | recovery | account recovery flow, social recovery |
 | A trusted account that can approve a recovery | guardian | recoverer, signer |
 | Adding a passkey, a wallet or a guardian | owner | signer, key, authority |
