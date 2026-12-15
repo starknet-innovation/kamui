@@ -66,6 +66,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # Pushing needs the credential, so it runs in the environment Artifact Registry trusts:
     # the GCP workload identity provider is bound to gcp-image-push. The push on main is
     # automatic, so gcp-image-push must have no required reviewers; its deployment branch
@@ -105,12 +106,24 @@ jobs:
             base_arg: BUN_IMAGE
             entry: src/services/rotator/jwk-rotator.ts
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
         if: matrix.prover_assets
         with:
           bun-version: 1.4.4
+
+      # The cache only saves the download: prover-assets.ts still checks the size and SHA-256
+      # of every file against keychain/prover/manifest.json and refetches anything mismatched.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: matrix.prover_assets
+        with:
+          path: |
+            keychain/prover/auth/browser_virtual_os_bg.wasm
+            keychain/prover/sequencer-prover.wasm
+          key: prover-wasm-${{ hashFiles('keychain/prover/manifest.json') }}
 
       # The two Wasm modules are too large for git. This downloads them from the prover release
       # that keychain/prover/manifest.json pins and refuses anything whose size or SHA-256 does
@@ -127,6 +140,7 @@ jobs:
       - name: Pin base image
         id: base
         env:
+          IMAGE: ${{ matrix.image }}
           DOCKERFILE: ${{ matrix.dockerfile }}
           BASE_ARG: ${{ matrix.base_arg }}
         run: |
@@ -148,29 +162,41 @@ jobs:
           pinned="${tag%:*}@${amd64}"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
           {
-            echo "### ${{ matrix.image }}"
+            echo "### ${IMAGE}"
             echo "Base \`$tag\`: index \`$index\`, built from linux/amd64 \`$pinned\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build
         env:
+          IMAGE: ${{ matrix.image }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CONTEXT: ${{ matrix.context }}
           BASE_BUILD_ARG: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
+          WRITE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
+          cache_args=(--cache-from "type=gha,scope=${IMAGE}")
+          if [[ "$WRITE_CACHE" == 'true' ]]; then
+            cache_args+=(--cache-to "type=gha,mode=max,scope=${IMAGE}")
+          fi
           docker buildx build --platform linux/amd64 \
             --build-arg "$BASE_BUILD_ARG" \
-            --file '${{ matrix.dockerfile }}' \
-            --tag 'kamui-${{ matrix.image }}:ci' \
-            --load '${{ matrix.context }}'
-          id=$(docker image inspect 'kamui-${{ matrix.image }}:ci' --format '{{.Id}}')
+            --file "$DOCKERFILE" \
+            "${cache_args[@]}" \
+            --tag "kamui-${IMAGE}:ci" \
+            --load "$CONTEXT"
+          id=$(docker image inspect "kamui-${IMAGE}:ci" --format '{{.Id}}')
           echo "Built image id \`$id\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Verify every runtime import resolves inside the built image (catches isolated-linker gaps).
       - name: Smoke-test runtime imports
+        env:
+          IMAGE: ${{ matrix.image }}
+          ENTRY: ${{ matrix.entry }}
         run: |
           set -euo pipefail
-          docker run --rm --entrypoint bun 'kamui-${{ matrix.image }}:ci' \
-            build '${{ matrix.entry }}' --target=bun --outfile=/dev/null
+          docker run --rm --entrypoint bun "kamui-${IMAGE}:ci" \
+            build "$ENTRY" --target=bun --outfile=/dev/null
 
       # GCP: short-lived token for the push service account, through workload identity federation.
       - id: gcp-auth
@@ -187,6 +213,7 @@ jobs:
         id: push-gcp
         if: env.GCP_PUSH == 'true'
         env:
+          IMAGE: ${{ matrix.image }}
           REPOSITORY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
           ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
         run: |
@@ -196,23 +223,23 @@ jobs:
             exit 1
           fi
           host="${REPOSITORY%%/*}"
+          trap 'docker logout "$host" >/dev/null 2>&1 || true' EXIT
           echo "$ACCESS_TOKEN" | docker login --username oauth2accesstoken --password-stdin "$host"
           # Tag: ci-<first 12 hex characters of the commit>. The deploy pipeline looks for exactly
           # this. The CI repository has mutable tags, so a rerun replaces the tag; anything
           # already deployed was taken by digest and copied to the immutable release repository.
-          target="$REPOSITORY/${{ matrix.image }}:ci-${GITHUB_SHA:0:12}"
-          docker tag 'kamui-${{ matrix.image }}:ci' "$target"
+          target="$REPOSITORY/${IMAGE}:ci-${GITHUB_SHA:0:12}"
+          docker tag "kamui-${IMAGE}:ci" "$target"
           docker push "$target"
           # The digest the registry now serves for the tag (what the deploy reads with crane
           # digest). Not RepoDigests: its first entry can be the local kamui-<image> name.
-          name="$REPOSITORY/${{ matrix.image }}"
+          name="$REPOSITORY/${IMAGE}"
           digest=$(docker buildx imagetools inspect "$target" --format '{{json .Manifest}}' | jq -r '.digest')
-          docker logout "$host"
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "Cannot read the pushed digest of $target: $digest" >&2
             exit 1
           fi
-          echo "Pushed \`${{ matrix.image }}\`: \`$name@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`${IMAGE}\`: \`$name@$digest\`" >> "$GITHUB_STEP_SUMMARY"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
@@ -235,8 +262,10 @@ jobs:
 
       - name: Wait before retrying provenance
         if: env.GCP_PUSH == 'true' && steps.attest.outcome == 'failure'
+        env:
+          IMAGE: ${{ matrix.image }}
         run: |
-          echo "::warning::Provenance attempt 1 for ${{ matrix.image }} failed; retrying in 60 s"
+          echo "::warning::Provenance attempt 1 for ${IMAGE} failed; retrying in 60 s"
           echo "Provenance attempt 1 failed; retried." >> "$GITHUB_STEP_SUMMARY"
           sleep 60
 
@@ -251,8 +280,10 @@ jobs:
 
       - name: Wait before the last provenance attempt
         if: env.GCP_PUSH == 'true' && steps.attest-retry.outcome == 'failure'
+        env:
+          IMAGE: ${{ matrix.image }}
         run: |
-          echo "::warning::Provenance attempt 2 for ${{ matrix.image }} failed; last attempt in 300 s"
+          echo "::warning::Provenance attempt 2 for ${IMAGE} failed; last attempt in 300 s"
           echo "Provenance attempt 2 failed; retried once more." >> "$GITHUB_STEP_SUMMARY"
           sleep 300
 
@@ -270,6 +301,7 @@ jobs:
     needs: build
     if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: {}
     steps:
       - name: Require the complete set
