@@ -482,7 +482,7 @@ Every step was run on 15 December 2026, in the order A, B0, B, A2, C1, C2, D, E1
 | E1 | `0x1d599663ad0143b369d495c08b2801616754f14ad60185ba55305e90efb438d` | 19552184 | 1.512 | `starknet_getClass(0x7cd70481…631a)` returns the class |
 | E2 | `0x0088763d542c39fb0345b2ec1de7a1511a7c98a80f8bd111c15ddf847400bfed` | 19552231 | 0.026 | class at `0xd17ddd1b…67e67` is `0x7cd70481…631a` |
 
-After E2 the planner (block 19552237) reports every step done. The watcher was armed at B's block and re-baselined at C1's and C2's, each time with a manual run that exited 0 with `governance_alerts: 0`. Its scheduler stays paused until Adrien turns it on.
+After E2 the planner (block 19552237) reports every step done. The watcher was armed at B's block and re-baselined at C1's and C2's, each time with a manual run that exited 0 with `governance_alerts: 0`. Adrien turned its scheduler on at 16:50 UTC the same day; the scheduled runs since have been clean.
 
 What this run showed:
 - **The declarations come from the release build.** `sncast declare` builds with the `release` profile. Before B0, D and E1 its class and compiled class hashes were checked against the `dev` build the planner reads: they are the same.
@@ -490,7 +490,7 @@ What this run showed:
 - **The relayer for C2's planner run.** `--governance` needs `--relayer`, and no mainnet relayer account exists yet. The planner was given its counterfactual address, `0x7867e99dd8d7675ea74bb90ae13e41b5a95ee7dd9ad698a8430bc1834dfdfa4`, from `relayer:kms describe` on Cloud KMS key ring `kamui-relayer-mainnet`, key `relayer`, version 1, with the default class and salt. It holds no role. Check this again once the relayer is deployed, with the API's `REQUIRE_OFFLINE_REGISTRY_ADMIN` gate.
 - **The watcher's known audiences.** The watcher logged C1's `WhitelistAdded` with `audience_known: false` because `AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID` was not set on the mainnet job. The hash is the pinned audience `900868881003-lf9r4l2cb9…`. Set it on the mainnet watcher job so that an unplanned audience stands out.
 
-What is still to do: deploy and fund the relayer at the address above, deploy the mainnet services, onboard the rotator ([Onboarding the rotator](#onboarding-the-rotator-after-c2)), and turn the watcher's scheduler on. The class is marked production in `packages/shared/src/class-registry.ts`, with this registry and executor.
+What is still to do: deploy and fund the relayer at the address above, deploy the mainnet services, and onboard the rotator ([Onboarding the rotator](#onboarding-the-rotator-after-c2)). The class is marked production in `packages/shared/src/class-registry.ts`, with this registry and executor.
 
 ## Sepolia dress rehearsal (10 December 2026)
 
