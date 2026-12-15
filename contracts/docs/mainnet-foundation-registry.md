@@ -1,6 +1,6 @@
 # Mainnet: the Foundation-owned JwkRegistry and the KamuiAccount class that pins it
 
-Status: **prepared, nothing sent.** Every transaction below is unsigned. Adrien signs each one himself, one at a time, after reviewing it: the dev-wallet ones from a dev wallet he names, the admin ones by approving the Cloud KMS signature in the operator tooling. Nothing here may be sent from a treasury, signer or Council wallet.
+Status: **done on 15 December 2026.** Every transaction from A to E2 landed on mainnet, each one confirmed by Adrien before it was sent: the dev-wallet ones from the dev wallet he named, the admin ones signed by him with Cloud KMS in the operator tooling. See [Mainnet run (15 December 2026)](#mainnet-run-15-december-2026) for the transactions and the checks. Nothing here was or may be sent from a treasury, signer or Council wallet. The rest of this document is the plan as it was prepared, kept for review and for later rotations.
 
 Decided 10 December 2026: production mainnet gets a Foundation-owned `JwkRegistry` and a new `KamuiAccount` class compiled for it. Carlos's registry `0x1c3441b8…f8237` and class `0x10af11fa…52d0` stay proof artifacts (`mainnet-proof.md`, `mainnet-proof-final-class.md`).
 
@@ -13,13 +13,13 @@ The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.
 | KmsK1Admin class | `0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0` | already declared on mainnet; `scarb build` reproduces it |
 | KMS admin public key | `0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d` | Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, version 1 (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Read with `infra/registry-admin/gcp-admin-key.ts describe` and checked against `gcloud kms keys versions get-public-key`: they match. The full key-version name stays in the operator's private input (GCP.md). |
 | KMS admin salt | `0x6b616d75695f72656769737472795f61646d696e5f7631` (`'kamui_registry_admin_v1'`) | proposed here |
-| **KMS admin account** | **`0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f`** | `gcp-admin-key.ts describe` and the planner agree. Not deployed. |
-| JwkRegistry class | `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558`, compiled class hash `0xee68a0fea1205e85eb2df2b9e578f8046cd11183c380c663b7e3d1a98182d4` (Blake2s) | `scarb build` (scarb 2.22.0), with `set_key`'s no-overwrite rule. **Not declared on mainnet**: step B0 declares it. The previous class `0x471aadfa…409a` (no such rule) was only declared on Sepolia. The class declared on mainnet on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
+| **KMS admin account** | **`0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f`** | `gcp-admin-key.ts describe` and the planner agree. Deployed on 15 December 2026 (step A). |
+| JwkRegistry class | `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558`, compiled class hash `0xee68a0fea1205e85eb2df2b9e578f8046cd11183c380c663b7e3d1a98182d4` (Blake2s) | `scarb build` (scarb 2.22.0), with `set_key`'s no-overwrite rule. Declared on mainnet on 15 December 2026 (step B0). The previous class `0x471aadfa…409a` (no such rule) was only declared on Sepolia. The class declared on mainnet on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
 | Registry salt | `0x6a776b5f72656769737472795f736e665f7631` (`'jwk_registry_snf_v1'`) | proposed here |
-| **JwkRegistry** | **`0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Not deployed. |
-| **KamuiAccount class** | **`0x3d42ef387d26be1c300c9590a17b3941ee5fe3389bd868ceb3334385401edc7`**, compiled class hash `0x4efa67f91955bd9cef7f91a65ed87addc1eefb3754ef1845cbf571a9622782d` (Blake2s) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Not declared. |
-| ProverExecutor class | `0x7cd70481617236b1f51c391a7e514995ba937a11ffec590bb489d8b1f1e631a`, compiled `0x13414bad2fb13db8e7ef9bdd6ee54065f9ee936616d3e132d507010417708e7` | `scarb build`. **Not declared on mainnet** (`starknet_getClass` returns `CLASS_HASH_NOT_FOUND`). |
-| **ProverExecutor** | **`0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67`** | UDC, `unique = false`, salt `'prover_executor_v1'`, no calldata (as `deploy-executor.ts`). This is **not** Sepolia's `0x44c92150…bd4c`: today's toolchain gives a different class hash than the Sepolia deploy, although `prover_executor.cairo` has not changed. |
+| **JwkRegistry** | **`0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403`** | UDC, `unique = false`, constructor `[owner = KMS admin]`. Deployed on 15 December 2026 (step B). |
+| **KamuiAccount class** | **`0x3d42ef387d26be1c300c9590a17b3941ee5fe3389bd868ceb3334385401edc7`**, compiled class hash `0x4efa67f91955bd9cef7f91a65ed87addc1eefb3754ef1845cbf571a9622782d` (Blake2s) | `scarb build` (scarb 2.22.0, default feature `mainnet`) with `JWK_REGISTRY_ADDRESS` set to the registry above. Declared on 15 December 2026 (step D). |
+| ProverExecutor class | `0x7cd70481617236b1f51c391a7e514995ba937a11ffec590bb489d8b1f1e631a`, compiled `0x13414bad2fb13db8e7ef9bdd6ee54065f9ee936616d3e132d507010417708e7` | `scarb build`. Declared on mainnet on 15 December 2026 (step E1). |
+| **ProverExecutor** | **`0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67`** | UDC, `unique = false`, salt `'prover_executor_v1'`, no calldata (as `deploy-executor.ts`). Deployed on 15 December 2026 (step E2). This is **not** Sepolia's `0x44c92150…bd4c`: today's toolchain gives a different class hash than the Sepolia deploy, although `prover_executor.cairo` has not changed. |
 
 ### How the counterfactual addresses work
 
@@ -185,7 +185,7 @@ curl -s $RPC_URL -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1
 curl -s $RPC_URL -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"starknet_getClassHashAt","params":{"block_id":{"block_number":'$B'},"contract_address":"'$REGISTRY'"}}' | jq -r .result
 ```
 
-Check the class is `SN_MAIN_REGISTRY_CLASS_HASH`, write `{"version":3,"chain":"SN_MAIN","registry_address":"<registry>","last_checked_block":B,"last_checked_block_hash":"<hash>","registry_class_hash":"<class>"}` over `watcher-state.json` in `kamui-watcher-state-mainnet`, run the job once by hand and check it exits 0 with `governance_alerts: 0`. Its `last_checked_block` then moves to the head.
+Check the class is `SN_MAIN_REGISTRY_CLASS_HASH`, write `{"version":3,"chain":"SN_MAIN","registry_address":"<registry>","last_checked_block":B,"last_checked_block_hash":"<hash>","registry_class_hash":"<class>"}` over `watcher-state.json` in `kamui-watcher-state-mainnet`, run the job once by hand and check it exits 0 with `governance_alerts: 0`. Its `last_checked_block` then moves to the head. If the current file is version 4 (a published key is missing from the registry, listed in `missing_keys`), keep its `missing_keys` and write `"version":4` instead: a version 3 file restarts each key's grace period. After C1 no key should be missing, so version 3 is right from then on.
 
 The Google audience `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com` is the mainnet OAuth client `kamui-keychain-mainnet` (GCP project `kamui`, origin `https://keychain.kamui.page`, redirect `/callback`), created 10 December 2026. It is the same `google_client_id` as in kamui-offchain's mainnet tfvars.
 
@@ -465,6 +465,32 @@ bun run src/scripts/plan-mainnet-registry.ts --network mainnet \
 - **Consistency checks.** It also confirms that the `component.cairo` mainnet constant equals the registry it plans to deploy, and that the local toolchain builds the planned JwkRegistry class and the declared KmsK1Admin class.
 - **Public key.** It uses the public key above. Pass `--public-key` to override it, which you should do only after re-running `gcp-admin-key.ts describe`.
 - **Tests.** Its pure helpers are covered by `src/scripts/mainnet-registry-plan.test.ts`.
+
+## Mainnet run (15 December 2026)
+
+Every step was run on 15 December 2026, in the order A, B0, B, A2, C1, C2, D, E1, E2 (A2 after B, as [Order of operations](#order-of-operations) prefers). Adrien confirmed each transaction in chat before it was sent. The planner was run again before each step. Total fees: **105.34 STRK**, plus the 8 STRK sent to the KMS admin in A2.
+
+| Step | Transaction | Block | Fee (STRK) | Checked after it landed |
+|---|---|---:|---:|---|
+| A | `0x043e838106012a5320450247ff7364763cebe9429fe20afc9b407b41980661ce` | 19550380 | 0.066 | class `0x2c3d6c69…aa0`, `get_public_key` equals the pinned limbs, nonce 0 |
+| B0 | `0x0511e05ab0b1040b10cfab2eb7ced0b9e7074b3e1180d948eacd3d35cbc78814` | 19551060 | 21.391 | `starknet_getClass(0x265e8523…d558)` returns the class |
+| B | `0x01262248796d39cc4e2f1fdccd72ee25648f47e2b9f76fc6cecbec806b8d0127` | 19551088 | 0.071 | class `0x265e8523…d558`; the KMS admin holds all three roles and nobody else holds any; three `RoleGranted`; not initialized; nothing pending |
+| A2 | `0x044f21ffd598e132bc4a7a2255a34b363da9f6fb1797a03f254793dd7fb643d0` | 19551184 | 0.037 | KMS admin balance 8 STRK (the planner sized it at 8 STRK against the deployed registry) |
+| C1 | `0xa2c64d2bbedc0bdeebe732c6a8c54d89aec607c8ab2c8efb69f0de8d7ba99f` | 19551522 | 0.885 | `is_initialized` 1; the Google audience whitelisted; `get_key` for kids `943a3a5d…acba` and `9e7b714e…6ee9` equals Google's published moduli; events `WhitelistAdded`, `Initialized`, `KeySet` ×2 |
+| C2 | `0x1cc1a82d94ebdab13d1fa6df9f807ea4bf984b74c6e1e3a587bb06cde6f198a` | 19552038 | 0.397 | governance holds `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE`; the KMS admin holds only `KEY_WRITER_ROLE`; the dev wallet and the relayer hold none; two `RoleGranted`, two `RoleRevoked`; nothing pending |
+| D | `0x3111aaab1448b51448b51001c8a0526afb8c4dfdb9cd101e74aae92227c9eee` | 19552140 | 80.961 | `starknet_getClass(0x3d42ef38…edc7)` returns the class |
+| E1 | `0x1d599663ad0143b369d495c08b2801616754f14ad60185ba55305e90efb438d` | 19552184 | 1.512 | `starknet_getClass(0x7cd70481…631a)` returns the class |
+| E2 | `0x0088763d542c39fb0345b2ec1de7a1511a7c98a80f8bd111c15ddf847400bfed` | 19552231 | 0.026 | class at `0xd17ddd1b…67e67` is `0x7cd70481…631a` |
+
+After E2 the planner (block 19552237) reports every step done. The watcher was armed at B's block and re-baselined at C1's and C2's, each time with a manual run that exited 0 with `governance_alerts: 0`. Its scheduler stays paused until Adrien turns it on.
+
+What this run showed:
+- **The declarations come from the release build.** `sncast declare` builds with the `release` profile. Before B0, D and E1 its class and compiled class hashes were checked against the `dev` build the planner reads: they are the same.
+- **C1 and C2 fees.** With validation counted (the query signature of step 4), C1 took 48,940,409 L2 gas (0.964 STRK estimated, 0.885 paid) and C2 21,703,033 (0.428 estimated, 0.397 paid). The planner's figures leave out the KMS admin's `__validate__`; its 40M L2 gas allowance covered it.
+- **The relayer for C2's planner run.** `--governance` needs `--relayer`, and no mainnet relayer account exists yet. The planner was given its counterfactual address, `0x7867e99dd8d7675ea74bb90ae13e41b5a95ee7dd9ad698a8430bc1834dfdfa4`, from `relayer:kms describe` on Cloud KMS key ring `kamui-relayer-mainnet`, key `relayer`, version 1, with the default class and salt. It holds no role. Check this again once the relayer is deployed, with the API's `REQUIRE_OFFLINE_REGISTRY_ADMIN` gate.
+- **The watcher's known audiences.** The watcher logged C1's `WhitelistAdded` with `audience_known: false` because `AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID` was not set on the mainnet job. The hash is the pinned audience `900868881003-lf9r4l2cb9…`. Set it on the mainnet watcher job so that an unplanned audience stands out.
+
+What is still to do: deploy and fund the relayer at the address above, deploy the mainnet services, mark the KamuiAccount class production in `class-registry.ts`, onboard the rotator ([Onboarding the rotator](#onboarding-the-rotator-after-c2)), and turn the watcher's scheduler on.
 
 ## Sepolia dress rehearsal (10 December 2026)
 
