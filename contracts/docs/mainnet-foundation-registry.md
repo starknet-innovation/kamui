@@ -490,7 +490,7 @@ What this run showed:
 - **The relayer for C2's planner run.** `--governance` needs `--relayer`, and no mainnet relayer account exists yet. The planner was given its counterfactual address, `0x7867e99dd8d7675ea74bb90ae13e41b5a95ee7dd9ad698a8430bc1834dfdfa4`, from `relayer:kms describe` on Cloud KMS key ring `kamui-relayer-mainnet`, key `relayer`, version 1, with the default class and salt. It holds no role. Check this again once the relayer is deployed, with the API's `REQUIRE_OFFLINE_REGISTRY_ADMIN` gate.
 - **The watcher's known audiences.** The watcher logged C1's `WhitelistAdded` with `audience_known: false` because `AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID` was not set on the mainnet job. The hash is the pinned audience `900868881003-lf9r4l2cb9…`. Set it on the mainnet watcher job so that an unplanned audience stands out.
 
-What is still to do: deploy and fund the relayer at the address above, deploy the mainnet services, mark the KamuiAccount class production in `class-registry.ts`, onboard the rotator ([Onboarding the rotator](#onboarding-the-rotator-after-c2)), and turn the watcher's scheduler on.
+What is still to do: deploy and fund the relayer at the address above, deploy the mainnet services, onboard the rotator ([Onboarding the rotator](#onboarding-the-rotator-after-c2)), and turn the watcher's scheduler on. The class is marked production in `packages/shared/src/class-registry.ts`, with this registry and executor.
 
 ## Sepolia dress rehearsal (10 December 2026)
 

@@ -17,6 +17,15 @@ export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> =
     production: false,
     note: 'mainnet-proof class bound to the test registry',
   },
+  // contracts/docs/mainnet-foundation-registry.md, "Mainnet run (15 December 2026)": declared in
+  // step D (block 19552140). Its registry was deployed in B, initialized with Google's keys in C1
+  // and handed to the governance multisig in C2; its executor was deployed in E2 (block 19552231).
+  '0x3d42ef387d26be1c300c9590a17b3941ee5fe3389bd868ceb3334385401edc7': {
+    registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
+    production: true,
+    executor: '0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67',
+    note: 'Foundation class bound to the Foundation registry',
+  },
 };
 
 const FELT = /^0x[0-9a-fA-F]{1,64}$/;
