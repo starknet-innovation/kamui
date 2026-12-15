@@ -125,7 +125,7 @@ Backend image, command `bun run src/services/rotator/jwk-rotator.ts --once`, tri
 
 **Onboarding, in order:**
 1. Create the key and the service account (above).
-2. Derive the account: `bun run infra/aws/registry-admin/gcp-admin-key.ts describe --key-version <version> --class-hash 0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0 --salt <salt>`, with the KmsK1Admin class and a salt of its own as a hex felt (for example `0x6b616d75695f726f7461746f725f7631`, the short string `'kamui_rotator_v1'`), so the account is not the registry admin's.
+2. Derive the account: `bun run infra/registry-admin/gcp-admin-key.ts describe --key-version <version> --class-hash 0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0 --salt <salt>`, with the KmsK1Admin class and a salt of its own as a hex felt (for example `0x6b616d75695f726f7461746f725f7631`, the short string `'kamui_rotator_v1'`), so the account is not the registry admin's.
 3. Deploy that account through the UDC (`unique = false`, the class, salt and constructor calldata from step 2) from any funded Sepolia account, and send it STRK for fees (10 STRK covers months of `set_key`; one is about 0.65 STRK).
 4. The registry admin (on Sepolia the `deployer` stand-in for governance) calls `propose_key_writer(<rotator account>)`. The registry holds one pending key writer at a time, so this waits until a pending proposal is granted or cancelled. The watcher alerts `KEY_WRITER_PROPOSED`: confirm it and re-baseline.
 5. After 48 hours, the admin calls `grant_key_writer()`. Confirm the watcher alert and re-baseline.

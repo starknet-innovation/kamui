@@ -11,7 +11,7 @@ COPY services/backend/package.json services/backend/
 COPY services/pepper/package.json services/pepper/
 COPY apps/demo-dapp/package.json apps/demo-dapp/
 COPY contracts/scripts/package.json contracts/scripts/
-COPY infra/aws/registry-admin/package.json infra/aws/registry-admin/
+COPY infra/registry-admin/package.json infra/registry-admin/
 RUN bun install --frozen-lockfile --filter kamui-keychain --filter @starknetfoundation/kamui-sdk
 COPY packages/shared/src ./packages/shared/src
 COPY sdk/src ./sdk/src

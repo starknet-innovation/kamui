@@ -1,10 +1,10 @@
-/** Manual operator signing. Read-only RPC + KMS (AWS or GCP) signatures; deliberately no broadcast method. */
+/** Manual operator signing. Read-only RPC + Cloud KMS signatures; deliberately no broadcast method. */
 import { hash, CallData, stark, transaction, type Call, type InvocationsSignerDetails, type DeployAccountSignerDetails } from 'starknet';
 import { constants as fsConstants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { KmsK1Signer, awsKmsPort, type K1Provider, type KmsPort, type Review } from './signer';
+import { KmsK1Signer, type K1Provider, type Review } from './signer';
 import { GCP_KEY_VERSION, gcpKmsProvider, tokenModeFromEnv } from './gcp-kms';
 import { CHAIN_ID, MAINNET_PINS, SEPOLIA_REHEARSAL_PINS, decodeMainnetCalls, describeMainnetCalls, parseNetwork, pinsFor,
   type DecodedCall, type IssuerName, type MainnetPins, type Network } from './networks';
@@ -28,8 +28,8 @@ export interface OperatorInput {
   schema: typeof SCHEMA | typeof SCHEMA_V2;
   /** Always set after parsing: v1 inputs are Sepolia, v2 inputs say which network explicitly. */
   network: Network;
-  /** Omitted or `aws`: AWS KMS (requires `region`, `keyId` is the key ARN). `gcp`: Cloud KMS key version name, no `region`. */
-  provider?: 'aws' | 'gcp'; region?: string; keyId: string; publicKey: string;
+  /** Required and always `gcp`: `keyId` is the Cloud KMS key version name. */
+  provider: 'gcp'; keyId: string; publicKey: string;
   accountAddress: string; classHash: string; maxFeeFri: string; rpcUrl: string;
   transaction: { kind: 'invoke'; calls: Call[]; details: OperatorInvokeDetails }
     | { kind: 'deploy'; details: OperatorDeployDetails };
@@ -135,14 +135,11 @@ export function parseOperatorInput(raw: unknown): OperatorInput {
   const common = ['schema', 'keyId', 'publicKey', 'accountAddress', 'classHash', 'maxFeeFri', 'rpcUrl', 'transaction',
     ...(data.schema === SCHEMA_V2 ? ['network'] : [])];
   const optional = data.schema === SCHEMA ? ['network'] : [];
-  if (data.provider === 'gcp') {
-    keys(data, [...common, 'provider'], optional);
-    if (!GCP_KEY_VERSION.test(text(data.keyId))) throw new Error('OPERATOR_INPUT_INVALID');
-  } else if (data.provider === undefined || data.provider === 'aws') {
-    keys(data, [...common, 'region'], ['provider', ...optional]);
-    if (!/^[a-z0-9-]{3,40}$/.test(text(data.region))) throw new Error('OPERATOR_INPUT_INVALID');
-    text(data.keyId);
-  } else throw new Error('OPERATOR_INPUT_INVALID');
+  // Cloud KMS is the only provider. The field stays required so an input written for the removed
+  // AWS provider (no `provider`, a `region`) is refused, never reread as a Cloud KMS input.
+  if (data.provider !== 'gcp') throw new Error('OPERATOR_INPUT_INVALID');
+  keys(data, [...common, 'provider'], optional);
+  if (!GCP_KEY_VERSION.test(text(data.keyId))) throw new Error('OPERATOR_INPUT_INVALID');
   text(data.publicKey);
   numberString(data.accountAddress, FIELD, true); numberString(data.classHash, FIELD, true);
   numberString(data.maxFeeFri, 1n << 256n, true);
@@ -265,9 +262,7 @@ export function canonicalClassHash(raw: any): string {
 export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins: MainnetPins = MAINNET_PINS,
   issuers?: IssuerKeys, sepoliaPins: MainnetPins = SEPOLIA_REHEARSAL_PINS): Promise<Observation> {
   // Offline pin check only: the GCP provider is lazy and this one can never obtain a token.
-  const offline = input.provider === 'gcp'
-    ? gcpKmsProvider(input.keyId, { tokenSource: async () => { throw new Error('KMS_TOKEN_UNAVAILABLE'); } })
-    : {} as KmsPort;
+  const offline = gcpKmsProvider(input.keyId, { tokenSource: async () => { throw new Error('KMS_TOKEN_UNAVAILABLE'); } });
   const pinned = new KmsK1Signer(offline, { ...input, maxFeeFri: BigInt(input.maxFeeFri), approve: async () => false },
     { mainnetPins, sepoliaPins });
   // The pinned call allowlist and decoding (mainnet, or the Sepolia rehearsal admin) are checked here
@@ -319,7 +314,7 @@ export async function preflight(input: OperatorInput, rpc: ReadRpc, mainnetPins:
   throw new Error('OPERATOR_ACCOUNT_ALREADY_DEPLOYED');
 }
 export async function reviewAndSign(raw: OperatorInput, dependencies: {
-  rpc: ReadRpc; kms: KmsPort | K1Provider; confirm: (review: Review) => Promise<boolean>;
+  rpc: ReadRpc; kms: K1Provider; confirm: (review: Review) => Promise<boolean>;
   /** Required for a mainnet `set_key`: the issuers' published keys (`HttpIssuerKeys` in production). */
   issuers?: IssuerKeys;
   /** Tests only. */
@@ -529,9 +524,8 @@ const SAFE_CODES = new Set([
   'KMS_PUBLIC_KEY_MISMATCH', 'KMS_SIGN_UNAVAILABLE', 'KMS_SIGNATURE_INVALID',
   'KMS_TOKEN_UNAVAILABLE', 'KMS_INTEGRITY_INVALID', 'KMS_HASH_INVALID',
 ]);
-/** AWS keeps its SDK default credential chain; GCP uses the operator's gcloud login (see GCP.md). */
-export function operatorKms(input: OperatorInput, env: Record<string, string | undefined> = process.env): KmsPort | K1Provider {
-  if (input.provider !== 'gcp') return awsKmsPort(input.region ?? '');
+/** Cloud KMS with the operator's gcloud login (see GCP.md). */
+export function operatorKms(input: OperatorInput, env: Record<string, string | undefined> = process.env): K1Provider {
   return gcpKmsProvider(input.keyId, { quotaProject: env.KAMUI_GCP_QUOTA_PROJECT || undefined, tokenMode: tokenModeFromEnv(env) });
 }
 export function safeStatus(error: unknown): string {

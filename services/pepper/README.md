@@ -82,7 +82,7 @@ AWS_PROFILE=<profile> bun run scripts/kms-live-check.ts
 
 That check passed: startup checks, a refused wrong key check value, stable and distinct peppers, and a median of 32 ms per derivation from a laptop to `eu-west-1`. It cannot show that KMS's result is byte-for-byte standard HMAC-SHA-256, because the key's bytes are unknown; a separate test key created with imported material would.
 
-`../../infra/aws/` has the two scripts used for the test setup: CLI access to the test accounts, and creating the test key.
+The two scripts used for the test setup (CLI access to the test accounts, and creating the test key) were removed with the rest of the AWS infrastructure in starknet-innovation/kamui#102.
 
 ## Running against Google Cloud KMS
 

@@ -106,7 +106,7 @@ export function pinsFor(network: Network, accountAddress: string, mainnetPins: M
   return same(accountAddress, sepoliaPins.account) ? sepoliaPins : undefined;
 }
 
-export interface KeyBinding { kind: 'aws' | 'gcp'; keyId: string; publicKey: string; accountAddress: string; classHash: string; }
+export interface KeyBinding { kind: 'gcp'; keyId: string; publicKey: string; accountAddress: string; classHash: string; }
 function assertPinnedKey(key: KeyBinding, pins: MainnetPins): void {
   const ring = key.kind === 'gcp' ? GCP_RING.exec(key.keyId) : null;
   if (key.kind !== 'gcp' || !ring || ring[1] !== pins.keyRing || ring[2] !== pins.cryptoKey

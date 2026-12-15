@@ -7,7 +7,7 @@ import {
 } from './mainnet-registry-plan';
 
 // The mainnet registry-admin Cloud KMS key, version 1 (public), and what
-// infra/aws/registry-admin/gcp-admin-key.ts `describe` printed for it with salt kamui_registry_admin_v1.
+// infra/registry-admin/gcp-admin-key.ts `describe` printed for it with salt kamui_registry_admin_v1.
 const PUBLIC_KEY = '0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d';
 const DESCRIBE_CALLDATA = [
   '289452698796243558753235287626960201458', '282481674086553060004656101687979639272',
@@ -41,7 +41,7 @@ describe('addresses', () => {
   });
 
   test('the Sepolia rehearsal pin (networks.ts) is the registry the Sepolia planner derives', async () => {
-    const source = await Bun.file(`${import.meta.dir}/../../../../infra/aws/registry-admin/networks.ts`).text();
+    const source = await Bun.file(`${import.meta.dir}/../../../../infra/registry-admin/networks.ts`).text();
     const block = source.slice(source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     const account = /\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!;
     const registry = /\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!;
@@ -113,7 +113,7 @@ describe('invokeV3Hash, the digest the KMS admin signs', () => {
 
   test('matches the hash starknet.js signs for an account (the path the operator signer uses)', async () => {
     // The operator's KMS signer signs calculateInvokeTransactionHash of the same details
-    // (infra/aws/registry-admin/gcp-kms.test.ts); a Stark signer over those details must verify
+    // (infra/registry-admin/gcp-kms.test.ts); a Stark signer over those details must verify
     // against this digest.
     const { Signer, ec } = await import('starknet');
     const key = '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcd';

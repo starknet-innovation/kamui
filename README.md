@@ -22,7 +22,7 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 | [services/backend](services/backend/README.md) | API that authenticates deployments, relays browser-made proofs, sponsors transactions, and keeps the session registry. |
 | [services/pepper](services/pepper/README.md) | Reference pepper service. Not for mainnet accounts. |
 | [apps/demo-dapp](apps/demo-dapp/README.md) | "Ping", a demo app that connects through the keychain with a scoped session. |
-| [infra/aws/registry-admin](infra/aws/registry-admin/README.md) | AWS/GCP KMS registry administrator tooling. |
+| [infra/registry-admin](infra/registry-admin/README.md) | Cloud KMS registry administrator tooling (operator-run signing). |
 | [infra/gcp](infra/gcp/README.md) | Contract between this repository's images/services and the GCP hosting in `starknet-innovation/kamui-offchain`. |
 | [docs](docs) | Developer docs for apps that use Kamui (VitePress), published to GitHub Pages. `cd docs && bun install && bun run dev`. |
 | [docs/legal](docs/legal) | Terms of use and privacy notice for the Sepolia beta. |

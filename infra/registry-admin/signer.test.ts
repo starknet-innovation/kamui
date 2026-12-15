@@ -1,25 +1,24 @@
-import { describe, expect, test, spyOn } from 'bun:test';
-import { KMSClient, GetPublicKeyCommand, SignCommand } from '@aws-sdk/client-kms';
+import { describe, expect, test } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { hexToBytes } from '@noble/curves/utils.js';
 import { constants, hash, stark, transaction, type InvocationsSignerDetails, type DeployAccountSignerDetails } from 'starknet';
-import { KmsK1Signer, awsKmsPort, digestBytes, signatureFelts, type Config, type KmsPort, type Review } from './signer';
+import { KmsK1Signer, digestBytes, signatureFelts, type Config, type K1Provider, type Review } from './signer';
 function fixture(approve: Config['approve'] = async () => true) {
   // Ephemeral synthetic key lives only in this test; never serialized or printed.
   const key = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(key, false)).toString('hex')}`;
-  const der = Buffer.from('3056301006072a8648ce3d020106052b8104000a034200' + publicKey.slice(2), 'hex');
-  const keyId = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
+  const keyId = 'projects/kamui-test-project/locations/europe-west1/keyRings/kamui-registry-admin-sepolia'
+    + '/cryptoKeys/registry-admin/cryptoKeyVersions/1';
   const requests: Uint8Array[] = [];
-  const port: KmsPort = {
-    async getPublicKey() { return { KeyId: keyId, KeySpec: 'ECC_SECG_P256K1', KeyUsage: 'SIGN_VERIFY',
-      SigningAlgorithms: ['ECDSA_SHA_256'], PublicKey: der, $metadata: {} }; },
-    async sign(_id, digest) {
+  const port: K1Provider = {
+    kind: 'gcp', keyId,
+    async publicKey() { return publicKey; },
+    async signDigest(digest) {
       requests.push(digest);
       const low = secp256k1.Signature.fromBytes(secp256k1.sign(digest, key, { prehash: false }));
       // KMS can return high-s. The adapter must normalize before Cairo verification.
       const high = new secp256k1.Signature(low.r, secp256k1.Point.Fn.ORDER - low.s);
-      return { KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: high.toBytes('der'), $metadata: {} };
+      return high.toBytes('der');
     },
   };
   const config: Config = { network: 'sepolia', keyId, publicKey, accountAddress: '0x123', classHash: '0x456', maxFeeFri: 1000n, approve };
@@ -57,7 +56,7 @@ describe('operator KMS k1 signer', () => {
   });
   test('review rejection does not contact KMS', async () => {
     const f = fixture(async () => false);
-    f.port.getPublicKey = async () => { throw new Error('must not contact'); };
+    f.port.publicKey = async () => { throw new Error('must not contact'); };
     await expect(f.signer.signTransaction(f.calls, f.details)).rejects.toThrow('KMS_NOT_APPROVED');
     expect(f.requests).toHaveLength(0);
   });
@@ -85,21 +84,17 @@ describe('operator KMS k1 signer', () => {
       expect(f.requests).toHaveLength(0);
     });
   }
-  test('rejects wrong key type and mismatched public key', async () => {
-    const f = fixture(); const get = f.port.getPublicKey;
-    f.port.getPublicKey = async id => ({ ...await get(id), KeySpec: 'ECC_NIST_P256' });
-    await expect(f.signer.getPubKey()).rejects.toThrow('KMS_KEY_METADATA_INVALID');
-    const other = fixture(); f.port.getPublicKey = async id => ({ ...await other.port.getPublicKey(id), KeyId: f.config.keyId });
+  test('rejects a mismatched public key', async () => {
+    const f = fixture(); const other = fixture();
+    f.port.publicKey = other.port.publicKey;
     await expect(f.signer.getPubKey()).rejects.toThrow('KMS_PUBLIC_KEY_MISMATCH');
   });
-  test('malformed, unrelated signatures and SDK errors fail closed without raw errors', async () => {
+  test('malformed and unrelated signatures fail closed', async () => {
     const f = fixture();
-    f.port.sign = async () => ({ KeyId: f.config.keyId, SigningAlgorithm: 'ECDSA_SHA_256', Signature: new Uint8Array([1]), $metadata: {} });
+    f.port.signDigest = async () => new Uint8Array([1]);
     await expect(f.signer.signTransaction(f.calls, f.details)).rejects.toThrow('KMS_SIGNATURE_INVALID');
-    const other = fixture(); f.port.sign = async (_id, digest) => other.port.sign(other.config.keyId, digest);
+    const other = fixture(); f.port.signDigest = other.port.signDigest;
     await expect(f.signer.signTransaction(f.calls, f.details)).rejects.toThrow('KMS_SIGNATURE_INVALID');
-    f.port.sign = async () => { throw new Error('PRIVATE_AWS_ERROR'); };
-    await expect(f.signer.signTransaction(f.calls, f.details)).rejects.toThrow(/^KMS_SIGN_UNAVAILABLE$/);
   });
   test('deployment is bound to key, salt, class and predicted address', async () => {
     const f = fixture(); const calldata = f.signer.constructorCalldata();
@@ -132,22 +127,4 @@ test('public DER vector matches the shared Cairo signature', async () => {
   const vector = await Bun.file(new URL('./public-vector.json', import.meta.url)).json();
   expect(signatureFelts(Buffer.from(vector.der, 'hex'))).toEqual(vector.felts);
   expect(secp256k1.verify(fromFelts(vector.felts).toBytes('compact'), digestBytes(vector.digest), hexToBytes(vector.publicKey.slice(2)), { prehash: false })).toBe(true);
-});
-
-test('AWS SDK port sends DIGEST with ECDSA_SHA_256 and performs no other operations', async () => {
-  const sent: unknown[] = [];
-  const send = spyOn(KMSClient.prototype, 'send').mockImplementation((async (command: unknown) => {
-    sent.push(command); return { $metadata: {} };
-  }) as any);
-  try {
-    const port = awsKmsPort('eu-west-1');
-    const digest = digestBytes('0x123');
-    await port.getPublicKey('test-reference');
-    await port.sign('test-reference', digest);
-    expect(sent[0]).toBeInstanceOf(GetPublicKeyCommand);
-    expect(sent[1]).toBeInstanceOf(SignCommand);
-    expect((sent[1] as SignCommand).input).toEqual({ KeyId: 'test-reference',
-      Message: digest, MessageType: 'DIGEST', SigningAlgorithm: 'ECDSA_SHA_256' });
-    expect(sent).toHaveLength(2);
-  } finally { send.mockRestore(); }
 });

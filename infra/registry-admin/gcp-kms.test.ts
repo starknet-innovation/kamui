@@ -273,14 +273,18 @@ describe('operator flow with provider "gcp"', () => {
             l1_data_gas: { max_amount: '6', max_price_per_unit: '7' } }, paymasterData: [], accountDeploymentData: [],
           nonceDataAvailabilityMode: 'L1', feeDataAvailabilityMode: 'L1' } }, ...extra };
   }
-  test('schema: gcp forbids region and requires a key version name; aws input is unchanged', () => {
+  test('schema: provider "gcp" is required, forbids region and requires a key version name', () => {
     expect(parseOperatorInput(input()).provider).toBe('gcp');
     expect(() => parseOperatorInput(input({ region: 'europe-west1' }))).toThrow('OPERATOR_INPUT_INVALID');
     expect(() => parseOperatorInput(input({ keyId: VERSION.replace(/\/cryptoKeyVersions\/1$/, '') }))).toThrow('OPERATOR_INPUT_INVALID');
     expect(() => parseOperatorInput(input({ provider: 'azure' }))).toThrow('OPERATOR_INPUT_INVALID');
-    const { provider, ...aws } = input({ region: 'eu-west-1' });
-    expect(parseOperatorInput(aws).region).toBe('eu-west-1');
-    expect(parseOperatorInput({ ...aws, provider: 'aws' }).provider).toBe('aws');
+    // The removed AWS provider: an input without `provider`, or with `provider: "aws"`, is refused.
+    const arn = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
+    const { provider, ...aws } = input({ region: 'eu-west-1', keyId: arn });
+    expect(() => parseOperatorInput(aws)).toThrow('OPERATOR_INPUT_INVALID');
+    expect(() => parseOperatorInput({ ...aws, provider: 'aws' })).toThrow('OPERATOR_INPUT_INVALID');
+    const { provider: _p, ...noProvider } = input();
+    expect(() => parseOperatorInput(noProvider)).toThrow('OPERATOR_INPUT_INVALID');
   });
   test('preflight + review + GCP signature produce a verifiable artifact without KMS references', async () => {
     const f = fakeKms();

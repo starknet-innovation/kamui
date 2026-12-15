@@ -9,7 +9,6 @@
     "operator": "bun run operator.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-kms": "3.1167.0",
     "@kamui/shared": "workspace:*",
     "@noble/curves": "2.4.0",
     "starknet": "10.8.0"

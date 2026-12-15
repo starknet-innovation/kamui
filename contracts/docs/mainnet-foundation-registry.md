@@ -11,7 +11,7 @@ The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.
 | What | Value | How it was computed |
 |---|---|---|
 | KmsK1Admin class | `0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0` | already declared on mainnet; `scarb build` reproduces it |
-| KMS admin public key | `0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d` | Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, version 1 (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Read with `infra/aws/registry-admin/gcp-admin-key.ts describe` and checked against `gcloud kms keys versions get-public-key`: they match. The full key-version name stays in the operator's private input (GCP.md). |
+| KMS admin public key | `0x04d483fdd20d5faf3f4219f01e549f81e8d9c28fdfdb6bc3631d0556eff1e5e6f27c12e0ef0686d5b76b3134c1f92a8a92c18de9dc7d473e36816e6695f645ad2d` | Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, version 1 (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Read with `infra/registry-admin/gcp-admin-key.ts describe` and checked against `gcloud kms keys versions get-public-key`: they match. The full key-version name stays in the operator's private input (GCP.md). |
 | KMS admin salt | `0x6b616d75695f72656769737472795f61646d696e5f7631` (`'kamui_registry_admin_v1'`) | proposed here |
 | **KMS admin account** | **`0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f`** | `gcp-admin-key.ts describe` and the planner agree. Not deployed. |
 | JwkRegistry class | `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558`, compiled class hash `0xee68a0fea1205e85eb2df2b9e578f8046cd11183c380c663b7e3d1a98182d4` (Blake2s) | `scarb build` (scarb 2.22.0), with `set_key`'s no-overwrite rule. **Not declared on mainnet**: step B0 declares it. The previous class `0x471aadfa…409a` (no such rule) was only declared on Sepolia. The class declared on mainnet on 1 December, `0x49d0fdd5…5506`, is the registry before `KEY_WRITER_ROLE` and is not used. |
@@ -80,7 +80,7 @@ Total estimated: **about 118 STRK**, about 91 of it for D and 24 for B0 (block 1
 How the estimates were made: `starknet_estimateFee` with `SKIP_VALIDATE`, query version `0x1…03`, zero resource bounds, at block 19392774. The l2 gas price was 23,014,959,723 fri (the bounds use twice that).
 - **Dev-wallet rows (A, A2, B, D, E1).** The sender is a stand-in: `0x5dfd1daa…f787`, the mainnet-proof DevAccount. The dev wallet has not been named yet. The wallet's own `__validate__` is not counted; for a standard account it adds roughly 0.01–0.05 STRK. A2 was estimated with a 1-fri transfer, so the stand-in's balance does not matter.
 - **Admin rows (C1, C2).** These are **proxy** estimates, because the admin and the registry do not exist yet. The planner runs the same calls on Carlos's registry, which is still uninitialized, from its `DEFAULT_ADMIN_ROLE` holder `0x22f9d7d5…70a9`. That registry has the class before `KEY_WRITER_ROLE`: `initialize` and `set_key` check a different role there and do the same work. The KMS admin's `__validate__` (one secp256k1 ECDSA verification) is skipped. The bounds therefore add **40,000,000 L2 gas** for it, about 0.87 STRK at today's price. The [Sepolia dress rehearsal](#sepolia-dress-rehearsal-10-december-2026) measured it at **about 18.45M L2 gas** (C1 and C2 both), so the allowance has roughly 2× headroom.
-- **Planner bounds.** Amounts ×1.5, prices ×2, for review only. For the dev-wallet rows the wallet sets the real bounds at signing time. **The operator tooling does not estimate fees** (`infra/aws/registry-admin/OPERATOR.md`), so the C1 and C2 bounds in its input must come from a validation-enabled estimate against the deployed KMS admin (not the proxy, not the 40M allowance), reviewed independently before anything is signed.
+- **Planner bounds.** Amounts ×1.5, prices ×2, for review only. For the dev-wallet rows the wallet sets the real bounds at signing time. **The operator tooling does not estimate fees** (`infra/registry-admin/OPERATOR.md`), so the C1 and C2 bounds in its input must come from a validation-enabled estimate against the deployed KMS admin (not the proxy, not the 40M allowance), reviewed independently before anything is signed.
 - **A2 after B.** The planner sizes A2 from the C1 and C2 maxima. Before B these are proxy figures; once B has landed it estimates C1 and C2 on the real registry from the admin, which is what the rehearsal did. Prefer running A2 after B. The planner subtracts the admin's balance, so a re-run after funding shows A2 as not needed instead of asking for the same transfer again.
 
 Do D after C1 and C2 on purpose. That way the ~100 STRK declaration happens only once the registry it pins exists, is initialized and is governed by the governance account, with the KMS admin reduced to key writer. The planner refuses D on a deployed registry until then. E1 and E2 do not depend on the registry and can go at any point.
@@ -347,13 +347,13 @@ Anyone who controls the rotator (its code, its image, its service identity or it
 
 ## Signing C1 and C2 with Cloud KMS
 
-`infra/aws/registry-admin/operator.ts` signs the admin transactions on mainnet. It signs and writes a file; it **sends nothing**. Its RPC transport refuses every `starknet_add*Transaction` method, and the repository has no submitter: the Sepolia one (`submit.ts`) was removed in #102. The operator submits each signed transaction by hand, after the checks below.
+`infra/registry-admin/operator.ts` signs the admin transactions on mainnet. It signs and writes a file; it **sends nothing**. Its RPC transport refuses every `starknet_add*Transaction` method, and the repository has no submitter: the Sepolia one (`submit.ts`) was removed in #102. The operator submits each signed transaction by hand, after the checks below.
 
 ### What the tooling enforces on mainnet
 
 The network is an explicit argument everywhere: `--network mainnet` on the command line, `"schema": "kamui.kms-operator.v2"` with `"network": "mainnet"` in the input, and `network: 'mainnet'` in `KmsK1Signer`'s config. A missing or misspelled network is an error (`OPERATOR_NETWORK_REQUIRED`, `KMS_NETWORK_REQUIRED`); nothing defaults to mainnet. The old `kamui.kms-operator.v1` inputs still mean Sepolia and cannot express mainnet. A mainnet input run as `--network sepolia`, or the other way round, stops with `OPERATOR_NETWORK_MISMATCH`.
 
-The pins live in `infra/aws/registry-admin/networks.ts`. With `network: 'mainnet'` the signer refuses (`KMS_NETWORK_KEY_MISMATCH`) unless all of these hold:
+The pins live in `infra/registry-admin/networks.ts`. With `network: 'mainnet'` the signer refuses (`KMS_NETWORK_KEY_MISMATCH`) unless all of these hold:
 - the key is a **Cloud KMS** key version in key ring `kamui-registry-admin-mainnet`, key `registry-admin` (no AWS key, no Sepolia ring);
 - its public key is exactly the one in [Addresses and classes](#addresses-and-classes), i.e. **key version 1**;
 - the account is `0x47a69bea…5030f` and its class `0x2c3d6c69…aa0`.
@@ -376,15 +376,15 @@ The arguments of those calls are checked too. Each call must decode exactly into
 
 **Issuer check.** For every `set_key`, the operator tool fetches the issuer's published keys itself (`https://www.googleapis.com/oauth2/v3/certs` or `https://appleid.apple.com/auth/keys`, and no other URL) and requires that kid to be published exactly once, as an RS256 signing key with `e` = `AQAB` and the same modulus. A different modulus or an unpublished kid stops with `OPERATOR_JWK_MISMATCH`; keys that cannot be fetched stop with `OPERATOR_JWK_UNAVAILABLE`. It runs in `prepare`, in `check`, and in `sign` both before the prompt and again after the confirmation, before Cloud KMS is called. This matters because `prepare`'s hash comparison takes both the calls and `kmsSignsHash` from the same plan file: a plan edited to replace a key's modulus, with its hash recomputed, passes that comparison. It does not pass the issuer check.
 
-**Decoded review.** `sign` prints the raw calls, then each call decoded: issuer and audience for `initialize` and `add_whitelisted`; issuer, kid, the modulus's SHA-256, the ends of its base64url `n` and its `KeySet` modulus hash for `set_key`; role and holder for the role calls; and a line for each key the issuer check matched. The confirmation phrase comes after that. `infra/aws/registry-admin/OPERATOR.md` shows a sample.
+**Decoded review.** `sign` prints the raw calls, then each call decoded: issuer and audience for `initialize` and `add_whitelisted`; issuer, kid, the modulus's SHA-256, the ends of its base64url `n` and its `KeySet` modulus hash for `set_key`; role and holder for the role calls; and a line for each key the issuer check matched. The confirmation phrase comes after that. `infra/registry-admin/OPERATOR.md` shows a sample.
 
 **What these checks do not do.** They are in the operator tool, so they protect only signatures made through it. A principal with `cloudkms.signerVerifier` on the key can ask Cloud KMS to sign any digest directly, and neither the allowlist nor the decoding nor the issuer check applies. No issuer publishes its audiences, so an audience is compared with the pin in `networks.ts` and with nothing else: a wrong pin would be signed. The tool still does not simulate the transaction or estimate its fee.
 
-Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round, that malformed or arbitrary calldata is refused before the review, and that a `set_key` whose modulus is not the issuer's is refused before Cloud KMS. They use synthetic keys, fake KMS/RPC and fixture issuer keys only.
+Tests: `infra/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round, that malformed or arbitrary calldata is refused before the review, and that a `set_key` whose modulus is not the issuer's is refused before Cloud KMS. They use synthetic keys, fake KMS/RPC and fixture issuer keys only.
 
 ### Who runs it, and with which key
 
-- **Who.** One operator, a member of the Cloud KMS operators group (`roles/cloudkms.signerVerifier`, `publicKeyViewer`, `viewer` on the key; see `infra/aws/registry-admin/GCP.md`). They work from their own workstation with their own `gcloud auth login`. No service account and no hosted service signs.
+- **Who.** One operator, a member of the Cloud KMS operators group (`roles/cloudkms.signerVerifier`, `publicKeyViewer`, `viewer` on the key; see `infra/registry-admin/GCP.md`). They work from their own workstation with their own `gcloud auth login`. No service account and no hosted service signs.
 - **Which key.** Cloud KMS key ring `kamui-registry-admin-mainnet`, key `registry-admin`, **version 1** (`EC_SIGN_SECP256K1_SHA256`, `HSM`, `ENABLED`). Its public key is pinned. A different version has a different public key, so it is a different admin address: that needs a new runbook and a code change, not an input change. The full key-version name (project, location) goes only in the private base file.
 - **Which wallet submits.** C1 and C2 are sent **by the KMS admin account itself**. It pays its own fee from the STRK that A2 sent it, so no dev wallet signs or pays for them. Whoever posts the signed request to an RPC node cannot change it. The operator still confirms each submission, one at a time.
 
@@ -397,10 +397,10 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
    cd services/backend
    bun run src/scripts/plan-mainnet-registry.ts --network mainnet --dev-wallet 0x… --relayer 0x… [--governance 0x…] [--revoker 0x…] --json /abs/private/plan.json
    ```
-2. **Write the private base file** once, mode `0600` in a `0700` directory, from `infra/aws/registry-admin/operator-base.mainnet.example.json`. It holds `keyId` (the full key-version name), `maxFeeFri` (at most 5 STRK) and `rpcUrl` (a mainnet HTTPS endpoint).
+2. **Write the private base file** once, mode `0600` in a `0700` directory, from `infra/registry-admin/operator-base.mainnet.example.json`. It holds `keyId` (the full key-version name), `maxFeeFri` (at most 5 STRK) and `rpcUrl` (a mainnet HTTPS endpoint).
 3. **Prepare** the operator input. This reads the chain and does not contact KMS:
    ```sh
-   cd infra/aws/registry-admin
+   cd infra/registry-admin
    bun operator.ts prepare --network mainnet --step C1 --plan /abs/private/plan.json \
      --base /abs/private/base.json --output /abs/private/c1-input.json
    ```

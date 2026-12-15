@@ -1,6 +1,6 @@
 # Google Cloud KMS provider for the registry admin
 
-The operator tooling in this directory (the directory name is historical) now signs `KmsK1Admin` transactions with either AWS KMS (unchanged default) or a **Google Cloud KMS** secp256k1 key. The account contract, signature ABI (`[r.low, r.high, s.low, s.high]`), operator review/confirmation, and signed artifacts are identical for both providers. Only the key backend differs.
+The operator tooling in this directory signs `KmsK1Admin` transactions with a **Google Cloud KMS** secp256k1 key. Cloud KMS is its only provider; the AWS KMS provider it started with has been removed. The account contract, signature ABI (`[r.low, r.high, s.low, s.high]`), operator review/confirmation and signed artifacts do not depend on the key backend.
 
 ## Key contract
 
@@ -53,7 +53,7 @@ This performs only the two read calls above (no signing, no RPC) and prints `pub
 
 ## 2. Prepare, check and sign
 
-Copy [operator-input.gcp.example.json](operator-input.gcp.example.json) to a private `0700` directory (file mode `0600`). It is the AWS schema with `"provider": "gcp"`, `keyId` = the key version name, and **no `region`**. AWS inputs (no `provider`, or `"provider": "aws"` with `region`) are unchanged.
+Copy [operator-input.example.json](operator-input.example.json) to a private `0700` directory (file mode `0600`). It has `"provider": "gcp"` (required) and `keyId` = the key version name. An input without `provider`, or with a `region` field, is refused (`OPERATOR_INPUT_INVALID`).
 
 ```sh
 bun operator.ts check --network sepolia --input /absolute/private/operator-input.json
@@ -63,11 +63,11 @@ bun operator.ts sign --network sepolia --input /absolute/private/operator-input.
 
 Everything in [OPERATOR.md](OPERATOR.md) applies: `check` reads RPC only and contacts no KMS; `sign` requires a TTY, shows the full review and needs `SIGN <exact hash>` typed before any token is requested or KMS contacted.
 
-Every command now takes an explicit `--network sepolia|mainnet`. A `kamui.kms-operator.v1` input (like the example) means Sepolia. Mainnet needs a `kamui.kms-operator.v2` input with `"network": "mainnet"`, the pinned key ring `kamui-registry-admin-mainnet` (key `registry-admin`, version 1) and the pinned admin account. It is normally built with `operator.ts prepare` from the planner's output. See [Signing C1 and C2 with Cloud KMS](../../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms). On mainnet the tool decodes every call for the review and compares each `set_key` with the issuer's published key ([OPERATOR.md](OPERATOR.md#mainnet-decoded-review-and-issuer-check)). Those checks, like the call allowlist, apply only to signatures made through this tool: a principal that calls Cloud KMS directly with `cloudkms.signerVerifier` is not bound by them. Nothing here submits a mainnet transaction. The Sepolia dress-rehearsal key (`kamui-registry-admin-sepolia`, key `registry-admin`, version 1) gets the same checks through `--network sepolia` with a v2 input; keep its full key-version name in the private base file, as for mainnet.
+Every command now takes an explicit `--network sepolia|mainnet`. A `kamui.kms-operator.v1` input (like the example) means Sepolia. Mainnet needs a `kamui.kms-operator.v2` input with `"network": "mainnet"`, the pinned key ring `kamui-registry-admin-mainnet` (key `registry-admin`, version 1) and the pinned admin account. It is normally built with `operator.ts prepare` from the planner's output. See [Signing C1 and C2 with Cloud KMS](../../contracts/docs/mainnet-foundation-registry.md#signing-c1-and-c2-with-cloud-kms). On mainnet the tool decodes every call for the review and compares each `set_key` with the issuer's published key ([OPERATOR.md](OPERATOR.md#mainnet-decoded-review-and-issuer-check)). Those checks, like the call allowlist, apply only to signatures made through this tool: a principal that calls Cloud KMS directly with `cloudkms.signerVerifier` is not bound by them. Nothing here submits a mainnet transaction. The Sepolia dress-rehearsal key (`kamui-registry-admin-sepolia`, key `registry-admin`, version 1) gets the same checks through `--network sepolia` with a v2 input; keep its full key-version name in the private base file, as for mainnet.
 
 ## 3. Role handoff (manual, out of scope here)
 
-Moving `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` from the current AWS-backed admin account to the new GCP-backed account is a **separate, manual, reviewed on-chain step** performed by operators: deploy the new account, grant both roles to it, prove the new account can act, then renounce the old roles while the old AWS signer still works. Nothing in this tooling performs or automates that handoff. Do not retire the AWS key until the handoff is confirmed on-chain.
+Moving `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` from one admin account to another is a **separate, manual, reviewed on-chain step** performed by operators: deploy the new account, grant both roles to it, prove the new account can act, then renounce the old roles while the old signer still works. Nothing in this tooling performs or automates that handoff. Do not retire the old key until the handoff is confirmed on-chain.
 
 ## Tests
 

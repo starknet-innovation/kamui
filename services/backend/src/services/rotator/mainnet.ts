@@ -45,7 +45,7 @@ import {
 export const GOOGLE = ISSUERS[0];
 const STRK = 10n ** 18n;
 export const DEFAULT_MAX_FEE_FRI = 3n * STRK;
-/** The operator tooling's hard ceiling (infra/aws/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
+/** The operator tooling's hard ceiling (infra/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
 export const MAX_FEE_CEILING_FRI = 5n * STRK;
 
 /**
@@ -63,7 +63,7 @@ export type MainnetPins = { registry: string; registryClass: string; chain?: Key
 export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN, chain: 'SN_MAIN' };
 
 /**
- * The hosted Sepolia registry (infra/aws/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry,
+ * The hosted Sepolia registry (infra/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry,
  * deployed 11 December 2026 at block 19487744) and its class, the same JwkRegistry class as mainnet.
  * Public, on Sepolia.
  */

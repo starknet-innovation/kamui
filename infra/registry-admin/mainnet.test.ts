@@ -21,12 +21,12 @@ const SEPOLIA_RING = 'projects/kamui-test-project/locations/europe-west1/keyRing
 const AWS_ARN = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
 
 /** Synthetic k1 key behind a fake provider; counts every KMS access. */
-function fakeKey(keyId: string, kind: 'gcp' | 'aws' = 'gcp') {
+function fakeKey(keyId: string) {
   const secret = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(secret, false)).toString('hex')}`;
   let requests = 0;
   const provider: K1Provider = {
-    kind, keyId,
+    kind: 'gcp', keyId,
     async publicKey() { requests++; return publicKey; },
     async signDigest(digest) { requests++; return secp256k1.Signature.fromBytes(secp256k1.sign(digest, secret, { prehash: false })).toBytes('der'); },
   };
@@ -115,7 +115,7 @@ describe('explicit network', () => {
 
 describe('KMS digest known-answer test on SN_MAIN (same vector as the planner)', () => {
   test('the vector is the planner\'s, byte for byte', async () => {
-    const source = await Bun.file(`${import.meta.dir}/../../../services/backend/src/scripts/mainnet-registry-plan.test.ts`).text();
+    const source = await Bun.file(`${import.meta.dir}/../../services/backend/src/scripts/mainnet-registry-plan.test.ts`).text();
     expect(source).toContain(`const KAT_INVOKE_HASH = '${KAT_INVOKE_HASH}';`);
     expect(source).toContain("initializeCall(registry, [{ issuer: 0, aud: 'aud.apps.googleusercontent.com' }])");
   });
@@ -160,7 +160,7 @@ describe('a Sepolia key or chain cannot produce a mainnet signature, and the oth
     expect(asked).toBe(false); expect(k.requests()).toBe(0);
   });
   test('a Sepolia key ring, an AWS key or an unpinned public key cannot be a mainnet signer', () => {
-    const sep = fakeKey(SEPOLIA_RING), aws = fakeKey(AWS_ARN, 'aws'), other = fakeKey(MAINNET_RING);
+    const sep = fakeKey(SEPOLIA_RING), aws = fakeKey(AWS_ARN), other = fakeKey(MAINNET_RING);
     const base = { network: 'mainnet' as const, accountAddress: MAINNET_PINS.account, classHash: MAINNET_PINS.classHash,
       maxFeeFri: 1n, approve: async () => true };
     // Even with test pins carrying the same synthetic key, the ring name decides.
@@ -452,12 +452,12 @@ describe('mainnet calls are decoded exactly, or refused', () => {
   const refused = (call: Call, code = 'KMS_OPERATION_FORBIDDEN') => expect(() => decodeMainnetCalls([call])).toThrow(code);
 
   test('the encoding under test is the planner\'s, and the limb order is the registry\'s', async () => {
-    const backend = `${import.meta.dir}/../../../services/backend/src`;
+    const backend = `${import.meta.dir}/../../services/backend/src`;
     expect(await Bun.file(`${backend}/jwk/modulus.ts`).text())
       .toContain('Array.from({ length: LIMBS }, (_, i) => (n >> (LIMB_BITS * BigInt(i))) & mask)');
     expect(await Bun.file(`${backend}/scripts/mainnet-registry-plan.ts`).text())
       .toContain("calldata: CallData.compile([issuer, byteArray.byteArrayFromString(kid), ...limbs])");
-    expect(await Bun.file(`${import.meta.dir}/../../../contracts/src/jwt/types.cairo`).text())
+    expect(await Bun.file(`${import.meta.dir}/../../contracts/src/jwt/types.cairo`).text())
       .toMatch(/pub enum Issuer \{\s+Google,\s+Apple,\s+\}/);
   });
   test('decode(encode(jwk)) round-trips a real 2048-bit modulus, with the hash the registry emits', () => {

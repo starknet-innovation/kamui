@@ -24,10 +24,9 @@
         "@noble/hashes": "^2.4.0",
       },
     },
-    "infra/aws/registry-admin": {
+    "infra/registry-admin": {
       "name": "kamui-registry-admin",
       "dependencies": {
-        "@aws-sdk/client-kms": "3.1167.0",
         "@kamui/shared": "workspace:*",
         "@noble/curves": "2.4.0",
         "starknet": "10.8.0",
@@ -417,7 +416,7 @@
 
     "kamui-pepper-service": ["kamui-pepper-service@workspace:services/pepper"],
 
-    "kamui-registry-admin": ["kamui-registry-admin@workspace:infra/aws/registry-admin"],
+    "kamui-registry-admin": ["kamui-registry-admin@workspace:infra/registry-admin"],
 
     "lossless-json": ["lossless-json@4.3.4", "", {}, "sha512-zfmBtt+IgL7aiem9qNhAmW8/kZOVzA0Y219UNj/FN7p21hQ4ZOghT4y9FzxQAm/64e4wi4jR7lBXUXy2IrjaMA=="],
 

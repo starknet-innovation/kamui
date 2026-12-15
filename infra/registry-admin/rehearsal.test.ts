@@ -78,7 +78,8 @@ describe('key binding', () => {
     expect(() => assertKeyBinding('sepolia', key(SEPOLIA_RING, fakeKey(SEPOLIA_RING).publicKey, p.account))).toThrow('KMS_NETWORK_KEY_MISMATCH');
     // The rehearsal key cannot sign as another Sepolia account either.
     expect(() => assertKeyBinding('sepolia', key(SEPOLIA_RING, p.publicKey, '0x123'))).toThrow('KMS_NETWORK_KEY_MISMATCH');
-    expect(() => assertKeyBinding('sepolia', { ...key(SEPOLIA_RING, p.publicKey, p.account), kind: 'aws' })).toThrow('KMS_NETWORK_KEY_MISMATCH');
+    // A binding of any kind but Cloud KMS is refused (the type allows only 'gcp'; the check stays).
+    expect(() => assertKeyBinding('sepolia', { ...key(SEPOLIA_RING, p.publicKey, p.account), kind: 'aws' as 'gcp' })).toThrow('KMS_NETWORK_KEY_MISMATCH');
   });
   test('neither the rehearsal key nor its admin can be a mainnet signer', () => {
     const p = SEPOLIA_REHEARSAL_PINS;

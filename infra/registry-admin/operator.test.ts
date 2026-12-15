@@ -4,28 +4,24 @@ import { constants, hash } from 'starknet';
 import { mkdtemp, writeFile, chmod, symlink, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KmsK1Signer, type KmsPort } from './signer';
+import { KmsK1Signer, type K1Provider } from './signer';
 import { HttpReadRpc, OperatorRpcError, parseOperatorInput, preflight, reviewAndSign,
   readPrivateInput, reservePrivateOutput, safeStatus, type OperatorInput, type ReadRpc, type ReadMethod } from './operator';
 function fixture() {
   const secret = secp256k1.utils.randomSecretKey();
   const publicKey = `0x${Buffer.from(secp256k1.getPublicKey(secret, false)).toString('hex')}`;
-  const keyId = ['arn', 'aws', 'kms', 'eu-west-1', '0'.repeat(12), 'key/00000000-0000-0000-0000-000000000000'].join(':');
+  const keyId = 'projects/kamui-test-project/locations/europe-west1/keyRings/kamui-registry-admin-sepolia'
+    + '/cryptoKeys/registry-admin/cryptoKeyVersions/1';
   let kmsRequests = 0;
-  const kms: KmsPort = {
-    async getPublicKey() {
+  const kms: K1Provider = {
+    kind: 'gcp', keyId,
+    async publicKey() { kmsRequests++; return publicKey; },
+    async signDigest(digest) {
       kmsRequests++;
-      return { $metadata: {}, KeyId: keyId, KeySpec: 'ECC_SECG_P256K1', KeyUsage: 'SIGN_VERIFY',
-        SigningAlgorithms: ['ECDSA_SHA_256'],
-        PublicKey: Buffer.from('3056301006072a8648ce3d020106052b8104000a034200' + publicKey.slice(2), 'hex') };
-    },
-    async sign(_id, digest) {
-      kmsRequests++;
-      return { $metadata: {}, KeyId: keyId, SigningAlgorithm: 'ECDSA_SHA_256',
-        Signature: secp256k1.Signature.fromBytes(secp256k1.sign(digest, secret, { prehash: false })).toBytes('der') };
+      return secp256k1.Signature.fromBytes(secp256k1.sign(digest, secret, { prehash: false })).toBytes('der');
     },
   };
-  const input = parseOperatorInput({ schema: 'kamui.kms-operator.v1', region: 'eu-west-1', keyId, publicKey,
+  const input = parseOperatorInput({ schema: 'kamui.kms-operator.v1', provider: 'gcp', keyId, publicKey,
     accountAddress: '0x123', classHash: '0x456', maxFeeFri: '1000', rpcUrl: 'https://rpc.invalid',
     transaction: { kind: 'invoke', calls: [{ contractAddress: '0x789', entrypoint: 'set_key', calldata: ['1', '2'] }],
       details: { walletAddress: '0x123', cairoVersion: '1', chainId: constants.StarknetChainId.SN_SEPOLIA,

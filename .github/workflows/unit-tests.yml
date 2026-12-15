@@ -22,7 +22,7 @@ on:
       - 'services/pepper/**'
       - 'contracts/**'
       - 'presets/**'
-      - 'infra/aws/registry-admin/**'
+      - 'infra/registry-admin/**'
       - '!**/*.md'
       # The SDK tests read the agent skill, so a change to it runs them.
       - 'skills/**'
@@ -54,11 +54,11 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Typecheck
-        working-directory: infra/aws/registry-admin
+        working-directory: infra/registry-admin
         run: bun run typecheck
 
       - name: Test
-        working-directory: infra/aws/registry-admin
+        working-directory: infra/registry-admin
         run: bun test
 
   sdk:

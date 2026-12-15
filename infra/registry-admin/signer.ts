@@ -1,6 +1,4 @@
 /** Operator-only signer. No secret-key input, cloud KMS mutations, RPC or broadcast path. */
-import { KMSClient, GetPublicKeyCommand, SignCommand,
-  type GetPublicKeyCommandOutput, type SignCommandOutput } from '@aws-sdk/client-kms';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { hexToBytes } from '@noble/curves/utils.js';
 import { CallData, hash, stark, transaction,
@@ -11,23 +9,18 @@ import { CHAIN_ID, MAINNET_PINS, SEPOLIA_REHEARSAL_PINS, assertKeyBinding, decod
 const N = secp256k1.Point.Fn.ORDER;
 const MASK = (1n << 128n) - 1n;
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
-export interface KmsPort {
-  getPublicKey(keyId: string): Promise<GetPublicKeyCommandOutput>;
-  sign(keyId: string, digest: Uint8Array): Promise<SignCommandOutput>;
-}
 /**
  * Provider-neutral k1 backend. `publicKey` must validate the provider's key metadata and return the
  * uncompressed SEC1 point (`0x04` + x + y); `signDigest` signs the exact 32-byte digest and returns DER.
- * Implementations: `awsK1Provider` (below) and `gcpKmsProvider` (gcp-kms.ts).
+ * Implementation: `gcpKmsProvider` (gcp-kms.ts).
  */
 export interface K1Provider {
-  readonly kind: 'aws' | 'gcp';
+  readonly kind: 'gcp';
   /** Immutable key reference the provider is bound to; must equal `Config.keyId`. */
   readonly keyId: string;
   publicKey(): Promise<string>;
   signDigest(digest: Uint8Array): Promise<Uint8Array>;
 }
-export const AWS_KEY_ARN = /^arn:[a-z-]+:kms:[a-z0-9-]+:\d{12}:key\/[0-9a-f-]{36}$/;
 export interface Review {
   kind: 'invoke' | 'deploy'; network: Network; hash: string; account: string; chainId: string;
   maxFeeFri: string; details: InvocationsSignerDetails | DeployAccountSignerDetails; calls?: Call[];
@@ -43,52 +36,13 @@ export interface Config {
    * (networks.ts). A missing or unknown value is `KMS_NETWORK_REQUIRED`.
    */
   network: Network;
-  /** Immutable AWS key ARN (never an alias) or GCP key version name; stays in private local configuration. */
+  /** Immutable Cloud KMS key version name; stays in private local configuration. */
   keyId: string;
   /** Uncompressed SEC1 key (0x04 + x + y), independently checked against the account. */
   publicKey: string;
   accountAddress: string; classHash: string; maxFeeFri: bigint;
   /** Explicit review of each complete transaction, including query estimates. */
   approve: (review: Review) => Promise<boolean>;
-}
-export function awsKmsPort(region: string): KmsPort {
-  if (!region) throw new Error('KMS_REGION_REQUIRED');
-  const client = new KMSClient({ region, maxAttempts: 1 });
-  return {
-    getPublicKey: keyId => client.send(new GetPublicKeyCommand({ KeyId: keyId }),
-      { abortSignal: AbortSignal.timeout(15_000) }),
-    sign: (keyId, digest) => client.send(new SignCommand({ KeyId: keyId,
-      Message: digest, MessageType: 'DIGEST', SigningAlgorithm: 'ECDSA_SHA_256' }),
-      { abortSignal: AbortSignal.timeout(15_000) }),
-  };
-}
-/** Never SHA256 again or add an Ethereum personal-message prefix. */
-/** Wraps the AWS SDK port with the original metadata checks. Error codes are unchanged. */
-export function awsK1Provider(port: KmsPort, keyId: string): K1Provider {
-  if (!AWS_KEY_ARN.test(keyId)) throw new Error('KMS_CONFIG_INVALID');
-  return {
-    kind: 'aws', keyId,
-    async publicKey() {
-      let output: GetPublicKeyCommandOutput;
-      try { output = await port.getPublicKey(keyId); }
-      catch { throw new Error('KMS_PUBLIC_KEY_UNAVAILABLE'); }
-      if (output.KeyId !== keyId || output.KeySpec !== 'ECC_SECG_P256K1'
-        || output.KeyUsage !== 'SIGN_VERIFY' || !output.SigningAlgorithms?.includes('ECDSA_SHA_256')
-        || !output.PublicKey) throw new Error('KMS_KEY_METADATA_INVALID');
-      return spkiKey(output.PublicKey);
-    },
-    async signDigest(digest) {
-      let result: SignCommandOutput;
-      try { result = await port.sign(keyId, digest); }
-      catch { throw new Error('KMS_SIGN_UNAVAILABLE'); }
-      if (result.KeyId !== keyId || result.SigningAlgorithm !== 'ECDSA_SHA_256'
-        || !result.Signature) throw new Error('KMS_SIGNATURE_INVALID');
-      return result.Signature;
-    },
-  };
-}
-function isK1Provider(value: KmsPort | K1Provider): value is K1Provider {
-  return typeof (value as K1Provider).signDigest === 'function';
 }
 /**
  * Recovery parity (0/1) of a low-s signature against the pinned key. The KmsK1Admin account does not
@@ -160,12 +114,11 @@ export class KmsK1Signer implements SignerInterface {
   private readonly provider: K1Provider;
   /** The pins this signer is bound to: mainnet's, the Sepolia rehearsal's, or none (legacy Sepolia). */
   private readonly pins: MainnetPins | undefined;
-  /** An AWS `KmsPort` keeps the original behaviour; any `K1Provider` (e.g. GCP) is also accepted. */
-  constructor(kms: KmsPort | K1Provider, config: Config, options: SignerOptions = {}) {
+  constructor(kms: K1Provider, config: Config, options: SignerOptions = {}) {
     const network = parseNetwork(config?.network);
     if (!/^0x04[0-9a-f]{128}$/i.test(config.publicKey) || config.maxFeeFri <= 0n)
       throw new Error('KMS_CONFIG_INVALID');
-    this.provider = isK1Provider(kms) ? kms : awsK1Provider(kms, config.keyId);
+    this.provider = kms;
     if (this.provider.keyId !== config.keyId) throw new Error('KMS_CONFIG_INVALID');
     secp256k1.Point.fromHex(config.publicKey.slice(2)).assertValidity();
     felt(config.accountAddress); felt(config.classHash);

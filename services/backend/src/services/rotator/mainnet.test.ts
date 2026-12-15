@@ -118,7 +118,7 @@ const fakeKms = (publicKey = PUBLIC_KEY): ((v: string) => Secp256k1Kms) => (keyV
 
 describe('pins', () => {
   test('the pinned registry is the one the operator tooling pins (networks.ts MAINNET_PINS)', async () => {
-    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/aws/registry-admin/networks.ts`).text();
+    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/registry-admin/networks.ts`).text();
     const block = source.slice(source.indexOf('export const MAINNET_PINS'), source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     expect(BigInt(/\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_ADMIN));
     expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_PIN));
@@ -400,7 +400,7 @@ describe('key-writer mode on SN_SEPOLIA', () => {
   const SEPOLIA_ENV = { ...ENV, CHAIN_ID: 'SN_SEPOLIA', ROTATOR_REGISTRY_ADDRESS: SEPOLIA_REGISTRY_PIN };
 
   test('the Sepolia pin is the hosted Sepolia registry the operator tooling pins (networks.ts SEPOLIA_REHEARSAL_PINS)', async () => {
-    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/aws/registry-admin/networks.ts`).text();
+    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/registry-admin/networks.ts`).text();
     const block = source.slice(source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(SEPOLIA_REGISTRY_PIN));
     expect(SEPOLIA_KEY_WRITER_PINS).toEqual({ registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS, chain: 'SN_SEPOLIA' });
