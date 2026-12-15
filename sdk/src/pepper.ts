@@ -1,6 +1,6 @@
 // Pepper export: a recovery file a user can keep.
 //
-// The pepper service's key lives only in AWS KMS and has no backup (services/pepper/DESIGN.md,
+// The pepper service's key lives only in Cloud KMS and has no backup (services/pepper/DESIGN.md,
 // section 13). If it were ever lost, a user without a working device could not reach their
 // account again, unless they kept their pepper. This file is that copy.
 //

@@ -1,10 +1,9 @@
-// Reads the environment. PEPPER_KEY_SOURCE=env (development: the key comes from PEPPER_KEY_HEX),
-// kms (production on AWS: an AWS KMS HMAC key) or gcp-kms (production on Google Cloud: a Cloud
-// KMS HMAC key).
+// Reads the environment. PEPPER_KEY_SOURCE=env (development: the key comes from PEPPER_KEY_HEX)
+// or gcp-kms (production: a Cloud KMS HMAC key).
 import { inMemoryDeriver, keyCheckValue, KEY_BYTES, type PepperDeriver } from './derive';
 import { assertGcpPepperKey, GCP_KEY_VERSION, type GcpKeyInfo } from './gcp-kms';
 import { ISSUERS } from './jwt';
-import { assertPepperKey, macDeriver, macKeyCheckValue, type KmsKeyInfo, type MacClient } from './kms';
+import { macDeriver, macKeyCheckValue, type MacClient } from './mac';
 
 export type Env = Record<string, string | undefined>;
 
@@ -32,11 +31,26 @@ export function loadDeriver(env: Env): PepperDeriver {
   return inMemoryDeriver(key, number(env, 'PEPPER_KEY_VERSION', 1));
 }
 
-export type KeySource = 'env' | 'kms' | 'gcp-kms';
+export type KeySource = 'env' | 'gcp-kms';
+
+/**
+ * A configuration error whose message is a fixed string, safe to log: it names the setting and
+ * what to do, never a value read from the environment.
+ */
+export class PublicConfigError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
 
 export function keySource(env: Env): KeySource {
   const source = env.PEPPER_KEY_SOURCE ?? 'env';
-  if (source !== 'env' && source !== 'kms' && source !== 'gcp-kms') throw new Error('PEPPER_KEY_SOURCE must be env, kms or gcp-kms');
+  // The AWS KMS key holder was removed. Refuse the old setting by name, so a deployment that
+  // still has it stops at startup instead of running with another key.
+  if (source === 'kms') {
+    throw new PublicConfigError('key_source_kms_removed', 'PEPPER_KEY_SOURCE=kms (AWS KMS) is no longer supported; use gcp-kms');
+  }
+  if (source !== 'env' && source !== 'gcp-kms') throw new Error('PEPPER_KEY_SOURCE must be env or gcp-kms');
   return source;
 }
 
@@ -60,34 +74,10 @@ function requiredKeyCheck(env: Env, source: KeySource): string {
   return expected;
 }
 
-export function kmsSettings(env: Env): { keyId: string; region: string } {
-  const keyId = env.KMS_KEY_ID ?? '';
-  // An ARN names the account and Region, so an alias in the wrong place cannot be picked up.
-  if (!/^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/.test(keyId)) throw new Error('KMS_KEY_ID must be a KMS key ARN');
-  const region = env.AWS_REGION || keyId.split(':')[3]!;
-  return { keyId, region };
-}
-
 /**
- * The production deriver. Refuses to start unless the KMS key is the kind the design calls for
- * and PEPPER_KEY_CHECK matches it. The check is mandatory here: pointing the service at another
- * HMAC key would not fail by itself, it would give every user a different, empty account.
- */
-export async function loadKmsDeriver(
-  env: Env,
-  kms: { client: MacClient; describe(): Promise<KmsKeyInfo> },
-): Promise<{ deriver: PepperDeriver; key: KmsKeyInfo }> {
-  const expected = requiredKeyCheck(env, 'kms');
-  const key = await kms.describe();
-  assertPepperKey(key);
-  // Error text never includes the computed check value.
-  if ((await macKeyCheckValue(kms.client)) !== expected) throw new Error('PEPPER_KEY_CHECK does not match the KMS key');
-  return { deriver: macDeriver(kms.client, number(env, 'PEPPER_KEY_VERSION', 1)), key };
-}
-
-/**
- * The production deriver on Google Cloud. Same rule as loadKmsDeriver: the key must be the kind
- * the design calls for, and PEPPER_KEY_CHECK must match it, before anything is served.
+ * The production deriver. Refuses to start unless the Cloud KMS key is the kind the design calls
+ * for and PEPPER_KEY_CHECK matches it. The check is mandatory here: pointing the service at
+ * another HMAC key would not fail by itself, it would give every user a different, empty account.
  */
 export async function loadGcpKmsDeriver(
   env: Env,
