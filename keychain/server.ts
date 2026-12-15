@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
 const ROOT = `${import.meta.dir}/..`;
@@ -58,6 +59,13 @@ const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: proce
 const chain = chainProfile(process.env, deployments, production);
 if (chain.ignored.length) console.warn(`${chain.chain}: browser proving needs a class marked production in class-registry.ts, which pins its registry and PROVER_EXECUTOR_ADDRESS; ignoring ${chain.ignored.join(', ')}`);
 if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
+const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
+// On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
+// Apple button on a Google-only class would start sign-ins that can never prove.
+if (chain.chain === 'SN_MAIN' && chain.browserProving) {
+  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId });
+  if (setting) throw new Error(`CLASS_ISSUER_UNAVAILABLE ${setting}`);
+}
 // Public values only. The environment wins over the backend's files, which is how the browser
 // tests point the keychain at their own fakes.
 const config = {
@@ -73,7 +81,7 @@ const config = {
     ? need(process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID')
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
-  appleClientId: process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '',
+  appleClientId,
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.

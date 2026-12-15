@@ -7,8 +7,14 @@
 // when it is declared; mark it production only once its registry is the Foundation's,
 // initialized and loaded with keys, and its executor is deployed.
 
-/** A production entry also names the ProverExecutor proofs for this class go through. */
-export type ClassRegistry = { registry: string; production: boolean; executor?: string; note: string };
+/**
+ * A production entry also names the ProverExecutor proofs for this class go through, and the
+ * issuers whose keys and recovery audience its registry holds: sign-in with any other issuer would
+ * prove against a registry that has no key for it (UNKNOWN_KID), after the account may already
+ * have been deployed and paid for. No issuers listed means none.
+ */
+export type Issuer = 'google' | 'apple';
+export type ClassRegistry = { registry: string; production: boolean; executor?: string; issuers?: readonly Issuer[]; note: string };
 
 export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> = {
   // contracts/docs/mainnet-proof-final-class.md: Carlos's proof class and test registry. Never production.
@@ -24,6 +30,9 @@ export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> =
     registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
     production: true,
     executor: '0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67',
+    // C1 loaded Google's keys and audience only. Apple needs its audience pinned (runbook
+    // decision 5), whitelisted by governance and its keys written before it is listed here.
+    issuers: ['google'],
     note: 'Foundation class bound to the Foundation registry',
   },
 };
@@ -74,4 +83,23 @@ export function mainnetStartupRefusal(classHash: string | undefined, settings: R
     if (!setting) throw error;
     return { event: 'class_registry_mismatch', setting };
   }
+}
+
+/** The setting that names each issuer's recovery client. */
+const ISSUER_SETTINGS: Readonly<Record<Issuer, string>> = { google: 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID', apple: 'AUTHORIZED_APPLE_RECOVERY_CLIENT_ID' };
+
+/**
+ * The first issuer setting configured for an SN_MAIN class whose registry does not hold that
+ * issuer's keys (`issuers`), or null. A configured Apple client on a Google-only class would offer
+ * an Apple sign-in that can never prove: refuse to start instead. Classes that are not production,
+ * or not in the table, pass.
+ */
+export function mainnetIssuerRefusal(classHash: string | undefined, settings: Partial<Record<string, string | undefined>>, table: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): string | null {
+  const entry = mainnetClassRegistry(classHash, table);
+  // Only a production class proves; any other has no sign-in to protect.
+  if (!entry?.production) return null;
+  for (const [issuer, name] of Object.entries(ISSUER_SETTINGS) as [Issuer, string][]) {
+    if (settings[name] && !(entry.issuers ?? []).includes(issuer)) return name;
+  }
+  return null;
 }

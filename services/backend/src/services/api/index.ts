@@ -28,7 +28,7 @@ import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
-import { mainnetStartupRefusal } from '@kamui/shared/class-registry';
+import { mainnetIssuerRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
@@ -63,6 +63,28 @@ function loadPresetsFor(policy: FundingPolicy, chain: string): SponsoredPresets 
   return presets;
 }
 
+
+/**
+ * On mainnet the class decides the registry (class-registry.ts): a registry setting that names
+ * another one would have the gate and the watcher check a registry the accounts do not trust, a
+ * class the table does not know cannot be checked, and an issuer whose keys the registry does not
+ * hold would accept sign-ins that never prove. Each exits.
+ */
+function exitOnMainnetClassRefusal(chain: string) {
+  let refusal: ReturnType<typeof mainnetStartupRefusal>;
+  try {
+    refusal = mainnetStartupRefusal(accountClassHash(chain), {
+      SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
+      SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
+    });
+  } catch { log('error', 'account_class_unset', { chain }); process.exit(1); }
+  if (refusal) { log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain }); process.exit(1); }
+  // An issuer whose keys the class's registry does not hold (class-registry.ts `issuers`) would
+  // accept sign-ins that fail to prove, possibly after a paid deploy.
+  const issuerSetting = mainnetIssuerRefusal(accountClassHash(chain), { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID });
+  if (issuerSetting) { log('error', 'class_issuer_unavailable', { setting: issuerSetting, chain }); process.exit(1); }
+}
+
 async function main(): Promise<void> {
   try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
   try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
@@ -72,19 +94,7 @@ async function main(): Promise<void> {
   // Kamui: with CHAIN_ID set the api starts without the RPC and checks the chain in the background.
   const { chain, chainId, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
-  // On mainnet the class decides the registry (class-registry.ts): a registry setting that names
-  // another one would have the gate and the watcher check a registry the accounts do not trust, and
-  // a class the table does not know (say, newly declared but not yet added) cannot be checked.
-  if (chain === 'SN_MAIN') {
-    let refusal: ReturnType<typeof mainnetStartupRefusal>;
-    try {
-      refusal = mainnetStartupRefusal(accountClassHash(chain), {
-        SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
-        SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
-      });
-    } catch { log('error', 'account_class_unset', { chain }); process.exit(1); }
-    if (refusal) { log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain }); process.exit(1); }
-  }
+  if (chain === 'SN_MAIN') exitOnMainnetClassRefusal(chain);
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
   if (governanceFlag === 'true') {
