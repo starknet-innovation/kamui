@@ -222,10 +222,19 @@ describe('mainnet call allowlist', () => {
   });
   test('a role is granted only to the pinned holder, and to nobody while governance is not pinned', () => {
     const grant = (role: string, to: string): Call => ({ contractAddress: R, entrypoint: 'grant_role', calldata: [role, to] });
-    // The production pins name no governance account yet: C2 cannot be signed, whoever it names.
-    expect(MAINNET_PINS.governance).toBeUndefined();
-    expect(() => assertMainnetCalls(handoff)).toThrow('KMS_GOVERNANCE_UNPINNED');
-    expect(() => assertMainnetCalls([grant(REVOKER_ROLE, holder)])).toThrow('KMS_GOVERNANCE_UNPINNED');
+    // The production pins name the governance multisig, which also takes REVOKER_ROLE (decision 2).
+    const GOV = '0x23d9f61bfcff1288cfe381431d39253521a3d1c5230c0b30e289798490c391';
+    expect(BigInt(MAINNET_PINS.governance!)).toBe(BigInt(GOV));
+    expect(MAINNET_PINS.revoker).toBeUndefined();
+    expect(() => assertMainnetCalls([grant('0x0', GOV), grant(REVOKER_ROLE, GOV),
+      { contractAddress: R, entrypoint: 'renounce_role', calldata: [REVOKER_ROLE, A] },
+      { contractAddress: R, entrypoint: 'renounce_role', calldata: ['0x0', A] }])).not.toThrow();
+    expect(() => assertMainnetCalls(handoff)).toThrow('KMS_HOLDER_MISMATCH');
+    expect(() => assertMainnetCalls([grant(REVOKER_ROLE, holder)])).toThrow('KMS_HOLDER_MISMATCH');
+    // With no governance pin, no grant can be signed, whoever it names.
+    const unpinned: MainnetPins = { ...MAINNET_PINS, governance: undefined };
+    expect(() => assertMainnetCalls([grant('0x0', GOV)], unpinned)).toThrow('KMS_GOVERNANCE_UNPINNED');
+    expect(() => assertMainnetCalls([grant(REVOKER_ROLE, holder)], unpinned)).toThrow('KMS_GOVERNANCE_UNPINNED');
     // C1 does not wait for that pin.
     expect(() => assertMainnetCalls([...KAT_CALLS, setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N))], KAT_PINS)).not.toThrow();
     // With the pins set, each role goes to its own holder and to no other address.
