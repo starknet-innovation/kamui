@@ -16,13 +16,31 @@ if (process.argv[2] === '--format') {
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' });
 const base = git('merge-base', process.argv[2] ?? 'origin/main', 'HEAD').trim();
 const patterns = ['*.ts', '*.tsx'];
-const changed = git('diff', '--name-status', '-z', '--no-renames', '--diff-filter=AMT', base, '--', ...patterns).split(
-  '\0',
-);
-const files = new Map<string, boolean>();
-for (let i = 0; i + 1 < changed.length; i += 2) files.set(changed[i + 1]!, changed[i] === 'M');
+// Follow renames: a moved file is judged against its own previous version at the old path.
+const changed = git(
+  'diff',
+  '--name-status',
+  '-z',
+  '--find-renames',
+  '--diff-filter=AMRT',
+  base,
+  '--',
+  ...patterns,
+).split('\0');
+// Path now -> path at the base (undefined for a new file).
+const files = new Map<string, string | undefined>();
+for (let i = 0; i < changed.length - 1; ) {
+  const status = changed[i]!;
+  if (status.startsWith('R')) {
+    files.set(changed[i + 2]!, changed[i + 1]!);
+    i += 3;
+  } else {
+    files.set(changed[i + 1]!, status === 'M' ? changed[i + 1]! : undefined);
+    i += 2;
+  }
+}
 for (const path of git('ls-files', '-z', '--others', '--exclude-standard', '--', ...patterns).split('\0')) {
-  if (path) files.set(path, false);
+  if (path) files.set(path, undefined);
 }
 
 type Diagnostic = {
@@ -112,7 +130,7 @@ if (files.size) {
   try {
     const snapshots = new Map<string, Diagnostic[]>();
     const pairs = [];
-    for (const [path, existing] of files) {
+    for (const [path, previous] of files) {
       const snapshot = (contents: string) => {
         const name = `${snapshots.size}-${basename(path)}`;
         const diagnostics: Diagnostic[] = [];
@@ -120,7 +138,7 @@ if (files.size) {
         snapshots.set(name, diagnostics);
         return diagnostics;
       };
-      const before = existing ? snapshot(git('show', `${base}:${path}`)) : [];
+      const before = previous ? snapshot(git('show', `${base}:${previous}`)) : [];
       pairs.push({ path, before, after: snapshot(readSource(path)) });
     }
     for (const d of check(dir, snapshots.size)) snapshots.get(basename(d.location.path.file))!.push(d);

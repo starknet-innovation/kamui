@@ -1,10 +1,17 @@
 import { expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-function fixture(run: (write: (name: string, value: string) => void, check: (status: number) => string) => void) {
+function fixture(
+  run: (
+    write: (name: string, value: string) => void,
+    check: (status: number) => string,
+    git: (...args: string[]) => void,
+    cwd: string,
+  ) => void,
+) {
   const cwd = mkdtempSync(join(tmpdir(), 'kamui-quality-test-'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd });
   const write = (name: string, value: string) => writeFileSync(join(cwd, name), value);
@@ -22,7 +29,7 @@ function fixture(run: (write: (name: string, value: string) => void, check: (sta
     write('clean.ts', 'export const x = 1;\n');
     git('add', '.');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--no-gpg-sign', '-qm', 'Fixture');
-    run(write, check);
+    run(write, check, git, cwd);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -57,5 +64,18 @@ test('enforce formatting on adopted and new files, including untracked paths wit
     check(0);
     write('new file.ts', complex('newFunction', 21));
     expect(check(1)).toContain('newFunction has cognitive complexity 21');
+  });
+});
+
+test('a moved file is judged against its previous path', () => {
+  fixture((write, check, git, cwd) => {
+    // An unformatted legacy file with complexity 22, committed, then moved with git mv.
+    write('legacy.ts', `// legacy\nconst  spaced=1;\n${complex('legacy', 22)}`);
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--no-gpg-sign', '-qam', 'Legacy');
+    mkdirSync(join(cwd, 'moved'));
+    git('mv', 'legacy.ts', 'moved/legacy.ts');
+    check(0);
+    write('moved/legacy.ts', `// legacy\nconst  spaced=1;\n${complex('legacy', 23)}`);
+    expect(check(1)).toContain('moved/legacy.ts:3 legacy has cognitive complexity 23');
   });
 });
