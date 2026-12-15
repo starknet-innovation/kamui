@@ -34,3 +34,9 @@ test('service fields take priority over message text, and raw details survive', 
     expect(explain(error)).toEqual({ title: explain(new Error(legacy)).title, raw: message });
   }
 });
+
+test('a sign-in key the registry does not hold yet stops account creation, and says nothing was created', () => {
+  const expected = 'Kamui cannot create your account yet: your sign-in service is using a new key that Kamui has not registered. Nothing was created. Try again later.';
+  expect(explain(new KamuiServiceError('recovery', 'KEY_NOT_IN_REGISTRY', 409, { message: 'recover API: KEY_NOT_IN_REGISTRY' })).title).toBe(expected);
+  expect(explain(new Error('recover API: KEY_NOT_IN_REGISTRY')).title).toBe(expected);
+});

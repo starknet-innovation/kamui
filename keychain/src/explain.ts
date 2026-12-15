@@ -42,6 +42,7 @@ const CODES: Record<string, string> = {
   ACCOUNT_BUDGET_SPENT: 'Kamui has paid for as many transactions from your account as it allows for now. Try again in an hour.',
   DEPLOY_CAP: 'Kamui has created as many accounts as it can for now. Try again in an hour.',
   DEPLOY_DISABLED: 'Kamui is not creating new accounts right now. Try again later.',
+  KEY_NOT_IN_REGISTRY: 'Kamui cannot create your account yet: your sign-in service is using a new key that Kamui has not registered. Nothing was created. Try again later.',
   FUNDING_DISABLED: 'Kamui has paused paying for transactions. Try again later.',
   SPONSOR_DISABLED: 'Kamui has paused paying for transactions. Try again later.',
   SPENDING_PAUSED: 'Kamui has paused paying for transactions. Try again later.',
