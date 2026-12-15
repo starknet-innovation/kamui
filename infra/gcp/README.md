@@ -65,6 +65,8 @@ The PostgreSQL writer lease (`services/backend/POSTGRESQL.md`, "Exactly one API 
 4. **Deploy** the new revision (Terraform apply with the new image digest) while the service is still at zero instances, then scale back to one.
 5. **Verify** health and reads, then resume paid work as `services/backend/FUNDING.md` describes (stop the API again, `spending-control.ts --api-stopped resume`, start one API).
 
+**First connection at start.** The API, and the operator jobs, try the PostgreSQL connection up to five times when it times out or is refused (10 s each, with 1, 2, 4 and 8 s between attempts: about 65 s at most), logging `postgres_connect_retry` with the attempt and the error code. Before kamui#153 one failed connect made the new revision exit (`storage_startup_failed`, `ERR_POSTGRES_CONNECTION_TIMEOUT`) and left the network with no API until someone recovered it by hand. The Cloud Run startup probe for the API must allow at least 70 s. Another writer holding the lease (`POSTGRES_WRITER_ALREADY_RUNNING`), durability settings, and TLS or authentication refusals still fail at once.
+
 The same applies after a failure: if the API lost its writer lease (`postgres_writer_lease_lost`), failed to start, or an instance was replaced unexpectedly, scale to zero and complete steps 1 to 3 before letting any API start again, and reconcile uncertain recovery intents (`reconcile-recovery.ts`) as `services/backend/RECOVERY-JOBS.md` describes. Never run two API revisions at once, and never split traffic between revisions.
 
 ## Watcher: Cloud Run job `kamui-watcher-<net>`

@@ -4,7 +4,7 @@ import { RegistryStore, DEFAULT_REGISTRY_DB, type RegistryStorage } from '../ser
 import { PostgresRegistryStore } from '../services/registry/postgres-store';
 import { RecoveryJobs, type RecoveryJobsService } from '../services/recovery/jobs';
 import { PostgresRecoveryJobs } from '../services/recovery/postgres-store';
-import { acquirePostgresWriterLock, initializePostgres, storageBackend } from './postgres';
+import { acquirePostgresWriterLockWithRetry, initializePostgres, storageBackend } from './postgres';
 import { log } from '../log';
 
 export async function openBackendStorage(env: Record<string, string | undefined>, binding: string, onLeaseLost: () => void) {
@@ -20,7 +20,10 @@ export async function openBackendStorage(env: Record<string, string | undefined>
         async close() { recoveryJobs.close(); store.close(); } };
     } catch (error) { store.close(); throw error; }
   }
-  const lease = await acquirePostgresWriterLock(env.DATABASE_URL!, onLeaseLost);
+  // A connect that times out or is refused at startup is tried again (kamui#153), logged without the URL.
+  const lease = await acquirePostgresWriterLockWithRetry(env.DATABASE_URL!, onLeaseLost, process.env, {
+    onRetry: (attempt, code) => log('warn', 'postgres_connect_retry', { attempt, code }),
+  });
   const sql = lease.sql;
   try {
     await initializePostgres(sql);
