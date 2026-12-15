@@ -19,7 +19,7 @@ import {
   type ConnectOptions,
   type KeyValueStore,
 } from '../../sdk/src';
-import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, landPending, newWorld, selectorOf, signedBy, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, selectorOf, signedBy, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
 const OTHER_SITE = 'http://localhost:5198';
@@ -46,7 +46,7 @@ async function setup(context: BrowserContext): Promise<World> {
 async function signIn(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
 }
 
 /** An app on `from` sends the user to the keychain with a connect request. */
@@ -117,7 +117,7 @@ test.describe('signing in', () => {
     await expect(page.getByText('ends every session your sites have')).toBeVisible();
 
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(ACCOUNT)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
@@ -149,7 +149,7 @@ test.describe('signing in', () => {
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.recoverRequests).toHaveLength(1);
     expect(polls.length).toBeGreaterThanOrEqual(3);
     expect(polls.at(-1)).toEqual({ jobId: world.recoverRequests[0].jobId });
@@ -174,7 +174,7 @@ test.describe('signing in', () => {
 
     await signIn(page);
     await stale.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(stale.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(stale.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.issuerVisits).toBe(1);
     expect(world.owners).toHaveLength(1);
   });
@@ -227,7 +227,7 @@ test.describe('signing in', () => {
     // The key waiting here is used again, so a submission that lands late adds no second owner.
     await context.unroute(`${KEYCHAIN}/api/relay`, held);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.issuerVisits).toBe(2);
     expect(world.pepperRequests).toHaveLength(2);
     expect(world.pepperRequests[1].public_key).toBe(world.pepperRequests[0].public_key);
@@ -1672,7 +1672,7 @@ test.describe('signing in with a recovery file', () => {
     await choose(page, fileFor());
     await expect(page.locator('#recovery-file-note')).toContainText("Kamui's account lookup will not be asked");
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(ACCOUNT)).toBeVisible();
 
     expect(world.pepperRequests).toHaveLength(0);
@@ -1751,7 +1751,7 @@ test.describe('signing in with a recovery file', () => {
     // Starting again without a file works as usual.
     await page.getByRole('button', { name: 'Start again' }).click();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(1);
   });
 
@@ -1768,7 +1768,7 @@ test.describe('signing in with a recovery file', () => {
 
     // A refused file is not used: the sign-in that follows asks the pepper service.
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(1);
   });
 
@@ -1808,7 +1808,7 @@ test.describe('signing in with a recovery file', () => {
     expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
 
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(1);
   });
 
@@ -1828,7 +1828,7 @@ test.describe('signing in with Apple', () => {
     const world = await setup(context);
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(APPLE_ACCOUNT)).toBeVisible();
 
     // What Apple was asked: the token in the fragment, no scope, and the nonce that binds the
@@ -1853,7 +1853,7 @@ test.describe('signing in with Apple', () => {
     const world = await setup(context);
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download recovery file' }).click()]);
     const text = await readFile((await download.path())!, 'utf8');
     const file = parsePepperFile(text);

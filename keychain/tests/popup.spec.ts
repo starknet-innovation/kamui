@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACCOUNT, KEYCHAIN, installFakes, newWorld, type World } from './fakes';
+import { ACCOUNT, KEYCHAIN, installFakes, signingIn, newWorld, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -34,7 +34,7 @@ async function setup(context: BrowserContext, page: Page, { signedIn = true } = 
   if (signedIn) {
     await page.goto(`${KEYCHAIN}/`);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
   }
   await context.route(`${APP}/**`, (route) =>
     new URL(route.request().url()).pathname === '/app.js'

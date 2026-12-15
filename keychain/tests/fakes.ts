@@ -21,6 +21,16 @@ export const ACCOUNT = accountAddressFromLogin(CLASS_HASH, CLAIMS, PEPPER);
 export const APPLE_CLAIMS = { iss: 'https://appleid.apple.com', aud: 'test-apple-client', sub: 'apple-user-1' };
 export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, PEPPER);
 
+/**
+ * How long a wait for the account page after a whole sign-in may take. The 5 s default of
+ * `expect` covers one page step; a sign-in is many: the callback page loads, then the pepper
+ * request, the fake proof, the relay, the status polls (POLL_MS) and the account page's chain
+ * reads, about 25 requests that the test worker answers through `context.route`. With four
+ * workers on a CI runner this measured 4.8 s, so 5 s failed on load alone (keychain-tests run
+ * 49558958762). A sign-in that is stuck still fails here, well inside the 30 s test timeout.
+ */
+export const signingIn = { timeout: 15_000 };
+
 const selector = (name: string) => BigInt(hash.getSelectorFromName(name));
 const hex = (value: bigint | number) => `0x${BigInt(value).toString(16)}`;
 const same = (a: string, b: string) => BigInt(a) === BigInt(b);

@@ -4,7 +4,7 @@
 // the fakes do not run.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, finishConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { KEYCHAIN, installApp, installFakes, newWorld, type World } from './fakes';
+import { KEYCHAIN, installApp, installFakes, signingIn, newWorld, type World } from './fakes';
 
 const APP = 'http://localhost:5196';
 const OTHER_SITE = 'http://localhost:5195';
@@ -26,7 +26,7 @@ async function setup(context: BrowserContext): Promise<World> {
 async function signIn(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
 }
 
 /** An app on `from` sends the user to the keychain with a connect request. */

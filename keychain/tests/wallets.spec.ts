@@ -6,7 +6,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { ec, typedData as snip12 } from 'starknet';
 import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, guardianOpId, hexToBytes } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -68,7 +68,7 @@ test.describe('wallets as owners', () => {
     );
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     return world;
   }
 

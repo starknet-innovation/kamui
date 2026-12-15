@@ -6,7 +6,7 @@
 // class does.
 import { expect, test, type Page } from '@playwright/test';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginSignMessage, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
-import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
 
 const APP = 'http://localhost:5199';
@@ -25,7 +25,7 @@ test.describe('passkeys', () => {
   async function signInWithGoogle(page: Page) {
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
   }
 
   /** Answers the page's own confirmation. */
@@ -97,7 +97,7 @@ test.describe('passkeys', () => {
     const visits = world.issuerVisits;
     const recoveries = world.recoverRequests.length;
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
     await expect(page.getByText('You signed in with a passkey, so this device holds no recovery file.')).toBeVisible();
     expect(world.issuerVisits).toBe(visits);
@@ -177,12 +177,12 @@ test.describe('passkeys', () => {
     const fresh = await context.newPage();
     await fresh.goto('/');
     await fresh.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(fresh.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(fresh.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.owners).toHaveLength(2); // the forgotten key stays an owner on chain, and the new one joins it
 
     // The passkey ceremony runs, but the device key is kept: it is what this device signs with.
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText('This device was already signed in from another tab. Nothing was changed.')).toBeVisible();
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
     await expect(page.getByText('this passkey', { exact: true })).toHaveCount(0);
@@ -261,7 +261,7 @@ test.describe('passkeys', () => {
     await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
   });
 

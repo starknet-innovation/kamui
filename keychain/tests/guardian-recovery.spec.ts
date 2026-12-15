@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_KINDS } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, landHeldInitiation, moreWaysToSignIn, newWorld, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, signingIn, landHeldInitiation, moreWaysToSignIn, newWorld, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -78,7 +78,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('button', { name: 'Complete the recovery' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.guardianRecoveryRequests[1]!.action).toBe('finalize');
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
     await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
@@ -224,7 +224,7 @@ test.describe('guardian recovery', () => {
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
   });
 
@@ -299,7 +299,7 @@ test.describe('guardian recovery', () => {
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
   });
 
