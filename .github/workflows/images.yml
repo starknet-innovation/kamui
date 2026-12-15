@@ -166,27 +166,19 @@ jobs:
             echo "Base \`$tag\`: index \`$index\`, built from linux/amd64 \`$pinned\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Use build-push-action rather than a raw shell `docker buildx build` so the GitHub Actions
+      # cache backend receives its runtime credentials automatically.
       - name: Build
-        env:
-          IMAGE: ${{ matrix.image }}
-          DOCKERFILE: ${{ matrix.dockerfile }}
-          CONTEXT: ${{ matrix.context }}
-          BASE_BUILD_ARG: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
-          WRITE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: |
-          set -euo pipefail
-          cache_args=(--cache-from "type=gha,scope=${IMAGE}")
-          if [[ "$WRITE_CACHE" == 'true' ]]; then
-            cache_args+=(--cache-to "type=gha,mode=max,scope=${IMAGE}")
-          fi
-          docker buildx build --platform linux/amd64 \
-            --build-arg "$BASE_BUILD_ARG" \
-            --file "$DOCKERFILE" \
-            "${cache_args[@]}" \
-            --tag "kamui-${IMAGE}:ci" \
-            --load "$CONTEXT"
-          id=$(docker image inspect "kamui-${IMAGE}:ci" --format '{{.Id}}')
-          echo "Built image id \`$id\`" >> "$GITHUB_STEP_SUMMARY"
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          build-args: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
+          tags: kamui-${{ matrix.image }}:ci
+          load: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.image) || '' }}
 
       # Verify every runtime import resolves inside the built image (catches isolated-linker gaps).
       - name: Smoke-test runtime imports
@@ -195,6 +187,8 @@ jobs:
           ENTRY: ${{ matrix.entry }}
         run: |
           set -euo pipefail
+          id=$(docker image inspect "kamui-${IMAGE}:ci" --format '{{.Id}}')
+          echo "Built image id \`$id\`" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint bun "kamui-${IMAGE}:ci" \
             build "$ENTRY" --target=bun --outfile=/dev/null
 
