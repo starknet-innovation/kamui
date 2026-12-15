@@ -26,8 +26,11 @@ export default defineConfig({
     trace: process.env.CI ? 'retain-on-failure' : 'off',
   },
   projects: [
-    // The installed Chrome, so nothing has to be downloaded for it.
-    { name: 'chrome', use: { ...devices['Desktop Chrome'], ...(process.env.KAMUI_TEST_BUNDLED_CHROMIUM ? {} : { channel: 'chrome' }), launchOptions: { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: 'C.UTF-8' } } } },
+    // The installed Chrome, so nothing has to be downloaded for it. Playwright starts it with
+    // --disable-sync; a Chrome enrolled in cloud management (Chrome 159 and 160 on macOS) then
+    // crashes about 5 s after start, with or without a page. The profile is a new temporary
+    // one that is never signed in, so leaving sync on changes nothing for the tests.
+    { name: 'chrome', use: { ...devices['Desktop Chrome'], ...(process.env.KAMUI_TEST_BUNDLED_CHROMIUM ? {} : { channel: 'chrome' }), launchOptions: { ignoreDefaultArgs: ['--disable-sync'], env: { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: 'C.UTF-8' } } } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
   ],
