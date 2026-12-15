@@ -38,8 +38,8 @@ export interface MainnetPins {
   googleRecoveryAud: string;
   /**
    * The only account `grant_role(DEFAULT_ADMIN_ROLE, ..)` may name: the governance multisig
-   * (runbook decision 9). While it is unset, no role grant can be signed on mainnet, so C2 waits
-   * for this pin; C1 does not.
+   * (runbook decision 9). While it is unset, no role grant can be signed (`KMS_GOVERNANCE_UNPINNED`);
+   * C1 never needed it.
    */
   governance?: string;
   /** The only account `grant_role(REVOKER_ROLE, ..)` may name (decision 2). Defaults to `governance`. */
@@ -57,6 +57,10 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
   // OAuth client kamui-keychain-mainnet (runbook step C1).
   googleRecoveryAud: '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com',
+  // The governance multisig (decision 9): Argent Multisig 0.2.0, 2 of 3 Starknet signers, class
+  // 0x7aeca345…2594, deployed on 15 December 2026 (block 19545334). It also holds REVOKER_ROLE
+  // (decision 2), so `revoker` stays unset.
+  governance: '0x0023d9f61bfcff1288cfe381431d39253521a3d1c5230c0b30e289798490c391',
   maxFeeFri: 5n * STRK,
 });
 
