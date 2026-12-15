@@ -74,10 +74,9 @@
 // run checks the same writes again. A missing file is a first run; a malformed file, or one
 // written for another chain or registry, stops the job with exit code 1.
 //
-// The state file also holds the registry's class hash as of the boundary (version 3 of the file;
-// versions 1 and 2 are still read and are rewritten by the next successful run). Version 4 adds
-// `missing_keys`, when each published key not yet in the registry was first seen missing; it is
-// written only while there is such a key, otherwise the file stays version 3. A nonzero
+// The state file holds the class hash as of the boundary and the first sighting of
+// each missing key. Versions 1 through 3 are still read. Every write uses version 4,
+// with an empty missing_keys list when all keys are present. A nonzero
 // result can update missing keys on a v3/v4 checkpoint without advancing the boundary.
 //
 // The boundary also records the hash of its block. The next run first checks that the node still

@@ -98,7 +98,7 @@ export type RegistryEvent = {
   transactionHash: string;
 };
 
-type RawEvent = { keys: string[]; data: string[]; block_number?: number; transaction_hash?: string };
+export type RawEvent = { keys: string[]; data: string[]; block_number?: number; transaction_hash?: string };
 
 /** A `KeySet` or `KeyRemoved` event decoded, or null for any other event or a malformed one. */
 export function parseRegistryEvent(e: RawEvent): RegistryEvent | null {
@@ -122,7 +122,7 @@ export function parseRegistryEvent(e: RawEvent): RegistryEvent | null {
   }
 }
 
-type EventsProvider = {
+export type EventsProvider = {
   getEvents(filter: {
     address: string;
     from_block: { block_number: number };
