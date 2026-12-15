@@ -1,6 +1,7 @@
 // Authenticate a first deployment, without executing or proving the token on the server.
 import { accountAddress, deployCall, extractIdentity } from '../../social-account';
 import { verifyJwt } from '../../jwk/verification';
+import { storedKey } from '../../jwk/modulus';
 import { HttpError } from '../../http';
 import { HOUR } from '../../limiter';
 import { errorCode } from '../../log';
@@ -29,6 +30,11 @@ export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: Re
     // Existing accounts never need a token/pepper service call in the normal client flow.
     if (await isDeployed(ctx.provider, address)) return { address, identity, transaction_hash: '0x0' };
     if (ctx.deploysPerHour === 0) throw new HttpError(403, 'DEPLOY_DISABLED');
+    // A key the issuer signs with but the registry does not hold yet (a rotation not written yet)
+    // verifies here and fails the proof: refuse before paying for the deployment.
+    if (ctx.registryAddress && !(await storedKey({ provider: ctx.provider, registryContractAddress: ctx.registryAddress }, token.iss, token.kid))) {
+      throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
+    }
     await confirmPepper(req, ctx.pepper);
     if (!(await ctx.limiter.take(`deploy:${ip}`, 3, HOUR))) throw new HttpError(429, 'RATE_LIMITED');
     if (!(await ctx.limiter.take('deploy', ctx.deploysPerHour, HOUR))) throw new HttpError(429, 'DEPLOY_CAP');

@@ -226,6 +226,7 @@ The keychain's `recover API: <CODE>` errors. `/recover` and `/deploy` are retire
 | `WRONG_CLASS`, `ACCOUNT_NOT_DEPLOYED` | 400 | As on `/sponsor` |
 | `REVERTED: <reason>` | 400 | The relayer's `recover` call failed at the fee estimate or the send |
 | `DEPLOY_DISABLED` | 403 | Deployments are off on this backend |
+| `KEY_NOT_IN_REGISTRY` | 409 | The issuer key that signed the token is not in the account class's registry yet, so the proof would fail: nothing is deployed. Try again once the key is written |
 | `RECOVERY_JOB_NOT_FOUND` | 404 | No job with this id |
 | `IN_PROGRESS`, `JOB_CONFLICT` | 409 | A recovery for this account is already running, or the job id was used with another request |
 | `RECOVERY_INTENT_CHANGED` | 409 | Another request for the same job recorded its transaction first; read the job's status |

@@ -143,6 +143,23 @@ describe('pepper confirmation and deployment', () => {
     expect(seen.sent).toHaveLength(0);
   });
 
+  test('a new account whose token key is not in the class registry is refused before anything is paid for', async () => {
+    const registryCalls: string[] = [];
+    const absent = { ...context({ pepper: unreachable, registryAddress: '0x42' }) };
+    (absent.ctx.provider as any).getClassHashAt = async () => notDeployed();
+    (absent.ctx.provider as any).callContract = async (call: { contractAddress: string; entrypoint: string }) => {
+      registryCalls.push(`${call.contractAddress} ${call.entrypoint}`);
+      throw new Error('execution reverted: UNKNOWN_KID');
+    };
+    const run = await prepareDeployment({ ...request(await token()), keyProof: ['0x1', '0x2'] }, '203.0.113.1', absent.ctx);
+    expect(await status(run(fakeJournal()))).toBe('409 KEY_NOT_IN_REGISTRY');
+    expect(registryCalls).toEqual(['0x42 get_key']);
+    expect(absent.seen.sent).toHaveLength(0);
+    // With the key present the check passes and the next one (the pepper service) is reached.
+    (absent.ctx.provider as any).callContract = async () => Array(24).fill('0x1');
+    expect(await status(run(fakeJournal()))).toBe('502 PEPPER_SERVICE_UNAVAILABLE');
+  });
+
   test('pepper 0 is refused on mainnet even for an existing account', async () => {
     const { ctx } = context({ pepper: { serviceUrl: 'http://127.0.0.1:9', mainnet: true } });
     const zero = { ...request(await token()), pepper: '0x0' };

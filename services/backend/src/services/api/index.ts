@@ -28,7 +28,7 @@ import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
-import { mainnetIssuerRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
+import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
@@ -133,6 +133,7 @@ async function main(): Promise<void> {
       'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
       ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID } : {}),
     },
+    registryAddress: chain === 'SN_MAIN' ? mainnetClassRegistry(accountClassHash(chain))?.registry : undefined,
     deploysPerHour: number('DEPLOYS_PER_HOUR', 30),
     pepper: pepperSettings(chain, process.env.PEPPER_SERVICE_URL),
     jwks: new JwksCache(),
