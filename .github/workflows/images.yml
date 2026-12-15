@@ -168,6 +168,9 @@ jobs:
 
       # Use build-push-action rather than a raw shell `docker buildx build` so the GitHub Actions
       # cache backend receives its runtime credentials automatically.
+      # Deployable builds (GCP_PUSH == 'true') never import from the shared GHA cache so another
+      # workflow on main cannot influence an attested image; main only exports best-effort cache
+      # layers (ignore-error=true) for pull-request builds.
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -177,8 +180,8 @@ jobs:
           build-args: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
           tags: kamui-${{ matrix.image }}:ci
           load: true
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.image) || '' }}
+          cache-from: ${{ env.GCP_PUSH != 'true' && format('type=gha,scope={0}', matrix.image) || '' }}
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,ignore-error=true,scope={0}', matrix.image) || '' }}
 
       # Verify every runtime import resolves inside the built image (catches isolated-linker gaps).
       - name: Smoke-test runtime imports

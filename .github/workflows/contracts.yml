@@ -56,9 +56,9 @@ jobs:
           path: |
             ~/.cache/scarb
             contracts/target
-          key: scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions', 'contracts/Scarb.lock', 'contracts/Scarb.toml') }}
+          key: scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions') }}-${{ hashFiles('contracts/Scarb.lock') }}-${{ hashFiles('contracts/Scarb.toml') }}
           restore-keys: |
-            scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions', 'contracts/Scarb.lock') }}-
+            scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions') }}-${{ hashFiles('contracts/Scarb.lock') }}-
             scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions') }}-
 
       - name: scarb build
