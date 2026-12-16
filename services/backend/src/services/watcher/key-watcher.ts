@@ -63,7 +63,8 @@
 //   WATCHER_MISSING_KEY_GRACE_SECONDS (28800; 0 alerts on a missing key at once),
 //   <CHAIN>_REGISTRY_CLASS_HASH (optional), WATCHER_APPLE_KEYS (auto, on or off; default auto),
 //   AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID and AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional,
-//   comma-separated: audiences whose hashes a whitelist alert can then name).
+//   comma-separated: audiences whose hashes a whitelist alert can then name), RELAYER_ADDRESS
+//   (optional, --once only: after the pass, logs `relayer_balance` for a low-balance alert).
 //
 // A scheduled `--once` run without WATCHER_STATE_FILE knows nothing about earlier runs, so every
 // removed or replaced write is history to it: a bad key added and removed between two runs is
@@ -91,7 +92,24 @@ import { failureCode, failureName } from './alerts';
 import { ONCE_CHAIN_CONFIRM_MS, watcherConfig } from './config';
 import { watchOnce, watchOnceWithState } from './once';
 import { watchForever } from './poller';
+import { logRelayerBalance } from './relayer-balance';
 import type { WatcherDeps } from './types';
+
+/** One `--once` pass, with the durable boundary when WATCHER_STATE_FILE is set. Returns the exit code. */
+async function passOnce(deps: WatcherDeps, chain: string): Promise<number> {
+  const statePath = process.env.WATCHER_STATE_FILE || undefined;
+  try {
+    return (statePath ? await watchOnceWithState(deps, statePath, { chain, registryAddress: deps.registryAddress }) : await watchOnce(deps)).code;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : '';
+    if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
+      log('error', 'watcher_state_refused', { error: message });
+      return 1;
+    }
+    log('error', 'watcher_poll_failed', { error: failureName(e), code: failureCode(e) });
+    return 2;
+  }
+}
 
 async function main(): Promise<void> {
   const once = process.argv.includes('--once');
@@ -114,17 +132,9 @@ async function main(): Promise<void> {
     webhookUrl: process.env.WATCHER_WEBHOOK_URL || undefined,
   };
   if (once) {
-    const statePath = process.env.WATCHER_STATE_FILE || undefined;
-    let code = 2;
-    try {
-      ({ code } = statePath ? await watchOnceWithState(deps, statePath, { chain, registryAddress: deps.registryAddress }) : await watchOnce(deps));
-    } catch (e) {
-      const message = e instanceof Error ? e.message : '';
-      if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
-        log('error', 'watcher_state_refused', { error: message });
-        code = 1;
-      } else log('error', 'watcher_poll_failed', { error: failureName(e), code: failureCode(e) });
-    }
+    const code = await passOnce(deps, chain);
+    // After the pass, whatever it found: the balance is its own alert, not part of the exit code.
+    await logRelayerBalance(provider, chain, process.env.RELAYER_ADDRESS || undefined);
     process.exit(code);
   }
   await watchForever(deps, Number(process.env.WATCHER_POLL_SECONDS ?? 60) * 1000);
