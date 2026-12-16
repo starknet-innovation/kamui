@@ -11,7 +11,8 @@ import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFu
 import { metrics, resetMetrics } from '../../metrics';
 import { setLogSink } from '../../log';
 import { shortStringFelt } from '../../short-string';
-import { forgetRelayerNonce } from './transaction';
+import { forgetRelayerNonce, signedTransactionHash } from './transaction';
+import fixture from './fixtures/invoke-v3.json';
 
 const now=1_800_000_000,chainId='0x534e5f5345504f4c4941' as const,account='0x123',classHash='0x456';
 const window={executeBefore:now+600};
@@ -159,6 +160,28 @@ test('after the debit, only a relayer nonce the gateway refused releases the pai
   expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:'0xabc'});
   expect(memory.used('wallet',3_600_000)).toBe(1);
   expect(seen.sent).toBe(2);
+});
+
+test('after the debit, a gateway UNEXPECTED_ERROR the chain does not know releases the debit and the nonce',async()=>{
+  resetMetrics();
+  const {ctx}=context();const {funding,memory,released}=durableMemory();ctx.funding=funding;
+  const parsed=parseWalletManagement(signed(),chainId,now);
+  ctx.poolProbe={attempts:2,intervalMs:0,sleep:async()=>{}};
+  const signedNonces:unknown[]=[];
+  (ctx.relayer as any).getNonce=async()=>7n;
+  (ctx.relayer as any).getSignedTransaction=async(_call:unknown,details:{nonce?:bigint})=>{signedNonces.push(details.nonce);return{...fixture.transaction};};
+  let broadcastError:Error|null=rpcError(63,'upstream_write_rejected');
+  ctx.provider.invokeSignedTx=async(tx:any)=>{if(broadcastError)throw broadcastError;return{transaction_hash:signedTransactionHash(tx,chainId)};};
+  ctx.provider.getTransactionStatus=async()=>{throw rpcError(29);};
+  const previous=setLogSink(()=>{});
+  try {expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');} finally {setLogSink(previous);}
+  expect(released).toEqual([{kind:'wallet',id:parsed.debitId}]);
+  expect(memory.used('wallet',3_600_000)).toBe(0);
+  expect(metrics.sponsor.get({budget:'wallet',decision:'relayer_busy'})).toBe(1);
+  broadcastError=null;
+  expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:fixture.transaction_hash});
+  expect(signedNonces).toEqual([7n,7n]);
+  forgetRelayerNonce(ctx.relayer);
 });
 
 test('after the debit, relayer validation and funding failures and uncertain submissions stay debited',async()=>{

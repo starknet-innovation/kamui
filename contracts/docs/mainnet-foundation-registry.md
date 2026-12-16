@@ -501,9 +501,40 @@ The relayer the API signs with on mainnet (`RELAYER_SIGNER=gcp-kms`) was funded 
 
 Address: `0x7867e99dd8d7675ea74bb90ae13e41b5a95ee7dd9ad698a8430bc1834dfdfa4`, the one `relayer:kms describe` gives and the planner used for C2. After the deploy it holds no role on the registry (`has_role` is 0 for `DEFAULT_ADMIN_ROLE`, `KEY_WRITER_ROLE` and `REVOKER_ROLE`). The deploy's estimated maximum was 0.95 STRK.
 
-50 STRK is a first amount, not a sized budget. With the mainnet funding policy at zero and `DEPLOYS_PER_HOUR=0`, the relayer pays only for recoveries: guardian recovery calls cost about 2 STRK each on mainnet (`contracts/docs/mainnet-proof.md`), and a relayed Google proof has not been measured on mainnet yet. Top it up once the acceptance run gives that figure.
+50 STRK is a first amount, not a sized budget. The relayer pays for account deployments and recoveries; the first of each on mainnet cost 0.441 and 1.958 STRK (see [Go-live](#go-live-15-december-2026)). Guardian recovery calls cost about 2 STRK each (`contracts/docs/mainnet-proof.md`).
 
-What is still to do: deploy the mainnet services with this relayer, and onboard the rotator ([Onboarding the rotator](#onboarding-the-rotator-after-c2)). The class is marked production in `packages/shared/src/class-registry.ts`, with this registry and executor.
+The class is marked production in `packages/shared/src/class-registry.ts`, with this registry and executor.
+
+### Go-live (15 December 2026)
+
+The mainnet services went live on kamui `c11ce95` at 20:48 UTC, and sign-up opened at 21:02 UTC. The service facts below are as Kamui offchain reported them; the transactions were read on chain afterwards.
+
+- **Funding policy** v2, with `DEPLOYS_PER_HOUR=5`. The wallet budget (owner changes through `/wallet/sponsor`) and the sponsor budget (apps through `/sponsor`) are zero, by Adrien's decision.
+- **Checks after the deploy:** the `X-Forwarded-For` spoofing checks passed on both hosts. The alert test notification is still open.
+
+The first account, `0x7569d6ab1fee1f9c78959157a282bbd1aabf66e7ce9fa24e8b0b6133ea6b9f9`, is of the Foundation class `0x3d42ef38…edc7`. Both transactions came from the relayer:
+
+| Step | Transaction | Block (UTC) | Fee (STRK) | Read on chain |
+|---|---|---:|---:|---|
+| Deploy (`/deploy/authenticated`) | `0x55572a51187954fbd6d2e69790207aff2f0fdb47fbd6661a42f12f9bc2fff66` | 19561396 (21:03:25) | 0.441 | `SUCCEEDED`; the UDC's `ContractDeployed` for the account, deployer the relayer |
+| Browser-proved recovery relay (`/relay`) | `0x418739aadfa261198dc7852399899e2486e0bdc4be914eb4ad0e3f502d18d7c` | 19561478 (21:05:43) | 1.958 | `SUCCEEDED`; owner events from the account, the first with kind `STARK` |
+
+After these two the relayer's nonce is 3 and its balance 47.22 STRK. Right after sign-up the keychain's account page sent a change to `/wallet/sponsor` and got `403 FUNDING_DISABLED`, which is what a zero wallet budget does. Since PR #159 the API reports `wallet: false` on `GET /health/api`, and the page says before any click that account changes are refused.
+
+**Open with the wallet budget at zero:** a mainnet user cannot add a passkey, revoke a session or cancel a guardian recovery, because each is an owner change paid through `/wallet/sponsor`. A small non-zero wallet budget in the mainnet funding policy closes this.
+
+### The mainnet rotator (16 December 2026)
+
+The rotator's account was derived, deployed and funded as in [Onboarding the rotator](#onboarding-the-rotator-after-c2), step 1, each transaction confirmed by Adrien before it was sent from the dev wallet. Its key is Cloud KMS key ring `kamui-rotator-mainnet`, key `rotator`, version 1, with the KmsK1Admin class `0x2c3d6c69…aa0` and salt `kamui_rotator_v1`.
+
+| Step | Transaction | Block | Fee (STRK) | Checked after it landed |
+|---|---|---:|---:|---|
+| Deploy (UDC, from the dev wallet) | `0x048cdb442767cdf55c2fb30753d3e79e302644607bdebcf64274ab20e8488f27` | 19577178 | 0.066 | class `0x2c3d6c69…aa0`; `get_public_key` equals the KMS key's four limbs; nonce 0 |
+| Fund (20 STRK from the dev wallet) | `0x020f1ede52a4d4b86e79aeb00efe2bdd70b4f204dc78908a5122e6cf329d7822` | 19577207 | 0.037 | balance 20 STRK |
+
+Address: `0x3cff327a434b20136a20932447c21590e2a0ef4cac05e2687459d5d67eb00ba`, the one `infra/registry-admin/gcp-admin-key.ts describe` gives for that key, class and salt. It holds no role on the registry.
+
+Next, step 2: governance calls `propose_key_writer(0x3cff327a…00ba)` on the registry, one call from the 2-of-3 multisig, which its signers execute. The call is prepared and handed to them; until it lands, `pending_key_writer` reads `(0, 0)`. `grant_key_writer()` works 48 hours after the proposal's block timestamp.
 
 ## Sepolia dress rehearsal (10 December 2026)
 

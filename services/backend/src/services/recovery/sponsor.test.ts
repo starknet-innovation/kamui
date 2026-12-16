@@ -13,7 +13,8 @@ import {
 import { setLogSink } from '../../log';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { MAX_SPONSORED_CALLDATA, relayerRefusal, revertReason, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
-import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce, relayerSendOutcome } from './transaction';
+import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce, relayerSendOutcome, signedTransactionHash } from './transaction';
+import fixture from './fixtures/invoke-v3.json';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
@@ -204,6 +205,52 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(sent[6].details.nonce).toBe(32n);
+    forgetRelayerNonce(ctx.relayer);
+  });
+
+  test('a broadcast answer that is neither acceptance nor a refusal is settled by asking the chain for the transaction', async () => {
+    resetMetrics();
+    const { ctx, funding } = context({ anonymous: { txPerPeriod: 10 } });
+    ctx.chainId = fixture.chainId;
+    ctx.poolProbe = { attempts: 3, intervalMs: 0, sleep: async () => {} };
+    (ctx.relayer as any).getNonce = async () => 7n;
+    const signedNonces: unknown[] = [];
+    (ctx.relayer as any).getSignedTransaction = async (_call: unknown, details: { nonce?: bigint }) => { signedNonces.push(details.nonce); return { ...fixture.transaction }; };
+    let broadcastError: Error | null = null;
+    let chain: 'missing' | 'received' | 'down' = 'received';
+    const asked: string[] = [];
+    (ctx.provider as any).invokeSignedTx = async (tx: any) => { if (broadcastError) throw broadcastError; return { transaction_hash: signedTransactionHash(tx, fixture.chainId) }; };
+    (ctx.provider as any).getTransactionStatus = async (transactionHash: string) => {
+      asked.push(transactionHash);
+      if (chain === 'missing') throw rpc(29);
+      if (chain === 'down') throw new Error('socket hang up');
+      return { finality_status: 'RECEIVED' };
+    };
+    // A gateway that wraps its refusal in UNEXPECTED_ERROR (63): the chain has no such transaction, so the nonce (7) is handed back and the next send carries it.
+    broadcastError = rpc(63, 'upstream_write_rejected'); chain = 'missing';
+    const { result, lines } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
+    expect(result).toBe('503 RELAYER_BUSY');
+    expect(asked).toEqual([fixture.transaction_hash, fixture.transaction_hash, fixture.transaction_hash]);
+    const unsettled = lines.map((line) => JSON.parse(line)).find((entry) => entry.event === 'relayer_send_unsettled');
+    expect(unsettled).toMatchObject({ settled: 'absent', rpc_code: 63, rpc_data: 'upstream_write_rejected' });
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_busy' })).toBe(1);
+    // Nothing was sent, so the attempt's debit is released.
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    broadcastError = null;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(signedNonces).toEqual([7n, 7n]);
+    // The same answer while the chain already knows the transaction: it is in the pool, the nonce (8) stays taken.
+    broadcastError = rpc(63); chain = 'received';
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
+    broadcastError = null;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(signedNonces.slice(2)).toEqual([8n, 9n]);
+    // No answer from the chain either: the reservation (10) stands.
+    broadcastError = new Error('socket hang up'); chain = 'down';
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toThrow('socket hang up');
+    broadcastError = null;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(signedNonces.slice(4)).toEqual([10n, 11n]);
     forgetRelayerNonce(ctx.relayer);
   });
 

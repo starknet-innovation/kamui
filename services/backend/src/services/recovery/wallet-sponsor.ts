@@ -11,14 +11,16 @@ import { validateManagementCall } from './management';
 import { CONTRACT_BOUND, bad } from './management/shapes';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
-  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce'>>;
+  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'> & Partial<Pick<RpcProvider, 'invokeSignedTx' | 'getTransactionStatus'>>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce' | 'getSignedTransaction'>>;
   classHash: string;
   chainId: string;
+  /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
+  poolProbe?: PoolProbe;
   funding?: FundingController;
   paymaster?: SponsoredPaymaster;
   assertPaidAvailable?: () => void | Promise<void>;
@@ -120,14 +122,15 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     });
     // No refund after this boundary: an error can conceal a paid submission.
     if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
-    return sendWithRelayerNonce(ctx.relayer,relayerNonce,()=>ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n,...(relayerNonce===undefined?{}:{nonce:relayerNonce})}));
+    return sendRelayerCall(ctx.relayer,ctx.provider,ctx.chainId,relayerNonce,call,sendDetails(estimate.resourceBounds,relayerNonce),ctx.poolProbe);
   });
   } catch(error) {
-    if (!debited || !(error instanceof RpcError)) throw error;
+    if (!debited || !isRelayerAnswer(error)) throw error;
     // Past the debit only the relayer's send is left. A contract refusal keeps the account's
-    // reason; a relayer nonce the gateway refused sent nothing, so its paid nonce reservation is
-    // released for the retry; any other RPC failure may conceal a paid submission and stays debited.
-    const refusal=relayerRefusal(error,'wallet');
+    // reason; a relayer nonce the gateway refused, or a broadcast the chain does not know, sent
+    // nothing, so its paid nonce reservation is released for the retry; any other RPC failure may
+    // conceal a paid submission and stays debited.
+    const refusal=walletSendRefusal(error);
     if (!refusal) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
     if (refusal.decision==='relayer_busy' && !ctx.paymaster) {
       // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
@@ -136,6 +139,22 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     }
     throw refusal.error;
   }
+}
+
+/** The relayer's send details, with the reserved nonce when there is one. */
+type InvokeDetails = NonNullable<Parameters<Account['execute']>[1]>;
+function sendDetails(resourceBounds: InvokeDetails['resourceBounds'], nonce: bigint | undefined): InvokeDetails {
+  return { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) };
+}
+
+/** The relayer's own answer to a send: an RPC error, or a broadcast the chain does not know. */
+function isRelayerAnswer(error: unknown): error is RpcError | RelayerSendAbsent {
+  return error instanceof RpcError || error instanceof RelayerSendAbsent;
+}
+
+/** A broadcast the chain does not know sent nothing, like a refused relayer nonce. */
+function walletSendRefusal(error: RpcError | RelayerSendAbsent) {
+  return error instanceof RelayerSendAbsent ? { error, decision: 'relayer_busy' as const } : relayerRefusal(error, 'wallet');
 }
 
 /** Fixed-label telemetry only; no owner signature, calldata, nonce or account is logged. */

@@ -23,7 +23,7 @@ import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paym
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { type RecoverContext } from './recover';
-import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import type { FundingController, FundingDebit } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
@@ -35,6 +35,8 @@ export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'clas
   /** The reviewed presets and the chain, for apps that name a preset. Required when any does. */
   presets?: SponsoredPresets;
   chainId?: string;
+  /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
+  poolProbe?: PoolProbe;
 };
 
 /**
@@ -198,14 +200,16 @@ async function debitAndSend(ctx: SponsorContext, { account, execution, decide }:
     await ctx.assertPaidAvailable?.();
   });
   if (ctx.paymaster && execution) return ctx.paymaster.execute(account, execution);
-  return sendWithRelayerNonce(ctx.relayer, nonce, () =>
-    ctx.relayer.execute(call, { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }));
+  // The chain id names the transaction hash that an unsettled broadcast is asked about; without
+  // one, sendRelayerCall logs relayer_send_without_chain_id and falls back to execute().
+  return sendRelayerCall(ctx.relayer, ctx.provider, ctx.chainId, nonce, call, { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }, ctx.poolProbe);
 }
 
 async function handleSubmissionFailure(e: unknown, ctx: SponsorContext, attempt: string, decide: Approval['decide']): Promise<never> {
   // A node failure after the debit is rethrown as RPC_ERROR and stays debited: the
   // transaction may be in the pool.
-  const refusal = e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+  // A broadcast the chain does not know sent nothing: released and retried like a refused nonce.
+  const refusal = e instanceof RelayerSendAbsent ? { error: e, decision: 'relayer_busy' as const } : e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
   if (!refusal) throw e;
   if (refusal.decision === 'relayer_busy' && !ctx.paymaster) {
     // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
