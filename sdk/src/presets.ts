@@ -127,7 +127,9 @@ function chainProblems(value: unknown): string[] {
   const scope = value as Record<string, unknown>;
   if (!Array.isArray(scope.contracts) || scope.contracts.length === 0) return ['contracts must list at least one contract'];
   const addresses: string[] = [];
-  const problems = (scope.contracts as unknown[]).flatMap((contract) => contractProblems(contract, addresses));
+  const problems: string[] = [];
+  // for...of, not flatMap: a hole in a sparse array is visited as undefined and refused.
+  for (const contract of scope.contracts as unknown[]) problems.push(...contractProblems(contract, addresses));
   problems.push(...limitsProblems(scope.limits));
   if (problems.length) return problems;
 
@@ -177,9 +179,12 @@ function methodProblems(value: unknown, where: string, entrypoints: Set<string>)
 function limitsProblems(value: unknown): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return ['limits must be a list'];
-  return (value as unknown[])
-    .filter((limit) => !isSpendingLimit(limit))
-    .map(() => 'a spending limit needs token, maxPerCall and maxPerWindow as hex strings and windowSeconds as a positive integer');
+  const problems: string[] = [];
+  // for...of, not filter: a hole in a sparse array is visited as undefined and refused.
+  for (const limit of value as unknown[]) {
+    if (!isSpendingLimit(limit)) problems.push('a spending limit needs token, maxPerCall and maxPerWindow as hex strings and windowSeconds as a positive integer');
+  }
+  return problems;
 }
 
 function isSpendingLimit(value: unknown): boolean {

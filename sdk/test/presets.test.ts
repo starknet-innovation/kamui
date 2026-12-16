@@ -116,6 +116,14 @@ describe('preset format', () => {
     badLimit.chains.SN_SEPOLIA.limits = [{ token: STRK, maxPerCall: 1, maxPerWindow: '0x1', windowSeconds: 3600 }];
     expect(presetProblems(badLimit)[0]).toContain('a spending limit needs');
 
+    // Holes in sparse arrays are refused like any other entry that is not an object.
+    const sparseContracts = valid() as any;
+    sparseContracts.chains.SN_SEPOLIA.contracts = [, ...sparseContracts.chains.SN_SEPOLIA.contracts];
+    expect(presetProblems(sparseContracts)).toEqual(['SN_SEPOLIA: a contract entry is not an object']);
+    const sparseLimits = valid() as any;
+    sparseLimits.chains.SN_SEPOLIA.limits = new Array(1);
+    expect(presetProblems(sparseLimits)[0]).toContain('a spending limit needs');
+
     expect(presetProblems('nope')).toEqual(['a preset must be an object']);
     expect(() => parsePreset({ ...valid(), name: '' }, 'example-game')).toThrow('preset example-game: name must be');
   });
