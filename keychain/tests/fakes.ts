@@ -117,6 +117,8 @@ export type World = {
   recoveryNonce: number;
   lastInitiatedAt: number;
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
+  /** What /api/health/api answers for `wallet`: false as when the API's wallet budget is zero. */
+  walletChangesPaid?: boolean;
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -577,6 +579,10 @@ export async function installFakes(context: BrowserContext, world: World) {
     ownersChanged(world);
     return json(route, { jobId: request.jobId }, 202);
   });
+
+  await context.route(`${KEYCHAIN}/api/health/api`, async (route) =>
+    json(route, { ok: true, chain: 'SN_SEPOLIA', deploys: true, sponsor: true, wallet: world.walletChangesPaid ?? true, proving: 'browser' }),
+  );
 
   await context.route(`${KEYCHAIN}/api/recover/status`, async (route) => {
     return json(route, { status: 'succeeded', result: { transaction_hash: '0xaaa' } });

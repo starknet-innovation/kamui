@@ -66,6 +66,8 @@ export interface FundingController {
   sponsorRule?(appKey: string | null | undefined): SponsorRule | null;
   /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
   hasSponsorEnabled?(): boolean;
+  /** Whether the policy pays for owner management calls (`/wallet/sponsor`): global and wallet bounds all non-zero. Ignores a pause. */
+  hasWalletEnabled?(): boolean;
   debit(request: FundingDebit): Promise<void>;
   /**
    * Forgets the debit of an attempt whose transaction the gateway refused at admission (the
@@ -219,6 +221,14 @@ function assertWithinFeeCeiling(kind: FundingKind, scope: 'global' | 'operation'
   }
 }
 
+/** The same test `debit` makes before it counts anything: a zero in any field refuses with FUNDING_DISABLED. */
+const boundOpen = (bound: FundingLimit | undefined): boolean =>
+  !!bound && !!bound.txPerPeriod && !!bound.perAccountPerPeriod && !!bound.maxFeePerTx && !!bound.maxFeePerPeriod && !!bound.perAccountMaxFeePerPeriod;
+
+function walletEnabled(policy: FundingPolicy): boolean {
+  return boundOpen(policy.global) && boundOpen(policy.operations.wallet);
+}
+
 function verifyAppCredential(policy: FundingPolicy, appKey: string | null | undefined, credential: string | null | undefined): void {
   const app = appKey && APP_KEY.test(appKey) ? policy.apps[appKey] : undefined;
   // Hash before comparison; never retain or log the bearer. The app key is only an ID.
@@ -264,6 +274,10 @@ export class PostgresFunding implements FundingController {
 
   hasSponsorEnabled(): boolean {
     return Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
+  }
+
+  hasWalletEnabled(): boolean {
+    return walletEnabled(this.policy);
   }
 
   async debit(request: FundingDebit): Promise<void> {
@@ -434,6 +448,10 @@ export class MemoryFunding implements FundingController {
   hasSponsorEnabled(): boolean {
     return (!this.requireCredentials && (this.policy.anonymous?.txPerPeriod ?? 0) > 0)
       || Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
+  }
+
+  hasWalletEnabled(): boolean {
+    return walletEnabled(this.policy);
   }
 
   async debit(request: FundingDebit): Promise<void> {

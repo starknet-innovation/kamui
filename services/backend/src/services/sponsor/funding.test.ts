@@ -41,6 +41,23 @@ function sponsorContext(sql: SQL, p: FundingPolicy, execute: () => Promise<{ tra
   } as unknown as SponsorContext;
 }
 
+test('the wallet route counts as paid for only when the global and wallet bounds are all non-zero', () => {
+  const open: FundingPolicy = { ...policy(), operations: { ...policy().operations, wallet: bound() } };
+  expect(new MemoryFunding(policy()).hasWalletEnabled()).toBe(false);
+  expect(new MemoryFunding(open).hasWalletEnabled()).toBe(true);
+  expect(new PostgresFunding({} as SQL, open).hasWalletEnabled()).toBe(true);
+  // A pause is not a closed budget: it is reported by the refusal itself.
+  expect(new MemoryFunding(open, { paused: true }).hasWalletEnabled()).toBe(true);
+  for (const field of ['txPerPeriod', 'perAccountPerPeriod', 'maxFeePerTx', 'maxFeePerPeriod', 'perAccountMaxFeePerPeriod'] as const) {
+    const zero = typeof open.global[field] === 'bigint' ? 0n : 0;
+    expect(new MemoryFunding({ ...open, operations: { ...open.operations, wallet: { ...open.operations.wallet!, [field]: zero } } }).hasWalletEnabled()).toBe(false);
+    expect(new PostgresFunding({} as SQL, { ...open, global: { ...open.global, [field]: zero } }).hasWalletEnabled()).toBe(false);
+  }
+  const { wallet: _, ...withoutWallet } = open.operations;
+  expect(new MemoryFunding({ ...open, operations: withoutWallet }).hasWalletEnabled()).toBe(false);
+  expect(new MemoryFunding(disabledFundingPolicy()).hasWalletEnabled()).toBe(false);
+});
+
 test('funding policy is explicitly disabled by default and malformed configuration fails closed', () => {
   const off = disabledFundingPolicy();
   expect(off.global.txPerPeriod).toBe(0);

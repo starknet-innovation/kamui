@@ -148,6 +148,7 @@ export function buildApp(deps: AppDeps) {
         deploys: ctx.deploysPerHour > 0,
         pepper_service: Boolean(ctx.pepper.serviceUrl),
         sponsor: deps.sponsor.funding.hasSponsorEnabled?.() ?? true,
+        wallet: deps.sponsor.funding.hasWalletEnabled?.() ?? true,
         proving: 'browser',
       }),
     '/health/rotator': async () => json((await deps.health?.rotator?.()) ?? { ok: false, reason: 'not configured' }),

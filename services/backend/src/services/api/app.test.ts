@@ -183,7 +183,7 @@ describe('answers', () => {
       expect((await get('/nope')).status).toBe(404);
       expect((await get('/recover')).status).toBe(405);
       expect((await post('/health/api', {})).status).toBe(405);
-      expect(await (await get('/health/api')).json()).toMatchObject({ ok: true, chain: 'SN_SEPOLIA', sponsor: true });
+      expect(await (await get('/health/api')).json()).toMatchObject({ ok: true, chain: 'SN_SEPOLIA', sponsor: true, wallet: true });
     });
   });
 

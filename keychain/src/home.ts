@@ -11,7 +11,7 @@ import {
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
-import { accountActions, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
+import { accountActions, accountChangesPaid, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
 import { addPasskey } from './passkey-registration';
 import { ownerSubmission } from './owner-submission';
 import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
@@ -30,6 +30,9 @@ import { localTime, plural } from './time';
 const RETURN_WITHOUT_KEY = config.browserProving === false
   ? `getting back in needs a passkey added to the account, or guardian recovery (${signInServices()} sign-in is not available on this network yet)`
   : 'signing in again means verifying your sign-in again, which takes a few minutes';
+
+// Shown when the API says Kamui pays no fees for account changes (its wallet budget is zero).
+const ACCOUNT_CHANGES_UNPAID = 'Kamui is not paying the fees of changes to your account on this network for now, so adding a passkey, a wallet or a guardian, removing an owner and revoking a session are refused. Your account and its sessions keep working.';
 
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
@@ -338,9 +341,10 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // is not offered again; dropped once neither pending nor a guardian. Read once, here, for both
   // the checklist and the guardians section.
   const proposed = await loadGuardianCandidates();
-  const [account, guardianState] = await Promise.all([
+  const [account, guardianState, changesPaid] = await Promise.all([
     readAccount(reader, Boolean(ethereumProvider())),
     readGuardians(reader, record.account, proposed),
+    accountChangesPaid(config.apiUrl),
   ]);
   const { owners } = account;
   const actions = accountActions(
@@ -396,6 +400,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   const nodes: Node[] = [
     ...(done ? [done] : []),
     ...recovered,
+    ...(changesPaid ? [] : [el('p', ACCOUNT_CHANGES_UNPAID, 'warn')]),
     el('h2', 'Your account'),
     table([], [['Address', copyable(record.account)]]),
     ...protect.nodes,

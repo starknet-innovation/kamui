@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { OWNER_KINDS, type ConnectRequest } from '../sdk/src';
 import { sessionApproval, transactionApproval, messageApproval } from './src/approval-controller';
-import { accountActions, guardianCandidates, readAccount } from './src/home-controller';
+import { accountActions, accountChangesPaid, guardianCandidates, readAccount } from './src/home-controller';
 
 const record = { account: '0x1', chainId: '0x2', classHash: '0x3' };
 const request = { v: 1, id: '0x4', redirectUri: 'https://game.example/play' } as const;
@@ -173,4 +173,25 @@ test('guardian candidates retain active keys, drop stale proposals and reject ow
   expect(candidates.alreadyListed('device')).toBe(false);
   await expect(candidates.remember(owner, () => {})).rejects.toThrow('is an owner');
   expect(saved).toEqual([['wallet']]);
+});
+
+test('account changes count as unpaid only when the API says wallet: false', async () => {
+  const answer = (status: number, body: unknown) =>
+    (async () => Response.json(body, { status })) as unknown as typeof fetch;
+  const asked: string[] = [];
+  const recording = (async (url: string) => (
+    asked.push(url), Response.json({ wallet: false })
+  )) as unknown as typeof fetch;
+  expect(await accountChangesPaid('/api', recording)).toBe(false);
+  expect(asked).toEqual(['/api/health/api']);
+  expect(await accountChangesPaid('/api', answer(200, { ok: true, wallet: true }))).toBe(true);
+  // An API from before the field, an error answer, a body that is not JSON or no answer at all.
+  expect(await accountChangesPaid('/api', answer(200, { ok: true }))).toBe(true);
+  expect(await accountChangesPaid('/api', answer(503, { wallet: false }))).toBe(true);
+  expect(await accountChangesPaid('/api', (async () => new Response('<html>')) as unknown as typeof fetch)).toBe(true);
+  expect(
+    await accountChangesPaid('/api', (async () => {
+      throw new TypeError('offline');
+    }) as unknown as typeof fetch),
+  ).toBe(true);
 });

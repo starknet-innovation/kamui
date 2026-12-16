@@ -344,6 +344,24 @@ test.describe('passkeys', () => {
     expect(world.registryRequests.slice(asked).some((request) => request.action === 'list')).toBe(true);
   });
 
+  test('with Kamui paying no fees for account changes, the page says so before a change is refused', async ({ page }) => {
+    const unpaid = 'Kamui is not paying the fees of changes to your account on this network for now, so adding a passkey, a wallet or a guardian, removing an owner and revoking a session are refused. Your account and its sessions keep working.';
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByText(unpaid)).toHaveCount(0);
+
+    world.walletChangesPaid = false;
+    await page.reload();
+    await expect(page.getByText(unpaid)).toBeVisible({ timeout: 15_000 });
+    world.sponsorError = 'FUNDING_DISABLED';
+    await page.getByRole('button', { name: 'Replace this device\'s key with a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('alert')).toContainText('Kamui has paused paying for transactions.');
+    expect(world.kindOwners).toHaveLength(0);
+    expect(await vaultKeys(page)).toContain('device');
+  });
+
   test('a new account replaces its browser key with a passkey in one sponsored transaction, keeps its recovery file, and signs as the passkey', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
