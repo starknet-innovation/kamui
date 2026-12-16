@@ -11,6 +11,10 @@ import { jobState, transition, type Transition, type TerminalStatus, type NoFeeS
 export type Awaitable<T> = T | Promise<T>;
 /** A provider bound to one RPC endpoint, with no per-request fallback. */
 export type DropCheckProvider = Pick<RpcProvider, 'getTransactionReceipt' | 'getNonceForAddress'>;
+type Receipt = Awaited<ReturnType<RpcProvider['getTransactionReceipt']>>;
+type DropWatch =
+  | { phase: 'unknown'; hash: string; lastChecked: number }
+  | { phase: 'suspected'; hash: string; firstSeen: number; lastChecked: number };
 export type RecoveryRow = { id: string; fingerprint: string; account: string; state: string; finished_at: number | null; intent: string | null };
 /** How long a transaction must keep looking dropped before its job is finished. */
 export const DROP_CONFIRM_MS = 10 * 60_000;
@@ -121,64 +125,88 @@ export class RecoveryJobRunner {
       for (const id of [...this.dropWatch.keys()]) if (!open.has(id)) this.dropWatch.delete(id);
       for (const id of [...this.waitingReason.keys()]) if (!open.has(id)) this.waitingReason.delete(id);
     }
-    await Promise.all(rows.map(async (row) => {
-      if (this.active.has(row.id) || this.pendingAdmissions.has(row.id) || this.reconciling.has(row.id)) return;
-      this.reconciling.add(row.id);
-      try {
-        const step = transition(jobState(row), { type: 'orphaned' });
-        if (!await this.apply(row, step) || step.action !== 'reconcile') return;
-        const { intent } = step;
-        const state = { phase: 'reconciling', intent } as const;
-        let receipt;
-        try {
-          receipt = await provider.getTransactionReceipt(intent.transaction_hash);
-          // The transaction is visible again (even pre-confirmed): any drop window starts over.
-          this.dropWatch.delete(row.id);
-        }
-        catch (error) {
-          const notFound = error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND');
-          // Status polls pass no dropCheck: they must not reset or advance the drop window.
-          if (!notFound || !dropCheck) {
-            if (!notFound) this.dropWatch.delete(row.id);
-            this.noteWaiting(row.id, intent, undefined, errorCode(error));
-            return;
-          }
-          const now = this.now();
-          const previous = this.dropWatch.get(row.id);
-          const watch = previous?.hash === intent.transaction_hash ? previous : undefined;
-          if (watch && now - watch.lastChecked < DROP_CHECK_INTERVAL_MS) return;
-          const dropped = await this.checkDropped(intent, dropCheck);
-          if (dropped.state === 'found') {
-            this.dropWatch.delete(row.id);
-            receipt = dropped.receipt;
-          } else if (dropped.state === 'dropped') {
-            const firstSeen = watch?.phase === 'suspected' ? watch.firstSeen : now;
-            if (now - firstSeen < DROP_CONFIRM_MS) {
-              this.dropWatch.set(row.id, { phase: 'suspected', hash: intent.transaction_hash, firstSeen, lastChecked: now });
-              this.noteWaiting(row.id, intent, dropped.senderNonce, 'DROP_SUSPECTED');
-              return;
-            }
-            this.dropWatch.delete(row.id);
-            log('warn', 'recovery_transaction_dropped', { tx: intent.transaction_hash });
-            await this.apply(row, transition(state, { type: 'dropConfirmed' }));
-            return;
-          } else {
-            this.dropWatch.set(row.id, { phase: 'unknown', hash: intent.transaction_hash, lastChecked: now });
-            this.noteWaiting(row.id, intent, dropped.senderNonce, errorCode(error));
-            return;
-          }
-        }
-        if (!('finality_status' in receipt) || !['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'].includes(receipt.finality_status)) {
-          this.noteWaiting(row.id, intent, undefined, 'finality_status' in receipt ? String(receipt.finality_status) : 'NO_FINALITY');
-          return;
-        }
-        if ('execution_status' in receipt && receipt.execution_status === 'SUCCEEDED') {
-          await this.apply(row, transition(state, { type: 'accepted' }));
-        } else if ('execution_status' in receipt && receipt.execution_status === 'REVERTED') {
-          await this.apply(row, transition(state, { type: 'reverted' }));
-        }
-      } finally { this.reconciling.delete(row.id); }
-    }));
+    await Promise.all(rows.map((row) => this.reconcileRow(row, provider, dropCheck)));
+  }
+
+  private async reconcileRow(row: RecoveryRow, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined): Promise<void> {
+    if (this.active.has(row.id) || this.pendingAdmissions.has(row.id) || this.reconciling.has(row.id)) return;
+    this.reconciling.add(row.id);
+    try {
+      await this.reconcileOrphan(row, provider, dropCheck);
+    } finally { this.reconciling.delete(row.id); }
+  }
+
+  private async reconcileOrphan(row: RecoveryRow, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined): Promise<void> {
+    const step = transition(jobState(row), { type: 'orphaned' });
+    if (!await this.apply(row, step) || step.action !== 'reconcile') return;
+    const { intent } = step;
+    const read = await this.readReceipt(row, intent, provider, dropCheck);
+    if (read === null) return;
+    await this.settleReceipt(row, intent, read.receipt);
+  }
+
+  /** The journaled transaction's receipt, or null when this pass decides nothing more. */
+  private async readReceipt(row: RecoveryRow, intent: TransactionIntent, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined): Promise<{ receipt: Receipt } | null> {
+    try {
+      const receipt = await provider.getTransactionReceipt(intent.transaction_hash);
+      // The transaction is visible again (even pre-confirmed): any drop window starts over.
+      this.dropWatch.delete(row.id);
+      return { receipt };
+    }
+    catch (error) {
+      return this.receiptMissing(row, intent, error, dropCheck);
+    }
+  }
+
+  private async receiptMissing(row: RecoveryRow, intent: TransactionIntent, error: unknown, dropCheck: DropCheckProvider | undefined): Promise<{ receipt: Receipt } | null> {
+    const notFound = error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND');
+    // Status polls pass no dropCheck: they must not reset or advance the drop window.
+    if (!notFound || !dropCheck) {
+      if (!notFound) this.dropWatch.delete(row.id);
+      this.noteWaiting(row.id, intent, undefined, errorCode(error));
+      return null;
+    }
+    const now = this.now();
+    const previous = this.dropWatch.get(row.id);
+    const watch = previous?.hash === intent.transaction_hash ? previous : undefined;
+    if (watch && now - watch.lastChecked < DROP_CHECK_INTERVAL_MS) return null;
+    const dropped = await this.checkDropped(intent, dropCheck);
+    if (dropped.state === 'found') {
+      this.dropWatch.delete(row.id);
+      return { receipt: dropped.receipt };
+    }
+    if (dropped.state === 'dropped') {
+      await this.droppedSeen(row, intent, watch, now, dropped.senderNonce);
+      return null;
+    }
+    this.dropWatch.set(row.id, { phase: 'unknown', hash: intent.transaction_hash, lastChecked: now });
+    this.noteWaiting(row.id, intent, dropped.senderNonce, errorCode(error));
+    return null;
+  }
+
+  private async droppedSeen(row: RecoveryRow, intent: TransactionIntent, watch: DropWatch | undefined, now: number, senderNonce: bigint): Promise<void> {
+    const firstSeen = watch?.phase === 'suspected' ? watch.firstSeen : now;
+    if (now - firstSeen < DROP_CONFIRM_MS) {
+      this.dropWatch.set(row.id, { phase: 'suspected', hash: intent.transaction_hash, firstSeen, lastChecked: now });
+      this.noteWaiting(row.id, intent, senderNonce, 'DROP_SUSPECTED');
+      return;
+    }
+    this.dropWatch.delete(row.id);
+    log('warn', 'recovery_transaction_dropped', { tx: intent.transaction_hash });
+    await this.apply(row, transition({ phase: 'reconciling', intent } as const, { type: 'dropConfirmed' }));
+  }
+
+  private async settleReceipt(row: RecoveryRow, intent: TransactionIntent, receipt: Receipt): Promise<void> {
+    if (!('finality_status' in receipt) || !['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'].includes(receipt.finality_status)) {
+      this.noteWaiting(row.id, intent, undefined, 'finality_status' in receipt ? String(receipt.finality_status) : 'NO_FINALITY');
+      return;
+    }
+    const state = { phase: 'reconciling', intent } as const;
+    if ('execution_status' in receipt && receipt.execution_status === 'SUCCEEDED') {
+      await this.apply(row, transition(state, { type: 'accepted' }));
+    } else if ('execution_status' in receipt && receipt.execution_status === 'REVERTED') {
+      await this.apply(row, transition(state, { type: 'reverted' }));
+    }
   }
 
   /**
@@ -189,7 +217,7 @@ export class RecoveryJobRunner {
    * other answer, nothing is decided.
    */
   private async checkDropped(intent: TransactionIntent, dropCheck: DropCheckProvider | undefined):
-    Promise<{ state: 'dropped'; senderNonce: bigint } | { state: 'found'; receipt: Awaited<ReturnType<RpcProvider['getTransactionReceipt']>> } | { state: 'unknown'; senderNonce?: bigint }> {
+    Promise<{ state: 'dropped'; senderNonce: bigint } | { state: 'found'; receipt: Receipt } | { state: 'unknown'; senderNonce?: bigint }> {
     if (!dropCheck || !intent.sender_address || intent.nonce === undefined) return { state: 'unknown' };
     let senderNonce: bigint;
     try { senderNonce = BigInt(await dropCheck.getNonceForAddress(intent.sender_address, 'latest')); } catch { return { state: 'unknown' }; }
@@ -201,10 +229,7 @@ export class RecoveryJobRunner {
   }
 
   /** Unfinished jobs whose transaction looked dropped (firstSeen) and when each was last checked. */
-  private readonly dropWatch = new Map<string,
-    | { phase: 'unknown'; hash: string; lastChecked: number }
-    | { phase: 'suspected'; hash: string; firstSeen: number; lastChecked: number }
-  >();
+  private readonly dropWatch = new Map<string, DropWatch>();
   private readonly waitingReason = new Map<string, string>();
 
   /**

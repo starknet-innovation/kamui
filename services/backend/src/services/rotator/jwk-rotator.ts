@@ -126,39 +126,13 @@ const hex = (value: bigint) => '0x' + value.toString(16);
  */
 export async function syncOnce(ctx: Ctx, iss: string) {
   const mainnet = ctx.mainnet;
-  if (mainnet) {
-    if (iss !== GOOGLE.iss) throw new Error('ROTATOR_ISSUER_FORBIDDEN');
-    if (BigInt(ctx.registryContractAddress) !== BigInt(mainnet.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
-  }
+  if (mainnet) assertMainnetPins(ctx, mainnet, iss);
   const { keys, headers } = await (ctx.fetchJwks ?? (mainnet ? (i: string) => fetchJwksStrict(i) : fetchJwks))(iss);
-  let upToDateKeys: Map<string, bigint[]>;
-  if (mainnet) {
-    const { eligible, ineligible } = strictEligibleKeys(keys);
-    for (const { kid, reason } of ineligible) log('warn', 'issuer_key_ineligible', { iss, kid, reason });
-    upToDateKeys = eligible;
-  } else {
-    upToDateKeys = filterEligibleKeys(keys);
-  }
+  const upToDateKeys = mainnet ? strictUpToDateKeys(iss, keys) : filterEligibleKeys(keys);
   const issuer = ISSUERS.find((i) => i.iss === iss)!.variant;
 
-  // The latest event per kid: the hash of the last key set, or null after a removal.
-  const history = new Map<string, bigint | null | undefined>();
-  for (const event of await registryEvents(ctx.provider, ctx.registryContractAddress, ctx.fromBlock)) {
-    if (event.iss === iss) history.set(event.kid, event.kind === 'set' ? event.modulusHash : null);
-  }
-
-  const stored = new Map<string, bigint[] | null>();
-  for (const kid of new Set([...upToDateKeys.keys(), ...history.keys()])) {
-    const onChain = await storedKey(ctx, iss, kid);
-    stored.set(kid, onChain);
-    // Storage is what the accounts read, so storage wins; a disagreement still deserves a look.
-    const fromEvents = history.has(kid) ? history.get(kid) : null;
-    const fromStorage = onChain ? modulusHash(onChain) : null;
-    // undefined: the contract emitted no hash for that write, so there is nothing to compare.
-    if (fromEvents !== undefined && fromEvents !== fromStorage) {
-      log('error', 'registry_history_mismatch', { iss, kid, events_hash: fromEvents === null ? 'none' : hex(fromEvents), storage_hash: fromStorage === null ? 'none' : hex(fromStorage) });
-    }
-  }
+  const history = await latestHistory(ctx, iss);
+  const stored = await readStored(ctx, iss, new Set([...upToDateKeys.keys(), ...history.keys()]), history);
 
   const plan = planSync(upToDateKeys, stored);
   const kidCalldata = (kid: string) => byteArray.byteArrayFromString(kid);
@@ -194,6 +168,45 @@ export async function syncOnce(ctx: Ctx, iss: string) {
     log(plan.replace.length ? 'error' : 'info', 'registry_updated', { iss, added: plan.add.length, replaced: plan.replace.length, removed: plan.remove.length, tx });
   }
   return extractRefreshDelay(headers);
+}
+
+/** Mainnet: Google only, and only the pinned registry. */
+function assertMainnetPins(ctx: Ctx, mainnet: { registry: string }, iss: string): void {
+  if (iss !== GOOGLE.iss) throw new Error('ROTATOR_ISSUER_FORBIDDEN');
+  if (BigInt(ctx.registryContractAddress) !== BigInt(mainnet.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
+}
+
+/** Mainnet: the strict filter; each key it rejects is logged. */
+function strictUpToDateKeys(iss: string, keys: IssuerJwks['keys']): Map<string, bigint[]> {
+  const { eligible, ineligible } = strictEligibleKeys(keys);
+  for (const { kid, reason } of ineligible) log('warn', 'issuer_key_ineligible', { iss, kid, reason });
+  return eligible;
+}
+
+/** The latest event per kid: the hash of the last key set, or null after a removal. */
+async function latestHistory(ctx: Ctx, iss: string): Promise<Map<string, bigint | null | undefined>> {
+  const history = new Map<string, bigint | null | undefined>();
+  for (const event of await registryEvents(ctx.provider, ctx.registryContractAddress, ctx.fromBlock)) {
+    if (event.iss === iss) history.set(event.kid, event.kind === 'set' ? event.modulusHash : null);
+  }
+  return history;
+}
+
+/** What storage holds for each of `kids`; a disagreement with the event history is logged. */
+async function readStored(ctx: Ctx, iss: string, kids: Set<string>, history: Map<string, bigint | null | undefined>): Promise<Map<string, bigint[] | null>> {
+  const stored = new Map<string, bigint[] | null>();
+  for (const kid of kids) {
+    const onChain = await storedKey(ctx, iss, kid);
+    stored.set(kid, onChain);
+    // Storage is what the accounts read, so storage wins; a disagreement still deserves a look.
+    const fromEvents = history.has(kid) ? history.get(kid) : null;
+    const fromStorage = onChain ? modulusHash(onChain) : null;
+    // undefined: the contract emitted no hash for that write, so there is nothing to compare.
+    if (fromEvents !== undefined && fromEvents !== fromStorage) {
+      log('error', 'registry_history_mismatch', { iss, kid, events_hash: fromEvents === null ? 'none' : hex(fromEvents), storage_hash: fromStorage === null ? 'none' : hex(fromStorage) });
+    }
+  }
+  return stored;
 }
 
 /** Mainnet: additions only. Replacements and removals are reported, never sent. */

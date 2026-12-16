@@ -97,15 +97,8 @@ async function main(): Promise<void> {
   const once = process.argv.includes('--once');
   const provider = makeProvider();
   const { chain, confirmed } = await resolveChain(provider, process.env.CHAIN_ID, once ? 5_000 : undefined);
-  if (once) {
-    // A one-shot job must not report success without knowing which chain it read.
-    try { await confirmChainWithin(confirmed, ONCE_CHAIN_CONFIRM_MS); }
-    catch (e) {
-      const unconfirmed = e instanceof Error && e.message === 'CHAIN_UNCONFIRMED';
-      log('error', unconfirmed ? 'watcher_chain_unconfirmed' : 'wrong_chain', unconfirmed ? { timeout_ms: ONCE_CHAIN_CONFIRM_MS } : { detail: e instanceof Error ? e.message : 'UNKNOWN' });
-      process.exit(unconfirmed ? 2 : 1);
-    }
-  } else exitOnWrongChain(confirmed);
+  if (once) await confirmChainOrExit(confirmed);
+  else exitOnWrongChain(confirmed);
   const deps: WatcherDeps = {
     provider,
     registryAddress: env(`${chain}_REGISTRY_ADDRESS`),
@@ -113,21 +106,34 @@ async function main(): Promise<void> {
     ...watcherConfig(chain),
     webhookUrl: process.env.WATCHER_WEBHOOK_URL || undefined,
   };
-  if (once) {
-    const statePath = process.env.WATCHER_STATE_FILE || undefined;
-    let code = 2;
-    try {
-      ({ code } = statePath ? await watchOnceWithState(deps, statePath, { chain, registryAddress: deps.registryAddress }) : await watchOnce(deps));
-    } catch (e) {
-      const message = e instanceof Error ? e.message : '';
-      if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
-        log('error', 'watcher_state_refused', { error: message });
-        code = 1;
-      } else log('error', 'watcher_poll_failed', { error: failureName(e), code: failureCode(e) });
-    }
-    process.exit(code);
-  }
+  if (once) process.exit(await runOnce(deps, chain));
   await watchForever(deps, Number(process.env.WATCHER_POLL_SECONDS ?? 60) * 1000);
+}
+
+/** A one-shot job must not report success without knowing which chain it read. */
+async function confirmChainOrExit(confirmed: Promise<void>): Promise<void> {
+  try { await confirmChainWithin(confirmed, ONCE_CHAIN_CONFIRM_MS); }
+  catch (e) {
+    const unconfirmed = e instanceof Error && e.message === 'CHAIN_UNCONFIRMED';
+    log('error', unconfirmed ? 'watcher_chain_unconfirmed' : 'wrong_chain', unconfirmed ? { timeout_ms: ONCE_CHAIN_CONFIRM_MS } : { detail: e instanceof Error ? e.message : 'UNKNOWN' });
+    process.exit(unconfirmed ? 2 : 1);
+  }
+}
+
+/** One `--once` pass; returns its exit code. */
+async function runOnce(deps: WatcherDeps, chain: string): Promise<number> {
+  const statePath = process.env.WATCHER_STATE_FILE || undefined;
+  let code = 2;
+  try {
+    ({ code } = statePath ? await watchOnceWithState(deps, statePath, { chain, registryAddress: deps.registryAddress }) : await watchOnce(deps));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : '';
+    if (/^WATCHER_(STATE|REGISTRY)_[A-Z_]+$/.test(message)) {
+      log('error', 'watcher_state_refused', { error: message });
+      code = 1;
+    } else log('error', 'watcher_poll_failed', { error: failureName(e), code: failureCode(e) });
+  }
+  return code;
 }
 
 if (import.meta.main) void main().catch((e) => {

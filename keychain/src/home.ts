@@ -154,7 +154,7 @@ async function walletsSection(page: HomeAccount, resume: Resume): Promise<Node[]
 
 /** The "Guardians" part of the account page. */
 async function guardiansSection(page: HomeAccount, resume: Resume, proposed: GuardianCandidate[], state: GuardianState): Promise<Node[]> {
-  const { signing, record, reader, owners, actions, ethereumSupport } = page;
+  const { signing, record, reader, owners, actions } = page;
   const guardiansHeading = el('h2', 'Guardians');
   guardiansHeading.id = 'guardians';
   const nodes: Node[] = [guardiansHeading];
@@ -172,75 +172,90 @@ async function guardiansSection(page: HomeAccount, resume: Resume, proposed: Gua
     await showHome(signing, record, resume);
   };
 
-  if (state.recovery.active) {
-    nodes.push(
-      el('p', `Your guardians started a recovery of this account onto a new ${ownerKindName(state.recovery.newKind)}. It ${recoveryWords(state.recovery)}. If this is not you, cancel it: the new owner is then never added and every approval becomes worthless.`, 'warn'),
-      button('Cancel this recovery', async () => {
-        if (!(await ask('Cancel the recovery your guardians started? They can start another one after twelve hours.', 'Yes, cancel it'))) return false;
-        status('Cancelling the recovery…');
-        await send([guardianCalls.veto(record.account)], 'Recovery cancelled. Your sessions and guardians are unchanged; remove a guardian you no longer trust.');
-      }, true),
-    );
-  }
-
+  nodes.push(...recoveryNodes(state, record.account, send));
   nodes.push(el('p', `Guardians can recover this account together if you lose every owner: when enough of them approve, a new owner is added after ${RECOVERY_DAYS} days, unless you cancel. A guardian never signs for your account. Adding one takes 48 hours.`, 'note'));
-  if (state.guardians.length) {
-    const counted = everyWeightOne(state.guardians);
-    nodes.push(
-      table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
-        if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
-        status('Proposing the removal…');
-        await send([guardianCalls.proposeRemove(record.account, g.id)], 'Removal proposed. Come back in 24 hours to finish it.');
-      })])),
-      counted
-        ? el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note')
-        : el('p', `Your guardians do not all count the same: a recovery needs approvals whose weights add up to ${state.threshold}, out of ${totalWeight(state.guardians)} for all of them. This page changes the threshold only when every guardian has weight 1.`, 'note'),
-    );
-    // On chain the threshold is a summed weight. It is offered as "N of M guardians" only when
-    // every guardian weighs 1, where the two are the same thing.
-    for (let t = 1; counted && t <= state.guardians.length; t++) {
-      if (t === state.threshold || state.pending.some((p) => p.kind === 'threshold')) continue;
-      nodes.push(button(`Require ${t} of ${state.guardians.length}`, async () => {
-        if (!(await ask(`Require ${t} of ${state.guardians.length} guardians to approve a recovery? The change takes 48 hours and cancels any recovery in flight.`, 'Yes, change it'))) return false;
-        status('Proposing the threshold…');
-        await send([guardianCalls.proposeThreshold(record.account, t)], 'Change proposed. Come back in 48 hours to finish it.');
-      }));
-    }
-  } else {
-    nodes.push(el('p', 'Your account has no guardians.', 'note'));
-  }
+  nodes.push(...guardianListNodes(state, record.account, send));
+  nodes.push(...pendingGuardianNodes(state, send));
+  if (state.guardians.length < MAX_GUARDIANS) nodes.push(...addGuardianButtons(page, wallets, candidates.alreadyListed, propose));
+  return nodes;
+}
 
-  for (const p of state.pending) {
+type SendCalls = (calls: Call[], done: string) => Promise<void>;
+
+/** The warning and the cancel button while guardians recover this account. */
+function recoveryNodes(state: GuardianState, account: string, send: SendCalls): Node[] {
+  if (!state.recovery.active) return [];
+  return [
+    el('p', `Your guardians started a recovery of this account onto a new ${ownerKindName(state.recovery.newKind)}. It ${recoveryWords(state.recovery)}. If this is not you, cancel it: the new owner is then never added and every approval becomes worthless.`, 'warn'),
+    button('Cancel this recovery', async () => {
+      if (!(await ask('Cancel the recovery your guardians started? They can start another one after twelve hours.', 'Yes, cancel it'))) return false;
+      status('Cancelling the recovery…');
+      await send([guardianCalls.veto(account)], 'Recovery cancelled. Your sessions and guardians are unchanged; remove a guardian you no longer trust.');
+    }, true),
+  ];
+}
+
+/** The guardians table, the threshold, and the buttons that change it. */
+function guardianListNodes(state: GuardianState, account: string, send: SendCalls): Node[] {
+  if (!state.guardians.length) return [el('p', 'Your account has no guardians.', 'note')];
+  const counted = everyWeightOne(state.guardians);
+  const nodes: Node[] = [
+    table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
+      if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
+      status('Proposing the removal…');
+      await send([guardianCalls.proposeRemove(account, g.id)], 'Removal proposed. Come back in 24 hours to finish it.');
+    })])),
+    counted
+      ? el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note')
+      : el('p', `Your guardians do not all count the same: a recovery needs approvals whose weights add up to ${state.threshold}, out of ${totalWeight(state.guardians)} for all of them. This page changes the threshold only when every guardian has weight 1.`, 'note'),
+  ];
+  // On chain the threshold is a summed weight. It is offered as "N of M guardians" only when
+  // every guardian weighs 1, where the two are the same thing.
+  for (let t = 1; counted && t <= state.guardians.length; t++) {
+    if (t === state.threshold || state.pending.some((p) => p.kind === 'threshold')) continue;
+    nodes.push(button(`Require ${t} of ${state.guardians.length}`, async () => {
+      if (!(await ask(`Require ${t} of ${state.guardians.length} guardians to approve a recovery? The change takes 48 hours and cancels any recovery in flight.`, 'Yes, change it'))) return false;
+      status('Proposing the threshold…');
+      await send([guardianCalls.proposeThreshold(account, t)], 'Change proposed. Come back in 48 hours to finish it.');
+    }));
+  }
+  return nodes;
+}
+
+/** A guardian change that is proposed: a button once it can be completed, a note until then. */
+function pendingGuardianNodes(state: GuardianState, send: SendCalls): Node[] {
+  return state.pending.map((p) => {
     const what = p.kind === 'add' ? `Adding ${p.label} as a guardian` : p.kind === 'remove' ? `Removing ${p.label}` : `Requiring ${p.label}`;
-    nodes.push(
-      p.ready
-        ? button(`Finish: ${what[0]!.toLowerCase()}${what.slice(1)}`, async () => {
-            status('Completing the change…');
-            await send([p.execute], 'Change completed.');
-          })
-        : el('p', `${what} is proposed; it can be completed ${inWords(p.op.validAfter)}.`, 'note'),
-    );
-  }
+    return p.ready
+      ? button(`Finish: ${what[0]!.toLowerCase()}${what.slice(1)}`, async () => {
+          status('Completing the change…');
+          await send([p.execute], 'Change completed.');
+        })
+      : el('p', `${what} is proposed; it can be completed ${inWords(p.op.validAfter)}.`, 'note');
+  });
+}
 
-  if (state.guardians.length < MAX_GUARDIANS) {
-    for (const wallet of wallets) {
-      const label = `${wallet.name} (Starknet wallet)`;
-      if (candidates.alreadyListed(label)) continue;
-      nodes.push(button(`Add ${label} as a guardian`, async () => {
-        if (!(await ask(`Add ${label} as a guardian? It signs one message now to show it can approve a recovery, and will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
-        status(`${wallet.name} shares its account…`);
-        await propose(await starknetWalletGuardian(wallet, record.chainId, record.account));
-      }));
-    }
-    if (ethereumSupport === 'supported') {
-      nodes.push(button('Add an Ethereum wallet as a guardian', async () => {
-        if (!(await ask('Add your Ethereum wallet as a guardian? It signs one message now so its key is known, and can then recover your account together with the other guardians, after 48 hours.', 'Yes, add it'))) return false;
-        status('The Ethereum wallet reveals its key…');
-        const c = await ethereumWalletGuardian(record.account);
-        if (!c) throw new Error('No Ethereum wallet was found.');
-        await propose(c);
-      }));
-    }
+/** The buttons that propose a Starknet or an Ethereum wallet as a guardian. */
+function addGuardianButtons(page: HomeAccount, wallets: Awaited<ReturnType<typeof starknetWallets>>, alreadyListed: (label: string) => boolean, propose: (c: GuardianCandidate) => Promise<void>): Node[] {
+  const { record, ethereumSupport } = page;
+  const nodes: Node[] = [];
+  for (const wallet of wallets) {
+    const label = `${wallet.name} (Starknet wallet)`;
+    if (alreadyListed(label)) continue;
+    nodes.push(button(`Add ${label} as a guardian`, async () => {
+      if (!(await ask(`Add ${label} as a guardian? It signs one message now to show it can approve a recovery, and will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
+      status(`${wallet.name} shares its account…`);
+      await propose(await starknetWalletGuardian(wallet, record.chainId, record.account));
+    }));
+  }
+  if (ethereumSupport === 'supported') {
+    nodes.push(button('Add an Ethereum wallet as a guardian', async () => {
+      if (!(await ask('Add your Ethereum wallet as a guardian? It signs one message now so its key is known, and can then recover your account together with the other guardians, after 48 hours.', 'Yes, add it'))) return false;
+      status('The Ethereum wallet reveals its key…');
+      const c = await ethereumWalletGuardian(record.account);
+      if (!c) throw new Error('No Ethereum wallet was found.');
+      await propose(c);
+    }));
   }
   return nodes;
 }

@@ -173,36 +173,48 @@ function forbidden(): never { throw new Error('ROTATOR_CALL_FORBIDDEN'); }
  */
 export function assertKeyWriterCalls(calls: Call[], registry: string): void {
   if (!Array.isArray(calls) || calls.length === 0) forbidden();
-  for (const call of calls) {
-    if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
-    if (call.entrypoint !== 'set_key') forbidden();
-    let data: bigint[];
-    try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
-    let i = 0;
-    const next = () => (i < data.length ? data[i++]! : forbidden());
-    if (next() !== BigInt(GOOGLE.variant)) forbidden();
-    // kid: ByteArray [full words, ...words, pending word, pending length], printable ASCII, no spaces.
-    const words = next();
-    if (words > 16n) forbidden();
-    const bytes: number[] = [];
-    const push = (word: bigint, size: number) => {
-      if (word >> BigInt(8 * size) !== 0n) forbidden();
-      for (let b = size - 1; b >= 0; b--) bytes.push(Number((word >> BigInt(8 * b)) & 0xffn));
-    };
-    for (let w = 0n; w < words; w++) push(next(), 31);
-    const pending = next(), size = next();
-    if (size >= 31n) forbidden();
-    push(pending, Number(size));
-    if (bytes.length === 0 || bytes.some((byte) => byte < 0x21 || byte > 0x7e)) forbidden();
-    let n = 0n;
-    for (let limb = 0; limb < 24; limb++) {
-      const value = next();
-      if (value < 0n || value >> 96n !== 0n) forbidden();
-      n |= value << (96n * BigInt(limb));
-    }
-    if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
-    if (i !== data.length) forbidden();
+  for (const call of calls) assertKeyWriterCall(call, registry);
+}
+
+/** One call of assertKeyWriterCalls: `set_key` on `registry`, then its calldata read to the end. */
+function assertKeyWriterCall(call: Call, registry: string): void {
+  if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
+  if (call.entrypoint !== 'set_key') forbidden();
+  let data: bigint[];
+  try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
+  let i = 0;
+  const next = () => (i < data.length ? data[i++]! : forbidden());
+  if (next() !== BigInt(GOOGLE.variant)) forbidden();
+  assertKidByteArray(next);
+  assertModulusLimbs(next);
+  if (i !== data.length) forbidden();
+}
+
+/** kid: ByteArray [full words, ...words, pending word, pending length], printable ASCII, no spaces. */
+function assertKidByteArray(next: () => bigint): void {
+  const words = next();
+  if (words > 16n) forbidden();
+  const bytes: number[] = [];
+  const push = (word: bigint, size: number) => {
+    if (word >> BigInt(8 * size) !== 0n) forbidden();
+    for (let b = size - 1; b >= 0; b--) bytes.push(Number((word >> BigInt(8 * b)) & 0xffn));
+  };
+  for (let w = 0n; w < words; w++) push(next(), 31);
+  const pending = next(), size = next();
+  if (size >= 31n) forbidden();
+  push(pending, Number(size));
+  if (bytes.length === 0 || bytes.some((byte) => byte < 0x21 || byte > 0x7e)) forbidden();
+}
+
+/** 24 u96 limbs of an odd 2048-bit modulus. */
+function assertModulusLimbs(next: () => bigint): void {
+  let n = 0n;
+  for (let limb = 0; limb < 24; limb++) {
+    const value = next();
+    if (value < 0n || value >> 96n !== 0n) forbidden();
+    n |= value << (96n * BigInt(limb));
   }
+  if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
 }
 
 type BoundsLike = Record<'l1_gas' | 'l2_gas' | 'l1_data_gas', { max_amount: unknown; max_price_per_unit: unknown }>;

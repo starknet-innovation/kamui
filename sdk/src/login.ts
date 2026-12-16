@@ -210,6 +210,75 @@ function failRecovery(answer: { error?: unknown } | null, response: Response, jo
   throw serviceRefusal('recovery', response, answer?.error, status, hint);
 }
 
+/** Posts JSON and reads the answer, both bounded by `ms`, even if an injected transport ignores the signal. */
+async function postRecoveryJson(send: Fetch, url: string, body: unknown, ms: number) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('recover API: request timed out'));
+    }, ms);
+  });
+  try {
+    return await Promise.race([timedOut, (async () => {
+      const response = await send(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body), signal: controller.signal,
+      });
+      return { response, answer: await response.json() };
+    })()]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+type RecoveryPost = (path: string, body: unknown) => ReturnType<typeof postRecoveryJson>;
+type RecoveryPause = (ms?: number) => Promise<void>;
+
+const retryableRecoveryStatus = (status: number) => [429, 502, 503, 504].includes(status);
+const recoveryRetryDelay = (status: number, interval: number) => (status === 429 ? 60_000 : interval);
+
+/** Submits the job, retrying a lost or throttled submission twice with the same job id. */
+async function submitRecoveryJob<T>(
+  post: RecoveryPost, pause: RecoveryPause, interval: number, submissionPath: string, request: T, jobId: string,
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    let reply;
+    try { reply = await post(submissionPath, { ...request, jobId }); }
+    catch {
+      if (attempt >= 2) throw new KamuiServiceError('recovery', 'SUBMISSION_UNAVAILABLE', 0, { message: 'recover API: submission unavailable; recovery may still complete' });
+      await pause(); continue;
+    }
+    const { response, answer } = reply;
+    if (response.status === 202 && answer?.jobId === jobId) return;
+    if (!retryableRecoveryStatus(response.status) || attempt >= 2) failRecovery(answer, response);
+    await pause(recoveryRetryDelay(response.status, interval));
+  }
+}
+
+/** Polls the job until it succeeds, fails or the deadline passes. */
+async function pollRecoveryJob(
+  post: RecoveryPost, pause: RecoveryPause, interval: number, jobId: string,
+): Promise<{ transaction_hash: string }> {
+  for (;;) {
+    let reply;
+    try { reply = await post('/recover/status', { jobId }); }
+    catch { await pause(); continue; }
+    const { response, answer } = reply;
+    if (!response.ok) {
+      if (!retryableRecoveryStatus(response.status)) failRecovery(answer, response);
+      await pause(recoveryRetryDelay(response.status, interval)); continue;
+    }
+    if (answer?.status === 'failed') failRecovery(answer, response, answer.httpStatus);
+    if (answer?.status === 'succeeded' && typeof answer.result?.transaction_hash === 'string') {
+      return { transaction_hash: answer.result.transaction_hash };
+    }
+    if (answer?.status !== 'running') throw new KamuiServiceError('recovery', 'MALFORMED_JOB_STATUS', response.status, { message: 'recover API: malformed job status' });
+    await pause();
+  }
+}
+
 /** Submit once, then poll. Lost submissions are retried with the same random job capability. */
 export function httpRecoverBackend<T = RecoverRequest>(
   apiUrl: string,
@@ -236,58 +305,12 @@ export function httpRecoverBackend<T = RecoverRequest>(
       const pause = async (ms = interval) => {
         await new Promise((resolve) => setTimeout(resolve, Math.min(ms, remaining())));
       };
-      const post = async (path: string, body: unknown) => {
-        const controller = new AbortController();
+      const post: RecoveryPost = async (path, body) => {
         const ms = Math.max(1, Math.min(requestTimeout, remaining()));
-        let timer: ReturnType<typeof setTimeout>;
-        const timedOut = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            reject(new Error('recover API: request timed out'));
-          }, ms);
-        });
-        try {
-          // Bound reading the body too, even if an injected transport ignores the signal.
-          return await Promise.race([timedOut, (async () => {
-            const response = await send(`${base}${path}`, {
-              method: 'POST', headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(body), signal: controller.signal,
-            });
-            return { response, answer: await response.json() };
-          })()]);
-        } finally {
-          clearTimeout(timer!);
-        }
+        return postRecoveryJson(send, `${base}${path}`, body, ms);
       };
-      const retryable = (status: number) => [429, 502, 503, 504].includes(status);
-      for (let attempt = 0; ; attempt++) {
-        let reply;
-        try { reply = await post(submissionPath, { ...request, jobId }); }
-        catch {
-          if (attempt >= 2) throw new KamuiServiceError('recovery', 'SUBMISSION_UNAVAILABLE', 0, { message: 'recover API: submission unavailable; recovery may still complete' });
-          await pause(); continue;
-        }
-        const { response, answer } = reply;
-        if (response.status === 202 && answer?.jobId === jobId) break;
-        if (!retryable(response.status) || attempt >= 2) failRecovery(answer, response);
-        await pause(response.status === 429 ? 60_000 : interval);
-      }
-      for (;;) {
-        let reply;
-        try { reply = await post('/recover/status', { jobId }); }
-        catch { await pause(); continue; }
-        const { response, answer } = reply;
-        if (!response.ok) {
-          if (!retryable(response.status)) failRecovery(answer, response);
-          await pause(response.status === 429 ? 60_000 : interval); continue;
-        }
-        if (answer?.status === 'failed') failRecovery(answer, response, answer.httpStatus);
-        if (answer?.status === 'succeeded' && typeof answer.result?.transaction_hash === 'string') {
-          return { transaction_hash: answer.result.transaction_hash };
-        }
-        if (answer?.status !== 'running') throw new KamuiServiceError('recovery', 'MALFORMED_JOB_STATUS', response.status, { message: 'recover API: malformed job status' });
-        await pause();
-      }
+      await submitRecoveryJob(post, pause, interval, submissionPath, request, jobId);
+      return pollRecoveryJob(post, pause, interval, jobId);
     },
   };
 }

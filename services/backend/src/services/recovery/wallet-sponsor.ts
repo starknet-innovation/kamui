@@ -58,6 +58,38 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
 }
 
 
+type ParsedWalletManagement = ReturnType<typeof parseWalletManagement>;
+type WalletFeeEstimate = Awaited<ReturnType<WalletSponsorContext['relayer']['estimateInvokeFee']>>;
+
+/** The account is deployed on this chain with the class this service sponsors. */
+async function assertWalletClass(ctx: WalletSponsorContext, account: string): Promise<void> {
+  if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503,'WALLET_CHAIN_MISMATCH');
+  let classHash:string;
+  try {classHash=await ctx.provider.getClassHashAt(account);}
+  catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400,'ACCOUNT_NOT_DEPLOYED'); throw error;}
+  if (BigInt(classHash)!==BigInt(ctx.classHash)) throw new HttpError(400,'WRONG_CLASS');
+}
+
+/** The account accepts the owner's signature and the outside execution's nonce is still unused. */
+async function assertOwnerApproval(ctx: WalletSponsorContext, parsed: ParsedWalletManagement): Promise<void> {
+  let signature:string[];
+  try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:ownerSignatureCalldata(parsed.messageHash,parsed.execution.signature)});}
+  catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE'); throw error;}
+  if (signature.length!==1 || !/^0x[0-9a-fA-F]+$/.test(signature[0]!) || BigInt(signature[0]!)!==VALID) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE');
+  const nonce=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_outside_execution_nonce',calldata:[parsed.nonce]});
+  if(nonce.length!==1 || !/^0x[0-9a-fA-F]+$/.test(nonce[0]!) || BigInt(nonce[0]!)!==1n) throw new HttpError(409,'WALLET_NONCE_USED');
+}
+
+async function estimateWalletFee(ctx: WalletSponsorContext, call: Parameters<WalletSponsorContext['relayer']['estimateInvokeFee']>[0]): Promise<WalletFeeEstimate> {
+  try {return await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});}
+  catch(error) {
+    // The account's refusal (a key already registered, an owner already gone) keeps its reason,
+    // as /sponsor answers it; nothing is debited yet, so a node failure is plain RPC_ERROR.
+    const refusal=error instanceof RpcError?relayerRefusal(error,'wallet'):null;
+    throw refusal?refusal.error:error;
+  }
+}
+
 async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
   const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
   const parsed=parseWalletManagement(body,ctx.chainId,now());
@@ -68,26 +100,10 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   return await withRelayerLock(ctx.relayer as Account,async()=>{
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
-    if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503,'WALLET_CHAIN_MISMATCH');
-    let classHash:string;
-    try {classHash=await ctx.provider.getClassHashAt(parsed.request.account);}
-    catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400,'ACCOUNT_NOT_DEPLOYED'); throw error;}
-    if (BigInt(classHash)!==BigInt(ctx.classHash)) throw new HttpError(400,'WRONG_CLASS');
-    let signature:string[];
-    try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:ownerSignatureCalldata(parsed.messageHash,parsed.execution.signature)});}
-    catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE'); throw error;}
-    if (signature.length!==1 || !/^0x[0-9a-fA-F]+$/.test(signature[0]!) || BigInt(signature[0]!)!==VALID) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE');
-    const nonce=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_outside_execution_nonce',calldata:[parsed.nonce]});
-    if(nonce.length!==1 || !/^0x[0-9a-fA-F]+$/.test(nonce[0]!) || BigInt(nonce[0]!)!==1n) throw new HttpError(409,'WALLET_NONCE_USED');
+    await assertWalletClass(ctx,parsed.request.account);
+    await assertOwnerApproval(ctx,parsed);
     const call={contractAddress:parsed.request.account,entrypoint:'execute_from_outside_v2',calldata:parsed.request.calldata};
-    let estimate:Awaited<ReturnType<typeof ctx.relayer.estimateInvokeFee>>;
-    try {estimate=await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});}
-    catch(error) {
-      // The account's refusal (a key already registered, an owner already gone) keeps its reason,
-      // as /sponsor answers it; nothing is debited yet, so a node failure is plain RPC_ERROR.
-      const refusal=error instanceof RpcError?relayerRefusal(error,'wallet'):null;
-      throw refusal?refusal.error:error;
-    }
+    const estimate=await estimateWalletFee(ctx,call);
     requireSignedFeeBounds(estimate);
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();

@@ -120,18 +120,46 @@ function details(raw: unknown, kind: 'invoke' | 'deploy', network: Network): Rec
   }
   return item;
 }
-/** Exact schema rejects secret-key fields and arbitrary RPC/transaction extensions at every level. */
-export function parseOperatorInput(raw: unknown): OperatorInput {
-  const data = object(raw);
-  let network: Network;
+/** The input's network: v1 means Sepolia, v2 names it and mainnet requires Cloud KMS. */
+function inputNetwork(data: Record<string, unknown>): Network {
   if (data.schema === SCHEMA) {
     // v1 predates mainnet: it means Sepolia. A `network` key is tolerated only as 'sepolia' (re-parsing).
     if (Object.hasOwn(data, 'network') && data.network !== 'sepolia') throw new Error('OPERATOR_INPUT_INVALID');
-    network = 'sepolia';
-  } else if (data.schema === SCHEMA_V2) {
-    try { network = parseNetwork(data.network); } catch { throw new Error('OPERATOR_NETWORK_REQUIRED'); }
-    if (network === 'mainnet' && data.provider !== 'gcp') throw new Error('OPERATOR_INPUT_INVALID');
-  } else throw new Error('OPERATOR_INPUT_INVALID');
+    return 'sepolia';
+  }
+  if (data.schema !== SCHEMA_V2) throw new Error('OPERATOR_INPUT_INVALID');
+  let network: Network;
+  try { network = parseNetwork(data.network); } catch { throw new Error('OPERATOR_NETWORK_REQUIRED'); }
+  if (network === 'mainnet' && data.provider !== 'gcp') throw new Error('OPERATOR_INPUT_INVALID');
+  return network;
+}
+/** HTTPS, or plain HTTP to a loopback host; never credentials or a fragment. */
+function checkRpcUrl(value: unknown) {
+  const url = new URL(text(value));
+  if (url.username || url.password || url.hash || !(url.protocol === 'https:'
+    || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))))
+    throw new Error('OPERATOR_RPC_URL_INVALID');
+}
+function checkCalls(calls: unknown) {
+  if (!Array.isArray(calls) || calls.length < 1 || calls.length > 64) throw new Error('OPERATOR_INPUT_INVALID');
+  for (const rawCall of calls) {
+    const call = object(rawCall); keys(call, ['contractAddress', 'entrypoint', 'calldata']);
+    numberString(call.contractAddress, FIELD, true);
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(text(call.entrypoint))) throw new Error('OPERATOR_INPUT_INVALID');
+    calldata(call.calldata);
+  }
+}
+function checkTransaction(raw: unknown, network: Network) {
+  const tx = object(raw);
+  if (tx.kind !== 'invoke' && tx.kind !== 'deploy') throw new Error('OPERATOR_INPUT_INVALID');
+  keys(tx, tx.kind === 'invoke' ? ['kind', 'calls', 'details'] : ['kind', 'details']);
+  details(tx.details, tx.kind, network);
+  if (tx.kind === 'invoke') checkCalls(tx.calls);
+}
+/** Exact schema rejects secret-key fields and arbitrary RPC/transaction extensions at every level. */
+export function parseOperatorInput(raw: unknown): OperatorInput {
+  const data = object(raw);
+  const network = inputNetwork(data);
   const common = ['schema', 'keyId', 'publicKey', 'accountAddress', 'classHash', 'maxFeeFri', 'rpcUrl', 'transaction',
     ...(data.schema === SCHEMA_V2 ? ['network'] : [])];
   const optional = data.schema === SCHEMA ? ['network'] : [];
@@ -143,23 +171,8 @@ export function parseOperatorInput(raw: unknown): OperatorInput {
   text(data.publicKey);
   numberString(data.accountAddress, FIELD, true); numberString(data.classHash, FIELD, true);
   numberString(data.maxFeeFri, 1n << 256n, true);
-  const url = new URL(text(data.rpcUrl));
-  if (url.username || url.password || url.hash || !(url.protocol === 'https:'
-    || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))))
-    throw new Error('OPERATOR_RPC_URL_INVALID');
-  const tx = object(data.transaction);
-  if (tx.kind !== 'invoke' && tx.kind !== 'deploy') throw new Error('OPERATOR_INPUT_INVALID');
-  keys(tx, tx.kind === 'invoke' ? ['kind', 'calls', 'details'] : ['kind', 'details']);
-  details(tx.details, tx.kind, network);
-  if (tx.kind === 'invoke') {
-    if (!Array.isArray(tx.calls) || tx.calls.length < 1 || tx.calls.length > 64) throw new Error('OPERATOR_INPUT_INVALID');
-    for (const rawCall of tx.calls) {
-      const call = object(rawCall); keys(call, ['contractAddress', 'entrypoint', 'calldata']);
-      numberString(call.contractAddress, FIELD, true);
-      if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(text(call.entrypoint))) throw new Error('OPERATOR_INPUT_INVALID');
-      calldata(call.calldata);
-    }
-  }
+  checkRpcUrl(data.rpcUrl);
+  checkTransaction(data.transaction, network);
   return { ...structuredClone(data), network } as unknown as OperatorInput;
 }
 /** A response body as strict UTF-8, refused past `limit` bytes whatever `content-length` says. */

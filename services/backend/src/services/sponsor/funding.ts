@@ -399,6 +399,34 @@ type MemoryDebitRecord = {
   external: boolean;
 };
 
+type FundingScope = 'global' | 'operation' | 'app';
+type WindowUsage = { n: number; fee: bigint; oldest: number | null; accountN: number; accountFee: bigint; accountOldest: number | null };
+
+/** Whether a debit is inside the window and counts against a bound of this scope. */
+function countsInScope(d: MemoryDebitRecord, cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null): boolean {
+  if (d.createdAt <= cutoff) return false;
+  if (scope === 'operation' && d.kind !== kind) return false;
+  if (scope === 'app' && d.app !== app) return false;
+  return true;
+}
+
+/** Count, fees and oldest debit counted against a bound of this scope, in all and for one account. */
+function windowUsage(debits: readonly MemoryDebitRecord[], cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null, account: string): WindowUsage {
+  const usage: WindowUsage = { n: 0, fee: 0n, oldest: null, accountN: 0, accountFee: 0n, accountOldest: null };
+  for (const d of debits) {
+    if (!countsInScope(d, cutoff, scope, kind, app)) continue;
+    usage.n += 1;
+    usage.fee += d.fee;
+    if (usage.oldest === null || d.createdAt < usage.oldest) usage.oldest = d.createdAt;
+    if (d.account === account) {
+      usage.accountN += 1;
+      usage.accountFee += d.fee;
+      if (usage.accountOldest === null || d.createdAt < usage.accountOldest) usage.accountOldest = d.createdAt;
+    }
+  }
+  return usage;
+}
+
 /**
  * The `retry-after` for a spent cap, in seconds. The window slides, so the soonest a retry can pass
  * is when the oldest debit counted against the cap leaves it; a fee cap may need more than one to
@@ -518,25 +546,7 @@ export class MemoryFunding implements FundingController {
       if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
       assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
       const cutoff = now - bound.periodSeconds * 1000;
-      let n = 0;
-      let fee = 0n;
-      let accountN = 0;
-      let accountFee = 0n;
-      let oldest: number | null = null;
-      let accountOldest: number | null = null;
-      for (const d of this.debits) {
-        if (d.createdAt <= cutoff) continue;
-        if (scope === 'operation' && d.kind !== request.kind) continue;
-        if (scope === 'app' && d.app !== app) continue;
-        n += 1;
-        fee += d.fee;
-        if (oldest === null || d.createdAt < oldest) oldest = d.createdAt;
-        if (d.account === account) {
-          accountN += 1;
-          accountFee += d.fee;
-          if (accountOldest === null || d.createdAt < accountOldest) accountOldest = d.createdAt;
-        }
-      }
+      const { n, fee, oldest, accountN, accountFee, accountOldest } = windowUsage(this.debits, cutoff, scope, request.kind, app, account);
       if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest, bound.periodSeconds, now));
       if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(accountOldest, bound.periodSeconds, now));
     };

@@ -245,91 +245,96 @@ function nonceAvailable(world: World, nonce: string): string {
   return world.usedNonces.has(hex(BigInt(nonce))) ? '0x0' : '0x1';
 }
 
+/** A call to a contract other than the account: a wallet's `get_owner`, a token's `symbol` and `decimals`. */
+function otherContractCall(world: World, contract: string, entry: bigint): string[] {
+  const walletKey = world.walletContracts.get(BigInt(contract));
+  if (walletKey && entry === selector('get_owner')) return [walletKey];
+  const token = world.tokens.get(BigInt(contract));
+  if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
+  if (token && entry === selector('decimals')) return [hex(token.decimals)];
+  throw new Error(`contract ${contract} has no such entry point`);
+}
+
+/** Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope. */
+function isValidSignature(world: World, calldata: string[]): string[] {
+  const [messageHash, length, ...signature] = calldata as [string, string, ...string[]];
+  world.signatureChecks.push({ hash: messageHash, signature });
+  if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
+  const valid = signature.length === 2
+    ? world.owners.some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
+    : envelopeSigned(world, messageHash, signature);
+  return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
+}
+
+function verifierClass(world: World, calldata: string[]): string[] {
+  const kind = hex(BigInt(calldata[0]!));
+  if (same(OWNER_KINDS.EIP191_SECP256K1, kind)) {
+    if (world.eip191Lookup === 'failed') throw new Error('EIP-191 verifier lookup failed');
+    if (world.eip191Lookup === 'unavailable') return ['0x0'];
+  }
+  const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12, OWNER_KINDS.EIP191_SECP256K1].some((k) => same(k, kind));
+  return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : '0x0'];
+}
+
+function pendingOp(world: World, calldata: string[]): string[] {
+  const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
+  if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+  return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0', hex(op.generation)];
+}
+
+function spendingPolicy(world: World, calldata: string[]): string[] {
+  const policy = world.sessions.get(hex(BigInt(calldata[0]!)))?.policies.get(BigInt(calldata[1]!));
+  if (!policy) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+  return [...u256(policy.maxPerCall), ...u256(policy.maxPerWindow), hex(policy.windowSeconds), '0x0', '0x0', '0x0'];
+}
+
+/** The account's view entry points, by selector. */
+const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[]) => string[]][] = [
+  ['is_owner', (world, calldata) => [slots(world).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
+  ['is_valid_signature', isValidSignature],
+  ['get_owners', (world) => {
+    const all = slots(world).map((o) => ownerKey(o.kind, o.pubkey));
+    return [hex(all.length), ...all];
+  }],
+  ['get_owner_at', (world, calldata) => {
+    const owner = slots(world)[Number(BigInt(calldata[0]!))];
+    return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
+  }],
+  ['get_verifier_class', verifierClass],
+  ['get_guardian_count', (world) => [hex(world.guardians.filter(Boolean).length)]],
+  ['get_guardian', (world, calldata) => {
+    const g = world.guardians[Number(BigInt(calldata[0]!))];
+    return g ? [g.kind, hex(g.pubkey.length), ...g.pubkey, hex(g.weight)] : ['0x0', '0x0', '0x0'];
+  }],
+  ['get_guardian_threshold', (world) => [hex(world.guardianThreshold)]],
+  ['get_guardians_version', () => ['0x1']],
+  ['get_recovery_nonce', (world) => [hex(world.recoveryNonce)]],
+  ['guardian_recovery_hash', (world, calldata) => [hash.computePoseidonHashOnElements([shortStringFelt('recovery'), hex(world.anchor), hex(world.recoveryNonce), ...calldata.map((f) => hex(BigInt(f)))])]],
+  ['get_pending_guardian_recovery', (world) => {
+    const r = world.pendingRecovery;
+    return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+  }],
+  ['get_pending_op', pendingOp],
+  ['get_owners_anchor', (world) => [hex(world.anchor)]],
+  ['get_session_epoch', (world) => [hex(world.epoch)]],
+  ['get_session_data', (world, calldata) => {
+    const session = world.sessions.get(hex(BigInt(calldata[0]!)));
+    return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
+  }],
+  ['is_valid_outside_execution_nonce', (world, calldata) => [nonceAvailable(world, calldata[0]!)]],
+  ['is_session_call_allowed', (world, calldata) => {
+    const session = world.sessions.get(hex(BigInt(calldata[0]!)));
+    const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));
+    return [allowed ? '0x1' : '0x0'];
+  }],
+  ['get_spending_policy', spendingPolicy],
+];
+
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
-  if (!isAccount(contract)) {
-    const walletKey = world.walletContracts.get(BigInt(contract));
-    if (walletKey && entry === selector('get_owner')) return [walletKey];
-    const token = world.tokens.get(BigInt(contract));
-    if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
-    if (token && entry === selector('decimals')) return [hex(token.decimals)];
-    throw new Error(`contract ${contract} has no such entry point`);
-  }
-  switch (entry) {
-    case selector('is_owner'):
-      return [slots(world).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0'];
-    case selector('is_valid_signature'): {
-      // Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope.
-      const [messageHash, length, ...signature] = calldata as [string, string, ...string[]];
-      world.signatureChecks.push({ hash: messageHash, signature });
-      if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
-      const valid = signature.length === 2
-        ? world.owners.some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
-        : envelopeSigned(world, messageHash, signature);
-      return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
-    }
-    case selector('get_owners'): {
-      const all = slots(world).map((o) => ownerKey(o.kind, o.pubkey));
-      return [hex(all.length), ...all];
-    }
-    case selector('get_owner_at'): {
-      const owner = slots(world)[Number(BigInt(calldata[0]!))];
-      return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
-    }
-    case selector('get_verifier_class'): {
-      const kind = hex(BigInt(calldata[0]!));
-      if (same(OWNER_KINDS.EIP191_SECP256K1, kind)) {
-        if (world.eip191Lookup === 'failed') throw new Error('EIP-191 verifier lookup failed');
-        if (world.eip191Lookup === 'unavailable') return ['0x0'];
-      }
-      const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12, OWNER_KINDS.EIP191_SECP256K1].some((k) => same(k, kind));
-      return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : '0x0'];
-    }
-    case selector('get_guardian_count'):
-      return [hex(world.guardians.filter(Boolean).length)];
-    case selector('get_guardian'): {
-      const g = world.guardians[Number(BigInt(calldata[0]!))];
-      return g ? [g.kind, hex(g.pubkey.length), ...g.pubkey, hex(g.weight)] : ['0x0', '0x0', '0x0'];
-    }
-    case selector('get_guardian_threshold'):
-      return [hex(world.guardianThreshold)];
-    case selector('get_guardians_version'):
-      return ['0x1'];
-    case selector('get_recovery_nonce'):
-      return [hex(world.recoveryNonce)];
-    case selector('guardian_recovery_hash'):
-      return [hash.computePoseidonHashOnElements([shortStringFelt('recovery'), hex(world.anchor), hex(world.recoveryNonce), ...calldata.map((f) => hex(BigInt(f)))])];
-    case selector('get_pending_guardian_recovery'): {
-      const r = world.pendingRecovery;
-      return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-    }
-    case selector('get_pending_op'): {
-      const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
-      if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-      return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0', hex(op.generation)];
-    }
-    case selector('get_owners_anchor'):
-      return [hex(world.anchor)];
-    case selector('get_session_epoch'):
-      return [hex(world.epoch)];
-    case selector('get_session_data'): {
-      const session = world.sessions.get(hex(BigInt(calldata[0]!)));
-      return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
-    }
-    case selector('is_valid_outside_execution_nonce'):
-      return [nonceAvailable(world, calldata[0]!)];
-    case selector('is_session_call_allowed'): {
-      const session = world.sessions.get(hex(BigInt(calldata[0]!)));
-      const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));
-      return [allowed ? '0x1' : '0x0'];
-    }
-    case selector('get_spending_policy'): {
-      const policy = world.sessions.get(hex(BigInt(calldata[0]!)))?.policies.get(BigInt(calldata[1]!));
-      if (!policy) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-      return [...u256(policy.maxPerCall), ...u256(policy.maxPerWindow), hex(policy.windowSeconds), '0x0', '0x0', '0x0'];
-    }
-    default:
-      throw new Error(`unexpected entry point ${hex(entry)}`);
-  }
+  if (!isAccount(contract)) return otherContractCall(world, contract, entry);
+  const handler = ACCOUNT_ENTRIES.find(([name]) => selector(name) === entry)?.[1];
+  if (!handler) throw new Error(`unexpected entry point ${hex(entry)}`);
+  return handler(world, calldata);
 }
 
 function storageAt(world: World, params: any): string {
@@ -414,80 +419,95 @@ export function landPending(world: World) {
   world.usedNonces.add(pending.nonce);
 }
 
+/** What a sponsored call does to the world, by the account entry point it calls. */
+const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
+  ['add_or_update_scoped_session_key', (world, data) => {
+    const scope = [];
+    for (let i = 0; i < Number(BigInt(data[4]!)); i++) scope.push({ to: BigInt(data[5 + 2 * i]!), selector: BigInt(data[6 + 2 * i]!) });
+    world.sessions.set(hex(BigInt(data[0]!)), {
+      validUntil: BigInt(data[1]!),
+      maxCalls: BigInt(data[2]!),
+      maxFee: BigInt(data[3]!),
+      scope,
+      policies: new Map(),
+    });
+  }],
+  ['set_spending_policy', (world, data) => {
+    const [low, high, windowLow, windowHigh] = data.slice(2, 6).map((felt) => BigInt(felt));
+    world.sessions.get(hex(BigInt(data[0]!)))?.policies.set(BigInt(data[1]!), {
+      maxPerCall: (high! << 128n) + low!,
+      maxPerWindow: (windowHigh! << 128n) + windowLow!,
+      windowSeconds: BigInt(data[6]!),
+    });
+  }],
+  ['revoke_session_key', (world, data) => {
+    world.sessions.delete(hex(BigInt(data[0]!)));
+  }],
+  ['revoke_all_sessions', (world) => {
+    world.epoch += 1;
+    world.sessions.clear();
+  }],
+  ['remove_owner', (world, data) => {
+    world.owners = world.owners.filter((o) => !same(o, data[0]!));
+    world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), data[0]!));
+    ownersChanged(world);
+  }],
+  ['propose_add_guardian', (world, data) => {
+    const [kind, length] = [hex(BigInt(data[0]!)), Number(BigInt(data[1]!))];
+    const pubkey = data.slice(2, 2 + length).map((f) => hex(BigInt(f)));
+    const weight = Number(BigInt(data[2 + length]!));
+    propose(world, hex(BigInt(guardianOpId({ add: { kind, pubkey, weight } }, world.proposalCount))), 'ADD_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('add'), ownerCommitment(kind, pubkey), hex(weight)]));
+  }],
+  ['execute_add_guardian', (world, data) => {
+    const [kind, length] = [hex(BigInt(data[1]!)), Number(BigInt(data[2]!))];
+    const pubkey = data.slice(3, 3 + length).map((f) => hex(BigInt(f)));
+    executeOp(world, hex(BigInt(data[0]!)));
+    // The first empty slot, as execute_add_guardian picks it.
+    const slot = world.guardians.findIndex((g) => !g);
+    world.guardians[slot === -1 ? world.guardians.length : slot] = { kind, pubkey, weight: Number(BigInt(data[3 + length]!)) };
+    if (world.guardianThreshold === 0) world.guardianThreshold = 1;
+    if (world.pendingRecovery) world.pendingRecovery.active = false;
+  }],
+  ['propose_remove_guardian', (world, data) => {
+    const id = Number(BigInt(data[0]!));
+    const g = world.guardians[id]!;
+    propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
+  }],
+  ['execute_remove_guardian', (world, data) => {
+    executeOp(world, hex(BigInt(data[0]!)));
+    // The slot is emptied, the others stay where they are (execute_remove_guardian).
+    world.guardians[Number(BigInt(data[1]!))] = undefined;
+    world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
+  }],
+  ['propose_guardian_threshold', (world, data) => {
+    const t = Number(BigInt(data[0]!));
+    propose(world, hex(BigInt(guardianOpId({ threshold: t }, world.proposalCount))), 'GUARDIAN_THRESHOLD', hash.computePoseidonHashOnElements([shortStringFelt('threshold'), hex(t)]));
+  }],
+  ['execute_guardian_threshold', (world, data) => {
+    executeOp(world, hex(BigInt(data[0]!)));
+    world.guardianThreshold = Number(BigInt(data[1]!));
+    if (world.pendingRecovery) world.pendingRecovery.active = false;
+  }],
+  ['cancel_guardian_recovery', (world, data) => {
+    if (!world.pendingRecovery?.active) throw new Error('cancel_guardian_recovery: nothing pending');
+    world.pendingRecovery.active = false;
+    world.recoveryNonce += 1;
+  }],
+  ['add_owner_of_kind', (world, data) => {
+    // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
+    // the acceptance hash; the fake records the owner and checks the shape, as the account would
+    // have checked the signature.
+    const length = Number(BigInt(data[1]!));
+    const pubkey = data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
+    const acceptance = data.slice(3 + length);
+    if (Number(BigInt(data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
+    world.kindOwners.push({ kind: hex(BigInt(data[0]!)), pubkey });
+    ownersChanged(world);
+  }],
+];
+
 function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
-  for (const call of calls) {
-    if (call.selector === selector('add_or_update_scoped_session_key')) {
-      const scope = [];
-      for (let i = 0; i < Number(BigInt(call.data[4]!)); i++) scope.push({ to: BigInt(call.data[5 + 2 * i]!), selector: BigInt(call.data[6 + 2 * i]!) });
-      world.sessions.set(hex(BigInt(call.data[0]!)), {
-        validUntil: BigInt(call.data[1]!),
-        maxCalls: BigInt(call.data[2]!),
-        maxFee: BigInt(call.data[3]!),
-        scope,
-        policies: new Map(),
-      });
-    } else if (call.selector === selector('set_spending_policy')) {
-      const [low, high, windowLow, windowHigh] = call.data.slice(2, 6).map((felt) => BigInt(felt));
-      world.sessions.get(hex(BigInt(call.data[0]!)))?.policies.set(BigInt(call.data[1]!), {
-        maxPerCall: (high! << 128n) + low!,
-        maxPerWindow: (windowHigh! << 128n) + windowLow!,
-        windowSeconds: BigInt(call.data[6]!),
-      });
-    } else if (call.selector === selector('revoke_session_key')) {
-      world.sessions.delete(hex(BigInt(call.data[0]!)));
-    } else if (call.selector === selector('revoke_all_sessions')) {
-      world.epoch += 1;
-      world.sessions.clear();
-    } else if (call.selector === selector('remove_owner')) {
-      world.owners = world.owners.filter((o) => !same(o, call.data[0]!));
-      world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), call.data[0]!));
-      ownersChanged(world);
-    } else if (call.selector === selector('propose_add_guardian')) {
-      const [kind, length] = [hex(BigInt(call.data[0]!)), Number(BigInt(call.data[1]!))];
-      const pubkey = call.data.slice(2, 2 + length).map((f) => hex(BigInt(f)));
-      const weight = Number(BigInt(call.data[2 + length]!));
-      propose(world, hex(BigInt(guardianOpId({ add: { kind, pubkey, weight } }, world.proposalCount))), 'ADD_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('add'), ownerCommitment(kind, pubkey), hex(weight)]));
-    } else if (call.selector === selector('execute_add_guardian')) {
-      const [kind, length] = [hex(BigInt(call.data[1]!)), Number(BigInt(call.data[2]!))];
-      const pubkey = call.data.slice(3, 3 + length).map((f) => hex(BigInt(f)));
-      executeOp(world, hex(BigInt(call.data[0]!)));
-      // The first empty slot, as execute_add_guardian picks it.
-      const slot = world.guardians.findIndex((g) => !g);
-      world.guardians[slot === -1 ? world.guardians.length : slot] = { kind, pubkey, weight: Number(BigInt(call.data[3 + length]!)) };
-      if (world.guardianThreshold === 0) world.guardianThreshold = 1;
-      if (world.pendingRecovery) world.pendingRecovery.active = false;
-    } else if (call.selector === selector('propose_remove_guardian')) {
-      const id = Number(BigInt(call.data[0]!));
-      const g = world.guardians[id]!;
-      propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
-    } else if (call.selector === selector('execute_remove_guardian')) {
-      executeOp(world, hex(BigInt(call.data[0]!)));
-      // The slot is emptied, the others stay where they are (execute_remove_guardian).
-      world.guardians[Number(BigInt(call.data[1]!))] = undefined;
-      world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
-    } else if (call.selector === selector('propose_guardian_threshold')) {
-      const t = Number(BigInt(call.data[0]!));
-      propose(world, hex(BigInt(guardianOpId({ threshold: t }, world.proposalCount))), 'GUARDIAN_THRESHOLD', hash.computePoseidonHashOnElements([shortStringFelt('threshold'), hex(t)]));
-    } else if (call.selector === selector('execute_guardian_threshold')) {
-      executeOp(world, hex(BigInt(call.data[0]!)));
-      world.guardianThreshold = Number(BigInt(call.data[1]!));
-      if (world.pendingRecovery) world.pendingRecovery.active = false;
-    } else if (call.selector === selector('cancel_guardian_recovery')) {
-      if (!world.pendingRecovery?.active) throw new Error('cancel_guardian_recovery: nothing pending');
-      world.pendingRecovery.active = false;
-      world.recoveryNonce += 1;
-    } else if (call.selector === selector('add_owner_of_kind')) {
-      // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
-      // the acceptance hash; the fake records the owner and checks the shape, as the account would
-      // have checked the signature.
-      const length = Number(BigInt(call.data[1]!));
-      const pubkey = call.data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
-      const acceptance = call.data.slice(3 + length);
-      if (Number(BigInt(call.data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
-      world.kindOwners.push({ kind: hex(BigInt(call.data[0]!)), pubkey });
-      ownersChanged(world);
-    }
-  }
+  for (const call of calls) SPONSORED_ENTRIES.find(([name]) => selector(name) === call.selector)?.[1](world, call.data);
 }
 
 /** Records a timelocked proposal the way the account's PendingOps does, 48 h unless the world says the timelock has elapsed. */
@@ -506,6 +526,47 @@ function executeOp(world: World, opId: string) {
 const cors = { 'access-control-allow-origin': KEYCHAIN, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' };
 const json = (route: Route, body: unknown, status = 200, headers: Record<string, string> = {}) =>
   route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+
+/** The guardian recovery route's `initiate`: the approvals reach the threshold, and a recovery starts. */
+function initiateGuardianRecovery(world: World, route: Route, body: any) {
+  // parseGuardianRecovery refuses a guardian named twice before anything else.
+  const ids = (body.approvals as { guardianId: number }[]).map((a) => a.guardianId);
+  if (new Set(ids).size !== ids.length) return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
+  const weight = (body.approvals as { guardianId: number; signature: string[] }[]).reduce((n, a) => n + (world.guardians[a.guardianId]?.weight ?? 0), 0);
+  if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+  if (world.initiationHeld) {
+    world.initiationHeld = false;
+    world.heldInitiation = body;
+    return json(route, { error: 'BAD_GATEWAY' }, 502);
+  }
+  startRecovery(world, body);
+  if (world.initiationAnswerLost) {
+    world.initiationAnswerLost = false;
+    return json(route, { error: 'BAD_GATEWAY' }, 502);
+  }
+  return json(route, { transaction_hash: '0xccc' });
+}
+
+/** The guardian recovery route's `clear`: a recovery past its finalize window ends. */
+function clearGuardianRecovery(world: World, route: Route, now: number) {
+  const r = world.pendingRecovery;
+  if (!r?.active || now <= r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+  r.active = false;
+  world.recoveryNonce += 1;
+  return json(route, { transaction_hash: '0xeee' });
+}
+
+/** The guardian recovery route's `finalize`: inside the window, the new owner is added. */
+function finalizeGuardianRecovery(world: World, route: Route, body: any, now: number) {
+  const r = world.pendingRecovery;
+  if (!r?.active || r.readyAt > now || now > r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+  r.active = false;
+  world.recoveryNonce += 1;
+  if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));
+  else world.kindOwners.push({ kind: hex(BigInt(body.newKind)), pubkey: body.newPubkey.map((f: string) => hex(BigInt(f))) });
+  ownersChanged(world);
+  return json(route, { transaction_hash: '0xddd' });
+}
 
 /**
  * The registry's check of a request, as the protocol describes it: a fresh timestamp, and
@@ -623,41 +684,9 @@ export async function installFakes(context: BrowserContext, world: World) {
     const body = route.request().postDataJSON();
     world.guardianRecoveryRequests.push(body);
     const now = Math.floor(Date.now() / 1000);
-    if (body.action === 'initiate') {
-      // parseGuardianRecovery refuses a guardian named twice before anything else.
-      const ids = (body.approvals as { guardianId: number }[]).map((a) => a.guardianId);
-      if (new Set(ids).size !== ids.length) return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
-      const weight = (body.approvals as { guardianId: number; signature: string[] }[]).reduce((n, a) => n + (world.guardians[a.guardianId]?.weight ?? 0), 0);
-      if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      if (world.initiationHeld) {
-        world.initiationHeld = false;
-        world.heldInitiation = body;
-        return json(route, { error: 'BAD_GATEWAY' }, 502);
-      }
-      startRecovery(world, body);
-      if (world.initiationAnswerLost) {
-        world.initiationAnswerLost = false;
-        return json(route, { error: 'BAD_GATEWAY' }, 502);
-      }
-      return json(route, { transaction_hash: '0xccc' });
-    }
-    if (body.action === 'clear') {
-      const r = world.pendingRecovery;
-      if (!r?.active || now <= r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      r.active = false;
-      world.recoveryNonce += 1;
-      return json(route, { transaction_hash: '0xeee' });
-    }
-    if (body.action === 'finalize') {
-      const r = world.pendingRecovery;
-      if (!r?.active || r.readyAt > now || now > r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      r.active = false;
-      world.recoveryNonce += 1;
-      if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));
-      else world.kindOwners.push({ kind: hex(BigInt(body.newKind)), pubkey: body.newPubkey.map((f: string) => hex(BigInt(f))) });
-      ownersChanged(world);
-      return json(route, { transaction_hash: '0xddd' });
-    }
+    if (body.action === 'initiate') return initiateGuardianRecovery(world, route, body);
+    if (body.action === 'clear') return clearGuardianRecovery(world, route, now);
+    if (body.action === 'finalize') return finalizeGuardianRecovery(world, route, body, now);
     return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
   });
 
