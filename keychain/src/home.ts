@@ -154,7 +154,7 @@ async function walletsSection(page: HomeAccount, resume: Resume): Promise<Node[]
 
 /** The "Guardians" part of the account page. */
 async function guardiansSection(page: HomeAccount, resume: Resume, proposed: GuardianCandidate[], state: GuardianState): Promise<Node[]> {
-  const { signing, record, reader, owners, actions } = page;
+  const { signing, record, owners, actions } = page;
   const guardiansHeading = el('h2', 'Guardians');
   guardiansHeading.id = 'guardians';
   const nodes: Node[] = [guardiansHeading];
