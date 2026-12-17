@@ -195,6 +195,7 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
   } catch { /* the chain could not be read: the sign-in page says the sign-in was interrupted */ }
   if (listed) {
     await saveLogin(storedStarkOwner(device), account, { consumePending: true });
+    await rememberSignIn(account);
     noteDone('An earlier sign-in on this device had finished after all: this device is signed in. Every session on your account ended when it was added.');
     await askToKeepStorage();
     return 'signed-in';
@@ -407,6 +408,15 @@ async function withSignInLock<T>(work: () => Promise<T>, busy: () => T = signInB
   return navigator.locks.request(SIGN_IN_LOCK, { ifAvailable: true }, (lock) => lock ? work() : busy());
 }
 
+/** Remembers, past sign-out, which account this sign-in opened (`returning.ts`). Best effort. */
+async function rememberSignIn(record: AccountRecord): Promise<void> {
+  const subject = record.signInSubject;
+  if (!subject) return;
+  await loadKnownSignIns()
+    .then((known) => saveKnownSignIns(withSignIn(known, { subject, chainId: record.chainId, account: record.account })))
+    .catch(() => {});
+}
+
 /**
  * Asks before a sign-in creates an account when the same sign-in last opened another account on
  * this device and that one still exists (`returning.ts`). Saying no stops the sign-in with nothing
@@ -414,7 +424,8 @@ async function withSignInLock<T>(work: () => Promise<T>, busy: () => T = signInB
  */
 async function confirmNewAccount(signIn: KnownSignIn, iss: string): Promise<void> {
   const known = await loadKnownSignIns().catch((): KnownSignIn[] => []);
-  const deployed = (account: string) => provider.getClassHashAt(account).then(() => true, () => false);
+  // Only "not deployed" is false; any other failed read throws, and `accountLeftBehind` then asks nothing.
+  const deployed = (account: string) => new KamuiReader(provider, account).isDeployed();
   const previous = await accountLeftBehind(known, signIn, deployed);
   if (!previous) return;
   const service = Object.values(ISSUERS).find((issuer) => issuer.iss === iss)?.name ?? 'this';
@@ -454,7 +465,6 @@ async function finishLoginHeld() {
   let login: Awaited<ReturnType<typeof completeLogin>>;
   let pepper: Pepper;
   let record: AccountRecord;
-  let signIn: KnownSignIn;
   const chainId = await provider.getChainId();
   try {
     tell('Looking up your account…');
@@ -472,7 +482,9 @@ async function finishLoginHeld() {
     }
     // Everything the login will store is known now. It waits with the key, so that a visit after
     // an interrupted submission can tell whether the key landed (`resumeInterruptedLogin`).
+    const subject = await signInSubject(response.claims.iss, response.claims.sub);
     record = {
+      signInSubject: subject,
       account: accountAddressFromLogin(config.classHash, response.claims, pepper.pepper),
       chainId,
       classHash: config.classHash,
@@ -480,9 +492,8 @@ async function finishLoginHeld() {
       keyVersion: pepper.keyVersion,
       pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
     };
-    signIn = { subject: await signInSubject(response.claims.iss, response.claims.sub), chainId, account: record.account };
     // A recovery file names its account: the file decides, and nothing is asked.
-    if (!fromFile) await confirmNewAccount(signIn, response.claims.iss);
+    if (!fromFile) await confirmNewAccount({ subject, chainId, account: record.account }, response.claims.iss);
     await savePendingAccount(record);
 
     tell('Checking your account on Starknet…');
@@ -517,8 +528,7 @@ async function finishLoginHeld() {
   }
 
   await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
-  // Remembered past sign-out, so a later sign-in that leads elsewhere can say so. Best effort.
-  await loadKnownSignIns().then((known) => saveKnownSignIns(withSignIn(known, { ...signIn, account: login.account }))).catch(() => {});
+  await rememberSignIn({ ...record, account: login.account });
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
   noteDone(
     login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',

@@ -401,6 +401,25 @@ test.describe('a returning sign-in that leads to another address', () => {
     await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
     expect(deploys).toEqual([]);
   });
+
+  test('a sign-in finished on the next visit after an interruption is remembered too', async ({ page, context }) => {
+    const world = await setup(context);
+    await context.route(`${KEYCHAIN}/api/recover/status`, (route) => route.fulfill({ json: world.recoverRequests.length ? { status: 'running' } : { status: 'succeeded', result: { transaction_hash: '0xaaa' } } }));
+    page.on('dialog', (dialog) => void dialog.accept()); // the leave warning, if the browser shows it
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
+    await page.reload();
+    await expect(page.getByText('An earlier sign-in on this device had finished after all', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    world.pepper = '0x5678';
+    world.onlyDeployed = ACCOUNT;
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText(`it opened your Kamui account ${short(ACCOUNT)}`, signingIn);
+  });
 });
 
 test.describe('when the page cannot start', () => {

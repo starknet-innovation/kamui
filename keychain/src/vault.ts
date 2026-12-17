@@ -40,6 +40,8 @@ export type AccountRecord = {
    * note is dismissed.
    */
   recoveredAt?: number;
+  /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
+  signInSubject?: string;
 };
 
 /**
