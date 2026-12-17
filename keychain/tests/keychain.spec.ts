@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { outsideExecution, OutsideExecutionVersion, type TypedData } from 'starknet';
 import {
+  accountAddressFromLogin,
   beginConnect,
   beginExecute,
   beginExtend,
@@ -19,6 +20,7 @@ import {
   type ConnectOptions,
   type KeyValueStore,
 } from '../../sdk/src';
+import { short } from '../src/explain';
 import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, selectorOf, signedBy, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
@@ -375,6 +377,29 @@ test.describe('key storage', () => {
     });
     expect(left).not.toContain('device');
     expect(left).not.toContain('account');
+  });
+});
+
+test.describe('a returning sign-in that leads to another address', () => {
+  test('after sign-out, a sign-in whose pepper changed asks before creating a new account, and creates nothing when refused', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    // The pepper service now answers another pepper (a new key): the same Google account leads elsewhere.
+    world.pepper = '0x5678';
+    world.onlyDeployed = ACCOUNT;
+    const elsewhere = accountAddressFromLogin(CLASS_HASH, CLAIMS, '0x5678');
+    const deploys: string[] = [];
+    page.on('request', (request) => { if (request.url().includes('/api/deploy/authenticated')) deploys.push(request.url()); });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText(`The last time you signed in here with this Google account, it opened your Kamui account ${short(ACCOUNT)}. This time the sign-in leads to ${short(elsewhere)}, where there is no account yet. Continuing creates a new, empty account; nothing moves from ${short(ACCOUNT)}.`, signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
+    expect(deploys).toEqual([]);
   });
 });
 

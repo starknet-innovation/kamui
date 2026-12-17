@@ -28,12 +28,13 @@ import {
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
-import { askToKeepStorage, loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, savePendingPepperFile, takePendingPepperFile, type AccountRecord } from './vault';
+import { askToKeepStorage, loadKnownSignIns, loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, saveKnownSignIns, savePendingPepperFile, takePendingPepperFile, type AccountRecord } from './vault';
+import { accountLeftBehind, signInSubject, withSignIn, type KnownSignIn } from './returning';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
+import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
 import { elapsedWords } from './time';
 
 const ATTEMPT = 'kamui.keychain.attempt';
@@ -406,6 +407,22 @@ async function withSignInLock<T>(work: () => Promise<T>, busy: () => T = signInB
   return navigator.locks.request(SIGN_IN_LOCK, { ifAvailable: true }, (lock) => lock ? work() : busy());
 }
 
+/**
+ * Asks before a sign-in creates an account when the same sign-in last opened another account on
+ * this device and that one still exists (`returning.ts`). Saying no stops the sign-in with nothing
+ * created and says how to reach the other account.
+ */
+async function confirmNewAccount(signIn: KnownSignIn, iss: string): Promise<void> {
+  const known = await loadKnownSignIns().catch((): KnownSignIn[] => []);
+  const deployed = (account: string) => provider.getClassHashAt(account).then(() => true, () => false);
+  const previous = await accountLeftBehind(known, signIn, deployed);
+  if (!previous) return;
+  const service = Object.values(ISSUERS).find((issuer) => issuer.iss === iss)?.name ?? 'this';
+  const question = `The last time you signed in here with this ${service} account, it opened your Kamui account ${short(previous)}. This time the sign-in leads to ${short(signIn.account)}, where there is no account yet. Continuing creates a new, empty account; nothing moves from ${short(previous)}.`;
+  if (await ask(question, 'Create a new account')) return;
+  throw new Error(`Nothing was created. To get back to ${short(previous)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
+}
+
 export async function finishLogin() {
   if (navigator.locks) return navigator.locks.request(SIGN_IN_LOCK, () => finishLoginHeld());
   return finishLoginHeld();
@@ -437,6 +454,7 @@ async function finishLoginHeld() {
   let login: Awaited<ReturnType<typeof completeLogin>>;
   let pepper: Pepper;
   let record: AccountRecord;
+  let signIn: KnownSignIn;
   const chainId = await provider.getChainId();
   try {
     tell('Looking up your account…');
@@ -462,6 +480,9 @@ async function finishLoginHeld() {
       keyVersion: pepper.keyVersion,
       pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
     };
+    signIn = { subject: await signInSubject(response.claims.iss, response.claims.sub), chainId, account: record.account };
+    // A recovery file names its account: the file decides, and nothing is asked.
+    if (!fromFile) await confirmNewAccount(signIn, response.claims.iss);
     await savePendingAccount(record);
 
     tell('Checking your account on Starknet…');
@@ -496,6 +517,8 @@ async function finishLoginHeld() {
   }
 
   await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
+  // Remembered past sign-out, so a later sign-in that leads elsewhere can say so. Best effort.
+  await loadKnownSignIns().then((known) => saveKnownSignIns(withSignIn(known, { ...signIn, account: login.account }))).catch(() => {});
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
   noteDone(
     login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
