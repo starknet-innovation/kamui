@@ -7,6 +7,8 @@ import { addSessionCall, setSpendingPolicyCall, revokeSessionCall, revokeAllSess
 import { addOwnerCall, addOwnerOfKindCall, removeOwnerCall } from '../../../../../sdk/src/owners';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
+import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
+import { accountAddress } from '../../social-account';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingDebit, type FundingLimit } from '../sponsor/funding';
 import { metrics, resetMetrics } from '../../metrics';
 import { setLogSink } from '../../log';
@@ -89,6 +91,67 @@ test('invalid targets/selectors/batches/Cairo types/windows refuse before RPC or
   const future=signed();future.calldata[3]='0x'+BigInt(now+901).toString(16);
   await expect(sponsorWalletManagement(future,ctx)).rejects.toThrow('WALLET_OUTSIDE_WINDOW');
   expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+});
+
+test('an account of a legacy class is served like one of the current class; a class outside the list is refused',async()=>{
+  const {ctx,seen}=context();
+  ctx.knownClassHashes=[classHash,'0x999'];
+  ctx.provider.getClassHashAt=async()=>{seen.rpc++;return '0x0999';};
+  expect(await sponsorWalletManagement(signed(undefined,'0x31'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.sent).toBe(1);
+  ctx.provider.getClassHashAt=async()=>{seen.rpc++;return '0x998';};
+  await expect(sponsorWalletManagement(signed(undefined,'0x32'),ctx)).rejects.toThrow('WRONG_CLASS');
+  expect(seen.sent).toBe(1);expect(seen.debits).toBe(1);
+  forgetRelayerNonce(ctx.relayer);
+});
+
+describe('moving funds to the new account (a sweep)',()=>{
+  const legacyClass='0x999', identity='0x77', aud='kamui-test-aud';
+  const recipient=accountAddress(aud,identity,classHash);
+  const transfer=(token:string,to=recipient,amount=['0x5','0x0']):Call=>({contractAddress:token,entrypoint:'transfer',calldata:[to,...amount]});
+  /** A legacy account whose user's new account is deployed with the current class. */
+  function sweepContext(){
+    const {ctx,seen}=context();
+    ctx.knownClassHashes=[classHash,legacyClass];
+    ctx.audiences={'https://accounts.google.com':aud};
+    ctx.sweepTokens=[STRK_TOKEN,ETH_TOKEN,'0x1234'];
+    const classes=new Map<bigint,string>([[BigInt(account),legacyClass],[BigInt(recipient),classHash]]);
+    ctx.provider.getClassHashAt=async(address)=>{seen.rpc++;const found=classes.get(BigInt(address as string));if(!found)throw new RpcError({code:20,message:'Contract not found'} as any,'starknet_getClassHashAt',{});return found;};
+    const inner=ctx.provider.callContract;
+    ctx.provider.callContract=async(call)=>{if(call.entrypoint==='identity'){seen.rpc++;return[identity];}return inner(call);};
+    return {ctx,seen,classes};
+  }
+  test('one transfer per listed token, to this user\'s new account, is paid like a management call and counted apart',async()=>{
+    resetMetrics();
+    const {ctx,seen}=sweepContext();
+    const body=signed([transfer(STRK_TOKEN),transfer(ETH_TOKEN,recipient,['0x0','0x1']),transfer('0x1234')],'0x41');
+    expect(parseWalletManagement(body,chainId,now).sweep).toEqual({recipient:BigInt(recipient),tokens:[BigInt(STRK_TOKEN),BigInt(ETH_TOKEN),0x1234n]});
+    expect(await sponsorWalletManagement(body,ctx)).toEqual({transaction_hash:'0xabc'});
+    expect(seen.sent).toBe(1);expect(seen.debits).toBe(1);
+    expect(metrics.sponsor.get({budget:'wallet_sweep',decision:'sponsored'})).toBe(1);
+    expect(metrics.sponsor.get({budget:'wallet',decision:'sponsored'})).toBe(0);
+    forgetRelayerNonce(ctx.relayer);
+  });
+  test('a token outside the list is refused before any RPC; mixed, repeated, zero or two-recipient transfers are not a sweep',async()=>{
+    const {ctx,seen}=sweepContext();
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN),transfer('0x4321')],'0x42'),ctx)).rejects.toThrow('SWEEP_TOKEN');
+    expect(seen.rpc).toBe(0);
+    for(const calls of [[transfer(STRK_TOKEN),revokeAllSessionsCall(account)],[transfer(STRK_TOKEN),transfer(STRK_TOKEN)],[transfer(STRK_TOKEN,recipient,['0x0','0x0'])],[transfer(STRK_TOKEN),transfer(ETH_TOKEN,'0x5')],[transfer(STRK_TOKEN,account)],[{contractAddress:STRK_TOKEN,entrypoint:'transfer',calldata:[recipient,'0x1']}]]) {
+      expect(()=>parseWalletManagement(signed(calls,'0x43'),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+    }
+    expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);
+  });
+  test('the recipient must be this user\'s deployed account on the current class, and the sender a legacy account',async()=>{
+    const other=sweepContext();
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,accountAddress(aud,'0x78',classHash))],'0x44'),other.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    const absent=sweepContext();absent.classes.delete(BigInt(recipient));
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN)],'0x45'),absent.ctx)).rejects.toThrow('SWEEP_RECIPIENT_NOT_DEPLOYED');
+    const current=sweepContext();current.classes.set(BigInt(account),classHash);
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN)],'0x46'),current.ctx)).rejects.toThrow('SWEEP_FROM_CURRENT_CLASS');
+    const otherAud=sweepContext();otherAud.ctx.audiences={'https://accounts.google.com':'someone-else'};
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN)],'0x47'),otherAud.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    for(const {seen} of [other,absent,current,otherAud]) {expect(seen.estimated).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);}
+  });
 });
 
 test('wrong chain/class, non-owner signature and used nonce never reach fee estimation',async()=>{

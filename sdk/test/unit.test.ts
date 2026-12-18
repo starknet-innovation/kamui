@@ -7,6 +7,8 @@ import {
   NO_PEPPER,
   accountAddress,
   accountAddressFromLogin,
+  deployedAccounts,
+  findDeployedAccount,
   addOwnerCall,
   addSessionCall,
   assertValidSession,
@@ -46,6 +48,26 @@ const baseSession = (scope: SessionParams['scope']): SessionParams => ({
 });
 
 describe('address', () => {
+  test('the sign-in lookup skips a class only for "not deployed", and throws for any other failure', async () => {
+    const claims = { iss: 'https://accounts.google.com', aud: 'aud-a', sub: 'sub-a' };
+    const notFound = { isType: (code: string) => code === 'CONTRACT_NOT_FOUND' };
+    const current = accountAddressFromLogin('0x1', claims, NO_PEPPER);
+    const legacy = accountAddressFromLogin('0x2', claims, NO_PEPPER);
+    const onlyLegacy = { getClassHashAt: async (address: string) => { if (BigInt(address) === BigInt(legacy)) return '0x2'; throw notFound; } };
+    expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, onlyLegacy)).toEqual({ classHash: '0x2', account: legacy });
+    const both = { getClassHashAt: async () => '0x1' };
+    expect(await deployedAccounts(['0x1', '0x2'], claims, NO_PEPPER, both)).toEqual([{ classHash: '0x1', account: current }, { classHash: '0x2', account: legacy }]);
+    const none = { getClassHashAt: async () => { throw notFound; } };
+    expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, none)).toBeNull();
+    // A read that fails for another reason is not "not deployed": it stops the sign-in instead of
+    // sending a returning user to a new, empty account.
+    const flaky = { getClassHashAt: async () => { throw Object.assign(new Error('429 Too Many Requests'), { isType: (code: string) => code === 'RATE_LIMITED' }); } };
+    await expect(deployedAccounts(['0x1', '0x2'], claims, NO_PEPPER, flaky)).rejects.toThrow('429');
+    const plain = { getClassHashAt: async () => { throw new TypeError('fetch failed'); } };
+    await expect(findDeployedAccount(['0x1'], claims, NO_PEPPER, plain)).rejects.toThrow('fetch failed');
+  });
+
+
   test('identity matches the Cairo reference value', () => {
     // Printed by the `identity_reference` test in contracts/src/jwt/types.cairo.
     const claims = { iss: 'https://accounts.google.com', aud: '123-abc.apps.googleusercontent.com', sub: '123456789012345678901' };

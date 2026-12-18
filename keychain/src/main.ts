@@ -20,7 +20,7 @@
 //   approval.ts  the connect, execute and sign-message approval pages
 //   home.ts      the account page
 //   main.ts      routing (this file)
-import { finishLogin, resumeInterruptedLogin, showSignIn } from './login';
+import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn } from './login';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
 import { loadLogin, saveSignCount } from './vault';
 import { signingFor } from './owner';
@@ -44,6 +44,9 @@ async function resume() {
     if (interrupted === 'signed-in') return resume();
     return showSignIn(resume, interrupted ?? '');
   }
+  // A move step interrupted during its submission may have landed since: then the login, or the
+  // previous account kept next to it, changed (src/migration.ts).
+  if (await resumeInterruptedMove()) return resume();
   // The key or passkey may have been removed from another device since the last visit.
   const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
   if (!(await signing.isOwner())) {

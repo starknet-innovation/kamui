@@ -14,6 +14,7 @@ import { relayerRefusal, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, settleFailedBroadcast, signedMaxFee, signedTransactionHash, withRelayerLock, type PoolProbe } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
+import { readServedClass } from './account-class';
 import { shortStringFelt } from '../../short-string';
 
 export type GuardianRecoveryRequest = {
@@ -113,13 +114,10 @@ function guardianRefusal(error: unknown): unknown {
 
 type GuardianFunding = NonNullable<GuardianRecoveryContext['funding']>;
 
-/** The account is deployed on this chain with the class this service sponsors. */
+/** The account is deployed on this chain with a class this service serves (account-class.ts). */
 async function assertGuardianAccount(ctx: GuardianRecoveryContext, account: string): Promise<void> {
   if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503, 'WALLET_CHAIN_MISMATCH');
-  let classHash: string;
-  try { classHash = await ctx.provider.getClassHashAt(account); }
-  catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'ACCOUNT_NOT_DEPLOYED'); throw error; }
-  if (BigInt(classHash) !== BigInt(ctx.classHash)) throw new HttpError(400, 'WRONG_CLASS');
+  await readServedClass(ctx.provider, account, ctx);
 }
 
 /**

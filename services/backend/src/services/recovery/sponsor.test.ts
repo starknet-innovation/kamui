@@ -150,6 +150,17 @@ describe('sponsoring', () => {
     expect(state.estimates).toBe(0);
   });
 
+  test('pays for an account of a legacy class, and still refuses one outside the served list', async () => {
+    const legacy = context({ classHash: '0x1' });
+    legacy.ctx.knownClassHashes = [CLASS, '0x0001'];
+    expect(await status(sponsorOutsideExecution(call(), null, legacy.ctx))).toBe('ok');
+    expect(legacy.sent).toHaveLength(1);
+    const other = context({ classHash: '0x2' });
+    other.ctx.knownClassHashes = [CLASS, '0x1'];
+    expect(await status(sponsorOutsideExecution(call(), null, other.ctx))).toBe('400 WRONG_CLASS');
+    expect(other.sent).toHaveLength(0);
+  });
+
   test('is off when the budget is 0', async () => {
     const { ctx, sent, state } = context({ anonymous: { txPerPeriod: 0 } });
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('403 SPONSOR_DISABLED');

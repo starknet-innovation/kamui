@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { assertMainnetRegistryMatchesClass, mainnetClassRegistry, mainnetIssuerRefusal, mainnetStartupRefusal, SN_MAIN_CLASS_REGISTRIES } from '@kamui/shared/class-registry';
+import { assertMainnetRegistryMatchesClass, mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal, SN_MAIN_CLASS_REGISTRIES } from '@kamui/shared/class-registry';
 
 const PROOF_CLASS = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
 const TEST_REGISTRY = '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237';
@@ -61,4 +61,13 @@ test('an issuer whose keys the class registry does not hold is refused: C1 loade
   expect(mainnetIssuerRefusal('0xc1', { AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g' }, table)).toBe('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID');
   expect(mainnetIssuerRefusal(PROOF_CLASS, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a' })).toBeNull();
   expect(mainnetIssuerRefusal('0x1234', { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a' })).toBeNull();
+});
+
+test('a legacy class only has to be in the table: the proof class is served next to a Foundation-registry current class', () => {
+  // The current class is checked against the registry settings; the legacy one is not, since it
+  // proves against the registry its own entry pins.
+  expect(mainnetStartupRefusal(FOUNDATION_CLASS, { SN_MAIN_REGISTRY_ADDRESS: FOUNDATION_REGISTRY, SN_MAIN_PINNED_REGISTRY_ADDRESS: FOUNDATION_REGISTRY })).toBeNull();
+  expect(mainnetLegacyClassRefusal(PROOF_CLASS)).toBeNull();
+  expect(mainnetLegacyClassRefusal('0xbaceb0a540f1d40ebfa240db932bf88fa0ece9e7300ec53d81db9f04202aab')).toEqual({ event: 'class_registry_unknown' });
+  expect(mainnetLegacyClassRefusal(undefined)).toEqual({ event: 'class_registry_unknown' });
 });

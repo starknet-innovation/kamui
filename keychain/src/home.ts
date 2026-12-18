@@ -14,7 +14,7 @@ import type { Call } from 'starknet';
 import { accountActions, accountChangesPaid, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
 import { addPasskey } from './passkey-registration';
 import { ownerSubmission } from './owner-submission';
-import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
+import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, loadPrevious, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
 import { scopeNodes } from './presets';
 import { isSameOwner, type Signing } from './owner';
@@ -22,7 +22,8 @@ import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcce
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight, type GuardianState } from './guardians';
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
-import { addressCode, ask, button, copyable, el, noteDone, sameFelt, show, status, table, takeDone } from './ui';
+import { movingSection } from './migration';
+import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
 import { localTime, plural } from './time';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
@@ -273,7 +274,7 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
  * on this page, and how many are done. A row that cannot apply here (the recovery file on a
  * device that signed in with a passkey) is left out of the count rather than shown undone.
  */
-function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: GuardianState, canAddPasskey: boolean): { nodes: Node[]; refresh: () => void } {
+function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: GuardianState, canAddPasskey: boolean): { nodes: Node[]; refresh: () => void; allDone: () => boolean } {
   const heading = el('h2', 'Protect this account');
   const progress = el('p', '', 'note');
   const list = el('ul', '', 'checklist');
@@ -306,9 +307,11 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
     const done = rows.filter((item) => item.classList.contains('checked')).length;
     progress.textContent = done === rows.length ? 'All done.' : `${done} of ${rows.length} done.`;
     list.replaceChildren(...rows);
+    allDone = done === rows.length;
   };
+  let allDone = false;
   refresh();
-  return { nodes: [heading, progress, list], refresh };
+  return { nodes: [heading, progress, list], refresh, allDone: () => allDone };
 }
 
 function recoveryFileSection(record: AccountRecord, refreshChecklist: () => void): Node[] {
@@ -418,6 +421,8 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     ...(changesPaid ? [] : [el('p', ACCOUNT_CHANGES_UNPAID, 'warn')]),
     el('h2', 'Your account'),
     table([], [['Address', copyable(record.account)]]),
+    // An account on a legacy class, or the new account of a move in progress: the move's steps.
+    ...(await movingSection(page, resume, protect.allDone())),
     ...protect.nodes,
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
     table(['', 'Key', ''], ownerRows),
@@ -470,6 +475,11 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     : '';
   // Forgetting removes the account record, and with it the recovery file this device holds.
   const fileWarning = record.pepperFile ? ' The recovery file stored on this device is deleted too; download it first if you have no copy.' : '';
+  // During a move, the previous account's login goes with it (src/migration.ts offers to sign in to it again).
+  const previous = record.movingFrom ? await loadPrevious() : null;
+  const previousWarning = record.movingFrom && previous && sameFelt(previous.account.account, record.movingFrom.account)
+    ? ` This device is also signed in to the account this one replaces, ${short(record.movingFrom.account)}; signing out forgets that key here too, and you can sign in to it again from this page.`
+    : '';
   nodes.push(
     el('h2', 'Sign out'),
     el('p', passkeyHere
@@ -478,7 +488,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     button('Sign out', async () => {
       const question = passkeyHere
         ? 'Sign out on this device? Kamui forgets your account here; the passkey stays where it was made and stays an owner of your account, and can be removed from the owners list on a device that is still signed in.' + fileWarning
-        : 'Sign out on this device? Kamui forgets this device\'s key here; the key stays an owner of your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
+        : 'Sign out on this device? Kamui forgets this device\'s key here; the key stays an owner of your account until you remove it from another device.' + fileWarning + keyOnlyWarning + previousWarning;
       if (!(await ask(question, 'Yes, sign out'))) return false;
       await forget();
       await resume();

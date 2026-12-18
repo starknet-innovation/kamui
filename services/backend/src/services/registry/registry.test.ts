@@ -248,6 +248,13 @@ describe('authorisation', () => {
     expect(await status(list(ctx))).toBe('400 WRONG_CLASS');
     expect(state.calls).toBe(0);
   });
+
+  test('an account of a legacy class is served', async () => {
+    const { ctx } = context({ classHash: '0x1' });
+    ctx.knownClassHashes = [CLASS, '0x1'];
+    expect(await status(put(ctx))).toBe('ok');
+    expect((await list(ctx)).map((s) => s.publicKey)).toEqual([session().publicKey]);
+  });
 });
 
 describe('storage', () => {

@@ -50,6 +50,8 @@ export default defineConfig({
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
       KAMUI_ACCOUNT_CLASS_HASH: '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
+      // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts).
+      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
     },

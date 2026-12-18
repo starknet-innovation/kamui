@@ -1,7 +1,10 @@
 // Declares the KamuiAccount class
-// Stores <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH in backend/deployments.env.
+// Stores <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH in backend/deployments.env. The class it replaces, if
+// any, moves to <CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES, so accounts deployed with it are
+// still served (packages/shared/src/account-classes.ts, docs/guide/account-classes.md).
 
 import { Account, config, json } from 'starknet';
+import { formatClassList, isKnownClass, parseClassList, sameClass } from '@kamui/shared/account-classes';
 import { chainName, env, makeProvider, upsertEnv } from '../env';
 import { accountBuildFeatures } from './account-build';
 
@@ -40,5 +43,14 @@ if (transaction_hash) {
 
 // The class hash differs per network: each variant pins that network's JwkRegistry.
 // Keyed by chain, so declaring on one network never overwrites another's.
-const vars = { [`${chain}_KAMUI_ACCOUNT_CLASS_HASH`]: class_hash };
-await Bun.write(ENV_FILE, upsertEnv(await Bun.file(ENV_FILE).text().catch(() => ''), vars));
+const text = await Bun.file(ENV_FILE).text().catch(() => '');
+const setting = (name: string) => new RegExp(`^${name}=(.*)$`, 'm').exec(text)?.[1]?.trim();
+const legacyName = `${chain}_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES`;
+// The class declared before this one keeps being served: it joins the legacy list, once. A class
+// hash equal to the new one (a second run) is neither current and legacy nor listed twice.
+const previous = setting(`${chain}_KAMUI_ACCOUNT_CLASS_HASH`);
+const legacy = parseClassList(setting(legacyName), legacyName).filter((candidate) => !sameClass(candidate, class_hash));
+if (previous && !sameClass(previous, class_hash) && !isKnownClass(previous, legacy)) legacy.push(previous);
+const vars = { [`${chain}_KAMUI_ACCOUNT_CLASS_HASH`]: class_hash, ...(legacy.length ? { [legacyName]: formatClassList(legacy) } : {}) };
+if (legacy.length) console.log(`legacy classes still served on ${chain}: ${formatClassList(legacy)}`);
+await Bun.write(ENV_FILE, upsertEnv(text, vars));

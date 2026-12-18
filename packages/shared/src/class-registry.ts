@@ -85,6 +85,16 @@ export function mainnetStartupRefusal(classHash: string | undefined, settings: R
   }
 }
 
+/**
+ * Why an SN_MAIN API must not serve this legacy class, or null when it may: only a class missing
+ * from the table ('class_registry_unknown'). A legacy class trusts its own registry, pinned by its
+ * entry, so the deployment's registry settings (which belong to the current class) are not
+ * compared with it. Whether it may prove is decided per request by its `production` flag.
+ */
+export function mainnetLegacyClassRefusal(classHash: string | undefined, table: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): { event: 'class_registry_unknown' } | null {
+  return mainnetClassRegistry(classHash, table) ? null : { event: 'class_registry_unknown' };
+}
+
 /** The setting that names each issuer's recovery client. */
 const ISSUER_SETTINGS: Readonly<Record<Issuer, string>> = { google: 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID', apple: 'AUTHORIZED_APPLE_RECOVERY_CLIENT_ID' };
 

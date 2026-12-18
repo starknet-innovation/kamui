@@ -34,6 +34,7 @@ export default defineConfig({
           { text: 'Sessions', link: '/guide/sessions' },
           { text: 'Owners', link: '/guide/owners' },
           { text: 'Guardians', link: '/guide/guardians' },
+          { text: 'Account classes', link: '/guide/account-classes' },
           { text: 'Sponsorship', link: '/guide/sponsorship' },
           { text: 'Presets', link: '/guide/presets' },
           { text: 'Build a game', link: '/guide/games' },

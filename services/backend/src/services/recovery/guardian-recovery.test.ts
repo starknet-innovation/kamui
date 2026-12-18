@@ -166,6 +166,8 @@ test('durable funding, the right chain and class, and a passing estimate are req
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, funding: undefined })).rejects.toThrow('DURABLE_FUNDING_REQUIRED');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, funding: new MemoryFunding(disabledFundingPolicy()) })).rejects.toThrow('DURABLE_FUNDING_REQUIRED');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, provider: { ...ctx.provider, getClassHashAt: async () => '0x999' } })).rejects.toThrow('WRONG_CLASS');
+  // A legacy class passes the class check; the rest of this context then refuses it at the estimate.
+  await expect(sponsorGuardianRecovery(initiate(), { ...ctx, knownClassHashes: [classHash, '0x999'], provider: { ...ctx.provider, getClassHashAt: async () => '0x999' }, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow('SIGNED_FEE_BOUNDS_REQUIRED');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, chainId: '0x534e5f4d41494e' })).rejects.toThrow('WALLET_CHAIN_MISMATCH');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow();
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toHaveLength(0);

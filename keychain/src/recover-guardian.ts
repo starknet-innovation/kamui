@@ -4,6 +4,7 @@
 // initiation, and seven days later this device completes it and signs in with that key.
 // Approvals from guardians on other devices are not combined here yet: the guardians present
 // must reach the threshold on their own.
+import { isKnownClass } from './account-classes';
 import {
   GUARDIAN_MIN_INITIATION_INTERVAL_SECONDS,
   KamuiReader,
@@ -113,7 +114,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
       status('Reading the account…');
       let classHash: string;
       try { classHash = await provider.getClassHashAt(account); } catch { throw new Error('No account is deployed at that address on this network.'); }
-      if (!sameFelt(classHash, config.classHash)) throw new Error('That account runs another version of Kamui and cannot be recovered here.');
+      if (!isKnownClass(classHash)) throw new Error('That account runs another version of Kamui and cannot be recovered here.');
       const chainId = await provider.getChainId();
       const reader = new KamuiReader(provider, account);
       const [guardians, threshold, pending] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);

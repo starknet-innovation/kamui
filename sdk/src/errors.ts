@@ -81,6 +81,11 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   WALLET_CHAIN_MISMATCH: later('Kamui\'s node is on another network than this keychain.', 'An operator problem. Retry later.'),
   DURABLE_FUNDING_REQUIRED: later('Kamui cannot pay for approvals on this deployment.', 'The backend has no durable funding ledger. An operator problem.'),
   WALLET_SUBMISSION_UNCERTAIN: checkChain('The transaction may have been sent.', 'The relayer did not answer cleanly. Read the account before sending the approval again.', true),
+  // Moving funds to a new account (docs/guide/account-classes.md), also on /wallet/sponsor.
+  SWEEP_TOKEN: never('Kamui does not pay to move this token.', 'Only STRK, ETH and the tokens the operator lists are moved to a new account. Move the rest yourself.'),
+  SWEEP_RECIPIENT: never('The funds can only move to your own new account.', 'The recipient is not this user\'s address on the current account class. The keychain derives it; sign in again and retry.'),
+  SWEEP_RECIPIENT_NOT_DEPLOYED: never('Your new account does not exist yet.', 'Create the new account first (sign in with Google or Apple on the new class), then move the funds.'),
+  SWEEP_FROM_CURRENT_CLASS: never('This account is already on the current class.', 'There is nothing to move: funds are swept only from an account of an older class.'),
   // The app's own sponsor route, as the docs give it (docs/snippets/server/sponsor-route.ts).
   FORBIDDEN: never('This app is not paying for your calls right now.', 'Your own sponsor route refused the request before it reached Kamui. The route in the docs answers 403 `FORBIDDEN` until you write `isAllowed`: sign the user in, or check your route\'s own rules.'),
   // The SDK's own, for answers without a code.

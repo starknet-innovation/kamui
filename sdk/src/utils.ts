@@ -44,3 +44,14 @@ export function signHash(hash: string, privateKey: string): [string, string] {
   const { r, s } = ec.starkCurve.sign(hash, privateKey);
   return [toHex(r), toHex(s)];
 }
+
+/**
+ * Whether a provider error says the contract is not deployed (CONTRACT_NOT_FOUND). Providers and
+ * SDKs can bundle separate starknet.js copies, so `instanceof RpcError` would miss the provider's
+ * error; its typed code check still tells absence from network, auth and rate-limit failures
+ * without trusting an error-message substring.
+ */
+export function isContractNotFound(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'isType' in error &&
+    typeof error.isType === 'function' && error.isType('CONTRACT_NOT_FOUND') === true;
+}

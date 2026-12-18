@@ -125,7 +125,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | Code | Status | Meaning | What to do | Budget |
 |---|---|---|---|---|
 | `ACCOUNT_NOT_DEPLOYED` | 400 | No contract at the address on this network | Connect again | no |
-| `WRONG_CLASS` | 400 | Deployed, but not the configured Kamui class: an older Kamui account or another wallet | Connect again with a Kamui account | no |
+| `WRONG_CLASS` | 400 | Deployed, but not a Kamui class this backend serves (the current class or one of its [legacy classes](/guide/account-classes)): another wallet, or a Kamui account from a deployment this backend does not know | Connect again with a Kamui account | no |
 | `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool, or the gateway did not acknowledge the send and the chain has no such transaction; either way nothing was sent and the nonce is free again. `retry-after: 1` | Send the same call again | no, released |
 | `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; yes if the send was refused |
@@ -164,7 +164,11 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `BAD_ACCOUNT`, `BAD_CALLDATA` | 400 | As on `/sponsor`; also an account address of zero or out of range | no |
 | `WALLET_OWNER_SIGNATURE_REQUIRED` | 400 | The signature is a session's four felts, not an owner's | no |
 | `WALLET_OUTSIDE_WINDOW` | 400 | The window is not open now, or longer than 900 seconds. A slow approval can hit this: sign again | no |
-| `WALLET_CALL_NOT_ALLOWED` | 400 | A call that is not in the management allow-list, to another contract, or with the wrong calldata shape | no |
+| `WALLET_CALL_NOT_ALLOWED` | 400 | A call that is not in the management allow-list, to another contract, or with the wrong calldata shape; or a [sweep](/guide/account-classes) that mixes transfers with other calls, repeats a token, names two recipients or moves nothing | no |
+| `SWEEP_TOKEN` | 400 | A sweep names a token the backend does not pay to move: not STRK, ETH or the operator's `SWEEP_TOKENS` | no |
+| `SWEEP_FROM_CURRENT_CLASS` | 400 | A sweep from an account that already runs the current class | no |
+| `SWEEP_RECIPIENT` | 400 | A sweep's recipient is not this user's own address under the current class, for an audience this backend serves | no |
+| `SWEEP_RECIPIENT_NOT_DEPLOYED` | 400 | The user's new account is not deployed yet: create it first | no |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | As on `/sponsor` | no |
 | `REVERTED: <reason>` | 400 | The account refused at the fee estimate (a session key already registered, an owner already gone), or the gateway refused the send | no at the estimate; yes after |
 | `WALLET_BAD_OWNER_SIGNATURE` | 401 | `is_valid_signature` reverted or did not answer `VALID` | no |
@@ -220,7 +224,8 @@ The keychain's `recover API: <CODE>` errors. `/recover` and `/deploy` are retire
 | `WRONG_ISSUER`, `WRONG_AUDIENCE`, `TOKEN_EXPIRED`, `NONCE_MISMATCH`, `UNKNOWN_KID`, `BAD_SIGNATURE` | 400 | The token is not from a known issuer for this keychain, is expired, was not issued for this key and blinding, or its signature does not verify against the issuer's keys |
 | `PEPPER_REQUIRED`, `KEY_PROOF_REQUIRED`, `WRONG_PEPPER` | 400 | Mainnet needs a pepper from the pepper service, with a proof of the new key; the pepper sent is not the one the service derives |
 | `PEPPER_SERVICE: <code>` | 400 or 429 | The pepper service refused; its own code follows |
-| `WRONG_ACCOUNT` | 400 | The account derived from the token and pepper is not the one named |
+| `WRONG_ACCOUNT` | 400 | The account derived from the token and pepper is not the one named, under the current class or any [legacy class](/guide/account-classes) |
+| `LEGACY_CLASS_NOT_DEPLOYABLE` | 400 | The account named is this user's address under a legacy class and is not deployed. Only the current class is deployed: sign in to the current class's address instead |
 | `OVERRIDE_NOT_SUPPORTED`, `BAD_OVERRIDE` | 400 | `override` is not accepted here, or not a boolean |
 | `BAD_PROOF`, `BAD_PROOF_FACTS`, `BAD_PROOF_PROFILE`, `PROOF_PROFILE_UNAVAILABLE`, `PROOF_TOO_RECENT`, `PROOF_MISMATCH` | 400 | The browser proof is malformed, for another profile or network, newer than the node allows, or does not match the request |
 | `WRONG_CLASS`, `ACCOUNT_NOT_DEPLOYED` | 400 | As on `/sponsor` |

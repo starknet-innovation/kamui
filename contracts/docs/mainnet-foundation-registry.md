@@ -620,6 +620,7 @@ The rehearsal also confirmed the C-01 caveat: Sepolia CI can still reach the Sep
 - `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x3d42ef38…edc7`, `SN_MAIN_REGISTRY_ADDRESS=0x42af5e31…d403`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
 - `infra/gcp/README.md` and the top-level `README.md`: replace "not deployed / not decided" with the addresses and blocks.
 - Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x42af5e31…d403`, and re-enable browser proving on `SN_MAIN` once both exist.
+- If accounts of the proof class `0x10af…` are to keep signing in to the same keychain, list it in `SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` (API and keychain): they are then served for passkeys and guardians and offered the move to the Foundation class (`docs/guide/account-classes.md`), but never created and never proved, since the class is not production.
 
 ## Decisions Adrien still has to make
 

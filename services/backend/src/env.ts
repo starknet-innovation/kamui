@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { RpcProvider } from 'starknet';
 import { shortStringFelt } from './short-string';
+import { accountClasses, type AccountClasses } from '@kamui/shared/account-classes';
 
 // Kamui: public deployment addresses live in deployments.env, loaded here. Upstream keeps them
 // in a committed .env, which this repository's rules do not allow. Values already in the
@@ -20,9 +21,17 @@ if (existsSync(DEPLOYMENTS)) {
  * (how deployed services are configured) wins.
  */
 export function accountClassHash(chain: string, vars: Record<string, string | undefined> = process.env): string {
-  const value = vars.KAMUI_ACCOUNT_CLASS_HASH || vars[`${chain}_KAMUI_ACCOUNT_CLASS_HASH`];
-  if (!value) throw new Error(`KAMUI_ACCOUNT_CLASS_HASH is not set, nor ${chain}_KAMUI_ACCOUNT_CLASS_HASH`);
-  return value;
+  return accountClasses(chain, vars).current;
+}
+
+/**
+ * The classes this deployment serves for `chain`: the current one and the legacy ones from
+ * `KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` or `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` (comma
+ * separated; scripts/declare-account.ts moves the previous current class there). Accounts of a
+ * legacy class are served but never deployed (packages/shared/src/account-classes.ts).
+ */
+export function servedAccountClasses(chain: string, vars: Record<string, string | undefined> = process.env): AccountClasses {
+  return accountClasses(chain, vars);
 }
 
 export function env(name: string): string {

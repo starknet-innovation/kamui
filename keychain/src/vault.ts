@@ -40,9 +40,18 @@ export type AccountRecord = {
    * note is dismissed.
    */
   recoveredAt?: number;
+  /**
+   * When this account was created to replace one on a legacy class, the account it replaces,
+   * until the user finishes moving (src/migration.ts). The replaced login itself is kept under
+   * `previous`, so this device can still sign for it.
+   */
+  movingFrom?: { account: string; classHash: string; movedAt?: number };
   /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
   signInSubject?: string;
 };
+
+/** The login this device replaced by creating an account on the current class. */
+export type PreviousLogin = { owner: StoredOwner; account: AccountRecord };
 
 /**
  * A passkey added to an account from this device, so a second registration for that account can
@@ -227,10 +236,52 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord, { co
   }
   await put('account', await seal({ ...account, loginId: crypto.randomUUID() }));
   // Only the OAuth sign-in that keeps the pending key as its owner can consume it.
-  if (consumePending) {
-    await remove('pending-device');
-    await remove('pending-account');
+  if (consumePending) await consumePendingLogin();
+}
+
+/** Forgets the key and account of a sign-in in progress, once that sign-in has been stored (as the login or as the previous one). */
+export async function consumePending(): Promise<void> {
+  await consumePendingLogin();
+}
+
+async function consumePendingLogin(): Promise<void> {
+  await remove('pending-device');
+  await remove('pending-account');
+}
+
+export async function savePrevious(login: PreviousLogin): Promise<void> {
+  await put('previous', await seal(login));
+}
+
+export async function loadPrevious(): Promise<PreviousLogin | null> {
+  return unseal<PreviousLogin>(await get<Sealed>('previous'));
+}
+
+/** Records that the funds were moved, while the login that moved them is still current. */
+export async function markMoved(record: AccountRecord): Promise<boolean> {
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return false;
+  const current = await unsealAccount(sealed);
+  if (!current?.movingFrom || current.loginId !== record.loginId) return false;
+  const movedAt = Math.floor(Date.now() / 1000);
+  const stored = await replaceSealed('account', sealed, await seal({ ...current, movingFrom: { ...current.movingFrom, movedAt } }));
+  if (stored) record.movingFrom = { ...current.movingFrom, movedAt };
+  return stored;
+}
+
+/** Ends the move: the account record forgets what it replaced, and the previous login is removed from this device. */
+export async function finishMoving(record: AccountRecord): Promise<boolean> {
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return false;
+  const current = await unsealAccount(sealed);
+  if (!current || current.loginId !== record.loginId) return false;
+  const { movingFrom: _moving, ...rest } = current;
+  const stored = await replaceSealed('account', sealed, await seal(rest));
+  if (stored) {
+    await remove('previous');
+    delete record.movingFrom;
   }
+  return stored;
 }
 
 export async function dismissRecoveryNotice(record: AccountRecord): Promise<boolean> {
@@ -394,6 +445,7 @@ export async function forget(): Promise<void> {
   await remove('device');
   await remove('owner');
   await remove('account');
+  await remove('previous');
   await remove('pending-device');
   await remove('pending-account');
   await remove('pending-guardian-recovery');

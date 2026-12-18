@@ -2,6 +2,8 @@
 import type { SQL } from 'bun';
 import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
+import { log } from '../../log';
+import { sameBinding } from '../../storage/binding';
 import { metrics } from '../../metrics';
 import { releaseRejectedRecoveryDebit } from '../sponsor/funding';
 import { digest, fingerprintOf, JOB_ID, type JobRequest, type RecoveryJobOptions, type RecoveryJobsService, type RecoveryStatus } from './jobs';
@@ -45,13 +47,21 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
     this.runner = new RecoveryJobRunner(store, () => this.now());
   }
 
-  /** Caller bootstraps schema; this method verifies immutable network/class binding. */
+  /**
+   * Caller bootstraps schema; this method verifies the network/class binding. A store bound to a
+   * legacy class of the same chain (`legacyBindings`) is rebound to the current class once; any
+   * other binding refuses.
+   */
   static async create(sql: SQL, options: RecoveryJobOptions & { binding: string }): Promise<PostgresRecoveryJobs> {
     if (!options.binding) throw new Error('RECOVERY_DB_BINDING_REQUIRED');
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(1262570837, 2)`;
       await tx`INSERT INTO recovery_meta (key, value) VALUES ('binding', ${options.binding}) ON CONFLICT (key) DO NOTHING`;
-      if ((await tx`SELECT value FROM recovery_meta WHERE key = 'binding'`)[0]?.value !== options.binding) throw new Error('RECOVERY_DB_NETWORK_MISMATCH');
+      const stored = (await tx`SELECT value FROM recovery_meta WHERE key = 'binding'`)[0]?.value as string | undefined;
+      if (stored !== undefined && sameBinding(stored, options.binding)) return;
+      if (stored === undefined || !options.legacyBindings?.some((legacy) => sameBinding(legacy, stored))) throw new Error('RECOVERY_DB_NETWORK_MISMATCH');
+      await tx`UPDATE recovery_meta SET value = ${options.binding} WHERE key = 'binding'`;
+      log('info', 'recovery_db_rebound', { from: stored, to: options.binding });
     });
     return new PostgresRecoveryJobs(sql, options);
   }

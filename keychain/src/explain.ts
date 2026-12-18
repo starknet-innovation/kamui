@@ -82,6 +82,12 @@ const CODES: Record<string, string> = {
   WALLET_NONCE_USED: ALREADY_SENT,
   WALLET_CHAIN_MISMATCH: `Kamui's service is talking to another Starknet network than this site. Nothing was sent. ${TRY_LATER}`,
   WALLET_SUBMISSION_UNCERTAIN: 'Kamui sent the transaction but did not get its receipt. Wait a moment and reload the page to see whether it went through before trying again.',
+  // Moving funds to the account on the current class, paid by Kamui.
+  SWEEP_TOKEN: 'Kamui moves only the tokens it lists (STRK, ETH and any its operator added), and this transaction named another one. Nothing was sent.',
+  SWEEP_FROM_CURRENT_CLASS: 'Your account already runs the current version of Kamui, so there is nothing to move it from. Nothing was sent.',
+  SWEEP_RECIPIENT: 'Kamui pays for moving funds only to your own new account, and this transaction sent them somewhere else. Nothing was sent.',
+  SWEEP_RECIPIENT_NOT_DEPLOYED: 'Your new account does not exist on Starknet yet, so nothing can be moved to it. Create it first, then try again.',
+  LEGACY_CLASS_NOT_DEPLOYABLE: 'This account runs an older version of Kamui, and accounts of that version are no longer created. Sign in to the account you already have, or create one on the current version.',
   // Sign-in and adding a device.
   TOKEN_EXPIRED: 'Your sign-in took too long and has expired. Sign in again.',
   TOKEN_TOO_OLD: 'Your sign-in is too old to use. Sign in again.',

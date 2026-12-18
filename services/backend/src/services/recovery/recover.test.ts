@@ -127,6 +127,20 @@ describe('pepper confirmation and deployment', () => {
     expect(seen.sent).toHaveLength(0);
   });
 
+  test('a legacy address that is deployed signs in; one that is not is never deployed', async () => {
+    const LEGACY = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd';
+    const { ctx, seen } = context({ classHash: LEGACY, knownClassHashes: [LEGACY, CLASS], pepper: unreachable });
+    // request() names the address under CLASS, now a legacy class of this context.
+    const deployed = await prepareDeployment({ ...request(await token()), keyProof: undefined }, '203.0.113.1', ctx);
+    expect((await deployed(fakeJournal())).transaction_hash).toBe('0x0');
+    (ctx.provider as any).getClassHashAt = async () => notDeployed();
+    const absent = await prepareDeployment({ ...request(await token()), keyProof: ['0x1', '0x2'] }, '203.0.113.1', ctx);
+    expect(await status(absent(fakeJournal()))).toBe('400 LEGACY_CLASS_NOT_DEPLOYABLE');
+    expect(seen.sent).toHaveLength(0);
+    // An address under a class the context does not serve is not this user's account.
+    expect(await status(prepareDeployment(request(await token()), '203.0.113.1', { ...ctx, knownClassHashes: [LEGACY] }))).toBe('400 WRONG_ACCOUNT');
+  });
+
   test('a new account is not deployed unless the pepper service confirms the pepper', async () => {
     const { ctx, seen } = context({ pepper: unreachable });
     (ctx.provider as any).getClassHashAt = async () => notDeployed();

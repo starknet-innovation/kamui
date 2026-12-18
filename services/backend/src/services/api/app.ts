@@ -13,7 +13,8 @@ import { errorCode, log } from '../../log';
 import { metrics, renderMetrics } from '../../metrics';
 import { clientAddress } from '../../net';
 import type { RecoverContext, RecoverRequest } from '../recovery/recover';
-import { relayProof, assertProofProfileAvailable, parseRelayRequest, type RelayRequest } from '../recovery/relay';
+import { knownClasses } from '../recovery/account-class';
+import { relayProof, assertAnyProofProfileAvailable, assertProofProfileAvailable, parseRelayRequest, type RelayRequest } from '../recovery/relay';
 import { sponsorOutsideExecution, type SponsorContext, type SponsorRequest } from '../recovery/sponsor';
 import { listSessions, putSession, removeSession, type RegistryContext } from '../registry/registry';
 import { type RecoveryJobsService, RecoveryJobs } from '../recovery/jobs';
@@ -124,7 +125,8 @@ export function buildApp(deps: AppDeps) {
       return { jobId: b.jobId };
     } },
     '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }, client) => {
-      assertProofProfileAvailable(deps.chain, ctx.classHash);
+      // The account's own class is checked in relayProof once it is read.
+      assertAnyProofProfileAvailable(deps.chain, knownClasses(ctx));
       parseRelayRequest(b, deps.chain);
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);

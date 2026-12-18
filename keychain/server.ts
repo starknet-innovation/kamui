@@ -91,6 +91,10 @@ const config = {
   // Pinned upstream state acquisition deliberately supports only this public endpoint.
   proverRpcUrl: chain.proverRpcUrl,
   classHash: need(chain.classHash, 'KAMUI_ACCOUNT_CLASS_HASH'),
+  // Accounts of these classes still sign in and manage themselves here, and can move their funds
+  // to the current class (src/migration.ts); none is created.
+  legacyClasses: chain.legacyClasses,
+  sweepTokens: chain.sweepTokens,
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,

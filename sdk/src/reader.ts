@@ -3,7 +3,7 @@ import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starkn
 import { MAX_OWNERS } from './constants.js';
 import { MAX_GUARDIANS, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
 import { ownerKey } from './signers.js';
-import { sameFelt, shortStringText, toHex } from './utils.js';
+import { isContractNotFound, sameFelt, shortStringText, toHex } from './utils.js';
 
 /**
  * A timelocked proposal as `get_pending_op` returns it. `kind` is empty for an unknown id.
@@ -71,11 +71,7 @@ export class KamuiReader {
       await this.provider.getClassHashAt(this.address);
       return true;
     } catch (error) {
-      // Providers and SDKs can bundle separate starknet.js copies; instanceof would then
-      // miss the provider's RpcError. Its typed code check still distinguishes absence from
-      // network/auth/rate-limit failures without trusting an error-message substring.
-      if (typeof error === 'object' && error !== null && 'isType' in error &&
-          typeof error.isType === 'function' && error.isType('CONTRACT_NOT_FOUND')) return false;
+      if (isContractNotFound(error)) return false;
       throw error;
     }
   }

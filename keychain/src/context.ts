@@ -13,6 +13,14 @@ type Config = {
   proverExecutor: string;
   proverRpcUrl: string;
   jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  /**
+   * Classes of accounts this keychain still serves but no longer creates. Absent in an older
+   * server's answer: then none. Each says which registry and executor a Google or Apple sign-in
+   * to such an account proves against; empty strings mean only passkeys and guardians sign in to it.
+   */
+  legacyClasses?: { classHash: string; jwkRegistry: string; proverExecutor: string }[];
+  /** The tokens "Move to your new account" moves. Absent in an older server's answer: STRK alone. */
+  sweepTokens?: string[];
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
 
