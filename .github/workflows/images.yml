@@ -106,18 +106,18 @@ jobs:
             base_arg: BUN_IMAGE
             entry: src/services/rotator/jwk-rotator.ts
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: matrix.prover_assets
         with:
           bun-version: 1.4.4
 
       # The cache only saves the download: prover-assets.ts still checks the size and SHA-256
       # of every file against keychain/prover/manifest.json and refetches anything mismatched.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.prover_assets
         with:
           path: |
@@ -133,7 +133,7 @@ jobs:
         working-directory: keychain
         run: bun scripts/prover-assets.ts
 
-      - uses: docker/setup-buildx-action@c47758b77c9736f4b2ef4073d4d51994fabfe349 # v3.7.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Freeze the base: read the tag from the Dockerfile's ARG default, resolve it once to the
       # index digest and its single linux/amd64 child, and build FROM <repo>@<child digest>.
