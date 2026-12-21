@@ -273,7 +273,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     deps.provider.getBlock = async (n: number) => { hashed.push(n); return { block_hash: blockHashOf(n) }; };
     const run = await stateful(deps, path);
     expect(run).toMatchObject({ code: 0, boundary: head - 10 });
-    expect(toBlocks).toEqual([{ block_number: head - 10 }, { block_number: head - 10 }]);
+    expect(toBlocks).toEqual([{ block_number: head - 10 }]);
     expect(hashed).toEqual([head - 10]);
     expect(run.lines.find((l) => l.event === 'watcher_once_started')).toMatchObject({ to_block: head - 10, head });
     expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ last_checked_block: head - 10, last_checked_block_hash: blockHashOf(head - 10) });
