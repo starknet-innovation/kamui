@@ -13,8 +13,10 @@ import { TEST_JWK } from '../../test-fixtures';
 import { syncOnce, type Ctx } from './jwk-rotator';
 import {
   DEFAULT_MAX_FEE_FRI, KeyWriterSigner, MAINNET_PINS, MAINNET_REGISTRY_ADMIN, MAINNET_REGISTRY_PIN,
-  assertKeyWriterCalls, keyWriterSubmitter, mainnetStartup, parseMainnetEnv, type MainnetRotatorConfig,
+  SEPOLIA_KEY_WRITER_PINS, SEPOLIA_REGISTRY_PIN,
+  assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup, parseMainnetEnv, type MainnetRotatorConfig,
 } from './mainnet';
+import { SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID } from '../../scripts/mainnet-registry-plan';
 
 const GOOGLE = 'https://accounts.google.com';
 const APPLE = 'https://appleid.apple.com';
@@ -116,7 +118,7 @@ const fakeKms = (publicKey = PUBLIC_KEY): ((v: string) => Secp256k1Kms) => (keyV
 
 describe('pins', () => {
   test('the pinned registry is the one the operator tooling pins (networks.ts MAINNET_PINS)', async () => {
-    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/aws/registry-admin/networks.ts`).text();
+    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/registry-admin/networks.ts`).text();
     const block = source.slice(source.indexOf('export const MAINNET_PINS'), source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     expect(BigInt(/\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_ADMIN));
     expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_PIN));
@@ -391,5 +393,73 @@ describe('the strict JWKS fetch', () => {
 
   test('a body that is not a key set is refused', async () => {
     await expect(fetchJwksStrict(GOOGLE, async () => new Response('{"keys":"no"}'))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
+  });
+});
+
+describe('key-writer mode on SN_SEPOLIA', () => {
+  const SEPOLIA_ENV = { ...ENV, CHAIN_ID: 'SN_SEPOLIA', ROTATOR_REGISTRY_ADDRESS: SEPOLIA_REGISTRY_PIN };
+
+  test('the Sepolia pin is the hosted Sepolia registry the operator tooling pins (networks.ts SEPOLIA_REHEARSAL_PINS)', async () => {
+    const source = await Bun.file(`${import.meta.dir}/../../../../../infra/registry-admin/networks.ts`).text();
+    const block = source.slice(source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
+    expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(SEPOLIA_REGISTRY_PIN));
+    expect(SEPOLIA_KEY_WRITER_PINS).toEqual({ registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS, chain: 'SN_SEPOLIA' });
+  });
+
+  test('chosen on SN_SEPOLIA only when ROTATOR_KMS_KEY_VERSION is set; always on SN_MAIN; never elsewhere', () => {
+    expect(keyWriterPins('SN_MAIN', {})).toBe(MAINNET_PINS);
+    expect(keyWriterPins('SN_SEPOLIA', {})).toBeUndefined();
+    expect(keyWriterPins('SN_SEPOLIA', { ROTATOR_KMS_KEY_VERSION: '' })).toBeUndefined();
+    expect(keyWriterPins('SN_SEPOLIA', { ROTATOR_KMS_KEY_VERSION: KEY_VERSION })).toBe(SEPOLIA_KEY_WRITER_PINS);
+    expect(keyWriterPins('SN_DEVNET', { ROTATOR_KMS_KEY_VERSION: KEY_VERSION })).toBeUndefined();
+  });
+
+  test('the configuration is pinned to Sepolia: chain, registry, no raw key, no conflicting registry', () => {
+    expect(parseMainnetEnv(SEPOLIA_ENV, SEPOLIA_KEY_WRITER_PINS)).toMatchObject({ chain: 'SN_SEPOLIA', registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS });
+    expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, CHAIN_ID: 'SN_MAIN' }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
+    expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, ROTATOR_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_REGISTRY_NOT_PINNED');
+    expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, OWNER_PRIVATE_KEY: '0x1' }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN');
+    expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, SN_SEPOLIA_REGISTRY_ADDRESS: '0x4bc2b2af' }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_REGISTRY_CONFLICT');
+    expect(parseMainnetEnv({ ...SEPOLIA_ENV, SN_SEPOLIA_REGISTRY_ADDRESS: SEPOLIA_REGISTRY_PIN }, SEPOLIA_KEY_WRITER_PINS).registry).toBe(SEPOLIA_REGISTRY_PIN);
+    // The Sepolia registry is not accepted on mainnet either.
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_REGISTRY_ADDRESS: SEPOLIA_REGISTRY_PIN })).toThrow('ROTATOR_REGISTRY_NOT_PINNED');
+  });
+
+  test('startup checks roles and the KMS key as on mainnet, and the signer only signs for Sepolia', async () => {
+    const { provider, roles } = mainnet();
+    const { config, signer } = await mainnetStartup({ env: SEPOLIA_ENV, provider: provider as never, kms: fakeKms(), retryMs: 0, pins: SEPOLIA_KEY_WRITER_PINS });
+    expect(config.chain).toBe('SN_SEPOLIA');
+    const bounds = { l1_gas: { max_amount: 0n, max_price_per_unit: 0n }, l2_gas: { max_amount: 1_000_000n, max_price_per_unit: 1n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 0n } };
+    const details = (chainId: string) => ({ resourceBounds: bounds, tip: 0n, chainId, version: '0x3', nonce: 0, walletAddress: ACCOUNT, cairoVersion: '1', paymasterData: [], accountDeploymentData: [], nonceDataAvailabilityMode: 'L1', feeDataAvailabilityMode: 'L1' }) as never;
+    const call = setKeyCall('kid-1', LIMBS, 0, SEPOLIA_REGISTRY_PIN);
+    await expect(signer.signTransaction([call], details(SN_MAIN_CHAIN_ID))).rejects.toThrow('KMS_TRANSACTION_DOMAIN_INVALID');
+    // The Sepolia domain gets as far as KMS (the fake refuses to sign).
+    await expect(signer.signTransaction([call], details(SN_SEPOLIA_CHAIN_ID))).rejects.toThrow('not in these tests');
+    // A call to the mainnet registry is refused before KMS.
+    await expect(signer.signTransaction([setKeyCall('kid-1')], details(SN_SEPOLIA_CHAIN_ID))).rejects.toThrow('ROTATOR_CALL_FORBIDDEN');
+    roles.set(DEFAULT_ADMIN_ROLE, true);
+    await expect(mainnetStartup({ env: SEPOLIA_ENV, provider: provider as never, kms: fakeKms(), retryMs: 0, pins: SEPOLIA_KEY_WRITER_PINS })).rejects.toThrow('ROTATOR_ACCOUNT_OVERPRIVILEGED');
+  });
+});
+
+describe('the key-writer balance line', () => {
+  const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
+  const reader = (answer: () => unknown) => ({ callContract: async (call: any) => {
+    expect(BigInt(call.contractAddress)).toBe(BigInt(STRK_TOKEN));
+    expect(call.entrypoint).toBe('balance_of');
+    expect(call.calldata).toEqual([CONFIG.account]);
+    return answer();
+  } }) as never;
+
+  test('logs rotator_balance with chain, account and the balance in fri (u256 low and high)', async () => {
+    const lines = await logged(() => logKeyWriterBalance(reader(() => ['0x1bc16d674ec80000', '0x1']), CONFIG));
+    expect(lines).toEqual([expect.objectContaining({ level: 'info', event: 'rotator_balance', chain: 'SN_MAIN', account: CONFIG.account, balance_fri: ((1n << 128n) + 2n * STRK).toString() })]);
+  });
+
+  test('a failed or malformed read logs rotator_balance_unavailable and does not throw', async () => {
+    for (const answer of [() => { throw new Error('rpc down'); }, () => ['0x1'], () => ['0x1', 'nope'], () => ['0x' + (1n << 128n).toString(16), '0x0']]) {
+      const lines = await logged(() => logKeyWriterBalance(reader(answer), CONFIG));
+      expect(lines).toEqual([expect.objectContaining({ level: 'warn', event: 'rotator_balance_unavailable', chain: 'SN_MAIN', account: CONFIG.account })]);
+    }
   });
 });

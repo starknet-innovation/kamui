@@ -39,7 +39,7 @@ pub const JWK_REGISTRY_ADDRESS: ContractAddress =
 /// Sepolia: the registry the hosted keychain and the prover use
 /// (services/backend/deployments.env, SN_SEPOLIA_REGISTRY_ADDRESS). It is the dress-rehearsal
 /// registry of the mainnet runbook (no-overwrite `set_key`, Cloud KMS admin, governance stand-in;
-/// infra/aws/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry). Until December 2026 it
+/// infra/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry). Until December 2026 it
 /// was 0x4bc2b2af…9808.
 #[cfg(feature: 'sepolia')]
 pub const JWK_REGISTRY_ADDRESS: ContractAddress =

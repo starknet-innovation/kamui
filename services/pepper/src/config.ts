@@ -1,10 +1,9 @@
-// Reads the environment. PEPPER_KEY_SOURCE=env (development: the key comes from PEPPER_KEY_HEX),
-// kms (production on AWS: an AWS KMS HMAC key) or gcp-kms (production on Google Cloud: a Cloud
-// KMS HMAC key).
+// Reads the environment. PEPPER_KEY_SOURCE=env (development: the key comes from PEPPER_KEY_HEX)
+// or gcp-kms (production: a Cloud KMS HMAC key).
 import { inMemoryDeriver, keyCheckValue, KEY_BYTES, type PepperDeriver } from './derive';
 import { assertGcpPepperKey, GCP_KEY_VERSION, type GcpKeyInfo } from './gcp-kms';
 import { ISSUERS } from './jwt';
-import { assertPepperKey, macDeriver, macKeyCheckValue, type KmsKeyInfo, type MacClient } from './kms';
+import { macDeriver, macKeyCheckValue, type MacClient } from './mac';
 
 export type Env = Record<string, string | undefined>;
 
@@ -17,6 +16,34 @@ function number(env: Env, name: string, fallback: number): number {
   if (!Number.isFinite(n) || n <= 0) throw new Error(`${name} must be a positive number`);
   return n;
 }
+
+function integer(env: Env, name: string, fallback: number): number {
+  const n = number(env, name, fallback);
+  if (!Number.isInteger(n)) throw new Error(`${name} must be a positive integer`);
+  return n;
+}
+
+/**
+ * Defaults of the limits, all per process (README.md, "Limits").
+ *
+ * - Per client address: a burst of 30, refilled at 30 per minute. Checked first, before the
+ *   body is read.
+ * - Per `(iss, sub)`: a burst of 30, refilled at 30 per hour, charged once the token has
+ *   verified and before the key proof and the key holder call. A user whose sign-in keeps
+ *   failing (proving, RPC) starts a new attempt each time, and each attempt is one request;
+ *   30 an hour leaves room for that without letting one login mint peppers by the minute.
+ * - Nonce memory: each (iss, nonce) is answered at most NONCE_MAX_USES times (2: the keychain's
+ *   lookup and the backend's confirmation before a deployment, see `replay.ts`), and at most
+ *   REPLAY_MAX_ENTRIES nonces are remembered; past that cap new requests get 503.
+ */
+export const DEFAULT_LIMITS = {
+  ipBurst: 30,
+  ipPerMinute: 30,
+  subjectBurst: 30,
+  subjectPerHour: 30,
+  nonceMaxUses: 2,
+  replayMaxEntries: 100_000,
+} as const;
 
 export function loadKey(env: Env): Uint8Array {
   const hex = env.PEPPER_KEY_HEX ?? '';
@@ -32,11 +59,26 @@ export function loadDeriver(env: Env): PepperDeriver {
   return inMemoryDeriver(key, number(env, 'PEPPER_KEY_VERSION', 1));
 }
 
-export type KeySource = 'env' | 'kms' | 'gcp-kms';
+export type KeySource = 'env' | 'gcp-kms';
+
+/**
+ * A configuration error whose message is a fixed string, safe to log: it names the setting and
+ * what to do, never a value read from the environment.
+ */
+export class PublicConfigError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
 
 export function keySource(env: Env): KeySource {
   const source = env.PEPPER_KEY_SOURCE ?? 'env';
-  if (source !== 'env' && source !== 'kms' && source !== 'gcp-kms') throw new Error('PEPPER_KEY_SOURCE must be env, kms or gcp-kms');
+  // The AWS KMS key holder was removed. Refuse the old setting by name, so a deployment that
+  // still has it stops at startup instead of running with another key.
+  if (source === 'kms') {
+    throw new PublicConfigError('key_source_kms_removed', 'PEPPER_KEY_SOURCE=kms (AWS KMS) is no longer supported; use gcp-kms');
+  }
+  if (source !== 'env' && source !== 'gcp-kms') throw new Error('PEPPER_KEY_SOURCE must be env or gcp-kms');
   return source;
 }
 
@@ -60,34 +102,10 @@ function requiredKeyCheck(env: Env, source: KeySource): string {
   return expected;
 }
 
-export function kmsSettings(env: Env): { keyId: string; region: string } {
-  const keyId = env.KMS_KEY_ID ?? '';
-  // An ARN names the account and Region, so an alias in the wrong place cannot be picked up.
-  if (!/^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/.test(keyId)) throw new Error('KMS_KEY_ID must be a KMS key ARN');
-  const region = env.AWS_REGION || keyId.split(':')[3]!;
-  return { keyId, region };
-}
-
 /**
- * The production deriver. Refuses to start unless the KMS key is the kind the design calls for
- * and PEPPER_KEY_CHECK matches it. The check is mandatory here: pointing the service at another
- * HMAC key would not fail by itself, it would give every user a different, empty account.
- */
-export async function loadKmsDeriver(
-  env: Env,
-  kms: { client: MacClient; describe(): Promise<KmsKeyInfo> },
-): Promise<{ deriver: PepperDeriver; key: KmsKeyInfo }> {
-  const expected = requiredKeyCheck(env, 'kms');
-  const key = await kms.describe();
-  assertPepperKey(key);
-  // Error text never includes the computed check value.
-  if ((await macKeyCheckValue(kms.client)) !== expected) throw new Error('PEPPER_KEY_CHECK does not match the KMS key');
-  return { deriver: macDeriver(kms.client, number(env, 'PEPPER_KEY_VERSION', 1)), key };
-}
-
-/**
- * The production deriver on Google Cloud. Same rule as loadKmsDeriver: the key must be the kind
- * the design calls for, and PEPPER_KEY_CHECK must match it, before anything is served.
+ * The production deriver. Refuses to start unless the Cloud KMS key is the kind the design calls
+ * for and PEPPER_KEY_CHECK matches it. The check is mandatory here: pointing the service at
+ * another HMAC key would not fail by itself, it would give every user a different, empty account.
  */
 export async function loadGcpKmsDeriver(
   env: Env,
@@ -140,10 +158,14 @@ export function loadConfig(env: Env) {
     maxTokenAgeSeconds: number(env, 'MAX_TOKEN_AGE_SECONDS', 600),
     trustedProxyHops: trustedProxyHops(env),
     limits: {
-      ipBurst: number(env, 'RATE_IP_BURST', 30),
-      ipPerMinute: number(env, 'RATE_IP_PER_MINUTE', 30),
-      subjectBurst: number(env, 'RATE_SUBJECT_BURST', 10),
-      subjectPerHour: number(env, 'RATE_SUBJECT_PER_HOUR', 10),
+      ipBurst: number(env, 'RATE_IP_BURST', DEFAULT_LIMITS.ipBurst),
+      ipPerMinute: number(env, 'RATE_IP_PER_MINUTE', DEFAULT_LIMITS.ipPerMinute),
+      subjectBurst: number(env, 'RATE_SUBJECT_BURST', DEFAULT_LIMITS.subjectBurst),
+      subjectPerHour: number(env, 'RATE_SUBJECT_PER_HOUR', DEFAULT_LIMITS.subjectPerHour),
+    },
+    replay: {
+      maxUses: integer(env, 'NONCE_MAX_USES', DEFAULT_LIMITS.nonceMaxUses),
+      maxEntries: integer(env, 'REPLAY_MAX_ENTRIES', DEFAULT_LIMITS.replayMaxEntries),
     },
   };
 }

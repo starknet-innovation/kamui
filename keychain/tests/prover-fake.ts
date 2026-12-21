@@ -2,7 +2,7 @@
 import type { BrowserContext } from '@playwright/test';
 import { identity } from '../../sdk/src/address';
 import { recoveryMessage, V2_HEADER, V2_PROGRAM, V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
-import { ACCOUNT, APPLE_CLAIMS, CLAIMS, KEYCHAIN, PEPPER, type World } from './fakes';
+import { APPLE_ACCOUNT, APPLE_CLAIMS, CLAIMS, KEYCHAIN, PEPPER, anchorOf, type World } from './fakes';
 import { shortStringFelt } from '../../sdk/src/utils';
 
 export async function installProverFake(context: BrowserContext, world: World) {
@@ -26,8 +26,8 @@ export async function installProverFake(context: BrowserContext, world: World) {
     const r = route.request().postDataJSON();
     const key = r.transaction.calldata.at(-3);
     const account = r.transaction.calldata[1];
-    const claims = BigInt(account) === BigInt(ACCOUNT) ? CLAIMS : APPLE_CLAIMS;
-    const message = recoveryMessage(account, identity(claims, PEPPER), key, '0x' + world.anchor.toString(16));
+    const claims = BigInt(account) === BigInt(APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS;
+    const message = recoveryMessage(account, identity(claims, PEPPER), key, '0x' + anchorOf(world, account).toString(16));
     const facts = [V2_PROGRAM, shortStringFelt('VIRTUAL_SNOS0'), '0x1', '0x2', V2_SEPOLIA_CONFIG, '0x1', message];
     return route.fulfill({ json: { kind: 'proof', proof: Array.from(Buffer.from(V2_HEADER + '00', 'hex')), output_preimage: ['0x1', '0x8', ...facts] } });
   });

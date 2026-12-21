@@ -201,9 +201,12 @@ describe('the three calls', () => {
     expect(signedByOwner(registryMessageHash({ chainId: SEPOLIA, account: ACCOUNT, action: 'remove', timestamp: NOW, nonce: NONCE, subject: SESSION_KEY }), request!.body.signature)).toBe(true);
   });
 
-  test('an error answer is reported with the server\'s reason, or the status', async () => {
-    const refused = fakeServer(() => ({ status: 401, body: { error: 'bad signature' } }));
-    await expect(client(refused.send).list()).rejects.toThrow('registry: bad signature');
+  test('an error answer is reported with the server\'s code, or the status', async () => {
+    const refused = fakeServer(() => ({ status: 401, body: { error: 'BAD_SIGNATURE' } }));
+    await expect(client(refused.send).list()).rejects.toThrow('registry: BAD_SIGNATURE');
+    // Text that is not a code is kept on the error, not repeated in the message.
+    const chatty = fakeServer(() => ({ status: 401, body: { error: 'bad signature' } }));
+    await expect(client(chatty.send).list()).rejects.toMatchObject({ code: 'bad signature', message: 'registry: 401' });
     const broken = fakeServer(() => ({ status: 502, body: 'gateway' }));
     await expect(client(broken.send).put(session)).rejects.toThrow('registry: 502');
     await expect(client(broken.send).remove(SESSION_KEY)).rejects.toThrow('registry: 502');

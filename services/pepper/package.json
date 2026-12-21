@@ -10,7 +10,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@aws-sdk/client-kms": "3.1167.0",
     "@kamui/shared": "workspace:*",
     "@scure/starknet": "2.4.0"
   },

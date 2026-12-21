@@ -66,11 +66,26 @@ export interface FundingController {
   sponsorRule?(appKey: string | null | undefined): SponsorRule | null;
   /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
   hasSponsorEnabled?(): boolean;
+  /** Whether the policy pays for owner management calls (`/wallet/sponsor`): global and wallet bounds all non-zero. Ignores a pause. */
+  hasWalletEnabled?(): boolean;
   debit(request: FundingDebit): Promise<void>;
+  /**
+   * Forgets the debit of an attempt whose transaction the gateway refused at admission (the
+   * relayer's nonce was not the next one), so nothing of it entered the pool and the attempt
+   * cost nothing. Only for that refusal: never after a timeout, a lost answer, a duplicate or
+   * any answer that may conceal an accepted transaction. Needs the `id` the debit was made with.
+   */
+  release?(request: Pick<FundingDebit, 'kind' | 'id'>): Promise<void>;
   /** The latest recorded attempt of a guardian relay step, or null. */
   lastGuardianRelayAttempt?(base: string): Promise<GuardianRelayAttempt | null>;
   /** Debits `request` and records `attempt` in one transaction; refuses an attempt that is not the next one of its step. */
   debitGuardianRelayAttempt?(request: FundingDebit, attempt: GuardianRelayAttempt): Promise<void>;
+  /**
+   * Forgets the latest attempt of a guardian relay step, and its debit, when the gateway refused
+   * its transaction at admission (relayerSendOutcome is not 'unknown'), so nothing entered the
+   * pool and the step can be tried again. Only that attempt, and only while it is the latest.
+   */
+  forgetGuardianRelayAttempt?(attempt: GuardianRelayAttempt, debitId: string): Promise<void>;
 }
 export const FUNDING_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS funding_control (
@@ -190,12 +205,28 @@ const relayBase = (base: string): string => {
   return 'guardian:' + BigInt(base).toString(16);
 };
 
+/** The ledger row of a debit made with an id: a wallet nonce, a sponsor attempt, or a transaction hash. */
+const storedDebitId = (kind: FundingKind, id: string): string => (kind === 'wallet' ? 'wallet:' : kind === 'sponsor' ? 'attempt:' : 'tx:') + BigInt(id).toString(16);
+const releasable = (request: Pick<FundingDebit, 'kind' | 'id'>): string => {
+  if (request.kind !== 'sponsor' && request.kind !== 'wallet') throw new Error('FUNDING_RELEASE_INVALID');
+  if (!request.id || !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
+  return storedDebitId(request.kind, request.id);
+};
+
 function assertWithinFeeCeiling(kind: FundingKind, scope: 'global' | 'operation' | 'app', maxFee: bigint, maxFeePerTx: bigint): void {
   if (maxFee > maxFeePerTx) {
     // Fee figures and the limit's scope only (no account, app key or request), so a policy can be sized.
     log('warn', 'funding_fee_ceiling', { kind, scope, max_fee_fri: maxFee.toString(), max_fee_per_tx_fri: maxFeePerTx.toString() });
     throw new HttpError(402, 'FUNDING_FEE_CEILING');
   }
+}
+
+/** The same test `debit` makes before it counts anything: a zero in any field refuses with FUNDING_DISABLED. */
+const boundOpen = (bound: FundingLimit | undefined): boolean =>
+  !!bound && !!bound.txPerPeriod && !!bound.perAccountPerPeriod && !!bound.maxFeePerTx && !!bound.maxFeePerPeriod && !!bound.perAccountMaxFeePerPeriod;
+
+function walletEnabled(policy: FundingPolicy): boolean {
+  return boundOpen(policy.global) && boundOpen(policy.operations.wallet);
 }
 
 function verifyAppCredential(policy: FundingPolicy, appKey: string | null | undefined, credential: string | null | undefined): void {
@@ -245,6 +276,10 @@ export class PostgresFunding implements FundingController {
     return Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
   }
 
+  hasWalletEnabled(): boolean {
+    return walletEnabled(this.policy);
+  }
+
   async debit(request: FundingDebit): Promise<void> {
     if (!['sponsor', 'deployment', 'recovery', 'wallet'].includes(request.kind)) throw new Error('FUNDING_KIND_INVALID');
     if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
@@ -253,12 +288,21 @@ export class PostgresFunding implements FundingController {
     const account = '0x' + BigInt(request.account).toString(16);
     const app = request.kind === 'sponsor' ? digest(request.appKey!) : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
-    const id = request.id ? (request.kind === 'wallet' ? 'wallet:' : 'tx:') + BigInt(request.id).toString(16) : 'attempt:' + randomUUID();
+    const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
     await this.sql.begin(async tx => {
       await accountingLock(tx);
       await this.debitWithin(tx, request, id, account, app, now);
+    });
+  }
+
+  async release(request: Pick<FundingDebit, 'kind' | 'id'>): Promise<void> {
+    const id = releasable(request);
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      await tx`DELETE FROM funding_debits WHERE id = ${id} AND kind = ${request.kind} AND external = false
+        AND NOT EXISTS (SELECT 1 FROM guardian_relay_attempts WHERE debit_id = ${id})`;
     });
   }
 
@@ -291,6 +335,17 @@ export class PostgresFunding implements FundingController {
     });
   }
 
+  async forgetGuardianRelayAttempt(attempt: GuardianRelayAttempt, debitId: string): Promise<void> {
+    const key = relayBase(attempt.base);
+    const hash = '0x' + BigInt(attempt.transactionHash).toString(16);
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      const [row] = await tx`DELETE FROM guardian_relay_attempts WHERE base = ${key} AND attempt = ${attempt.attempt} AND transaction_hash = ${hash}
+        AND attempt = (SELECT MAX(attempt) FROM guardian_relay_attempts WHERE base = ${key}) RETURNING debit_id`;
+      if (row && row.debit_id === 'tx:' + BigInt(debitId).toString(16)) await tx`DELETE FROM funding_debits WHERE id = ${row.debit_id} AND kind = 'recovery'`;
+    });
+  }
+
   private async debitWithin(tx: SQL, request: FundingDebit, id: string, account: string, app: string | null, now: number): Promise<void> {
     const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
     if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
@@ -300,12 +355,13 @@ export class PostgresFunding implements FundingController {
       assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
       const cutoff = now - bound.periodSeconds * 1000;
       const [counts] = scope === 'global'
-        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff}`
+        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff}`
         : scope === 'operation'
-        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
-        : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
-      if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
-      if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
+        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
+        : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
+      const oldest = (value: string | null) => (value === null ? null : Number(value));
+      if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest(counts.oldest), bound.periodSeconds, now));
+      if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(oldest(counts.account_oldest), bound.periodSeconds, now));
     };
     await check(this.policy.global, 'global');
     await check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
@@ -342,6 +398,45 @@ type MemoryDebitRecord = {
   createdAt: number;
   external: boolean;
 };
+
+type FundingScope = 'global' | 'operation' | 'app';
+type WindowUsage = { n: number; fee: bigint; oldest: number | null; accountN: number; accountFee: bigint; accountOldest: number | null };
+
+/** Whether a debit is inside the window and counts against a bound of this scope. */
+function countsInScope(d: MemoryDebitRecord, cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null): boolean {
+  if (d.createdAt <= cutoff) return false;
+  if (scope === 'operation' && d.kind !== kind) return false;
+  if (scope === 'app' && d.app !== app) return false;
+  return true;
+}
+
+/** Count, fees and oldest debit counted against a bound of this scope, in all and for one account. */
+function windowUsage(debits: readonly MemoryDebitRecord[], cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null, account: string): WindowUsage {
+  const usage: WindowUsage = { n: 0, fee: 0n, oldest: null, accountN: 0, accountFee: 0n, accountOldest: null };
+  for (const d of debits) {
+    if (!countsInScope(d, cutoff, scope, kind, app)) continue;
+    usage.n += 1;
+    usage.fee += d.fee;
+    if (usage.oldest === null || d.createdAt < usage.oldest) usage.oldest = d.createdAt;
+    if (d.account === account) {
+      usage.accountN += 1;
+      usage.accountFee += d.fee;
+      if (usage.accountOldest === null || d.createdAt < usage.accountOldest) usage.accountOldest = d.createdAt;
+    }
+  }
+  return usage;
+}
+
+/**
+ * The `retry-after` for a spent cap, in seconds. The window slides, so the soonest a retry can pass
+ * is when the oldest debit counted against the cap leaves it; a fee cap may need more than one to
+ * leave, so this is a lower bound, never past the period. With nothing counted (one call larger
+ * than the whole cap) waiting a period changes nothing, and the period is sent.
+ */
+export function capRetryAfterSeconds(oldest: number | null, periodSeconds: number, now: number): number {
+  if (oldest === null) return periodSeconds;
+  return Math.min(periodSeconds, Math.max(1, Math.ceil((oldest + periodSeconds * 1000 - now) / 1000)));
+}
 
 /**
  * In-memory FundingController for local development and tests. Enforces the same FundingPolicy
@@ -383,6 +478,10 @@ export class MemoryFunding implements FundingController {
       || Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
   }
 
+  hasWalletEnabled(): boolean {
+    return walletEnabled(this.policy);
+  }
+
   async debit(request: FundingDebit): Promise<void> {
     if (!['sponsor', 'deployment', 'recovery', 'wallet'].includes(request.kind)) throw new Error('FUNDING_KIND_INVALID');
     if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
@@ -391,10 +490,18 @@ export class MemoryFunding implements FundingController {
     const account = '0x' + BigInt(request.account).toString(16);
     const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
-    const id = request.id ? (request.kind === 'wallet' ? 'wallet:' : 'tx:') + BigInt(request.id).toString(16) : 'attempt:' + randomUUID();
+    const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
     this.debitSync(request, id, account, app, now);
+  }
+
+  async release(request: Pick<FundingDebit, 'kind' | 'id'>): Promise<void> {
+    const id = releasable(request);
+    const index = this.debits.findIndex(d => d.id === id && d.kind === request.kind && !d.external);
+    if (index < 0) return;
+    this.debits.splice(index, 1);
+    this.debitIds.delete(id);
   }
 
   async lastGuardianRelayAttempt(base: string): Promise<GuardianRelayAttempt | null> {
@@ -421,6 +528,17 @@ export class MemoryFunding implements FundingController {
     this.guardianAttempts.set(key, list);
   }
 
+  async forgetGuardianRelayAttempt(attempt: GuardianRelayAttempt, debitId: string): Promise<void> {
+    const list = this.guardianAttempts.get(relayBase(attempt.base));
+    const last = list?.[list.length - 1];
+    if (!last || last.attempt !== attempt.attempt || BigInt(last.transactionHash) !== BigInt(attempt.transactionHash)) return;
+    const id = 'tx:' + BigInt(debitId).toString(16);
+    const index = this.debits.findIndex(d => d.id === id && d.kind === 'recovery');
+    list!.pop();
+    if (index >= 0) this.debits.splice(index, 1);
+    this.debitIds.delete(id);
+  }
+
   private debitSync(request: FundingDebit, id: string, account: string, app: string | null, now: number): void {
     if (this.paused) throw new HttpError(503, 'SPENDING_PAUSED');
     if (this.debitIds.has(id)) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
@@ -428,23 +546,9 @@ export class MemoryFunding implements FundingController {
       if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
       assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
       const cutoff = now - bound.periodSeconds * 1000;
-      let n = 0;
-      let fee = 0n;
-      let accountN = 0;
-      let accountFee = 0n;
-      for (const d of this.debits) {
-        if (d.createdAt <= cutoff) continue;
-        if (scope === 'operation' && d.kind !== request.kind) continue;
-        if (scope === 'app' && d.app !== app) continue;
-        n += 1;
-        fee += d.fee;
-        if (d.account === account) {
-          accountN += 1;
-          accountFee += d.fee;
-        }
-      }
-      if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP');
-      if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP');
+      const { n, fee, oldest, accountN, accountFee, accountOldest } = windowUsage(this.debits, cutoff, scope, request.kind, app, account);
+      if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest, bound.periodSeconds, now));
+      if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(accountOldest, bound.periodSeconds, now));
     };
     check(this.policy.global, 'global');
     check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');

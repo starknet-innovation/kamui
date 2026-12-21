@@ -1,4 +1,8 @@
 // Kamui: the rotator on SN_MAIN, as a KEY_WRITER_ROLE-only signer on the Foundation's JwkRegistry.
+// The same key-writer mode runs on SN_SEPOLIA against the hosted Sepolia registry when
+// ROTATOR_KMS_KEY_VERSION is set there (`keyWriterPins`), with its own Sepolia KMS key and pins;
+// without it, Sepolia keeps the original OWNER_PRIVATE_KEY mode. The ROTATOR_MAINNET_* error codes
+// are this mode's on either chain.
 //
 // What it may do there, and nothing else: `set_key(Google, kid, modulus)` on the pinned registry,
 // for a kid Google publishes and the registry's storage lacks. Never `remove_key`, never a role or
@@ -34,14 +38,14 @@ import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
 import { assertRelayerAccountKey } from '../../kms/relayer-signer';
 import { log } from '../../log';
 import {
-  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID,
+  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID, STRK_TOKEN,
   maxFeeFri, udcDeploy, type Bounds,
 } from '../../scripts/mainnet-registry-plan';
 
 export const GOOGLE = ISSUERS[0];
 const STRK = 10n ** 18n;
 export const DEFAULT_MAX_FEE_FRI = 3n * STRK;
-/** The operator tooling's hard ceiling (infra/aws/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
+/** The operator tooling's hard ceiling (infra/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
 export const MAX_FEE_CEILING_FRI = 5n * STRK;
 
 /**
@@ -54,10 +58,32 @@ export const MAINNET_REGISTRY_ADMIN = '0x47a69bea97ed0561d974cf2ce78ef38aac07394
 export const MAINNET_REGISTRY_PIN = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [MAINNET_REGISTRY_ADMIN]).address;
 export const MAINNET_REGISTRY_CLASS_PIN = JWK_REGISTRY_CLASS;
 
-export type MainnetPins = { registry: string; registryClass: string };
-export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN };
+export type KeyWriterChain = 'SN_MAIN' | 'SN_SEPOLIA';
+export type MainnetPins = { registry: string; registryClass: string; chain?: KeyWriterChain };
+export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN, chain: 'SN_MAIN' };
+
+/**
+ * The hosted Sepolia registry (infra/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry,
+ * deployed 11 December 2026 at block 19487744) and its class, the same JwkRegistry class as mainnet.
+ * Public, on Sepolia.
+ */
+export const SEPOLIA_REGISTRY_PIN = '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2';
+export const SEPOLIA_KEY_WRITER_PINS: MainnetPins = { registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS, chain: 'SN_SEPOLIA' };
+
+/**
+ * Which key-writer pins apply, if any: always on SN_MAIN; on SN_SEPOLIA only when
+ * ROTATOR_KMS_KEY_VERSION is set (otherwise Sepolia keeps the OWNER_PRIVATE_KEY mode); never elsewhere.
+ */
+export function keyWriterPins(chain: string, env: Record<string, string | undefined>): MainnetPins | undefined {
+  if (chain === 'SN_MAIN') return MAINNET_PINS;
+  if (chain === 'SN_SEPOLIA' && env.ROTATOR_KMS_KEY_VERSION) return SEPOLIA_KEY_WRITER_PINS;
+  return undefined;
+}
+
+const CHAIN_IDS: Record<KeyWriterChain, string> = { SN_MAIN: SN_MAIN_CHAIN_ID, SN_SEPOLIA: SN_SEPOLIA_CHAIN_ID };
 
 export type MainnetRotatorConfig = {
+  chain: KeyWriterChain;
   keyVersion: string;
   account: string;
   registry: string;
@@ -72,7 +98,7 @@ const HEX = /^0x[0-9a-fA-F]{1,64}$/;
 const same = (a: string, b: string) => BigInt(a) === BigInt(b);
 const hex = (n: bigint) => '0x' + n.toString(16);
 
-/** Reads and checks the SN_MAIN configuration. No defaults except the fee cap; no fallbacks. */
+/** Reads and checks the key-writer configuration for `pins.chain` (SN_MAIN by default). No defaults except the fee cap; no fallbacks. */
 export function parseMainnetEnv(env: Record<string, string | undefined>, pins: MainnetPins = MAINNET_PINS): MainnetRotatorConfig {
   if (env.OWNER_PRIVATE_KEY) throw new Error('ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN');
   const required = (name: string) => {
@@ -87,7 +113,8 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   };
 
   // The chain is named, not inferred from whatever node RPC_URL points at.
-  if (required('CHAIN_ID') !== 'SN_MAIN') throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
+  const chain = pins.chain ?? 'SN_MAIN';
+  if (required('CHAIN_ID') !== chain) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
   const keyVersion = required('ROTATOR_KMS_KEY_VERSION');
   if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_KMS_KEY_VERSION');
   const account = felt('ROTATOR_ACCOUNT_ADDRESS', ADDRESS_BOUND);
@@ -98,9 +125,9 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
 
   if (!same(registry, pins.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
   if (!same(registryClass, pins.registryClass)) throw new Error('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
-  // deployments.env or the deployment may also name a mainnet registry; it must be the same one.
-  if (env.SN_MAIN_REGISTRY_ADDRESS && (!HEX.test(env.SN_MAIN_REGISTRY_ADDRESS) || !same(env.SN_MAIN_REGISTRY_ADDRESS, registry)))
-    throw new Error('ROTATOR_REGISTRY_CONFLICT');
+  // deployments.env or the deployment may also name this chain's registry; it must be the same one.
+  const named = env[`${chain}_REGISTRY_ADDRESS`];
+  if (named && (!HEX.test(named) || !same(named, registry))) throw new Error('ROTATOR_REGISTRY_CONFLICT');
   if (same(account, registry)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_ACCOUNT_ADDRESS');
 
   let maxFee = DEFAULT_MAX_FEE_FRI;
@@ -110,7 +137,7 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   }
   if (maxFee > MAX_FEE_CEILING_FRI) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
 
-  return { keyVersion, account, registry, registryClass, fromBlock: Number(block), maxFeeFri: maxFee };
+  return { chain, keyVersion, account, registry, registryClass, fromBlock: Number(block), maxFeeFri: maxFee };
 }
 
 type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
@@ -146,36 +173,48 @@ function forbidden(): never { throw new Error('ROTATOR_CALL_FORBIDDEN'); }
  */
 export function assertKeyWriterCalls(calls: Call[], registry: string): void {
   if (!Array.isArray(calls) || calls.length === 0) forbidden();
-  for (const call of calls) {
-    if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
-    if (call.entrypoint !== 'set_key') forbidden();
-    let data: bigint[];
-    try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
-    let i = 0;
-    const next = () => (i < data.length ? data[i++]! : forbidden());
-    if (next() !== BigInt(GOOGLE.variant)) forbidden();
-    // kid: ByteArray [full words, ...words, pending word, pending length], printable ASCII, no spaces.
-    const words = next();
-    if (words > 16n) forbidden();
-    const bytes: number[] = [];
-    const push = (word: bigint, size: number) => {
-      if (word >> BigInt(8 * size) !== 0n) forbidden();
-      for (let b = size - 1; b >= 0; b--) bytes.push(Number((word >> BigInt(8 * b)) & 0xffn));
-    };
-    for (let w = 0n; w < words; w++) push(next(), 31);
-    const pending = next(), size = next();
-    if (size >= 31n) forbidden();
-    push(pending, Number(size));
-    if (bytes.length === 0 || bytes.some((byte) => byte < 0x21 || byte > 0x7e)) forbidden();
-    let n = 0n;
-    for (let limb = 0; limb < 24; limb++) {
-      const value = next();
-      if (value < 0n || value >> 96n !== 0n) forbidden();
-      n |= value << (96n * BigInt(limb));
-    }
-    if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
-    if (i !== data.length) forbidden();
+  for (const call of calls) assertKeyWriterCall(call, registry);
+}
+
+/** One call of assertKeyWriterCalls: `set_key` on `registry`, then its calldata read to the end. */
+function assertKeyWriterCall(call: Call, registry: string): void {
+  if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
+  if (call.entrypoint !== 'set_key') forbidden();
+  let data: bigint[];
+  try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
+  let i = 0;
+  const next = () => (i < data.length ? data[i++]! : forbidden());
+  if (next() !== BigInt(GOOGLE.variant)) forbidden();
+  assertKidByteArray(next);
+  assertModulusLimbs(next);
+  if (i !== data.length) forbidden();
+}
+
+/** kid: ByteArray [full words, ...words, pending word, pending length], printable ASCII, no spaces. */
+function assertKidByteArray(next: () => bigint): void {
+  const words = next();
+  if (words > 16n) forbidden();
+  const bytes: number[] = [];
+  const push = (word: bigint, size: number) => {
+    if (word >> BigInt(8 * size) !== 0n) forbidden();
+    for (let b = size - 1; b >= 0; b--) bytes.push(Number((word >> BigInt(8 * b)) & 0xffn));
+  };
+  for (let w = 0n; w < words; w++) push(next(), 31);
+  const pending = next(), size = next();
+  if (size >= 31n) forbidden();
+  push(pending, Number(size));
+  if (bytes.length === 0 || bytes.some((byte) => byte < 0x21 || byte > 0x7e)) forbidden();
+}
+
+/** 24 u96 limbs of an odd 2048-bit modulus. */
+function assertModulusLimbs(next: () => bigint): void {
+  let n = 0n;
+  for (let limb = 0; limb < 24; limb++) {
+    const value = next();
+    if (value < 0n || value >> 96n !== 0n) forbidden();
+    n |= value << (96n * BigInt(limb));
   }
+  if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
 }
 
 type BoundsLike = Record<'l1_gas' | 'l2_gas' | 'l1_data_gas', { max_amount: unknown; max_price_per_unit: unknown }>;
@@ -256,7 +295,7 @@ export function keyWriterSubmitter(deps: { account: KeyWriterAccount; provider: 
 }
 
 /**
- * SN_MAIN startup: configuration, then the KMS key (HSM, enabled, generated in KMS), the
+ * Key-writer startup (SN_MAIN, or SN_SEPOLIA with the Sepolia pins): configuration, then the KMS key (HSM, enabled, generated in KMS), the
  * account's on-chain key, the registry's class and the account's roles. Fails closed; reads no
  * private key. Returns the guarded signer for `new Account(...)`.
  */
@@ -270,8 +309,25 @@ export async function mainnetStartup(deps: {
   const config = parseMainnetEnv(deps.env, deps.pins);
   const kms = (deps.kms ?? ((name: string) => gcpSecp256k1Kms(name)))(config.keyVersion);
   const { publicKey } = await kms.describe();
-  const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: SN_MAIN_CHAIN_ID });
+  const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: CHAIN_IDS[config.chain] });
   await assertRelayerAccountKey(deps.provider, config.account, publicKey, 3, deps.retryMs ?? 2_000);
   await assertRegistryState(deps.provider, config);
   return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri) };
+}
+
+/**
+ * Logs the key-writer account's STRK balance, in fri, as `rotator_balance {chain, account, balance_fri}`
+ * (info), for a log-based low-balance alert. A balance that cannot be read logs
+ * `rotator_balance_unavailable` (warn) and never fails the sync: the fee estimate does that.
+ */
+export async function logKeyWriterBalance(provider: Pick<RpcProvider, 'callContract'>, config: Pick<MainnetRotatorConfig, 'chain' | 'account'>): Promise<void> {
+  try {
+    const result = await provider.callContract({ contractAddress: STRK_TOKEN, entrypoint: 'balance_of', calldata: [config.account] }, 'latest');
+    if (!Array.isArray(result) || result.length !== 2 || !result.every((v) => typeof v === 'string' && HEX.test(v))) throw new Error();
+    const [low, high] = result.map(BigInt) as [bigint, bigint];
+    if (low >> 128n !== 0n || high >> 128n !== 0n) throw new Error();
+    log('info', 'rotator_balance', { chain: config.chain, account: config.account, balance_fri: ((high << 128n) | low).toString() });
+  } catch {
+    log('warn', 'rotator_balance_unavailable', { chain: config.chain, account: config.account });
+  }
 }

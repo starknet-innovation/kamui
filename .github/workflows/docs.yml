@@ -34,28 +34,38 @@ jobs:
       run:
         working-directory: docs
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # lastUpdated reads git history
+          persist-credentials: false
 
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-docs-${{ runner.os }}-${{ hashFiles('docs/bun.lock', 'bun.lock') }}
+          restore-keys: bun-docs-${{ runner.os }}-
 
       # The snippets type-check against ../sdk/src, which resolves starknet from sdk/node_modules.
       - name: Install dependencies
         run: |
           set -euo pipefail
-          bun install --frozen-lockfile
-          (cd ../sdk && bun install --frozen-lockfile)
+          bun install --frozen-lockfile --ignore-scripts
+          (cd .. && bun install --frozen-lockfile --ignore-scripts)
 
       - name: Type-check the code the docs include
         run: bun run typecheck
 
+      - name: Test browser snippets
+        run: bun test --tsconfig-override snippets/tsconfig.json tests
+
       - name: Build
         run: bun run build
 
-      - uses: actions/upload-pages-artifact@v3.0.1
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request'
         with:
           path: docs/.vitepress/dist
@@ -64,6 +74,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
@@ -72,4 +83,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

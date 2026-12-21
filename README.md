@@ -2,7 +2,7 @@
 
 An embedded wallet for Starknet: social login, session keys, sponsored transactions, and one keychain page shared by every app that uses it.
 
-**Status: development, Sepolia only.** Nothing here is audited. Do not hold real funds with it. The current rollout covers Google sign-in only. Apple support is in the code, but its setup and live testing are deferred.
+**Status: on Starknet mainnet since 15 December 2026 (`https://keychain.kamui.page`), and on Sepolia (`https://sepolia.kamui.page`). Nothing here is audited.** A deployed account cannot change its class; keep only what you can afford to lose on one. The rollout covers Google sign-in only. Apple support is in the code, but it is not enabled: the mainnet registry holds Google's keys and audience only. What a Kamui account trusts, and what the Foundation operates, is stated in [docs/guide/limitations.md](docs/guide/limitations.md).
 
 Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) and permissively licensed components, with no Cartridge code. [PLAN.md](PLAN.md) explains why and records the design decisions. [SPIKES.md](SPIKES.md) has the research behind them.
 
@@ -17,12 +17,12 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 | Path | What it is |
 |---|---|
 | [contracts](contracts/README.md) | Cairo contracts: the `KamuiAccount` (social recovery, owner set, SNIP-41 sessions, SNIP-9 outside execution), the JWK registry, and the registry administrator. |
-| [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Builds as the npm package `@starknetfoundation/kamui-sdk` (not released yet). |
+| [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Published on npm as `@starknetfoundation/kamui-sdk` (0.2.0). |
 | [keychain](keychain/README.md) | The sign-in and approval page that holds the device key, with the pinned [browser prover](keychain/prover/README.md). |
 | [services/backend](services/backend/README.md) | API that authenticates deployments, relays browser-made proofs, sponsors transactions, and keeps the session registry. |
-| [services/pepper](services/pepper/README.md) | Reference pepper service. Not for mainnet accounts. |
+| [services/pepper](services/pepper/README.md) | The pepper service behind the hosted keychain (`https://pepper.kamui.page` on mainnet): turns a Google login into the pepper that fixes an account's address. |
 | [apps/demo-dapp](apps/demo-dapp/README.md) | "Ping", a demo app that connects through the keychain with a scoped session. |
-| [infra/aws/registry-admin](infra/aws/registry-admin/README.md) | AWS/GCP KMS registry administrator tooling. |
+| [infra/registry-admin](infra/registry-admin/README.md) | Cloud KMS registry administrator tooling (operator-run signing). |
 | [infra/gcp](infra/gcp/README.md) | Contract between this repository's images/services and the GCP hosting in `starknet-innovation/kamui-offchain`. |
 | [docs](docs) | Developer docs for apps that use Kamui (VitePress), published to GitHub Pages. `cd docs && bun install && bun run dev`. |
 | [docs/legal](docs/legal) | Terms of use and privacy notice for the Sepolia beta. |
@@ -37,21 +37,43 @@ Each component's README covers how to run and test it.
 | Scarb | 2.20.1 | [contracts/.tool-versions](contracts/.tool-versions) |
 | Starknet Foundry | 0.64.0 | [contracts/.tool-versions](contracts/.tool-versions) |
 
-Run the contract checks from `contracts/`:
+## Local checks
+
+From the repository root, run the workspace type checks and Bun tests with
+
+```sh
+bun install --frozen-lockfile
+bun run verify
+```
+
+Run either step separately with `bun run typecheck` or `bun run test:unit`. Type checking covers each workspace that defines a typecheck script. Tests cover the SDK, backend, pepper service, registry administrator, demo app and keychain. The SDK runs devnet tests when a devnet is reachable. Set `KAMUI_TEST_POSTGRES_URL` only for a [disposable local database](services/backend/POSTGRESQL.md).
+
+Run the [keychain browser tests](keychain/README.md) separately. Run the contract checks from `contracts/`:
 
 ```sh
 scarb fmt --check
 snforge test
 ```
 
+### TypeScript formatting and complexity
+
+Run `bun run quality` before opening a PR. It checks changed `.ts` and `.tsx` files, including untracked files, against the merge base with `origin/main`. Pass a different base with `bun run quality <ref>`. This Git-based check is separate from `bun run verify`.
+
+- New and renamed files must pass Biome formatting. Once a file is formatted on the base branch, later changes must keep it formatted. Adopt legacy files individually with `bun run format path/to/file.ts`, ideally in a formatting-only PR.
+- Functions have a cognitive complexity limit of 20. Existing functions above 20 may retain or reduce their score. The check compares scores by file and function name, grouping duplicate names and anonymous callbacks by descending score. Renaming a function or moving it to another file starts it at the standard limit.
+
+The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrading it because the comparison reads Biome’s JSON diagnostics.
+
 ## CI
 
 | Workflow | Runs on | What it checks |
 |---|---|---|
-| [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check` |
-| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching `keychain/` or `sdk/` | Type checks and Chromium browser tests |
-| [sdk-package](.github/workflows/sdk-package.yml) | PRs touching `sdk/` | Builds the SDK package and uses the packed tarball from a scratch project (plain Node, Bun, type declarations). Publishes to npm only on a manual run |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, pushes `keychain`, `backend` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [quality](.github/workflows/quality.yml) | PRs touching TypeScript, Biome, the root manifest or lockfile | Checks formatting and cognitive complexity against the PR base |
+| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests; on `main`, called by images before it pushes | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
+| [contracts](.github/workflows/contracts.yml) | PRs and pushes to `main` touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
+| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests; on `main`, called by images before it pushes | Type checks, unit tests and Chromium browser tests |
+| [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project and publishes to npm on approved release tags |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, runs unit-tests and keychain-tests on the commit and, only if they pass, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
 
 ## Licence

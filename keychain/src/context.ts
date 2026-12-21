@@ -2,6 +2,7 @@
 // the RPC provider. Evaluated once, at startup, before any page is drawn.
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
+import { explain } from './explain';
 
 type Config = {
   /** SN_SEPOLIA or SN_MAIN, as the server was configured. */
@@ -12,12 +13,58 @@ type Config = {
   proverExecutor: string;
   proverRpcUrl: string;
   jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  /**
+   * Classes of accounts this keychain still serves but no longer creates. Absent in an older
+   * server's answer: then none. Each says which registry and executor a Google or Apple sign-in
+   * to such an account proves against; empty strings mean only passkeys and guardians sign in to it.
+   */
+  legacyClasses?: { classHash: string; jwkRegistry: string; proverExecutor: string }[];
+  /** The tokens "Move to your new account" moves. Absent in an older server's answer: STRK alone. */
+  sweepTokens?: string[];
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
 
 export const view = document.getElementById('view')!;
 export const statusLine = document.getElementById('status')!;
-export const config = (await (await fetch('/config.json')).json()) as Config;
+
+/**
+ * The configuration, fetched once. This module runs before main.ts can install its error page, so
+ * a failure here is drawn in place (with the DOM alone: ui.ts imports this module): without that
+ * the page would stay blank under its heading.
+ */
+async function loadConfig(): Promise<Config> {
+  let failure: Error;
+  try {
+    const response = await fetch('/config.json');
+    if (!response.ok) throw new Error(`config: ${response.status}`);
+    return (await response.json()) as Config;
+  } catch (error) {
+    failure = error instanceof Error && /^config: /.test(error.message) ? error : new Error(`config: ${(error as { message?: string })?.message ?? String(error)}`);
+  }
+  const explained = explain(failure);
+  const text = (tag: string, content: string, className = '') => {
+    const node = document.createElement(tag);
+    node.textContent = content;
+    if (className) node.className = className;
+    return node;
+  };
+  const box = text('div', '', 'error');
+  box.setAttribute('role', 'alert');
+  box.append(text('p', explained.title));
+  if (explained.raw && explained.raw !== explained.title) {
+    const details = text('details', '');
+    details.append(text('summary', 'Details'), text('code', explained.raw));
+    box.append(details);
+  }
+  const reload = text('button', 'Reload', 'primary') as HTMLButtonElement;
+  reload.onclick = () => location.reload();
+  view.replaceChildren(text('h2', 'Something went wrong'), box, reload);
+  throw failure;
+}
+export const config = await loadConfig();
+
+/** The sign-in services this site offers, for sentences that name them: "Google" or "Google or Apple". */
+export const signInServices = () => (config.appleClientId ? 'Google or Apple' : 'Google');
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while

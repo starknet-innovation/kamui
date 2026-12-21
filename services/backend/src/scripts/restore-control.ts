@@ -16,7 +16,7 @@ try {
     const gate = blockRestoreGate(path);
     console.log(JSON.stringify({ status: 'blocked', generation: gate.generation }));
   } else if (action === 'status' && !input) {
-    const gate = readRestoreGate(path);
+    const gate = await readRestoreGate(path);
     console.log(JSON.stringify({ status: gate.state, generation: gate.generation }));
   } else if (action === 'acknowledge' && input) {
     await loadRuntimeSecretFiles(process.env, ['DATABASE_URL']);

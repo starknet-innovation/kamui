@@ -1,5 +1,6 @@
 export * from './address.js';
 export * from './constants.js';
+export * from './errors.js';
 export * from './keychain.js';
 export * from './login.js';
 export * from './messages.js';

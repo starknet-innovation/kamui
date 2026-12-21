@@ -15,7 +15,8 @@
 import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { signNewOwner } from './owners.js';
-import { pepperFileMatchesLogin, type PepperFile } from './pepper.js';
+import { MAX_PEPPER, pepperFileMatchesLogin, type PepperFile } from './pepper.js';
+import { KamuiServiceError, serviceRefusal } from './service-error.js';
 import { KamuiReader } from './reader.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
@@ -132,26 +133,62 @@ export type Pepper = { pepper: string; keyVersion: number };
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<Response>;
 
-/** Asks the pepper service for this user's pepper. Never falls back to pepper 0. */
+/** Settles with `work`, or rejects with `onTimeout()` after `ms`, even if `work` never settles. */
+async function within<T>(ms: number, work: (signal: AbortSignal) => Promise<T>, onTimeout: () => Error): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(onTimeout());
+    }, ms);
+  });
+  try {
+    return await Promise.race([timedOut, work(controller.signal)]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+/**
+ * Asks the pepper service for this user's pepper. Never falls back to pepper 0, and refuses a
+ * pepper above 2^250 - 1 (`MAX_PEPPER`), which no recovery file could hold. The request and the
+ * reading of the answer are bounded by `timeoutMs` (default 15 s): past it the result is a
+ * `KamuiServiceError` with code `TIMEOUT`.
+ */
 export async function fetchPepper(args: {
   serviceUrl: string;
   idToken: string;
   attempt: LoginAttempt;
   device: KeyPair;
   fetch?: Fetch;
+  timeoutMs?: number;
 }): Promise<Pepper> {
   const send = args.fetch ?? ((url, init) => fetch(url, init));
-  const response = await send(`${args.serviceUrl.replace(/\/$/, '')}/v1/pepper`, {
+  const timeoutMs = args.timeoutMs ?? 15_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new KamuiServiceError('pepper', 'INVALID_TIMEOUT', 0, { message: 'pepper service: timeoutMs must be a positive number' });
+  const request = {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jwt: args.idToken, ...keyProof(args.attempt, args.device) }),
-  });
-  const body = (await response.json().catch(() => ({}))) as { pepper?: unknown; key_version?: unknown; error?: unknown };
-  if (!response.ok) throw new Error(`pepper service: ${typeof body.error === 'string' ? body.error : response.status}`);
-  if (typeof body.pepper !== 'string' || !/^0x[0-9a-f]{1,64}$/.test(body.pepper) || BigInt(body.pepper) === 0n) {
-    throw new Error('pepper service: no usable pepper in the answer');
+  };
+  const { response, body } = await within(
+    timeoutMs,
+    async (signal) => {
+      const response = await send(`${args.serviceUrl.replace(/\/$/, '')}/v1/pepper`, { ...request, signal });
+      const body = (await response.json().catch(() => ({}))) as { pepper?: unknown; key_version?: unknown; error?: unknown };
+      return { response, body };
+    },
+    () => new KamuiServiceError('pepper', 'TIMEOUT', 0, { message: `pepper service: no answer within ${timeoutMs} ms` }),
+  );
+  if (!response.ok) throw serviceRefusal('pepper', response, body?.error);
+  if (typeof body?.pepper !== 'string' || !/^0x[0-9a-f]{1,64}$/.test(body.pepper) || BigInt(body.pepper) === 0n) {
+    throw new KamuiServiceError('pepper', 'INVALID_PEPPER', response.status, { message: 'pepper service: no usable pepper in the answer' });
   }
-  if (typeof body.key_version !== 'number') throw new Error('pepper service: no key version in the answer');
+  if (BigInt(body.pepper) > MAX_PEPPER) {
+    throw new KamuiServiceError('pepper', 'INVALID_PEPPER', response.status, { message: 'pepper service: the pepper is out of range (above 2^250 - 1); a recovery file could not hold it' });
+  }
+  if (typeof body.key_version !== 'number') throw new KamuiServiceError('pepper', 'MISSING_KEY_VERSION', response.status, { message: 'pepper service: no key version in the answer' });
   return { pepper: body.pepper, keyVersion: body.key_version };
 }
 
@@ -197,6 +234,87 @@ export type RecoveryPollingOptions = {
   requestTimeoutMs?: number;
 };
 
+function failRecovery(answer: { error?: unknown } | null, response: Response, jobStatus?: unknown): never {
+  const status = typeof jobStatus === 'number' ? jobStatus : response.status;
+  const advice: Record<string, string> = {
+    RECOVERY_INTERRUPTED: '; recovery was interrupted. Start a fresh sign-in to continue',
+    RECOVERY_SUPERSEDED: '; the recovery transaction was replaced. Start a fresh sign-in to continue',
+    RECOVERY_REVERTED: '; the recovery transaction reverted. Start a fresh sign-in to continue',
+    RECOVERY_JOB_NOT_FOUND: '; recovery may still have completed. Check account ownership before signing in again',
+  };
+  const hint = typeof answer?.error === 'string' && Object.hasOwn(advice, answer.error) ? advice[answer.error] : '';
+  throw serviceRefusal('recovery', response, answer?.error, status, hint);
+}
+
+/** Posts JSON and reads the answer, both bounded by `ms`, even if an injected transport ignores the signal. */
+async function postRecoveryJson(send: Fetch, url: string, body: unknown, ms: number) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('recover API: request timed out'));
+    }, ms);
+  });
+  try {
+    return await Promise.race([timedOut, (async () => {
+      const response = await send(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body), signal: controller.signal,
+      });
+      return { response, answer: await response.json() };
+    })()]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+type RecoveryPost = (path: string, body: unknown) => ReturnType<typeof postRecoveryJson>;
+type RecoveryPause = (ms?: number) => Promise<void>;
+
+const retryableRecoveryStatus = (status: number) => [429, 502, 503, 504].includes(status);
+const recoveryRetryDelay = (status: number, interval: number) => (status === 429 ? 60_000 : interval);
+
+/** Submits the job, retrying a lost or throttled submission twice with the same job id. */
+async function submitRecoveryJob<T>(
+  post: RecoveryPost, pause: RecoveryPause, interval: number, submissionPath: string, request: T, jobId: string,
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    let reply;
+    try { reply = await post(submissionPath, { ...request, jobId }); }
+    catch {
+      if (attempt >= 2) throw new KamuiServiceError('recovery', 'SUBMISSION_UNAVAILABLE', 0, { message: 'recover API: submission unavailable; recovery may still complete' });
+      await pause(); continue;
+    }
+    const { response, answer } = reply;
+    if (response.status === 202 && answer?.jobId === jobId) return;
+    if (!retryableRecoveryStatus(response.status) || attempt >= 2) failRecovery(answer, response);
+    await pause(recoveryRetryDelay(response.status, interval));
+  }
+}
+
+/** Polls the job until it succeeds, fails or the deadline passes. */
+async function pollRecoveryJob(
+  post: RecoveryPost, pause: RecoveryPause, interval: number, jobId: string,
+): Promise<{ transaction_hash: string }> {
+  for (;;) {
+    let reply;
+    try { reply = await post('/recover/status', { jobId }); }
+    catch { await pause(); continue; }
+    const { response, answer } = reply;
+    if (!response.ok) {
+      if (!retryableRecoveryStatus(response.status)) failRecovery(answer, response);
+      await pause(recoveryRetryDelay(response.status, interval)); continue;
+    }
+    if (answer?.status === 'failed') failRecovery(answer, response, answer.httpStatus);
+    if (answer?.status === 'succeeded' && typeof answer.result?.transaction_hash === 'string') {
+      return { transaction_hash: answer.result.transaction_hash };
+    }
+    if (answer?.status !== 'running') throw new KamuiServiceError('recovery', 'MALFORMED_JOB_STATUS', response.status, { message: 'recover API: malformed job status' });
+    await pause();
+  }
+}
+
 /** Submit once, then poll. Lost submissions are retried with the same random job capability. */
 export function httpRecoverBackend<T = RecoverRequest>(
   apiUrl: string,
@@ -209,7 +327,7 @@ export function httpRecoverBackend<T = RecoverRequest>(
   const timeout = options.timeoutMs ?? 20 * 60_000;
   const requestTimeout = options.requestTimeoutMs ?? 15_000;
   if (interval < 0 || timeout <= 0 || requestTimeout <= 0 || ![interval, timeout, requestTimeout].every(Number.isFinite)) {
-    throw new Error('recover API: invalid polling options');
+    throw new KamuiServiceError('recovery', 'INVALID_POLLING_OPTIONS', 0, { message: 'recover API: invalid polling options' });
   }
   return {
     async recover(request) {
@@ -217,74 +335,18 @@ export function httpRecoverBackend<T = RecoverRequest>(
       const deadline = Date.now() + timeout;
       const remaining = () => {
         const ms = deadline - Date.now();
-        if (ms <= 0) throw new Error('recover API: polling timed out; recovery may still complete');
+        if (ms <= 0) throw new KamuiServiceError('recovery', 'POLL_TIMEOUT', 0, { message: 'recover API: polling timed out; recovery may still complete' });
         return ms;
       };
       const pause = async (ms = interval) => {
         await new Promise((resolve) => setTimeout(resolve, Math.min(ms, remaining())));
       };
-      const post = async (path: string, body: unknown) => {
-        const controller = new AbortController();
+      const post: RecoveryPost = async (path, body) => {
         const ms = Math.max(1, Math.min(requestTimeout, remaining()));
-        let timer: ReturnType<typeof setTimeout>;
-        const timedOut = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            reject(new Error('recover API: request timed out'));
-          }, ms);
-        });
-        try {
-          // Bound reading the body too, even if an injected transport ignores the signal.
-          return await Promise.race([timedOut, (async () => {
-            const response = await send(`${base}${path}`, {
-              method: 'POST', headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(body), signal: controller.signal,
-            });
-            return { response, answer: await response.json() };
-          })()]);
-        } finally {
-          clearTimeout(timer!);
-        }
+        return postRecoveryJson(send, `${base}${path}`, body, ms);
       };
-      const retryable = (status: number) => [429, 502, 503, 504].includes(status);
-      const fail = (answer: any, status: number): never => {
-        const code = typeof answer?.error === 'string' ? answer.error : String(status);
-        const advice: Record<string, string> = {
-          RECOVERY_INTERRUPTED: '; recovery was interrupted. Start a fresh sign-in to continue',
-          RECOVERY_SUPERSEDED: '; the recovery transaction was replaced. Start a fresh sign-in to continue',
-          RECOVERY_REVERTED: '; the recovery transaction reverted. Start a fresh sign-in to continue',
-          RECOVERY_JOB_NOT_FOUND: '; recovery may still have completed. Check account ownership before signing in again',
-        };
-        throw new Error(`recover API: ${code}${advice[code] ?? ''}`);
-      };
-      for (let attempt = 0; ; attempt++) {
-        let reply;
-        try { reply = await post(submissionPath, { ...request, jobId }); }
-        catch {
-          if (attempt >= 2) throw new Error('recover API: submission unavailable; recovery may still complete');
-          await pause(); continue;
-        }
-        const { response, answer } = reply;
-        if (response.status === 202 && answer?.jobId === jobId) break;
-        if (!retryable(response.status) || attempt >= 2) fail(answer, response.status);
-        await pause(response.status === 429 ? 60_000 : interval);
-      }
-      for (;;) {
-        let reply;
-        try { reply = await post('/recover/status', { jobId }); }
-        catch { await pause(); continue; }
-        const { response, answer } = reply;
-        if (!response.ok) {
-          if (!retryable(response.status)) fail(answer, response.status);
-          await pause(response.status === 429 ? 60_000 : interval); continue;
-        }
-        if (answer?.status === 'failed') fail(answer, answer.httpStatus);
-        if (answer?.status === 'succeeded' && typeof answer.result?.transaction_hash === 'string') {
-          return { transaction_hash: answer.result.transaction_hash };
-        }
-        if (answer?.status !== 'running') throw new Error('recover API: malformed job status');
-        await pause();
-      }
+      await submitRecoveryJob(post, pause, interval, submissionPath, request, jobId);
+      return pollRecoveryJob(post, pause, interval, jobId);
     },
   };
 }
@@ -303,6 +365,9 @@ export type LoginResult = {
   keyVersion: number;
 };
 
+/** How long `completeLogin` waits for the recovery transaction to be accepted (5 minutes). */
+export const DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS = 5 * 60_000;
+
 /**
  * Step 5: makes this device an owner of the user's account, if it is not one already.
  *
@@ -310,6 +375,11 @@ export type LoginResult = {
  * proof: the recovery adapter deploys if needed, proves the token and submits `recover`,
  * which adds the device key. If the account already has the maximum number of owners, the
  * oldest key is replaced.
+ *
+ * The wait for the recovery transaction is bounded by `confirmTimeoutMs` (default
+ * `DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS`): past it the login fails with `login: the recovery
+ * transaction <hash> was sent but not confirmed within ...`. The transaction may still land;
+ * a later login on the same device then finds the key already an owner and sends nothing.
  */
 export async function completeLogin(args: {
   provider: ProviderInterface;
@@ -320,7 +390,10 @@ export async function completeLogin(args: {
   attempt: LoginAttempt;
   device: KeyPair;
   pepper: Pepper;
+  confirmTimeoutMs?: number;
 }): Promise<LoginResult> {
+  const confirmTimeoutMs = args.confirmTimeoutMs ?? DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS;
+  if (!Number.isFinite(confirmTimeoutMs) || confirmTimeoutMs <= 0) throw new Error('login: confirmTimeoutMs must be a positive number');
   const claims = decodeIdToken(args.idToken);
   if (claims.nonce !== args.attempt.nonce) throw new Error('login: the token was issued for another nonce');
   if (!sameFelt(loginNonce(args.device.publicKey, args.attempt.blinding), args.attempt.nonce)) {
@@ -360,7 +433,13 @@ export async function completeLogin(args: {
     keyProof: keyProof(args.attempt, args.device).signature,
     override: false,
   });
-  await args.provider.waitForTransaction(transaction_hash);
+  // starknet.js polls until the node reports a terminal state, which a dropped transaction or a
+  // stalled sequencer never does; the deadline turns that into an error the caller can show.
+  await within(
+    confirmTimeoutMs,
+    () => args.provider.waitForTransaction(transaction_hash),
+    () => new Error(`login: the recovery transaction ${transaction_hash} was sent but not confirmed within ${Math.round(confirmTimeoutMs / 1000)} s; it may still land, sign in again later`),
+  );
   if (!(await reader.isOwner(args.device.publicKey))) {
     throw new Error('login: the recovery was sent but this device is not an owner of the account');
   }

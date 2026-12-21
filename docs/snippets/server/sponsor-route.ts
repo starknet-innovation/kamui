@@ -8,10 +8,17 @@ const KAMUI_SPONSOR_URL = 'https://sepolia.kamui.page/api/sponsor';
 const APP_KEY = process.env.KAMUI_APP_KEY!; // public identifier Kamui gave your app
 const SPONSOR_TOKEN = process.env.KAMUI_SPONSOR_TOKEN!; // private credential
 
+/**
+ * Kamui approves your app, not your users. This route attaches your private credential to every
+ * request it forwards, so it decides who may spend your budget: your own login, a rate limit per
+ * user or IP, a captcha, an allow-list of accounts. It denies everyone until you write that check.
+ */
+async function isAllowed(_request: Request): Promise<boolean> {
+  return false;
+}
+
 export async function POST(request: Request): Promise<Response> {
-  // Kamui approves your app, not your users. Decide here who may spend your budget:
-  // your own login, a rate limit per user or IP, a captcha, an allow-list of accounts.
-  // if (!(await isAllowed(request))) return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+  if (!(await isAllowed(request))) return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
 
   const body = (await request.json().catch(() => null)) as { account?: unknown; calldata?: unknown } | null;
   if (!body || typeof body.account !== 'string' || !Array.isArray(body.calldata) || body.calldata.length > 600) {

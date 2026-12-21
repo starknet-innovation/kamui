@@ -111,7 +111,7 @@ describe('a budget that names a preset', () => {
 
   test('a budget without a preset is not checked; a preset without a registry cannot be served', () => {
     expect(status(() => assertSponsoredCalls({ ...budget, preset: undefined }, signed([{ contractAddress: GAME, entrypoint: 'rest', calldata: [] }]), ctx))).toBe('ok');
-    expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]), {}))).toBe('503 PRESETS_UNAVAILABLE');
+    expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]), { chainId: ctx.chainId }))).toBe('503 PRESETS_UNAVAILABLE');
     // Calldata the relayer could not send is refused before anything is read from it.
     expect(status(() => assertSponsoredCalls(budget, ['0x1', '0x2'], ctx))).toBe('400 BAD_CALLDATA');
     expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]).slice(0, 6), ctx))).toBe('400 BAD_CALLDATA');

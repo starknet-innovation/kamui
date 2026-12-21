@@ -1,5 +1,4 @@
-// The pending connect, execute or sign-message request (survives the trip to the issuer), and the
-// answer sent back.
+// The pending site request (survives the trip to the issuer) and the answer sent back.
 import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type ScopedCall, type SignMessageRequest } from '../../sdk/src';
 
 export const REQUEST = 'kamui.keychain.request';
@@ -23,6 +22,20 @@ type Answer =
 export function answer(request: { id: string; redirectUri: string }, result: Answer) {
   sessionStorage.removeItem(REQUEST);
   location.assign(resultUrl(request, { v: 1, id: request.id, ...result }));
+}
+
+/**
+ * The way back from a refused request: a link to the site, "Back to <host>", that carries the
+ * refusal to the site as `answer` would. A link, not a button: nothing is about to be done, and
+ * the address shows where it goes.
+ */
+export function refusalLink(request: { id: string; redirectUri: string }, error: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.className = 'back';
+  link.textContent = `Back to ${new URL(request.redirectUri).host}`;
+  link.href = resultUrl(request, { v: 1, id: request.id, ok: false, error });
+  link.onclick = () => sessionStorage.removeItem(REQUEST);
+  return link;
 }
 
 /**

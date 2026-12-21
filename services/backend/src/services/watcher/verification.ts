@@ -5,6 +5,27 @@ import { missingKeyId, type Alert, type AlertReason, type CheckResult, type Miss
 
 const hex = (value: bigint) => '0x' + value.toString(16);
 
+/** The issuer's published key for `kid`, as limbs, or undefined when none passes the filter. */
+function publishedModulus(keys: Jwk[], kid: string): bigint[] | undefined {
+  try {
+    // The same filter the registry's keys must pass: RS256, signing, e = 65537, 2048 bits.
+    return filterEligibleKeys(keys.filter((k) => k.kid === kid)).get(kid);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why a `set` event's write does not match the issuer's published key, or null when it does. */
+function compareWrite(event: RegistryEvent, published: bigint[] | undefined): { reason: AlertReason; extra: Partial<Alert> } | null {
+  const onChainHash = event.modulusHash === undefined ? undefined : hex(event.modulusHash);
+  if (!published) return { reason: 'KID_NOT_PUBLISHED', extra: { onChainHash } };
+  const issuerHash = hex(modulusHash(published));
+  // Nothing to compare: the contract did not say what it stored.
+  if (onChainHash === undefined) return { reason: 'NO_MODULUS_HASH', extra: { issuerHash } };
+  if (onChainHash !== issuerHash) return { reason: 'MODULUS_MISMATCH', extra: { onChainHash, issuerHash } };
+  return null;
+}
+
 /**
  * Checks `events` (oldest first, the registry's whole history or a tail of it) against the
  * issuers' keys. `jwks` holds each issuer's published keys, or null when the fetch failed.
@@ -29,30 +50,13 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
       if (!result.issuersUnavailable.includes(event.iss)) result.issuersUnavailable.push(event.iss);
       return;
     }
-    const onChainHash = event.modulusHash === undefined ? undefined : hex(event.modulusHash);
-    let published: bigint[] | undefined;
-    try {
-      // The same filter the registry's keys must pass: RS256, signing, e = 65537, 2048 bits.
-      published = filterEligibleKeys(keys.filter((k) => k.kid === event.kid)).get(event.kid);
-    } catch {
-      published = undefined;
-    }
-    if (!published) {
-      if (inEffect || live) alert('KID_NOT_PUBLISHED', { onChainHash });
-      else result.unverifiable.push(event);
+    const problem = compareWrite(event, publishedModulus(keys, event.kid));
+    if (!problem) {
+      result.verified += 1;
       return;
     }
-    const issuerHash = hex(modulusHash(published));
-    if (onChainHash === undefined) {
-      // Nothing to compare: the contract did not say what it stored.
-      if (inEffect || live) alert('NO_MODULUS_HASH', { issuerHash });
-      else result.unverifiable.push(event);
-    } else if (onChainHash !== issuerHash) {
-      if (inEffect || live) alert('MODULUS_MISMATCH', { onChainHash, issuerHash });
-      else result.unverifiable.push(event);
-    } else {
-      result.verified += 1;
-    }
+    if (inEffect || live) alert(problem.reason, problem.extra);
+    else result.unverifiable.push(event);
   });
   return result;
 }
@@ -98,48 +102,79 @@ export async function fillMissingHashes(events: RegistryEvent[], deps: Pick<Watc
  */
 export async function checkPublishedKeys(deps: WatcherDeps, jwks: Map<string, Jwk[] | null>, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
   const result: CheckResult = { alerts: [], unverifiable: [], verified: 0, issuersUnavailable: [] };
-  const now = (deps.now ?? Date.now)();
-  const graceMs = Math.max(0, deps.missingKeyGraceSeconds ?? 0) * 1000;
-  const missing: MissingKeys = new Map();
-  const pending: PendingMissingKey[] = [];
+  const pass: PublishedKeysPass = {
+    result,
+    now: (deps.now ?? Date.now)(),
+    graceMs: Math.max(0, deps.missingKeyGraceSeconds ?? 0) * 1000,
+    missing: new Map(),
+    pending: [],
+    previousMissing,
+  };
   for (const iss of new Set(deps.publishedIssuers ?? [])) {
     if (!ISSUERS.some(issuer => issuer.iss === iss)) throw new Error('WATCHER_ISSUER_UNSUPPORTED');
-    const published = jwks.get(iss);
-    if (!published) { result.issuersUnavailable.push(iss); continue; }
-    let keys: Map<string, bigint[]>;
-    try { keys = filterEligibleKeys(published); }
-    catch { result.issuersUnavailable.push(iss); continue; }
-    if (!keys.size) { result.issuersUnavailable.push(iss); continue; }
-    for (const [kid, limbs] of keys) {
-      const issuerHash = hex(modulusHash(limbs));
-      const stored = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, iss, kid);
-      if (!stored && !previousMissing) {
-        result.alerts.push({ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss, kid, issuerHash, inEffect: true });
-      } else if (!stored) {
-        const id = missingKeyId(iss, kid);
-        // A first sighting in the future (a clock that went back) counts from now.
-        const since = Math.min(previousMissing!.get(id) ?? now, now);
-        missing.set(id, since);
-        const missingForSeconds = Math.floor((now - since) / 1000);
-        const missingSince = new Date(since).toISOString();
-        if (now - since >= graceMs) result.alerts.push({ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss, kid, issuerHash, inEffect: true, missingSince, missingForSeconds });
-        else pending.push({ iss, kid, missingSince, missingForSeconds });
-      } else {
-        const onChainHash = hex(modulusHash(stored));
-        if (onChainHash !== issuerHash) result.alerts.push({ source: 'issuer', reason: 'MODULUS_MISMATCH', iss, kid, onChainHash, issuerHash, inEffect: true });
-        else result.verified++;
-      }
-    }
+    const keys = eligiblePublishedKeys(jwks.get(iss));
+    if (!keys) { result.issuersUnavailable.push(iss); continue; }
+    for (const [kid, limbs] of keys) await checkStoredKey(deps, pass, iss, kid, limbs);
   }
   if (previousMissing) {
-    // An issuer that could not be checked in this pass keeps what was known about it.
-    for (const [id, since] of previousMissing) {
-      if (result.issuersUnavailable.some((iss) => id.startsWith(iss + '\n')) && !missing.has(id)) missing.set(id, since);
-    }
-    result.missingKeys = missing;
-    result.pendingMissing = pending;
+    keepUncheckedMissing(previousMissing, result.issuersUnavailable, pass.missing);
+    result.missingKeys = pass.missing;
+    result.pendingMissing = pass.pending;
   }
   return result;
+}
+
+/** The state one checkPublishedKeys pass builds up. */
+type PublishedKeysPass = {
+  result: CheckResult;
+  now: number;
+  graceMs: number;
+  missing: MissingKeys;
+  pending: PendingMissingKey[];
+  previousMissing?: ReadonlyMap<string, number>;
+};
+
+/** An issuer's eligible published keys, or null when there are none to check (fetch failed, filter threw, or none left). */
+function eligiblePublishedKeys(published: Jwk[] | null | undefined): Map<string, bigint[]> | null {
+  if (!published) return null;
+  let keys: Map<string, bigint[]>;
+  try { keys = filterEligibleKeys(published); }
+  catch { return null; }
+  return keys.size ? keys : null;
+}
+
+/** Compares one published key with registry storage. */
+async function checkStoredKey(deps: WatcherDeps, pass: PublishedKeysPass, iss: string, kid: string, limbs: bigint[]): Promise<void> {
+  const issuerHash = hex(modulusHash(limbs));
+  const stored = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, iss, kid);
+  if (!stored) return recordMissingKey(pass, iss, kid, issuerHash);
+  const onChainHash = hex(modulusHash(stored));
+  if (onChainHash !== issuerHash) pass.result.alerts.push({ source: 'issuer', reason: 'MODULUS_MISMATCH', iss, kid, onChainHash, issuerHash, inEffect: true });
+  else pass.result.verified++;
+}
+
+/** A published key absent from storage: an alert at once without `previousMissing`, otherwise once past the grace period. */
+function recordMissingKey(pass: PublishedKeysPass, iss: string, kid: string, issuerHash: string): void {
+  const { result, now, previousMissing } = pass;
+  if (!previousMissing) {
+    result.alerts.push({ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss, kid, issuerHash, inEffect: true });
+    return;
+  }
+  const id = missingKeyId(iss, kid);
+  // A first sighting in the future (a clock that went back) counts from now.
+  const since = Math.min(previousMissing.get(id) ?? now, now);
+  pass.missing.set(id, since);
+  const missingForSeconds = Math.floor((now - since) / 1000);
+  const missingSince = new Date(since).toISOString();
+  if (now - since >= pass.graceMs) result.alerts.push({ source: 'issuer', reason: 'REGISTRY_KEY_MISSING', iss, kid, issuerHash, inEffect: true, missingSince, missingForSeconds });
+  else pass.pending.push({ iss, kid, missingSince, missingForSeconds });
+}
+
+/** An issuer that could not be checked in this pass keeps what was known about it. */
+function keepUncheckedMissing(previousMissing: ReadonlyMap<string, number>, issuersUnavailable: string[], missing: MissingKeys): void {
+  for (const [id, since] of previousMissing) {
+    if (issuersUnavailable.some((iss) => id.startsWith(iss + '\n')) && !missing.has(id)) missing.set(id, since);
+  }
 }
 
 /**

@@ -4,6 +4,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { outsideExecution, OutsideExecutionVersion, type TypedData } from 'starknet';
 import {
+  OWNER_KINDS,
+  accountAddressFromLogin,
   beginConnect,
   beginExecute,
   beginExtend,
@@ -13,13 +15,15 @@ import {
   exportPepper,
   finishConnect,
   finishExecute,
+  ownerKey,
   parsePepperFile,
   pepperFileMatchesLogin,
   serializePepperFile,
   type ConnectOptions,
   type KeyValueStore,
 } from '../../sdk/src';
-import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, newWorld, selectorOf, signedBy, type World } from './fakes';
+import { short } from '../src/explain';
+import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, selectorOf, signedBy, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
 const OTHER_SITE = 'http://localhost:5198';
@@ -46,7 +50,7 @@ async function setup(context: BrowserContext): Promise<World> {
 async function signIn(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
 }
 
 /** An app on `from` sends the user to the keychain with a connect request. */
@@ -114,10 +118,10 @@ test.describe('signing in', () => {
     const world = await setup(context);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-    await expect(page.getByText('it ends every session your apps have')).toBeVisible();
+    await expect(page.getByText('ends every session your sites have')).toBeVisible();
 
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(ACCOUNT)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
@@ -149,7 +153,7 @@ test.describe('signing in', () => {
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.recoverRequests).toHaveLength(1);
     expect(polls.length).toBeGreaterThanOrEqual(3);
     expect(polls.at(-1)).toEqual({ jobId: world.recoverRequests[0].jobId });
@@ -174,9 +178,96 @@ test.describe('signing in', () => {
 
     await signIn(page);
     await stale.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(stale.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(stale.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.issuerVisits).toBe(1);
     expect(world.owners).toHaveLength(1);
+  });
+
+  test('a sign-in interrupted while its submission was in flight is finished on the next visit, with no second key', async ({ page, context }) => {
+    const world = await setup(context);
+    // The relay lands (the fake account lists the key at once) but its status never comes back,
+    // and the user reloads the page while it still says "Submitting your proof".
+    await context.route(`${KEYCHAIN}/api/recover/status`, (route) => route.fulfill({ json: world.recoverRequests.length ? { status: 'running' } : { status: 'succeeded', result: { transaction_hash: '0xaaa' } } }));
+    page.on('dialog', (dialog) => void dialog.accept()); // the leave warning, if the browser shows it
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
+    expect(world.owners).toHaveLength(1);
+    await page.reload();
+
+    // The next visit finds the key already an owner: signed in, with the recovery file, without
+    // another trip to Google, another proof or another key.
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('An earlier sign-in on this device had finished after all', { exact: false })).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download recovery file' })).toBeVisible();
+    expect(world.issuerVisits).toBe(1);
+    expect(world.recoverRequests).toHaveLength(1);
+    expect(world.owners).toEqual([world.recoverRequests[0].newPubkey]);
+    const keys = await vaultKeys(page);
+    expect(keys).toContain('device');
+    expect(keys).not.toContain('pending-device');
+    expect(keys).not.toContain('pending-account');
+  });
+
+  test('a sign-in interrupted before its submission landed says so, and the next one uses the same key', async ({ page, context }) => {
+    const world = await setup(context);
+    // The relay request never arrives anywhere: the user reloads while it is in flight.
+    const held = async (route: import('@playwright/test').Route) => {
+      await new Promise<void>((resolve) => page.once('close', () => resolve()));
+      await route.abort().catch(() => {});
+    };
+    await context.route(`${KEYCHAIN}/api/relay`, held);
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
+    expect(world.owners).toHaveLength(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByText('A sign-in on this device was interrupted before it finished. Nothing was added to your account; continue with Google or Apple to finish it.')).toBeVisible();
+    expect(await vaultKeys(page)).toContain('pending-device');
+
+    // The key waiting here is used again, so a submission that lands late adds no second owner.
+    await context.unroute(`${KEYCHAIN}/api/relay`, held);
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    expect(world.issuerVisits).toBe(2);
+    expect(world.pepperRequests).toHaveLength(2);
+    expect(world.pepperRequests[1].public_key).toBe(world.pepperRequests[0].public_key);
+    expect(world.owners).toEqual([world.pepperRequests[0].public_key]);
+  });
+
+  test('after a sign-in the browser is asked once to keep the site\'s storage, and a refusal is said in one line', async ({ page, context }) => {
+    await setup(context);
+    await context.addInitScript(() => {
+      (window as any).persistAsked = 0;
+      navigator.storage.persisted = async () => false;
+      navigator.storage.persist = async () => {
+        (window as any).persistAsked += 1;
+        return false;
+      };
+    });
+    await signIn(page);
+    await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep Kamui\'s data for this site.', { exact: false })).toBeVisible();
+    expect(await page.evaluate(() => (window as any).persistAsked)).toBe(1);
+    // A later visit does not ask again, and does not repeat the hint.
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).persistAsked)).toBe(0);
+  });
+
+  test('a browser that promises to keep the storage gets no hint', async ({ page, context }) => {
+    await setup(context);
+    await context.addInitScript(() => {
+      navigator.storage.persisted = async () => false;
+      navigator.storage.persist = async () => true;
+    });
+    await signIn(page);
+    await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
   });
 
   test('a device whose key was removed elsewhere is asked to sign in again', async ({ page, context }) => {
@@ -255,8 +346,8 @@ test.describe('key storage', () => {
     });
     await page.reload();
     await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
-    await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await expect(page.getByText('signing in again means verifying your sign-in again')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Sign out' }).click();
     // This device's key is the account's only owner here.
     await expect(page.getByRole('alertdialog')).toContainText('only guardian recovery gets you back in');
     await answer(page, false);
@@ -271,7 +362,7 @@ test.describe('key storage', () => {
       nativeDialogs.push(dialog.type());
       void dialog.dismiss();
     });
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     expect(nativeDialogs).toEqual([]);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -291,6 +382,208 @@ test.describe('key storage', () => {
   });
 });
 
+test.describe('a returning sign-in that leads to another address', () => {
+  test('after sign-out, a sign-in whose pepper changed asks before creating a new account, and creates nothing when refused', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    // The pepper service now answers another pepper (a new key): the same Google account leads elsewhere.
+    world.pepper = '0x5678';
+    world.onlyDeployed = ACCOUNT;
+    const elsewhere = accountAddressFromLogin(CLASS_HASH, CLAIMS, '0x5678');
+    const deploys: string[] = [];
+    page.on('request', (request) => { if (request.url().includes('/api/deploy/authenticated')) deploys.push(request.url()); });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText(`The last time you signed in here with this Google account, it opened your Kamui account ${short(ACCOUNT)}. This time the sign-in leads to ${short(elsewhere)}, where there is no account yet. Continuing creates a new, empty account; nothing moves from ${short(ACCOUNT)}.`, signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
+    expect(deploys).toEqual([]);
+  });
+
+  test('a sign-in finished on the next visit after an interruption is remembered too', async ({ page, context }) => {
+    const world = await setup(context);
+    await context.route(`${KEYCHAIN}/api/recover/status`, (route) => route.fulfill({ json: world.recoverRequests.length ? { status: 'running' } : { status: 'succeeded', result: { transaction_hash: '0xaaa' } } }));
+    page.on('dialog', (dialog) => void dialog.accept()); // the leave warning, if the browser shows it
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
+    await page.reload();
+    await expect(page.getByText('An earlier sign-in on this device had finished after all', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    world.pepper = '0x5678';
+    world.onlyDeployed = ACCOUNT;
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText(`it opened your Kamui account ${short(ACCOUNT)}`, signingIn);
+  });
+
+  test('when Starknet cannot be read, the silence is not taken for "no account": the sign-in asks to try again, then asks the usual question', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    world.pepper = '0x5678';
+    world.classHashUnreadable = true;
+    const elsewhere = accountAddressFromLogin(CLASS_HASH, CLAIMS, '0x5678');
+    const deploys: string[] = [];
+    page.on('request', (request) => { if (request.url().includes('/api/deploy/authenticated')) deploys.push(request.url()); });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText(`Kamui could not check on Starknet whether this sign-in opens your account ${short(ACCOUNT)}, the one it opened here last time, or creates a new one. Nothing was created.`, signingIn);
+    // Still down: the same question again, and still nothing created.
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText('Kamui could not check on Starknet', signingIn);
+    // The node answers again: the retry finds the account left behind and asks as before.
+    world.classHashUnreadable = false;
+    world.onlyDeployed = ACCOUNT;
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText(`it opened your Kamui account ${short(ACCOUNT)}. This time the sign-in leads to ${short(elsewhere)}, where there is no account yet.`, signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}`);
+    expect(deploys).toEqual([]);
+  });
+
+  test('giving up while Starknet cannot be read creates nothing and says how to get back', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    world.pepper = '0x5678';
+    world.classHashUnreadable = true;
+    const deploys: string[] = [];
+    page.on('request', (request) => { if (request.url().includes('/api/deploy/authenticated')) deploys.push(request.url()); });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Kamui could not check on Starknet', signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
+    expect(deploys).toEqual([]);
+    expect(world.recoverRequests).toHaveLength(1); // the first sign-in's, and no other
+  });
+});
+
+test.describe('a sign-in on an account that already has five owners', () => {
+  const passkey = { kind: OWNER_KINDS.WEBAUTHN_P256, pubkey: ['0x1', '0x2', '0x3', '0x4'] };
+  const wallet = (key: string) => ({ kind: OWNER_KINDS.STARK_SNIP12, pubkey: [key] });
+
+  test('names the owner that would go and, when refused, adds nothing and removes nothing', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    // The passkey was added first: it is the one a sixth owner would replace.
+    world.kindOwners = [passkey, wallet('0xb1'), wallet('0xb2'), wallet('0xb3'), wallet('0xb4')];
+    const before = structuredClone(world.kindOwners);
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText(`Your account already has 5 owners, the most it can hold. Signing in here removes the oldest one, the passkey ${short(ownerKey(passkey.kind, passkey.pubkey))}, and ends every session on your account. Continue?`, signingIn);
+    await expect(box.getByRole('button', { name: 'Yes, sign in here' })).toBeVisible();
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Nothing was changed: this device was not added and no owner was removed. To make room, open Kamui on a device that is signed in, remove an owner you no longer use, then sign in here again.');
+    expect(world.recoverRequests).toEqual([]);
+    expect(world.owners).toEqual([]);
+    expect(world.kindOwners).toEqual(before);
+    // Back to the sign-in page, not signed in.
+    await page.getByRole('button', { name: 'Start again' }).click();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    expect(await vaultKeys(page)).not.toContain('account');
+  });
+
+  test('when accepted, the oldest owner is replaced and the account still has five', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    world.owners = ['0xa1', '0xa2', '0xa3', '0xa4'];
+    world.kindOwners = [passkey];
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Signing in here removes the oldest one, the key of another device 0xa1, and ends every session on your account.', signingIn);
+    await box.getByRole('button', { name: 'Yes, sign in here' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    await expect(page.getByRole('heading', { name: 'Owners (5 of 5)' })).toBeVisible();
+    await expect(page.getByText('Signed in. This device was added to your account; every session on it has ended.')).toBeVisible();
+    expect(world.recoverRequests).toHaveLength(1);
+    expect(world.owners.map((key) => BigInt(key))).not.toContain(BigInt('0xa1'));
+    expect(world.owners).toHaveLength(4);
+    expect(world.kindOwners).toEqual([passkey]);
+  });
+
+  test('when the owners cannot be read, nothing is guessed: the sign-in waits for a retry', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    world.owners = ['0xa1', '0xa2', '0xa3', '0xa4', '0xa5'];
+    world.ownersUnreadable = true;
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Kamui could not read the owners of your account on Starknet, so it cannot tell whether signing in here would remove one of them. Nothing was changed.', signingIn);
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText('Kamui could not read the owners of your account', signingIn);
+    world.ownersUnreadable = false;
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText('Signing in here removes the oldest one, the key of another device 0xa1,', signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alert')).toContainText('Nothing was changed: this device was not added and no owner was removed.');
+    expect(world.recoverRequests).toEqual([]);
+    expect(world.owners).toEqual(['0xa1', '0xa2', '0xa3', '0xa4', '0xa5']);
+  });
+
+  test('giving up while the owners cannot be read stops the sign-in with nothing changed', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    world.owners = ['0xa1'];
+    world.ownersUnreadable = true;
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Kamui could not read the owners of your account', signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Nothing was changed: this device was not added. Sign in again when Starknet can be reached.');
+    expect(world.recoverRequests).toEqual([]);
+    expect(world.owners).toEqual(['0xa1']);
+  });
+});
+
+test.describe('when the page cannot start', () => {
+  test('a browser without IndexedDB gets a sentence, not a blank page', async ({ page, context }) => {
+    await setup(context);
+    await context.addInitScript(() => {
+      Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true });
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Something went wrong' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This browser does not let Kamui keep anything for this site, so it cannot sign you in here. Allow site data for this site, or open Kamui outside a private window, then reload the page.');
+    await expect(page.getByRole('alert')).toContainText('storage: indexedDB is unavailable');
+    await expect(page.getByRole('button', { name: 'Start again' })).toBeVisible();
+  });
+
+  test('a site whose settings cannot be loaded gets a sentence, not a blank page', async ({ page, context }) => {
+    await setup(context);
+    await context.route(`${KEYCHAIN}/config.json`, (route) => route.fulfill({ status: 503, contentType: 'text/plain', body: 'down' }));
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Something went wrong' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui could not load this site\'s settings, so nothing can be shown. Reload the page; if it keeps happening, the site is down.');
+    await expect(page.getByRole('alert')).toContainText('config: 503');
+    await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
+  });
+});
+
 test.describe('connection requests', () => {
   test('an approved request registers the session and returns the account to the app', async ({ page, context }) => {
     const world = await setup(context);
@@ -300,10 +593,17 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('It calls itself "Example Game"')).toBeVisible();
+    // Which account answers, on which network: the address short, with the whole of it as its title.
+    const account = page.getByRole('row', { name: /^Your account / }).locator('code');
+    await expect(account).toHaveText(`${ACCOUNT.slice(0, 10)}…${ACCOUNT.slice(-6)}`);
+    await expect(account).toHaveAttribute('title', ACCOUNT);
+    await expect(page.getByRole('row', { name: 'Network Starknet Sepolia (testnet)' })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
-    await expect(page.getByText('at most 20 sponsored')).toBeVisible();
-    await expect(page.getByText('none: every transaction must be sponsored')).toBeVisible();
+    await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
+    await expect(page.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(page.getByText('can also sign messages as your account')).toBeVisible();
+    // No session for this site yet, so nothing is said of one.
+    await expect(page.getByText('This site already has')).toHaveCount(0);
     // The request left the address bar as soon as it was read.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
 
@@ -337,7 +637,7 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('heading', { name: 'Spending limits' })).toBeVisible();
     // Amounts read in whole units, with the token's name.
     await expect(page.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(page.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(page.getByText('1.5 STRK every hour')).toBeVisible();
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await answerAt(page, store)).ok).toBe(true);
     expect(world.sponsorRequests[0]!.calls.map((call) => call.selector)).toEqual([
@@ -354,7 +654,7 @@ test.describe('connection requests', () => {
       limits: [{ token: OTHER_TOKEN, maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 }],
     });
     await expect(page.getByRole('cell', { name: '100 units', exact: true })).toBeVisible();
-    await expect(page.getByText('150 units every 60 min')).toBeVisible();
+    await expect(page.getByText('150 units every hour')).toBeVisible();
     await expect(page.getByText('Kamui could not identify this token')).toBeVisible();
     // It can still be approved: the limit is enforced on chain in raw units either way.
     await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
@@ -377,9 +677,14 @@ test.describe('connection requests', () => {
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
     await expect(page.getByText('no spending limit for transfer')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    // The refusal comes right under the account, with the way back next to it; the terms that
+    // will never apply are below it, for the record.
+    await expect(page.locator('#view > .error + a.back')).toHaveText(`Back to ${new URL(APP).host}`);
+    await expect(page.locator('#view > .error ~ h2', { hasText: 'What it may call' })).toBeVisible();
+    await expect(page.getByText('Below is what the site asked for. None of it was approved.')).toBeVisible();
+    await page.getByRole('link', { name: /^Back to / }).click();
     const answer = await answerAt(page, store);
-    expect(answer.ok).toBe(false);
+    expect(answer).toEqual({ ok: false, error: 'keychain: refused by the keychain: no spending limit for transfer on 0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d' });
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
@@ -388,7 +693,7 @@ test.describe('connection requests', () => {
     await signIn(page);
     // The request names APP as the place to answer, but comes from OTHER_SITE.
     await requestFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     // Refused or not, the request does not linger in the address bar.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
@@ -404,7 +709,7 @@ test.describe('connection requests', () => {
     );
     // Typed or pasted into the address bar: there is no referrer.
     await page.goto(url);
-    await expect(page.getByText('cannot tell which site sent this request')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('cannot tell which site sent this request');
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
@@ -435,12 +740,84 @@ test.describe('connection requests', () => {
   test('if the relayer refuses, the user sees why and stays on the request', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
-    await requestFrom(page, APP);
+    const store = await requestFrom(page, APP);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
+    // A refusal before anything was sent: approving again simply sends.
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('after an uncertain answer from the relayer, approving again asks the account first and does not send the session twice', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    // The relayer sent the transaction but its answer was lost: the service says it cannot tell.
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('did not confirm that the session was sent, so it may or may not have gone through');
+    await expect(alert).toContainText('press Approve again: Kamui first checks whether it went through, and never sends it twice');
+    await alert.getByText('Details').click();
+    await expect(alert.locator('code')).toHaveText('sponsor: WALLET_SUBMISSION_UNCERTAIN');
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const answer = await answerAt(page, store);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.connection.account).toBe(ACCOUNT);
+    // The first attempt had landed, which the account's used nonce told: nothing went out again.
+    expect(world.sponsorRequests).toHaveLength(1);
+    expect(world.sessions.size).toBe(1);
+  });
+
+  test('when the uncertain attempt did not land, approving again sends the same signed call, which the account can take only once', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    world.sponsorUncertain = 'dropped';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    // Sent twice, signed once: the same nonce and signature, so the chain can only take one.
+    expect(world.sponsorRequests).toHaveLength(2);
+    const [first, second] = world.sponsorRequests;
+    expect(second!.nonce).toBe(first!.nonce);
+    expect(second!.signature).toEqual(first!.signature);
+    expect(world.sessions.size).toBe(1);
+  });
+
+  test('a second press while the first copy is still on its way is told it may have gone through, not refused', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    // The relayer took it but the network has not: the nonce is spoken for, not yet used.
+    world.sponsorUncertain = 'pending';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+
+    // The second copy is refused at preflight for the nonce the first one holds: that is no refusal of the first.
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(2);
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('did not confirm that the session was sent, so it may or may not have gone through');
+    await alert.getByText('Details').click();
+    await expect(alert.locator('code')).toContainText('duplicated nonce');
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+
+    // The first copy lands; the next press finds it and sends nothing.
+    landPending(world);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(2);
+    expect(world.sessions.size).toBe(1);
   });
 });
 
@@ -540,12 +917,119 @@ test.describe('transaction requests', () => {
     expect(world.sponsorRequests[0]!.calls.map((call) => call.selector)).toEqual([selectorOf('move'), selectorOf('end_turn')]);
   });
 
+  test('a transaction that landed while the relayer\'s answer was lost is not sent twice, and the site is told it was sent', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('did not confirm that the transaction was sent');
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    // It had gone through, but the service never gave its hash: the site is sent back without one.
+    await expect(page.getByRole('heading', { name: 'Transaction sent' })).toBeVisible();
+    await expect(page.getByText(`Kamui cannot pass it to ${APP}`)).toBeVisible();
+    await page.getByRole('link', { name: /^Back to / }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: the transaction was sent but the keychain could not get its hash' });
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('a lost relayer answer survives reload without sending a second transaction', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.reload();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('heading', { name: 'Transaction sent' })).toBeVisible();
+    await page.getByRole('link', { name: /^Back to / }).click();
+    expect((await transactionAnswer(page, store)).ok).toBe(false);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying after an uncertain answer tells the site the transaction may still go through', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'dropped';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
+  });
+
+  test('denying after a lost answer for a transaction that landed tells the site it was sent', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request had already been sent' });
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying in another tab preserves an approval already with the relayer', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    const opened = context.waitForEvent('page');
+    await page.evaluate(() => window.open('/execute', '_blank'));
+    const twin = await opened;
+    await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await twin.route('**/api/sponsor', (route) => route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'REVERTED: Kamui: duplicated nonce' }),
+    }));
+    await twin.getByRole('button', { name: 'Approve' }).click();
+    await expect(twin.getByRole('alert')).toContainText('may or may not have gone through');
+    await twin.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
+    await expect.poll(() => world.usedNonces.size).toBe(1);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying after a definite relayer refusal reports a plain denial', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+    world.sponsorError = 'SPONSOR_CAP';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+  });
+
   test('a denied transaction tells the app and sends nothing', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
     const store = await transactionFrom(page, APP);
     await page.getByRole('button', { name: 'Deny' }).click();
     expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+    expect(world.sponsorRequests).toHaveLength(0);
+  });
+
+  test('denying in another tab prevents a later approval of the same request', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+    const opened = context.waitForEvent('page');
+    await page.evaluate(() => window.open('/execute', '_blank'));
+    const twin = await opened;
+    await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    await twin.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('already denied');
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
@@ -556,7 +1040,7 @@ test.describe('transaction requests', () => {
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
     await expect(page.getByText("'add_owner' targets your account itself")).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     expect((await transactionAnswer(page, store)).ok).toBe(false);
     expect(world.sponsorRequests).toHaveLength(0);
     expect(world.owners).toHaveLength(1);
@@ -578,7 +1062,7 @@ test.describe('transaction requests', () => {
     const world = await setup(context);
     await signIn(page);
     await transactionFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     expect(page.url()).toBe(`${KEYCHAIN}/execute`);
     expect(world.sponsorRequests).toHaveLength(0);
@@ -634,6 +1118,13 @@ test.describe('the account page', () => {
   test('the recovery file downloads, belongs to this login, and holds no user id', async ({ page, context }) => {
     await setup(context);
     await signIn(page);
+    // A fresh account: the checklist has nothing done, and the file row points at the section below.
+    await expect(page.getByRole('heading', { name: 'Protect this account', exact: true })).toBeVisible();
+    await expect(page.getByText('0 of 3 done.')).toBeVisible();
+    const fileRow = page.getByRole('listitem').filter({ hasText: 'Download the recovery file' });
+    await expect(fileRow.getByRole('link', { name: 'Download recovery file' })).toHaveAttribute('href', '#recovery-file-section');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Add a passkey' }).getByRole('link')).toHaveAttribute('href', '#add-passkey');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Name a guardian' }).getByRole('link')).toHaveAttribute('href', '#guardians');
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download recovery file' }).click()]);
     expect(download.suggestedFilename()).toBe('kamui-recovery.json');
     const text = await readFile((await download.path())!, 'utf8');
@@ -643,7 +1134,56 @@ test.describe('the account page', () => {
     expect(pepperFileMatchesLogin(file, CLAIMS, CHAIN_ID)).toBe(true);
     expect(text).not.toContain(CLAIMS.sub);
     // The page is still usable after the download.
-    await expect(page.getByRole('button', { name: 'Forget this device' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeEnabled();
+    // The checklist waits for the user's confirmation and remembers it on this device.
+    await expect(page.getByText('0 of 3 done.')).toBeVisible();
+    await page.getByRole('button', { name: 'I saved a copy outside the browser' }).click();
+    await expect(page.getByText('1 of 3 done.')).toBeVisible();
+    const saved = page.getByRole('listitem').filter({ hasText: 'Recovery file marked as saved on' });
+    await expect(saved).toBeVisible();
+    await page.goto('/');
+    await expect(saved).toBeVisible();
+    await expect(page.getByText('1 of 3 done.')).toBeVisible();
+  });
+
+  test.describe('with downloads disabled', () => {
+    test.use({ acceptDownloads: false });
+
+    test('a discarded download keeps the recovery file step incomplete after reload', async ({ context, page }) => {
+      await setup(context);
+      await signIn(page);
+      const downloadButton = page.getByRole('button', { name: 'Download recovery file' });
+      const [download] = await Promise.all([page.waitForEvent('download'), downloadButton.click()]);
+      await expect(download.path()).rejects.toThrow('acceptDownloads');
+      await expect(downloadButton).toBeEnabled();
+      await expect(page.getByText('0 of 3 done.')).toBeVisible();
+      await page.reload();
+      await expect(page.getByText('0 of 3 done.')).toBeVisible();
+    });
+  });
+
+  test('an old tab cannot confirm a recovery file for a later login to the same account', async ({ context, page }) => {
+    await setup(context);
+    await signIn(page);
+    const oldTab = await context.newPage();
+    await oldTab.goto('/');
+    const oldConfirmation = oldTab.getByRole('button', { name: 'I saved a copy outside the browser' });
+    await expect(oldConfirmation).toBeVisible();
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await signIn(page);
+    await expect(page.getByText('0 of 3 done.')).toBeVisible();
+
+    await oldConfirmation.click();
+    await expect(oldTab.getByText('The account changed in another tab.')).toBeVisible();
+    await expect(oldTab.getByText('0 of 3 done.')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('0 of 3 done.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'I saved a copy outside the browser' }).click();
+    await expect(page.getByText('1 of 3 done.')).toBeVisible();
   });
 });
 
@@ -726,10 +1266,10 @@ test.describe('sessions', () => {
     await expect(session.getByText('It called itself "Example Game".')).toBeVisible();
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'transfer', exact: true })).toBeVisible();
-    await expect(session.getByText('at most 20 sponsored')).toBeVisible();
-    await expect(session.getByText('none: every transaction must be sponsored')).toBeVisible();
+    await expect(session.getByText('at most 20, all paid by Kamui')).toBeVisible();
+    await expect(session.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(session.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(session.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(session.getByText('1.5 STRK every hour')).toBeVisible();
     await expect(session.getByRole('button', { name: 'Revoke' })).toBeVisible();
     // Nothing waits on this device once the registry has the record.
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
@@ -744,6 +1284,7 @@ test.describe('sessions', () => {
     world.sponsorRequests.length = 0;
 
     await page.locator('.session').filter({ hasText: 'It called itself "Second".' }).getByRole('button', { name: 'Revoke' }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     await expect(page.getByText('It called itself "Example Game".')).toBeVisible();
 
@@ -770,7 +1311,8 @@ test.describe('sessions', () => {
     await connectAndReturn(page);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await answer(page, true);
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeEnabled();
     expect(world.sessions.size).toBe(1);
     expect(world.registry.size).toBe(1);
@@ -832,6 +1374,7 @@ test.describe('sessions', () => {
     await expect(page.locator('.session').getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     world.sponsorRequests.length = 0;
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     expect(world.sponsorRequests[0]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(SESSION_KEY)]);
     expect(world.registry.size).toBe(0);
@@ -843,6 +1386,7 @@ test.describe('sessions', () => {
     world.registryDown = true;
     await connectAndReturn(page);
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     expect(world.sessions.size).toBe(0);
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
@@ -975,9 +1519,9 @@ test.describe('sessions', () => {
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'end_turn', exact: true })).toHaveCount(0);
     await expect(session.getByText('Your account holds 2 permissions for this session, and Kamui knows 1 of them.')).toBeVisible();
-    await expect(session.getByText('at most 20 sponsored')).toBeVisible();
+    await expect(session.getByText('at most 20, all paid by Kamui')).toBeVisible();
     await expect(session.getByRole('cell', { name: '5 STRK', exact: true })).toBeVisible();
-    await expect(session.getByText('50 STRK every 120 min')).toBeVisible();
+    await expect(session.getByText('50 STRK every 2 hours')).toBeVisible();
   });
 
   test('a session that may spend a token with no limit is flagged', async ({ page, context }) => {
@@ -1016,6 +1560,96 @@ test.describe('sessions', () => {
     return store;
   }
 
+  test('an earlier registry acknowledgement cannot discard a renewal queued in another tab', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    const put = `${KEYCHAIN}/api/registry/sessions`;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(put, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const sending = page.waitForRequest(put);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const publicKey = (await sending).postDataJSON().session.publicKey;
+    const other = await context.newPage();
+    try {
+      const renewal = await renewalFrom(other, APP, publicKey);
+      await other.getByRole('button', { name: 'Approve' }).click();
+      expect((await answerAt(other, renewal)).ok).toBe(true);
+      // The new revision is durable, without waiting behind the first upload.
+      expect(requestsOf(world, 'put')).toHaveLength(0);
+    } finally {
+      release();
+    }
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.registry.get(felt(publicKey))).toMatchObject({ maxCalls: 20 });
+    await other.goto('/');
+    await expect.poll(() => world.registry.get(felt(publicKey))).toMatchObject({ maxCalls: 500 });
+    await expect.poll(() => vaultKeys(other)).not.toContain('unrecorded-sessions');
+  });
+
+  test('closing the uploading tab leaves its revision available for retry', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    const put = `${KEYCHAIN}/api/registry/sessions`;
+    await page.route(put, () => { /* Keep the upload in flight until the page closes. */ });
+    const sending = page.waitForRequest(put);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const publicKey = (await sending).postDataJSON().session.publicKey;
+    await page.close();
+    const other = await context.newPage();
+    await other.goto('/');
+    await expect.poll(() => world.registry.get(felt(publicKey))).toMatchObject({ maxCalls: 20 });
+    await expect.poll(() => vaultKeys(other)).not.toContain('unrecorded-sessions');
+  });
+
+  test('without Web Locks the page can still list and forget pending sessions', async ({ page, context }) => {
+    const world = await setup(context);
+    await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await signIn(page);
+    world.registryDown = true;
+    await connectAndReturn(page);
+    await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    expect(await vaultKeys(page)).toContain('unrecorded-sessions');
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
+  });
+
+  test('pending sessions saved before revisions are retried after a reload', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+    const { createdAt, ...session } = world.registry.get(felt(SESSION_KEY))!;
+    world.registry.clear();
+    await page.evaluate(async (legacy) => {
+      function read<T>(request: IDBRequest<T>): Promise<T> {
+        return new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      }
+      const db = await read(indexedDB.open('kamui-keychain'));
+      try {
+        const key = await read(db.transaction('vault').objectStore('vault').get('wrapping-key'));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify([legacy])));
+        await read(db.transaction('vault', 'readwrite').objectStore('vault').put({ iv, data }, 'unrecorded-sessions'));
+      } finally {
+        db.close();
+      }
+    }, session);
+    await page.reload();
+    await expect.poll(() => world.registry.get(felt(SESSION_KEY))).toMatchObject(session);
+    await expect.poll(() => vaultKeys(page)).not.toContain('unrecorded-sessions');
+  });
+
   test('a renewal keeps the session key, is shown as a renewal, and replaces the session and its record', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
@@ -1030,7 +1664,7 @@ test.describe('sessions', () => {
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('Approving replaces that session with the limits below')).toBeVisible();
-    await expect(page.getByText('at most 500 sponsored')).toBeVisible();
+    await expect(page.getByText('at most 500')).toBeVisible();
     await expect(page.getByText('Kamui could not check which site')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -1048,6 +1682,132 @@ test.describe('sessions', () => {
     expect(world.registry.get(felt(publicKey))).toMatchObject({ origin: APP, maxCalls: 500 });
   });
 
+  test('a site that already has a session is told so, and that approving adds a second one', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+
+    // A new key from the same site: a first connection as far as the protocol goes.
+    const listedBefore = requestsOf(world, 'list').length;
+    const store = await requestFrom(page, APP);
+    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    const note = page.getByText(/^This site already has a session on your account until /);
+    await expect(note).toContainText('and it already allows everything asked for here. Approving creates a second one; the first keeps working until it expires or you revoke it from your account page.');
+    // The registry was asked once more, by the device key, before the request was drawn.
+    expect(requestsOf(world, 'list')).toHaveLength(listedBefore + 1);
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sessions.size).toBe(2);
+  });
+
+  test('an existing session that does not allow what is asked is named as such, and several are counted', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+    await requestFrom(page, APP, { calls: [{ to: GAME, entrypoint: 'rest' }] });
+    await expect(page.getByText(/^This site already has a session on your account until .*, which does not allow everything asked for here\./)).toBeVisible();
+
+    const second = '0x6a513650a95ebc650404cfb1da39de4eba808aab4273f0c9a0d6d3bb09d3977';
+    sessionOnChain(world, second, [{ to: GAME, entrypoint: 'rest' }], later() + 7200);
+    recorded(world, second);
+    await requestFrom(page, APP);
+    await expect(page.getByText(/^This site already has 2 sessions on your account, the latest until .*\. Approving creates another; they keep working until they expire or you revoke them from your account page\./)).toBeVisible();
+  });
+
+  test('a session approved in a window closed before the site got the answer is found, told and listed on the next request from that site', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    // The relayer is slow; the user closes the window while Kamui waits for it. The grant lands all the same.
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+    expect(world.registry.size).toBe(0);
+
+    // The site asks again, with a new key: the earlier grant is named, once, and is not counted twice.
+    const again = await context.newPage();
+    const store = await requestFrom(again, APP);
+    await expect(again.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    const note = again.getByText(/^Your earlier approval for this site \(.*\) went through, but the site may never have received Kamui's answer: the window was closed before it could be sent back\./);
+    await expect(note).toContainText('That session is on your account until');
+    await expect(note).toContainText('Approving this request creates a second one.');
+    await expect(again.getByText('This site already has')).toHaveCount(0);
+    await again.getByRole('button', { name: 'Deny' }).click();
+    expect((await answerAt(again, store)).ok).toBe(false);
+
+    // The grant is now in this device's records: the account page lists it and the registry gets it.
+    await again.goto(`${KEYCHAIN}/`);
+    await expect(again.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(again.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => world.registry.size).toBe(1);
+
+    // Said once: the next request from the site sees an ordinary existing session.
+    await requestFrom(again, APP);
+    await expect(again.getByText('Your earlier approval')).toHaveCount(0);
+    await expect(again.getByText(/^This site already has a session on your account/)).toBeVisible();
+  });
+
+  test('a session approval still on its way when its window was closed is named on the next request, so it is not approved twice blindly', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    // The relayer accepted the grant, but the chain still has not applied it.
+    world.sponsorUncertain = 'pending';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.close();
+
+    const again = await context.newPage();
+    const store = await requestFrom(again, APP);
+    await expect(again.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    expect(world.sessions.size).toBe(0);
+    await expect(again.getByText(/^Your earlier session approval for this site \(.*\) was sent, but the window was closed before Starknet confirmed it, and it may still go through until /)).toContainText('approving now could do it twice');
+    await again.getByRole('button', { name: 'Deny' }).click();
+    expect((await answerAt(again, store)).ok).toBe(false);
+  });
+
+  test('a grant interrupted by closing the page appears when the account page opens directly', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+    const accountPage = await context.newPage();
+    await accountPage.goto(KEYCHAIN);
+    await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(accountPage.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => requestsOf(world, 'put').length).toBe(1);
+  });
+
+  test('an unannounced grant is still listed after 30 days while the session is live', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP, { validUntil: Math.floor(Date.now() / 1000) + 60 * 86400 });
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+
+    const accountPage = await context.newPage();
+    await accountPage.clock.install({ time: new Date(Date.now() + 31 * 86400_000) });
+    await accountPage.goto(KEYCHAIN);
+    await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(accountPage.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => vaultKeys(accountPage)).toContain('unrecorded-sessions');
+  });
+
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
@@ -1056,9 +1816,9 @@ test.describe('sessions', () => {
 
     const store = await renewalFrom(page, OTHER_SITE, SESSION_KEY);
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
-    await expect(page.getByText(`this session key already belongs to a session approved for ${APP}`)).toBeVisible();
+    await expect(page.getByText(`This session was first approved for ${APP}, so only that site may renew it.`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     await page.waitForURL(`${OTHER_SITE}/**`);
     expect(() => finishConnect(new URL(page.url()).hash, store)).toThrow(/refused by the keychain/);
     expect(world.sponsorRequests).toHaveLength(0);
@@ -1092,9 +1852,9 @@ test.describe('signing in with a recovery file', () => {
     world.pepperDown = true;
     await page.goto('/');
     await choose(page, fileFor());
-    await expect(page.locator('#recovery-file-note')).toContainText("Kamui's lookup service will not be asked");
+    await expect(page.locator('#recovery-file-note')).toContainText("Kamui's account lookup will not be asked");
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(ACCOUNT)).toBeVisible();
 
     expect(world.pepperRequests).toHaveLength(0);
@@ -1173,7 +1933,7 @@ test.describe('signing in with a recovery file', () => {
     // Starting again without a file works as usual.
     await page.getByRole('button', { name: 'Start again' }).click();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(1);
   });
 
@@ -1190,7 +1950,7 @@ test.describe('signing in with a recovery file', () => {
 
     // A refused file is not used: the sign-in that follows asks the pepper service.
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(1);
   });
 
@@ -1230,7 +1990,7 @@ test.describe('signing in with a recovery file', () => {
     expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
 
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(1);
   });
 
@@ -1250,7 +2010,7 @@ test.describe('signing in with Apple', () => {
     const world = await setup(context);
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(APPLE_ACCOUNT)).toBeVisible();
 
     // What Apple was asked: the token in the fragment, no scope, and the nonce that binds the
@@ -1275,7 +2035,7 @@ test.describe('signing in with Apple', () => {
     const world = await setup(context);
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download recovery file' }).click()]);
     const text = await readFile((await download.path())!, 'utf8');
     const file = parsePepperFile(text);
@@ -1283,7 +2043,7 @@ test.describe('signing in with Apple', () => {
     expect(pepperFileMatchesLogin(file, APPLE_CLAIMS, CHAIN_ID)).toBe(true);
     expect(text).not.toContain(APPLE_CLAIMS.sub);
 
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     world.pepperRequests.length = 0;
     await page.locator('#recovery-file').setInputFiles({ name: 'kamui-recovery.json', mimeType: 'application/json', buffer: Buffer.from(text) });
@@ -1309,7 +2069,8 @@ test.describe('signing in with Apple', () => {
     world.appleError = 'user_cancelled_authorize';
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByText('login: apple answered user_cancelled_authorize')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('You cancelled the sign-in at Apple');
     expect(world.recoverRequests).toHaveLength(0);
     expect(page.url()).toBe(`${KEYCHAIN}/`);
   });
@@ -1334,7 +2095,7 @@ test.describe('signing in with Apple', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.goto('/');
-    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account or add a new device');
+    await expect(page.locator('#no-browser-proving')).toContainText('Accounts cannot be created on this site yet');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
     await expect(page.locator('#recovery-file')).toHaveCount(0);
@@ -1405,7 +2166,9 @@ test.describe('message requests', () => {
 
     await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
-    await expect(page.getByText('Nothing is sent to the network')).toBeVisible();
+    await expect(page.getByRole('row', { name: /^Your account / }).locator('code')).toHaveAttribute('title', ACCOUNT);
+    await expect(page.getByRole('row', { name: 'Network Starknet Sepolia (testnet)' })).toBeVisible();
+    await expect(page.getByText('Nothing is sent to Starknet')).toBeVisible();
     // The domain, with the network spelled out, and every value of the message with its type.
     await expect(page.getByRole('row', { name: 'name Example Game' })).toBeVisible();
     await expect(page.getByRole('row', { name: `chainId SN_SEPOLIA (${CHAIN_ID})` })).toBeVisible();
@@ -1463,7 +2226,7 @@ test.describe('message requests', () => {
     await expect(page.getByText('Kamui will not sign this message')).toBeVisible();
     await expect(page.getByText('it is a transaction written as a message')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     expect(await messageAnswer(page, store)).toMatchObject({ ok: false, error: expect.stringContaining('refused by the keychain') });
     expect(world.signatureChecks).toHaveLength(0);
   });
@@ -1480,7 +2243,7 @@ test.describe('message requests', () => {
     const world = await setup(context);
     await signIn(page);
     await messageFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Sign', exact: true })).toHaveCount(0);
     expect(page.url()).toBe(`${KEYCHAIN}/sign`);
     expect(world.signatureChecks).toHaveLength(0);

@@ -89,7 +89,7 @@ export const metrics = {
   rateLimited: new Counter('kamui_rate_limited_total', 'Requests refused by a rate limit, by route and scope.'),
   /** result: accepted, succeeded, failed, refused (job store full). No IDs or accounts. */
   recoveryJobs: new Counter('kamui_recovery_jobs_total', 'Recovery jobs by result.'),
-  /** decision: sponsored, refused_budget, refused_account_budget, refused_fee, refused_not_sponsored, reverted, disabled, unknown_app, failed. */
+  /** decision: sponsored, refused_budget, refused_account_budget, refused_fee, refused_not_sponsored, refused_nonce_used, refused_nonce_in_flight, reverted, disabled, unknown_app, failed. */
   sponsor: new Counter('kamui_sponsor_decisions_total', 'Sponsor decisions by budget and decision.'),
   /** target: jwks, pepper, rpc. */
   outboundFailures: new Counter('kamui_outbound_failures_total', 'Failed calls to a service this backend depends on, by target.'),

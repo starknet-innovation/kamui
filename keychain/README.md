@@ -61,6 +61,8 @@ From the sign-in page ("Recover with a guardian"), a device that lost every owne
 
 With Google, or with Apple when the server has an Apple client id (`APPLE_CLIENT_ID`, or `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` in the backend's local file). Without one the Apple button is not shown. An Apple sign-in and a Google sign-in are two different users with two different accounts.
 
+**On an account that already has five owners** a Google or Apple sign-in adds this device's key by replacing the oldest owner, whatever its kind (`add_recovered_owner` in `contracts/src/owners.cairo`). Before the recovery that adds the device is submitted, the keychain reads the owners, names the one that would go (a passkey, a wallet or another device's key) and asks; declining leaves the account as it was. If the owners cannot be read it does not guess: it says so and offers to try again, and gives up with nothing changed. The same holds for the check that a returning sign-in is about to create a second account (`returning.ts`): a node that does not answer is "could not check", never "no account".
+
 **Apple has not been tried against Apple.** The browser tests use a fake issuer that answers the way Apple documents for `response_mode=fragment` (a token and a code in the fragment, no scope). Apple does not accept `http://localhost` as a redirect address, so it cannot be tried with this dev server at all; it needs an https domain registered with Apple. Whether the backend and the contracts accept an Apple token is theirs to show.
 
 **With a recovery file.** The sign-in page takes a recovery file. When one is chosen, the account's pepper comes from the file and the pepper service is not contacted, including when the file turns out to be wrong: there is no fallback. The file is checked in three steps:
@@ -106,6 +108,13 @@ The same holds when the registry answers but refuses the record. A full registry
 | `/callback` | Where the issuer returns after a sign-in. |
 | `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, sessions with revocation, the recovery file, and "forget this device". |
 
+## Theme
+
+How the keychain looks is a theme folder: `theme/tokens.css` (custom properties, the only thing
+`style.css` reads) and `theme/fonts/`. An operator mounts a folder of their own and points
+`KAMUI_THEME_DIR` at it; `KAMUI_THEME` picks `auto` or any theme the folder offers. The contract
+and the JSON token source are described in [theme/README.md](theme/README.md).
+
 ## Run
 
 With the prover, the backend api and the pepper service running locally (see `../services/backend/README.md` and `../services/pepper/README.md`):
@@ -122,7 +131,7 @@ bun run server.ts      # http://localhost:5173
 
 - **The protocol,** its refusals and the app-side helpers: 23 tests in `../sdk/test/keychain.test.ts`.
 - **The pages and key storage, in three browsers:** 101 UI tests in `tests/`, each run in Chrome (the installed one), Firefox and WebKit (Playwright's builds), 303 runs in all, plus an opt-in real Worker runtime test. They run the real keychain server, page, storage and content security policy, and replace everything outside the keychain (the chain, the backend, the session registry, the pepper service and the issuers) with fakes at the network level. They cover:
-  - sign-in with Google and with Apple, polling a slow recovery through a dropped connection, a remembered device, a stale sign-in page, a key removed elsewhere, an error from the issuer, and no Apple button without an Apple client id;
+  - sign-in with Google and with Apple, polling a slow recovery through a dropped connection, a remembered device, a stale sign-in page, a key removed elsewhere, an error from the issuer, and no Apple button without an Apple client id; a full account naming the owner a sign-in would replace, refused and accepted, and a node that cannot read the owners or the returning-sign-in check answered with a retry, never with a guess;
   - sign-in with a recovery file: the pepper service never contacted, the file a device downloads signing another device in, how the file is stored during the trip, and files refused for another user, network, class, application or issuer, or for not being a recovery file;
   - how the key is stored, and forgetting the device;
   - approving and denying a signed message: the origin, domain and every value shown, markup shown as text, an owner signature the fake account verifies, and the messages the keychain refuses (an outside execution, another network, another site);

@@ -9,8 +9,9 @@ Copied and modified:
 
 - `src/jwt.ts`, from `backend/src/jwk/verification.ts` (`ISSUERS`, `fetchJwks`, `extractJwt`,
   `verifyJwt`, the `Jwk` and `Jwt` types). Changes: typed errors with HTTP statuses, type checks
-  on each claim, an injectable clock and JWKS fetcher, a JWKS cache, `iat` and maximum-age
-  checks, the audience allow-list check, a fetch timeout, and the issuer `variant` field dropped.
+  on each claim, an injectable clock and JWKS fetcher, a strict JWKS fetch (https only, redirects
+  refused, a 64 KiB response cap, a 5 s deadline) with a cache bounded in staleness, `iat` and
+  maximum-age checks, the audience allow-list check, and the issuer `variant` field dropped.
 
 Copied unchanged, in a test only:
 

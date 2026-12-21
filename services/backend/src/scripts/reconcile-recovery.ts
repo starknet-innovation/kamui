@@ -1,7 +1,7 @@
 // Operator-only: settle an orphaned intent using a finalized replacement transaction.
 // No signing, private key, JWT, proof or pepper is read or accepted by this command.
-import { accountClassHash, chainName, makeProvider } from '../env';
-import { openBackendStorage } from '../storage/backend-storage';
+import { chainName, makeProvider, servedAccountClasses } from '../env';
+import { openBackendStorage, recoveryBinding } from '../storage/backend-storage';
 
 import { loadRuntimeSecretFiles } from '../secrets';
 
@@ -14,7 +14,8 @@ let storage: Awaited<ReturnType<typeof openBackendStorage>> | undefined;
 try {
   await loadRuntimeSecretFiles(process.env, ['DATABASE_URL']);
   const provider = makeProvider();
-  storage = await openBackendStorage(process.env, `${await provider.getChainId()}:${accountClassHash(await chainName(provider))}`, () => {
+  // The same binding the API opens the store with, legacy classes included (backend-storage.ts).
+  storage = await openBackendStorage(process.env, recoveryBinding(await provider.getChainId(), servedAccountClasses(await chainName(provider))), () => {
     console.error(JSON.stringify({ status: 'refused', error: 'POSTGRES_WRITER_LEASE_LOST' }));
     process.exit(1);
   });

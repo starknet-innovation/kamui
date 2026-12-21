@@ -41,7 +41,7 @@ export type IneligibleKey = { kid: string; reason: 'not_rs256_sig' | 'exponent' 
 
 /**
  * Kamui: the mainnet rotator's filter. The checks of the operator tooling's `assertIssuerKeys`
- * (infra/aws/registry-admin/operator.ts) and of its call decoder (networks.ts), so the rotator
+ * (infra/registry-admin/operator.ts) and of its call decoder (networks.ts), so the rotator
  * writes only what the operator tooling would have signed:
  * - kty RSA, alg RS256, use sig, e = AQAB (65537);
  * - `n` canonical unpadded base64url of exactly 256 bytes, its top bit set (2048 bits) and odd;

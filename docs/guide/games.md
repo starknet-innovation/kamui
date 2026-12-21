@@ -37,9 +37,11 @@ beginConnect(
     preset: 'game-starter',
     calls: [{ to: actions, entrypoint: 'move' }],
   },
-  sessionStorage,
+  localStorage,
 );
 ```
+
+The request sets no `maxFeePerTx`, so the session the keychain approves is sponsored only: the player's account never pays a fee for a move, and the account refuses a move that asks it to. Every move therefore goes through the game's sponsor route, where the game's credential and budget pay for it through Kamui's relayer. A game that wants moves paid from the player's own account instead sets `maxFeePerTx` and uses [self-paid session transactions](/guide/sessions#self-paid-session-transactions).
 
 Each move is a session call, paid through the game's sponsor route:
 
@@ -49,7 +51,7 @@ const transaction = await sponsor('/api/sponsor', prepared.call);
 await provider.waitForTransaction(transaction);
 ```
 
-`sessionCall` returns `null` when the session has used all its calls; the game then asks the player to connect again, which is a new approval. For a game that needs more moves than one approval covers, [renew](/guide/sessions#renewing-a-session) the session before it runs out.
+The session key stays in `localStorage` and is checked against the account at every load, so closing the tab does not ask for a new approval. `sessionCall` returns `null` when the session has used all its calls, so the starter [renews](/guide/sessions#renewing-a-session) before that: when under a tenth of the moves or of the time is left, the page offers Renew, one approval through `beginExtend` that gives the same session key fresh moves and time while play goes on. A session that is spent anyway rests the controls until the player renews; a session that expired, or that the account stopped accepting, says why and offers a new one.
 
 ## The preset
 
@@ -80,7 +82,7 @@ Submitting it is a pull request to the Kamui repository; the review and what it 
 
 ## Sponsorship
 
-The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
+The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. On the hosted mainnet API no app has such an entry yet (its health page reports `sponsor: false`), so a game on mainnet today runs its own backend and relayer, as the run below did, or waits for its app to be approved. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
 
 ## Adding to the game
 
@@ -110,3 +112,5 @@ Ten moves cost 0.90 STRK and each was confirmed 7 to 8 seconds after the key pre
 Three more sessions were opened the same night for the recordings, grants [0x21dcab56...](https://voyager.online/tx/0x21dcab5698784fc3bcee77762ce9ce4940426a5eb3c81f7b78c61f0b6889cde), [0x19d82c01...](https://voyager.online/tx/0x19d82c01fc395ff8ed337042e6e305d1f9e891963497105082ebb098a7bb35d) and [0x3f38a5ef...](https://voyager.online/tx/0x3f38a5eff4e5085c3126cf001b7138413dae6b8c045b35ccb5132cf5a3308ca), 22 more moves; the account's piece stands at (5, 3) after 32 moves. One of those recordings stopped after two moves when a public RPC rate-limited the page's reads, which is a reason to give a game its own RPC endpoint.
 
 What this run used, and what a hosted game uses instead: the keychain and the backend ran on this machine against mainnet, the backend in PostgreSQL mode with a funding policy whose app entry names the preset (so `/sponsor` paid for `move` and would have refused anything else), and the relayer was a funded account of ours. The account signed in with a device key placed in the keychain, because a passkey or Google sign-up on mainnet needs the hosted keychain and its pepper service, which the Foundation is standing up. Nothing in the game or the SDK knows the difference.
+
+The starter has played on mainnet since then too. On 12 December the same account added a passkey as an owner and played through it with no device key, with a session short on purpose so that the renewal was exercised in the middle of play; on 14 December, after a UX audit of the client, it played three more sessions of ten moves. The transaction tables, with what each step cost and why a passkey transaction costs about twenty times a move, are in the [game's README](https://github.com/haycarlitos/kamui-game-starter#reference-run-a-passkey-a-session-that-runs-out-a-renewal).

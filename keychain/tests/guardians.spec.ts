@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { OWNER_KINDS, guardianOpId, ownerCommitment } from '../../sdk/src';
-import { CHAIN_ID, KEYCHAIN, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { CHAIN_ID, KEYCHAIN, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -61,7 +61,7 @@ test.describe('guardians', () => {
     );
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     return world;
   }
   async function confirm(page: Page) {
@@ -86,12 +86,12 @@ test.describe('guardians', () => {
     await expect.poll(() => page.evaluate(() => (window as any).walletAccountRequests)).toBe(1);
     await expect(page.getByText('Fake Wallet shares its account…')).toBeVisible();
     await page.evaluate(() => (window as any).unlockWallet());
-    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours (')).toBeVisible();
     expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('propose_add_guardian'));
 
     // After a reload the proposal is still shown, again without asking the wallet.
     await page.reload();
-    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours (')).toBeVisible();
     await expect(add).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).walletAccountRequests)).toBe(0);
   });
@@ -117,7 +117,7 @@ test.describe('guardians', () => {
 
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' }).click();
     await confirm(page);
-    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours (')).toBeVisible();
     const proposal = world.sponsorRequests[0]!;
     expect(proposal.endpoint).toBe('/api/wallet/sponsor');
     expect(proposal.calls[0]!.selector).toBe(selectorOf('propose_add_guardian'));
@@ -131,7 +131,7 @@ test.describe('guardians', () => {
     const opId = opIdHex(guardianOpId({ add: { kind: OWNER_KINDS.STARK_SNIP12, pubkey: [WALLET_PUB, WALLET_ADDRESS], weight: 1 } }, 0));
     world.pendingOps.get(opId)!.validAfter = Math.floor(Date.now() / 1000) - 1;
     await page.reload();
-    await page.getByRole('button', { name: 'Finish: adding fake wallet (starknet wallet) as a guardian' }).click();
+    await page.getByRole('button', { name: 'Finish: adding Fake Wallet (Starknet wallet) as a guardian' }).click();
     await expect(page.getByRole('cell', { name: 'Starknet wallet' })).toBeVisible();
     await expect(page.getByText('1 of 1 guardian must approve a recovery.')).toBeVisible();
     expect(world.sponsorRequests[1]!.calls[0]!.selector).toBe(selectorOf('execute_add_guardian'));
@@ -151,7 +151,7 @@ test.describe('guardians', () => {
     // Removing the guardian is a 24-hour proposal.
     await page.getByRole('button', { name: 'Remove' }).last().click();
     await confirm(page);
-    await expect(page.getByText('Removing Starknet wallet (guardian 1) is proposed; it can be completed in 48 hours.')).toBeVisible();
+    await expect(page.getByText('Removing Starknet wallet (guardian 1) is proposed; it can be completed in 48 hours (')).toBeVisible();
     expect(world.sponsorRequests[3]!.calls[0]!.selector).toBe(selectorOf('propose_remove_guardian'));
   });
 
@@ -161,18 +161,18 @@ test.describe('guardians', () => {
     world.proposalCount = 40;
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' }).click();
     await confirm(page);
-    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours.')).toBeVisible();
+    await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours (')).toBeVisible();
     const opId = opIdHex(guardianOpId({ add: { kind: OWNER_KINDS.STARK_SNIP12, pubkey: [WALLET_PUB, WALLET_ADDRESS], weight: 1 } }, 40));
     expect(world.pendingOps.has(opId)).toBe(true);
     world.pendingOps.get(opId)!.validAfter = Math.floor(Date.now() / 1000) - 1;
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Finish: adding fake wallet (starknet wallet) as a guardian' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Finish: adding Fake Wallet (Starknet wallet) as a guardian' })).toBeVisible();
 
     // The owner set changes: the proposal can no longer execute, so it is not offered.
     world.generation += 1;
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Finish: adding fake wallet (starknet wallet) as a guardian' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Finish: adding Fake Wallet (Starknet wallet) as a guardian' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toBeVisible();
   });
 
@@ -193,6 +193,8 @@ test.describe('guardians', () => {
     world.guardianThreshold = 2;
     await page.reload();
     await expect(page.getByText('2 of 3 guardians must approve a recovery.')).toBeVisible();
+    // The checklist counts them.
+    await expect(page.getByRole('listitem').filter({ hasText: '3 guardians can recover this account' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Require 1 of 3' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Require 3 of 3' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Weight' })).toHaveCount(0);

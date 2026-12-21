@@ -25,6 +25,6 @@ features:
     details: Every app sends users to the same keychain page, so a user who signed in once is recognised everywhere.
 ---
 
-::: warning Development preview
-Kamui runs on **Starknet Sepolia only**, is **not audited**, and its APIs may change. Do not hold real funds with it. See [Status and limitations](/guide/limitations).
+::: warning Unaudited, early on mainnet
+Kamui runs on **Starknet mainnet** (since 15 December 2026) and **Sepolia**. It is **not audited**, a deployed account cannot change its class, and its APIs may change. Keep only what you can afford to lose on a Kamui account. See [Status and limitations](/guide/limitations) and [what a Kamui account trusts](/guide/limitations#what-a-kamui-account-trusts).
 :::

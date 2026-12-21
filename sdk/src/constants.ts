@@ -54,5 +54,24 @@ export const BLOCKED_ENTRYPOINTS = [
   'cancel_override_recovery',
 ] as const;
 
-/** Token entry points a spending policy counts (SNIP-41 Part H). */
+/**
+ * Token entry points a spending policy counts (SNIP-41 Part H). Mirrors `is_spending_selector`
+ * in `contracts/src/session/spending.cairo`; a test keeps the two lists in step.
+ */
 export const SPENDING_ENTRYPOINTS = ['transfer', 'approve', 'increase_allowance', 'increaseAllowance'] as const;
+
+/**
+ * Token entry points that move or release value and that no spending policy counts: the
+ * contract meters `SPENDING_ENTRYPOINTS` only (`is_spending_selector`), so a session scope that
+ * lists one of these on a token can spend without a limit, whatever policy is set for that token.
+ * `unmeteredSpendingEntrypoints` finds them in a scope so an app or the keychain can warn.
+ */
+export const UNMETERED_SPENDING_ENTRYPOINTS = [
+  'transfer_from',
+  'transferFrom',
+  'permit',
+  'set_approval_for_all',
+  'setApprovalForAll',
+  'safe_transfer_from',
+  'safeTransferFrom',
+] as const;
