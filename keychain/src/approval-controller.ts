@@ -91,17 +91,45 @@ export async function sessionApproval(
   return { origin, resolution, reviewed, session, problems, limits, tokenOf, renewal, approvedFor, approve };
 }
 
+/**
+ * Signs the calls at most once for this request and hands the signed call back unsent
+ * (submissions.ts `signForSite`). `transaction` instead when an earlier attempt already landed.
+ */
+/** What a site is told when a transaction it was handed back has already gone through. */
+export const ALREADY_WENT_THROUGH = 'the approved transaction already went through';
+
+export type SignForSite = (
+  calls: Call[],
+) => Promise<
+  | { call: Call; transaction?: never; markAnswered: () => Promise<void> }
+  | { call?: never; transaction: string | null; markAnswered: () => Promise<void> }
+>;
+
 export async function transactionApproval(
   request: ExecuteRequest,
   account: string,
   tokens: typeof lookUpTokens,
   submit: SendOnce,
+  handBack: SignForSite,
 ) {
   const problems = executeProblems(account, request.calls);
   const described = request.calls.map(describeCall);
   const tokenOf = await tokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
-  async function approve() {
+  async function approve(): Promise<
+    | { ok: true; transactionHash: string | null }
+    | { ok: true; account: string; calldata: string[] }
+    | { ok: false; error: string }
+  > {
     if (problems.length) throw new Error(problems[0]);
+    if (request.send === 'app') {
+      // The site sends it through its own sponsor route and pays for it: Kamui holds no app's
+      // credential, and pays only for the account's own management calls (/wallet/sponsor).
+      const signed = await handBack(callsFromWire(request.calls));
+      await signed.markAnswered();
+      if (signed.call) return { ok: true as const, account, calldata: signed.call.calldata as string[] };
+      // The site sent it earlier: the keychain never saw its hash, and has nothing to hand back.
+      return { ok: false as const, error: ALREADY_WENT_THROUGH };
+    }
     const { transaction, markAnswered } = await submit(callsFromWire(request.calls), '/sponsor');
     await markAnswered();
     // Null when it landed on an attempt whose hash the service never handed over: the view tells

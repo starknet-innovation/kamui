@@ -158,7 +158,8 @@ export function parseExecuteRequest(fragment: string, referrer: string): Execute
     }
     calls.push({ to: call.to, entrypoint: call.entrypoint, calldata: [...call.calldata] });
   }
-  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, calls };
+  if (data.send !== undefined && data.send !== 'app') throw new Error('keychain: bad send');
+  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, calls, ...(data.send === 'app' ? { send: 'app' as const } : {}) };
 }
 
 /**

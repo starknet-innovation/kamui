@@ -117,6 +117,8 @@ async function ready(connection: Connection) {
           redirectUri: `${location.origin}/`,
           appName: 'Ping demo',
           calls: [{ contractAddress: config.target, entrypoint: 'transfer', calldata: ['0x1', '0x1', '0x0'] }],
+          // The keychain hands the signed call back, and this app's own sponsor route sends it.
+          send: 'app',
         },
         sessionStorage,
       ),
@@ -132,6 +134,7 @@ async function ready(connection: Connection) {
           redirectUri: `${location.origin}/`,
           appName: 'Ping demo',
           calls: [{ contractAddress: STRK, entrypoint: 'approve', calldata: [config.target, ...amount(1_500_000_000_000_000_000n)] }],
+          send: 'app',
         },
         sessionStorage,
       ),
@@ -149,8 +152,18 @@ try {
   if (pendingRequestKind(sessionStorage) === 'execute') {
     // A declined or failed one-off call says nothing about the session: keep the connection.
     try {
-      const sent = finishExecute(location.hash, sessionStorage);
-      if (sent) log(`you approved the one-off call in Kamui: ${sent.transactionHash}`);
+      const approved = finishExecute(location.hash, sessionStorage);
+      // Out of the address bar before sending: a reload must not read the answer again.
+      history.replaceState(null, '', '/');
+      if (approved?.transactionHash) log(`you approved the one-off call in Kamui: ${approved.transactionHash}`);
+      if (approved?.call) {
+        // The keychain signed it and sent nothing: this app's sponsor route sends it, like a session call.
+        log('you approved the one-off call in Kamui; sending it');
+        const transaction = await sponsor(config.sponsorUrl, approved.call);
+        log(`one-off call: sent ${transaction}`);
+        await provider.waitForTransaction(transaction);
+        log('one-off call: confirmed');
+      }
     } catch (error) {
       log(`one-off call not sent: ${(error as Error).message}`);
     }

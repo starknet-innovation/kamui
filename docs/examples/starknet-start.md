@@ -103,11 +103,7 @@ A session lives on the keychain's chain. If that is not the first of your `chain
 
 ### Calls outside the session
 
-`wallet.wallet.approveInKeychain(calls, appName)` sends the user to the keychain to approve one transaction with the account's full authority. Like connecting, it leaves the page; `useKamuiReconnect` reports the transaction hash as `lastApproved` on the way back.
-
-::: danger One-off approvals on hosted Sepolia
-The keychain's `/execute` page currently fails on the hosted backend with `APP_AUTH_REQUIRED`. See [Status and limitations](/guide/limitations).
-:::
+`wallet.wallet.approveInKeychain(calls, appName)` sends the user to the keychain to approve one transaction with the account's full authority. Like connecting, it leaves the page. The keychain hands the signed transaction back, the wallet sends it through your `sponsor` route on the way back, and `useKamuiReconnect` reports its hash as `lastApproved`. If sending fails, `error` says why and `wallet.wallet.sendApproved()` tries the same signed transaction again.
 
 ## When the session ends
 

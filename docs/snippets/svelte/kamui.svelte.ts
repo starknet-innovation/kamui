@@ -36,16 +36,28 @@ class Kamui {
     if (this.#initialised) return;
     this.#initialised = true;
     let fresh: Connection | null = null;
+    let approved: ReturnType<typeof finishExecute> = null;
     try {
       if (pendingRequestKind(localStorage) === 'execute') {
-        this.lastExecuted = finishExecute(location.hash, localStorage)?.transactionHash ?? null;
+        approved = finishExecute(location.hash, localStorage);
       } else {
         fresh = finishConnect(location.hash, localStorage);
       }
     } catch (error) {
       this.error = (error as Error).message;
     }
+    // Out of the address bar before sending: a reload must not read the answer again.
     if (location.hash.includes('kamui=')) history.replaceState(history.state, '', here() + location.search);
+    // The keychain signed it and sent nothing: your sponsor route sends it, like a session call.
+    if (approved?.call) {
+      try {
+        this.lastExecuted = await sponsor(SPONSOR_URL, approved.call);
+      } catch (error) {
+        this.error = `could not send the approved transaction: ${(error as Error).message}`;
+      }
+    } else if (approved) {
+      this.lastExecuted = approved.transactionHash;
+    }
 
     const current = fresh ?? loadConnection(localStorage);
     if (current && (await isConnectionAlive(current, provider))) {
@@ -91,9 +103,9 @@ class Kamui {
     return sponsor(SPONSOR_URL, prepared.call);
   }
 
-  /** Outside the session: the user approves these calls in the keychain. Leaves the page. */
+  /** Outside the session: the user approves these calls in the keychain. Leaves the page; init() sends them when the user is back. */
   execute(calls: Call[]) {
-    location.assign(beginExecute({ keychainUrl: KEYCHAIN_URL, redirectUri: here(), appName: 'My game', calls }, localStorage));
+    location.assign(beginExecute({ keychainUrl: KEYCHAIN_URL, redirectUri: here(), appName: 'My game', calls, send: 'app' }, localStorage));
   }
 }
 

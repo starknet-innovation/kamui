@@ -73,11 +73,18 @@ Send the user to `GET {keychainUrl}/execute#kamui=<payload>`:
   "id": "0x9a0b…",
   "redirectUri": "https://mygame.example/",
   "appName": "My game",
-  "calls": [{ "to": "0x0471…", "entrypoint": "approve", "calldata": ["0x2f8c…", "0x14d1120d7b160000", "0x0"] }]
+  "calls": [{ "to": "0x0471…", "entrypoint": "approve", "calldata": ["0x2f8c…", "0x14d1120d7b160000", "0x0"] }],
+  "send": "app"
 }
 ```
 
-At most 10 calls and 100 calldata felts per call. No call may target the user's account. The answer is `{ v, id, ok: true, transactionHash }` or `{ v, id, ok: false, error }`. The transaction has been accepted by the network when the user comes back.
+At most 10 calls and 100 calldata felts per call. No call may target the user's account. `send` is optional, and `"app"` is its only value.
+
+Without `send`, the keychain sends the transaction through the backend's `/sponsor` and the answer is `{ v, id, ok: true, transactionHash }`: the transaction has been accepted by the network when the user comes back.
+
+With `"send": "app"`, the keychain signs the transaction and sends nothing. The answer is `{ v, id, ok: true, account, calldata }`: `calldata` is the calldata of `execute_from_outside_v2` on `account`, with `caller` = `ANY_CALLER`, `execute_before` ten minutes after the approval, and an owner's signature (an `[r, s]`, or an [owner envelope](/guide/owners) of up to 128 felts). Post `{ account, calldata }` to the [sponsor endpoint](/guide/sponsorship) from your server, with your credential. The account accepts it once. The same request approved again before it lands or expires answers with the same `calldata`; once it has landed, with the error `the approved transaction already went through`.
+
+Either way, a refusal is `{ v, id, ok: false, error }`. A keychain older than this field ignores it and sends the transaction itself, so read both answers.
 
 ## Sign a message
 

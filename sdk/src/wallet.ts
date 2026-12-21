@@ -29,6 +29,7 @@ import {
   sponsor,
   type ConnectOptions,
   type Connection,
+  type ExecuteApproval,
   type KeyValueStore,
 } from './keychain.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
@@ -109,6 +110,10 @@ export type KamuiWalletOptions = {
    * function hands the signed outside execution to your own relayer and returns the transaction
    * hash. Leave it out for self-paid session transactions, which need `maxFeePerTx` above zero
    * and STRK on the account.
+   *
+   * With a sponsor, a transaction approved in the keychain (`approveInKeychain`) comes back
+   * signed and unsent, and goes through this too. Without one, the keychain sends it itself
+   * through the Kamui backend's `/sponsor`.
    */
   sponsor?: string | ((call: Call) => Promise<string>);
   /**
@@ -167,6 +172,7 @@ export class KamuiWallet {
   private generation = 0;
   private resumeError: string | null = null;
   private approved: string | null = null;
+  private unsent: Call | null = null;
   private ended: SessionEnd | null = null;
   /** Each active `watch`: how to move it onto another connection, and how to cancel it. */
   private readonly watches = new Map<(connection: Connection) => void, () => void>();
@@ -214,16 +220,58 @@ export class KamuiWallet {
     return this.ended;
   }
 
-  /** Hash of the transaction the user approved in the keychain just before this page load. */
+  /**
+   * Hash of the transaction the user approved in the keychain just before this page load. With a
+   * `sponsor`, once `resume()` has sent it; null if that failed (see `unsentApproval`).
+   */
   get lastApproved(): string | null {
     return this.approved;
+  }
+
+  /**
+   * A transaction the user approved in the keychain that could not be sent through `sponsor`:
+   * the owner-signed call, kept so `sendApproved()` can try again. The account accepts it once,
+   * within ten minutes of the approval, so trying again cannot run it twice.
+   */
+  get unsentApproval(): Call | null {
+    return this.unsent;
+  }
+
+  /**
+   * Sends `unsentApproval` through `sponsor` again. Resolves with the transaction hash, also
+   * kept in `lastApproved`; throws and keeps the call if sending fails again.
+   */
+  async sendApproved(): Promise<{ transactionHash: string }> {
+    const call = this.unsent;
+    if (!call) throw new KamuiWalletError('UNSUPPORTED', 'kamui: there is no unsent approved transaction');
+    return { transactionHash: await this.deliver({ account: call.contractAddress, call }) };
+  }
+
+  /**
+   * The hash of an approved transaction: the keychain's, or, for one handed back unsent, the
+   * one `sponsor` returns. A failed send keeps the call in `unsentApproval`.
+   */
+  private async deliver(approval: ExecuteApproval): Promise<string> {
+    if (!approval.call) {
+      this.approved = approval.transactionHash;
+      return approval.transactionHash;
+    }
+    const route = this.options.sponsor;
+    this.unsent = approval.call;
+    if (route === undefined) throw new KamuiWalletError('UNSUPPORTED', 'kamui: the approved transaction needs a sponsor to send it, and none is configured');
+    const transaction = typeof route === 'string' ? await sponsor(route, approval.call) : await route(approval.call);
+    this.unsent = null;
+    this.approved = transaction;
+    return transaction;
   }
 
   /**
    * Picks up where the page left off. Run once per page load (later calls return the same
    * result): reads the keychain's answer from the URL fragment if the user just came back, removes
    * it from the address bar, loads the stored connection and checks on chain that the session is
-   * still alive. Never redirects and never throws: a refusal is in `error`.
+   * still alive. A transaction the user approved and the keychain handed back is sent here
+   * through `sponsor`. Never redirects and never throws: a refusal, or a failed send, is in
+   * `error`.
    */
   resume(): Promise<Connection | null> {
     if (this.state.kind === 'resuming') return this.state.result;
@@ -243,16 +291,25 @@ export class KamuiWallet {
     const { store, page } = this;
     const fragment = page.fragment();
     let fresh: Connection | null = null;
+    let approval: ExecuteApproval | null = null;
     try {
       if (pendingRequestKind(store) === 'execute') {
-        this.approved = finishExecute(fragment, store)?.transactionHash ?? null;
+        approval = finishExecute(fragment, store);
       } else {
         fresh = finishConnect(fragment, store);
       }
     } catch (error) {
       this.resumeError = (error as Error).message;
     }
+    // Out of the address bar before sending: a reload must not read the answer again.
     if (fragment.includes('kamui=')) page.clearFragment();
+    if (approval) {
+      try {
+        await this.deliver(approval);
+      } catch (error) {
+        this.resumeError = `kamui: could not send the approved transaction: ${(error as Error).message}`;
+      }
+    }
 
     const connection = fresh ?? loadConnection(store);
     if (!connection) return null;
@@ -528,17 +585,25 @@ export class KamuiWallet {
 
   /**
    * Sends the user to the keychain to approve one transaction with the account's full
-   * authority: the way to make a call the session does not cover. In redirect mode this leaves
-   * the page and never settles; after the user is back, `resume()` puts the transaction hash in
-   * `lastApproved`. In popup mode it resolves with the hash, also kept in `lastApproved`.
+   * authority: the way to make a call the session does not cover. With a `sponsor`, the keychain
+   * signs it and hands it back unsent, and this wallet sends it through `sponsor`; without one,
+   * the keychain sends it itself. In redirect mode this leaves the page and never settles; after
+   * the user is back, `resume()` puts the transaction hash in `lastApproved`. In popup mode it
+   * resolves with the hash, also kept in `lastApproved`. If sending through `sponsor` fails, the
+   * signed call stays in `unsentApproval` for `sendApproved()`.
    */
   async approveInKeychain(calls: Call[], appName?: string): Promise<{ transactionHash: string }> {
     this.connected();
-    const options = { keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri(), appName, calls };
+    const options = {
+      keychainUrl: this.options.keychainUrl,
+      redirectUri: this.page.redirectUri(),
+      appName,
+      calls,
+      ...(this.options.sponsor === undefined ? {} : { send: 'app' as const }),
+    };
     if (this.options.mode === 'popup') {
-      const approved = await executeWithPopup(options, this.store, this.options.popup);
-      this.approved = approved.transactionHash;
-      return approved;
+      const approval = await executeWithPopup(options, this.store, this.options.popup);
+      return { transactionHash: await this.deliver(approval) };
     }
     this.page.navigate(beginExecute(options, this.store));
     return new Promise<never>(() => {});

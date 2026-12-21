@@ -866,6 +866,75 @@ test.describe('transaction requests', () => {
     expect(call!.data.map(BigInt)).toEqual([BigInt(GAME), 1_500_000_000_000_000_000n, 0n]);
   });
 
+  test('with send: app, the signed transaction comes back unsent, and the same request gets the same call', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = memoryStore();
+    const calls = [{ contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, ONE_AND_A_HALF, '0x0'] }];
+    const url = beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, appName: 'Example Game', calls, send: 'app' }, store);
+    const pending = store.getItem('kamui.pending.execute')!;
+    const ask = async () => {
+      await page.goto(`${APP}/`);
+      await page.evaluate((target) => location.assign(target), url);
+      await page.waitForURL(`${KEYCHAIN}/execute`);
+    };
+
+    await ask();
+    await expect(page.getByText(`If you approve, Kamui signs this transaction and gives it back to ${APP}, which sends it and pays the network fee. It can go through once, exactly as shown, within 10 minutes.`)).toBeVisible();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const first = await transactionAnswer(page, store);
+    expect(first.ok).toBe(true);
+    if (!first.ok || !first.call) throw new Error('expected a handed-back call');
+    expect(BigInt(first.account)).toBe(BigInt(ACCOUNT));
+    const calldata = first.call.calldata as string[];
+    expect(first.call.entrypoint).toBe('execute_from_outside_v2');
+    // One call, the transfer as shown, signed by an owner; nothing went to Kamui's relayer.
+    expect(BigInt(calldata[4]!)).toBe(1n);
+    expect(BigInt(calldata[5]!)).toBe(BigInt(TOKEN));
+    expect(BigInt(calldata[6]!)).toBe(selectorOf('transfer'));
+    expect(world.sponsorRequests).toHaveLength(0);
+
+    // The same request again, before the site sends it: the same signed call, the same nonce.
+    store.setItem('kamui.pending.execute', pending);
+    await ask();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const again = await transactionAnswer(page, store);
+    expect(again).toEqual(first);
+    expect(world.sponsorRequests).toHaveLength(0);
+    // The site sends it, and it lands: the same request again has nothing left to hand back.
+    world.usedNonces.add(`0x${BigInt(calldata[1]!).toString(16)}`);
+    store.setItem('kamui.pending.execute', pending);
+    await ask();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: the approved transaction already went through' });
+    expect(world.sponsorRequests).toHaveLength(0);
+  });
+
+  test('a transaction handed back to the site is not reported to it later as lost', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = memoryStore();
+    const calls = [{ contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, ONE_AND_A_HALF, '0x0'] }];
+    await page.goto(`${APP}/`);
+    await page.evaluate((target) => location.assign(target), beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, calls, send: 'app' }, store));
+    await page.waitForURL(`${KEYCHAIN}/execute`);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const handed = await transactionAnswer(page, store);
+    if (!handed.ok || !handed.call) throw new Error('expected a handed-back call');
+
+    // The site has not sent it yet: its next request is warned that it may still go through.
+    await transactionFrom(page, APP);
+    await expect(page.getByText('was signed and given back to the site, which may still send it until')).toBeVisible();
+    await expect(page.getByText("may never have received Kamui's answer")).toHaveCount(0);
+
+    // The site sent it and it landed: the site had its answer, so nothing more is said.
+    world.usedNonces.add(`0x${BigInt((handed.call.calldata as string[])[1]!).toString(16)}`);
+    await transactionFrom(page, APP);
+    await expect(page.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    await expect(page.getByText('was signed and given back to the site')).toHaveCount(0);
+    await expect(page.getByText("may never have received Kamui's answer")).toHaveCount(0);
+  });
+
   test('an allowance is described as letting someone else spend', async ({ page, context }) => {
     await setup(context);
     await signIn(page);

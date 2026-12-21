@@ -1,6 +1,10 @@
 // A page, a keychain and a node, all in memory, for the wallet and wallet-standard adapter tests.
 import type { ProviderInterface, TypedData } from 'starknet';
 import {
+  OWNER_KINDS,
+  callsFromWire,
+  outsideExecutionCall,
+  ownerEnvelope,
   parseConnectRequest,
   parseExecuteRequest,
   toFragment,
@@ -20,6 +24,8 @@ export const CLASS_HASH = '0x1234';
 export const TX = '0xabc';
 export const FUTURE = Math.floor(Date.now() / 1000) + 3600;
 const NONCE_BASE = 1000n;
+/** The outside nonce of a transaction the fake keychain hands back. */
+export const HANDED_BACK_NONCE = 0x77n;
 
 export function memoryStore(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -100,7 +106,11 @@ export function keychainAnswers(url: string, answer: 'approve' | { error: string
   if (target.origin !== KEYCHAIN) throw new Error(`not the keychain: ${url}`);
   if (target.pathname === '/execute') {
     const request = parseExecuteRequest(target.hash, `${APP}/play`)!;
-    return toFragment(answer === 'approve' ? { v: 1, id: request.id, ok: true, transactionHash: TX } : { v: 1, id: request.id, ok: false, error: answer.error });
+    if (answer !== 'approve') return toFragment({ v: 1, id: request.id, ok: false, error: answer.error });
+    if (request.send !== 'app') return toFragment({ v: 1, id: request.id, ok: true, transactionHash: TX });
+    // Signed by an owner and handed back unsent, as the keychain does for `send: 'app'`.
+    const signed = outsideExecutionCall(ACCOUNT, callsFromWire(request.calls), HANDED_BACK_NONCE, { executeBefore: FUTURE }, ownerEnvelope(0, OWNER_KINDS.STARK, ['0x1', '0x2']));
+    return toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, calldata: signed.calldata as string[] });
   }
   const request = parseConnectRequest(target.hash, `${APP}/play`)!;
   return toFragment(

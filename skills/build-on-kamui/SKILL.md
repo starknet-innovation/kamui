@@ -108,7 +108,8 @@ if (!prepared) {
    prepared first (calls signed before a renewal are refused after it).
 
 6. Anything outside the session goes back to the keychain for a one-off approval:
-   `beginExecute({ keychainUrl, redirectUri, appName, calls }, store)` and `finishExecute`.
+   `beginExecute({ keychainUrl, redirectUri, appName, calls, send: 'app' }, store)` and
+   `finishExecute`, which returns the signed call; send it through your sponsor route.
    Messages: `beginSignMessage` and `finishSignMessage`, or `sessionSignTypedData` inside the
    session.
 

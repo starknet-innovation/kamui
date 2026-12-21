@@ -139,13 +139,13 @@ A starknet.js `Account` that signs as the session and pays its own fees (needs `
 
 ## One-off approvals
 
-### `beginExecute({ keychainUrl, redirectUri, appName?, calls }, store): string`
+### `beginExecute({ keychainUrl, redirectUri, appName?, calls, send? }, store): string`
 
-Stores the pending request (`kamui.pending.execute`) and returns the keychain URL that asks the user to approve `calls` with the account's full authority.
+Stores the pending request (`kamui.pending.execute`) and returns the keychain URL that asks the user to approve `calls` with the account's full authority. With `send: 'app'`, the keychain hands the signed transaction back instead of sending it.
 
-### `finishExecute(fragment, store): { transactionHash } | null`
+### `finishExecute(fragment, store): { transactionHash } | { account, call } | null`
 
-Reads the answer. Throws if the user denied or the keychain reported an error.
+Reads the answer. Throws if the user denied or the keychain reported an error. `{ transactionHash }`: the keychain sent it. `{ account, call }`, for a request with `send: 'app'`: the owner-signed `execute_from_outside_v2` call, not yet sent; send it with `sponsor(url, call)` within ten minutes. The account accepts it once, so sending it again after an uncertain failure cannot run it twice.
 
 ## Signing messages
 
@@ -190,7 +190,8 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 | `execute(calls, window?): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. A sponsored call is valid for 600 seconds (capped at the session's `validUntil`) for any caller; `window` takes `sessionCall`'s `validFor`, `executeBefore`, `executeAfter` and `caller`, on top of the wallet's `window` option. |
 | `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
-| `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then fills `lastApproved`. In popup mode it settles with the hash. |
+| `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. With a `sponsor`, the keychain hands the signed transaction back and the wallet sends it through `sponsor`; without one, the keychain sends it. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then sends it and fills `lastApproved`. In popup mode it settles with the hash. |
+| `unsentApproval`, `sendApproved(): Promise<{ transactionHash }>` | An approved transaction that `sponsor` could not send, kept with its signature, and a way to send it again. It stays valid for ten minutes from the approval, and the account accepts it once. |
 | `account(provider?)` | A starknet.js account whose `execute` is the wallet's. |
 | `request({ type, params })` | The wallet API. `wallet_signTypedData` returns `UNSUPPORTED` because it requires owner approval. |
 | `connection`, `error`, `lastApproved`, `lastEnd` | The live session, why the last trip to the keychain failed, the hash of a one-off transaction just approved, and how a watched session ended. |
@@ -244,9 +245,9 @@ Opens the keychain's `/connect` page in a popup and resolves with the connection
 
 `beginExtend` in a popup: renews `connection`'s session under its key, and resolves with the renewed connection, also stored.
 
-### `executeWithPopup({ keychainUrl, redirectUri, appName?, calls }, store, popup?): Promise<{ transactionHash }>`
+### `executeWithPopup({ keychainUrl, redirectUri, appName?, calls, send? }, store, popup?): Promise<{ transactionHash } | { account, call }>`
 
-The same for one approved transaction.
+The same for one approved transaction, resolving as `finishExecute` returns. Without `send` it is always `{ transactionHash }`.
 
 ### `signMessageWithPopup({ keychainUrl, redirectUri, appName?, typedData }, store, popup?): Promise<{ account, chainId, signature }>`
 

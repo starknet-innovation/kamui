@@ -19,7 +19,7 @@ import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { answer, refusalLink } from './request';
 import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
-import { denialFor, reconcileSubmissions, sendOnce, type RequestIdentity } from './submissions';
+import { denialFor, reconcileSubmissions, sendOnce, signForSite, type RequestIdentity } from './submissions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { localTime, localTimeWithZone, plural, relative } from './time';
 import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
@@ -72,6 +72,9 @@ async function earlierNotes(record: AccountRecord, reader: KamuiReader, request:
   const lost = "went through, but the site may never have received Kamui's answer: the window was closed before it could be sent back.";
   const notes = earlier.map((notice) => {
     const { at, session, pendingUntil } = notice;
+    if (pendingUntil !== undefined && notice.handedBack) {
+      return el('p', `Your earlier transaction for this site (${localTime(at)}) was signed and given back to the site, which may still send it until ${localTimeWithZone(pendingUntil)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn');
+    }
     if (pendingUntil !== undefined) {
       const thing = session ? 'session approval' : 'transaction';
       return el('p', `Your earlier ${thing} for this site (${localTime(at)}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${localTimeWithZone(pendingUntil)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn');
@@ -187,7 +190,8 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const origin = new URL(request.redirectUri).origin;
   const reader = new KamuiReader(provider, record.account);
   const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Sending the transaction…', 'the transaction');
-  const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send);
+  const handBack = (calls: Parameters<typeof signForSite>[4]) => signForSite(record, request, signing, reader, calls, 'Signing the transaction…');
+  const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack);
   const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
@@ -229,8 +233,17 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
 
   if (problems.length) return showRefused(nodes, 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.', problems, request, problems);
 
+  if (request.send === 'app') {
+    nodes.push(el('p', `If you approve, Kamui signs this transaction and gives it back to ${origin}, which sends it and pays the network fee. It can go through once, exactly as shown, within 10 minutes.`, 'note'));
+  }
+
   const approve = button('Approve', async () => {
-    const { transactionHash } = await submit();
+    const result = await submit();
+    if ('calldata' in result || !result.ok) {
+      answer(request, result);
+      return;
+    }
+    const { transactionHash } = result;
     if (transactionHash === null) {
       // It landed on an attempt whose hash the service never handed over, so there is none to give
       // the site. The site is told it was sent; what it did is visible from the site itself.

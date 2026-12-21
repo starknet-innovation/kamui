@@ -50,10 +50,21 @@ export type ExecuteRequest = {
   redirectUri: string;
   appName?: string;
   calls: WireCall[];
+  /**
+   * `'app'`: the keychain signs the transaction and hands it back unsent, and the app sends it
+   * through its own sponsor route. Without it the keychain sends the transaction itself.
+   */
+  send?: 'app';
 };
 
 export type ExecuteResult =
+  /** The keychain sent the transaction, and the network accepted it. */
   | { v: 1; id: string; ok: true; transactionHash: string }
+  /**
+   * With `send: 'app'`: the owner-signed calldata of `execute_from_outside_v2` on `account`,
+   * not yet sent. The account accepts it once, before its `execute_before`.
+   */
+  | { v: 1; id: string; ok: true; account: string; calldata: string[] }
   | { v: 1; id: string; ok: false; error: string };
 
 export type SignMessageRequest = {

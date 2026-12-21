@@ -5,7 +5,7 @@
 // tests/fakes.ts; the fake account verifies the passkey's P-256 signatures the way the verifier
 // class does.
 import { expect, test, type Page } from '@playwright/test';
-import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginSignMessage, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
+import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginExecute, beginSignMessage, finishExecute, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
 import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
 
@@ -122,6 +122,25 @@ test.describe('passkeys', () => {
     const check = world.signatureChecks.at(-1)!;
     expect(BigInt(check.hash)).toBe(BigInt(typedDataHash(signInMessage(), ACCOUNT)));
     expect(check.signature).toEqual(answer.signature);
+
+    // A one-off transaction handed back to the site (send: 'app') carries the passkey's whole
+    // envelope, and the site reads it: far longer than a device key's [r, s].
+    const executeStore = memoryStore();
+    const transfer = { contractAddress: '0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d', entrypoint: 'transfer', calldata: ['0x1', '0x1', '0x0'] };
+    await page.goto(`${APP}/`);
+    await page.evaluate((target) => location.assign(target), beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, calls: [transfer], send: 'app' }, executeStore));
+    await page.waitForURL(`${KEYCHAIN}/execute`);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await page.waitForURL(`${APP}/**`);
+    const handedBack = finishExecute(new URL(page.url()).hash, executeStore)!;
+    if (!handedBack.call) throw new Error('expected a handed-back call');
+    const calldata = handedBack.call.calldata as string[];
+    // The window (5), one call with 3 arguments (6), then the signature's length and the envelope.
+    const signature = calldata.slice(12);
+    expect(BigInt(calldata[11]!)).toBe(BigInt(signature.length));
+    expect(BigInt(signature[0]!)).toBe(BigInt(OWNER_ENVELOPE_TAG));
+    expect(BigInt(signature[2]!)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
+    expect(signature.length).toBeGreaterThan(5);
 
     // And revokes every session with a sponsored call signed by the passkey.
     await page.goto('/');

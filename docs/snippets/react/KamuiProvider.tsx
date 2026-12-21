@@ -41,16 +41,19 @@ const here = () => `${window.location.origin}${window.location.pathname}`;
 
 /**
  * Reads the keychain's answer from the URL fragment, once per page load, and removes it from the
- * address bar. Kept outside React so StrictMode's double effects cannot read it twice.
+ * address bar. Kept outside React so StrictMode's double effects cannot read it twice, nor send an
+ * approved transaction twice.
  */
-let answer: { connection: Connection | null; executed: string | null; error: string | null } | undefined;
+let answer: { connection: Connection | null; executed: Promise<string | null>; error: string | null } | undefined;
 function readAnswer() {
   if (answer) return answer;
-  answer = { connection: null, executed: null, error: null };
+  answer = { connection: null, executed: Promise.resolve(null), error: null };
   const fragment = window.location.hash;
   try {
     if (pendingRequestKind(store()) === 'execute') {
-      answer.executed = finishExecute(fragment, store())?.transactionHash ?? null;
+      const approved = finishExecute(fragment, store());
+      // The keychain signed it and sent nothing: your sponsor route sends it, like a session call.
+      answer.executed = approved?.call ? sponsor(SPONSOR_URL, approved.call) : Promise.resolve(approved?.transactionHash ?? null);
     } else {
       answer.connection = finishConnect(fragment, store());
     }
@@ -70,7 +73,7 @@ export function KamuiProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const { connection: fresh, executed, error } = readAnswer();
     setError(error);
-    setLastExecuted(executed);
+    executed.then(setLastExecuted, (failed: Error) => setError(`could not send the approved transaction: ${failed.message}`));
     const current = fresh ?? loadConnection(store());
     if (!current) return setStatus('disconnected');
     // A session ends when it expires, when it is revoked, and when the user adds or removes a device.
@@ -112,7 +115,8 @@ export function KamuiProvider({ children }: { children: ReactNode }) {
   );
 
   const execute = useCallback((calls: Call[]) => {
-    window.location.assign(beginExecute({ keychainUrl: KEYCHAIN_URL, redirectUri: here(), appName: 'My game', calls }, store()));
+    // send: 'app': the keychain hands the signed transaction back, and readAnswer sends it.
+    window.location.assign(beginExecute({ keychainUrl: KEYCHAIN_URL, redirectUri: here(), appName: 'My game', calls, send: 'app' }, store()));
   }, []);
 
   return (

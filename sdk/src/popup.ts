@@ -33,6 +33,7 @@ import {
   fragmentId,
   type ConnectOptions,
   type Connection,
+  type ExecuteApproval,
   type KeyValueStore,
 } from './keychain.js';
 
@@ -270,15 +271,27 @@ export function extendWithPopup(connection: Connection, options: ConnectOptions,
 }
 
 /**
- * App side: asks the user to approve one transaction in a popup. Resolves with the transaction
- * hash once the network has accepted it. Same rules and failures as `connectWithPopup`; with
- * the redirect fallback the app finishes with `finishExecute` when the user comes back.
+ * App side: asks the user to approve one transaction in a popup. Resolves as `finishExecute`
+ * does: with the transaction hash once the network has accepted it, or, with `send: 'app'`, with
+ * the owner-signed call for your own sponsor route to send. Same rules and failures as
+ * `connectWithPopup`; with the redirect fallback the app finishes with `finishExecute` when the
+ * user comes back.
  */
 export function executeWithPopup(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[] },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: undefined },
+  store: KeyValueStore,
+  popup?: PopupOptions,
+): Promise<{ transactionHash: string }>;
+export function executeWithPopup(
+  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: 'app' },
+  store: KeyValueStore,
+  popup?: PopupOptions,
+): Promise<ExecuteApproval>;
+export function executeWithPopup(
+  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: 'app' },
   store: KeyValueStore,
   popup: PopupOptions = {},
-): Promise<{ transactionHash: string }> {
+): Promise<ExecuteApproval> {
   return viaPopup((redirectUri, pending) => beginExecute({ ...options, redirectUri }, pending), finishExecute, options.redirectUri, store, popup);
 }
 

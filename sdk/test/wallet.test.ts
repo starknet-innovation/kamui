@@ -2,8 +2,8 @@
 // load, and what it refuses to send. The page, the keychain and the node are faked in memory.
 import { describe, expect, test } from 'bun:test';
 import { hash, type TypedData } from 'starknet';
-import { KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
-import { ACCOUNT, FUTURE, GAME, KEYCHAIN, SEPOLIA, TOKEN, TX, fakeNode, keychainAnswers, sessionRequest, signInMessage, world } from './wallet-helpers';
+import { KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, parseExecuteRequest, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
+import { ACCOUNT, APP, FUTURE, GAME, HANDED_BACK_NONCE, KEYCHAIN, SEPOLIA, TOKEN, TX, fakeNode, keychainAnswers, sessionRequest, signInMessage, world } from './wallet-helpers';
 
 const move = { contractAddress: GAME, entrypoint: 'move', calldata: [] };
 
@@ -399,6 +399,52 @@ describe('one-off approvals', () => {
     expect(back.lastApproved).toBe(TX);
     expect(back.error).toBeNull();
     expect(w.tab.fragment).toBe('');
+  });
+
+  test('with a sponsor, the keychain hands the transaction back and the wallet sends it', async () => {
+    const w = await connected();
+    void w.wallet.approveInKeychain([approve]);
+    expect(parseExecuteRequest(new URL(w.tab.navigatedTo[1]!).hash, `${APP}/play`)!.send).toBe('app');
+    w.tab.fragment = keychainAnswers(w.tab.navigatedTo[1]!);
+    const back = new KamuiWallet(w.options);
+    await back.resume();
+    expect(w.relayed).toEqual([{ contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', nonce: HANDED_BACK_NONCE }]);
+    expect(back.lastApproved).toBe(TX);
+    expect(back.unsentApproval).toBeNull();
+    expect(w.tab.fragment).toBe('');
+  });
+
+  test('without a sponsor, the keychain sends the transaction itself', async () => {
+    const w = await connected({ sponsor: undefined });
+    void w.wallet.approveInKeychain([approve]);
+    expect(parseExecuteRequest(new URL(w.tab.navigatedTo[1]!).hash, `${APP}/play`)!.send).toBeUndefined();
+    w.tab.fragment = keychainAnswers(w.tab.navigatedTo[1]!);
+    const back = new KamuiWallet(w.options);
+    await back.resume();
+    expect(back.lastApproved).toBe(TX);
+  });
+
+  test('a handed-back transaction that fails to send is kept, and sent again on request', async () => {
+    const w = await connected();
+    void w.wallet.approveInKeychain([approve]);
+    w.tab.fragment = keychainAnswers(w.tab.navigatedTo[1]!);
+    w.relayer.fail = true;
+    const back = new KamuiWallet(w.options);
+    expect((await back.resume())?.account).toBe(ACCOUNT);
+    expect(back.lastApproved).toBeNull();
+    expect(back.error).toBe('kamui: could not send the approved transaction: relayer down');
+    const kept = back.unsentApproval;
+    expect(kept?.entrypoint).toBe('execute_from_outside_v2');
+    expect(w.tab.fragment).toBe('');
+
+    await expect(back.sendApproved()).rejects.toThrow('relayer down');
+    expect(back.unsentApproval).toBe(kept);
+    w.relayer.fail = false;
+    expect(await back.sendApproved()).toEqual({ transactionHash: TX });
+    expect(back.lastApproved).toBe(TX);
+    expect(back.unsentApproval).toBeNull();
+    // The same signed call both times: the account accepts it once, so a retry cannot run it twice.
+    expect(w.relayed.map((r) => r.nonce)).toEqual([HANDED_BACK_NONCE]);
   });
 
   test('a refused approval is reported and the session stays', async () => {

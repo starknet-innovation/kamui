@@ -37,6 +37,8 @@ type Submission = {
   activeSends?: string[];
   /** A landed session was put in this device's upload queue; it is not queued a second time. */
   queued?: boolean;
+  /** The signed call was given back to the site (`send: 'app'`): its landing needs no later notice. */
+  handedBack?: boolean;
   settlement?: { transaction: string | null; reported: boolean };
 };
 type PendingDecision =
@@ -93,7 +95,7 @@ function settled(submission: Submission, transaction: string | null): Submission
     call: undefined,
     hashes: transaction === null ? submission.hashes : [],
     activeSends: [],
-    settlement: { transaction, reported: submission.settlement?.reported ?? false },
+    settlement: { transaction, reported: submission.settlement?.reported ?? Boolean(submission.handedBack) },
   };
 }
 
@@ -317,6 +319,48 @@ export async function sendOnce(
 }
 
 /**
+ * For a site that sends the transaction itself (`send: 'app'`): the signed call, kept like any
+ * other approval, so the same request answers with the same call (the same outside nonce) until
+ * it lands or its window closes. It is marked as handed over: the keychain cannot know whether
+ * the site sent it, so a later Deny does not tell the site a plain no. An attempt that already
+ * landed answers with its transaction instead, as `sendOnce` does.
+ */
+export async function signForSite(
+  record: AccountRecord,
+  request: RequestIdentity,
+  signing: Signing,
+  reader: KamuiReader,
+  calls: Call[],
+  saying: string,
+): Promise<
+  | { call: Call; transaction?: never; markAnswered: () => Promise<void> }
+  | { call?: never; transaction: string | null; markAnswered: () => Promise<void> }
+> {
+  const key = submissionKey(record, request);
+  const attempt = await prepare(key, request, signing, reader, calls, saying);
+  const markAnswered = async () => {
+    await update(key, attempt.nonce, (current) =>
+      current.settlement && !current.settlement.reported
+        ? { ...current, settlement: { ...current.settlement, reported: true } }
+        : current,
+    );
+  };
+  if (attempt.settlement) return { transaction: attempt.settlement.transaction, markAnswered };
+  const call = attempt.call;
+  if (!call) throw new Error('The saved approval is missing its signed transaction.');
+  const current = await update(key, attempt.nonce, (value) =>
+    value.settlement || value.handedOver ? value : { ...value, handedOver: true },
+  );
+  if (current.settlement) return { transaction: current.settlement.transaction, markAnswered };
+  const markHandedBack = async () => {
+    await update(key, attempt.nonce, (value) =>
+      value.settlement || value.handedBack ? value : { ...value, handedBack: true },
+    );
+  };
+  return { call, markAnswered: markHandedBack };
+}
+
+/**
  * What the site is told when the user presses Deny. Before anything went out it is the usual
  * 'denied by the user', and the saved call is dropped. After an uncertain answer the signed call
  * can still land inside its window, so the site is not told a plain no: the account is asked
@@ -356,8 +400,8 @@ export async function denialFor(record: AccountRecord, request: RequestIdentity,
 }
 
 type Notice =
-  | { at: number; session?: RegistrySession; liveUntil?: number; pendingUntil?: never }
-  | { at: number; session?: RegistrySession; pendingUntil: number };
+  | { at: number; session?: RegistrySession; liveUntil?: number; pendingUntil?: never; handedBack?: never }
+  | { at: number; session?: RegistrySession; pendingUntil: number; handedBack?: boolean };
 type Reconciling = { reader: KamuiReader; origin?: string; block: () => ReturnType<typeof acceptedBlock> };
 
 /**
@@ -429,14 +473,20 @@ async function reconcileOne(key: string, context: Reconciling): Promise<Notice |
   if (!outcome) return null;
   if (outcome === 'pending')
     return value.origin === context.origin
-      ? { at: value.at, session: value.session, pendingUntil: value.executeBefore }
+      ? {
+          at: value.at,
+          session: value.session,
+          pendingUntil: value.executeBefore,
+          ...(value.handedBack ? { handedBack: true } : {}),
+        }
       : null;
   const { liveUntil, next } = await liveSession(value, outcome, context.reader);
   if (value.session && liveUntil === undefined && Math.floor(Date.now() / 1000) - value.at > KEEP_UNANNOUNCED_SECONDS) {
     await writeSubmission(key, current.revision, null);
     return null;
   }
-  if (value.origin !== context.origin) {
+  // Another site's record, or a landing the site was already answered for (a handed-back call).
+  if (value.origin !== context.origin || next.settlement?.reported) {
     if (next !== value) await writeSubmission(key, current.revision, next);
     return null;
   }

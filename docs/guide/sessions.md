@@ -308,24 +308,26 @@ The typed data must be SNIP-12 revision 1 with the account's `chainId` in its do
 
 ## Outside the session: one-off approvals
 
-For a call the session does not cover, send the user to the keychain with `beginExecute`. They see every call, with token transfers and approvals described in plain words, and approve it with their account's full authority. They come back with the transaction hash, read by `finishExecute`.
+For a call the session does not cover, send the user to the keychain with `beginExecute`. They see every call, with token transfers and approvals described in plain words, and approve it with their account's full authority. With `send: 'app'`, the keychain signs the transaction and hands it back unsent: `finishExecute` returns the signed call, and your [sponsor route](/guide/sponsorship#your-sponsor-route) sends it, like a session call.
 
 ```ts
-import { beginExecute, finishExecute, pendingRequestKind } from '@starknetfoundation/kamui-sdk';
+import { beginExecute, finishExecute, pendingRequestKind, sponsor } from '@starknetfoundation/kamui-sdk';
 
-location.assign(beginExecute({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', calls }, localStorage));
+location.assign(beginExecute({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', calls, send: 'app' }, localStorage));
 
 // after the redirect back:
 if (pendingRequestKind(localStorage) === 'execute') {
-  const sent = finishExecute(location.hash, localStorage); // { transactionHash } or throws if denied
+  const approved = finishExecute(location.hash, localStorage); // throws if denied
+  history.replaceState(null, '', location.pathname); // a reload must not read it again
+  if (approved?.call) await sponsor('/api/kamui/sponsor', approved.call);
 }
 ```
 
-At most 10 calls and 100 calldata felts per call. A call to the user's own account is always refused.
+The signed call is valid for ten minutes from the approval, and the account accepts it once: after an uncertain failure, sending the same call again cannot run it twice. Approving the same request again before then gives back the same call. `KamuiWallet` does all of this when it has a `sponsor`, and keeps a call it could not send in `unsentApproval`.
 
-::: danger Not working on hosted Sepolia
-The keychain currently sends one-off transactions to the sponsor endpoint without any app credential, and the hosted backend requires one. Expect `APP_AUTH_REQUIRED` until this is fixed. See [Status and limitations](/guide/limitations).
-:::
+Without `send: 'app'`, the keychain sends the transaction itself through the Kamui backend's `/sponsor`, without an app credential, and `finishExecute` returns `{ transactionHash }`. The hosted backend refuses that with `APP_AUTH_REQUIRED`; see [Status and limitations](/guide/limitations).
+
+At most 10 calls and 100 calldata felts per call. A call to the user's own account is always refused.
 
 ## Self-paid session transactions
 

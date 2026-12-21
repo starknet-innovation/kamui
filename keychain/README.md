@@ -10,7 +10,7 @@ Full-page redirects, like an OAuth login (`../sdk/src/keychain.ts`):
 2. The keychain signs the user in if needed, shows the request, and on approval has the account register the session.
 3. The keychain sends the user back with the account address. The app then signs calls with its session key and has them sponsored. The keychain is not involved again until the session ends.
 
-For anything a session does not cover, the app sends the user to `/execute` with the calls it wants. The keychain shows them, and on approval the account sends them once, with its full authority. The user comes back with the transaction hash.
+For anything a session does not cover, the app sends the user to `/execute` with the calls it wants. The keychain shows them, and on approval signs them once with the account's full authority. By default it sends the transaction through `/api/sponsor` and the user comes back with its hash. With `send: 'app'` it sends nothing: the user comes back with the signed call, and the app's own server sends it with the app's credential. The signed call is kept like any other approval (`src/submissions.ts`, `signForSite`), so the same request gets the same call back until it lands or its ten minutes run out.
 
 To have the user sign a message (SNIP-12 typed data) outside a session, for example to sign in, the app sends them to `/sign`. The keychain shows the requesting origin, the message's domain and every value of the message with its type, and on approval signs it with the device key and returns the signature. It refuses a message that is really a transaction (an outside execution), one for another network, and one whose values its types do not declare.
 

@@ -1,7 +1,8 @@
 // Popup mode: connect and approve without leaving the page.
-import { KeychainPopupError, connectWithPopup, executeWithPopup, finishConnect, loadConnection, relayPopupResult, type Connection } from '@starknetfoundation/kamui-sdk';
+import { KeychainPopupError, connectWithPopup, executeWithPopup, finishConnect, loadConnection, relayPopupResult, sponsor, type Connection } from '@starknetfoundation/kamui-sdk';
 
 const KEYCHAIN_URL = 'https://sepolia.kamui.page';
+const SPONSOR_URL = '/api/kamui/sponsor'; // your server route, see "Sponsorship"
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 const redirectUri = `${location.origin}/`;
 
@@ -38,11 +39,11 @@ export async function connect(): Promise<Connection | null> {
   }
 }
 
-/** One transaction outside the session, approved in a popup. */
+/** One transaction outside the session, approved in a popup, handed back signed and sent by your sponsor route. */
 export async function upgrade(): Promise<string> {
-  const { transactionHash } = await executeWithPopup(
-    { keychainUrl: KEYCHAIN_URL, redirectUri, appName: 'My game', calls: [{ contractAddress: GAME, entrypoint: 'upgrade', calldata: [] }] },
+  const approved = await executeWithPopup(
+    { keychainUrl: KEYCHAIN_URL, redirectUri, appName: 'My game', calls: [{ contractAddress: GAME, entrypoint: 'upgrade', calldata: [] }], send: 'app' },
     localStorage,
   );
-  return transactionHash;
+  return approved.call ? sponsor(SPONSOR_URL, approved.call) : approved.transactionHash;
 }

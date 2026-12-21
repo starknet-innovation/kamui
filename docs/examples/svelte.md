@@ -44,8 +44,8 @@ bun add @starknetfoundation/kamui-sdk starknet@11.12.0
 
 <<< @/snippets/svelte/Play.svelte
 
-::: danger One-off approvals on hosted Sepolia
-`execute()` currently fails on the hosted backend with `APP_AUTH_REQUIRED`. See [Status and limitations](/guide/limitations).
+::: tip One-off approvals
+`execute()` asks with `send: 'app'`: the keychain hands the signed transaction back, and the page sends it through your sponsor route when the user returns. An app tied to a [preset](/guide/presets) is paid only for the calls its preset sponsors. See [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals).
 :::
 
 ## Sponsor route

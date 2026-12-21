@@ -31,12 +31,13 @@ The SDK uses `POLL_TIMEOUT` and `SUBMISSION_UNAVAILABLE` when recovery could sti
 | `denied by the user, but the request had already been sent` | The user clicked Deny after an uncertain send (the relayer did not confirm, or the wait for the network ended), and the account shows the call was taken: the transaction or session is on chain. Treat it as done, not refused; read the result from the chain |
 | `denied by the user, but the request may still go through` | The user clicked Deny after an uncertain send, and the account has not taken the call yet. It can still land until its 10-minute window closes. Do not offer an immediate retry; check the chain before acting on it |
 | `the transaction was sent but the keychain could not get its hash` | An execute request went through on Starknet, but the relayer never handed over the transaction hash, so there is none to return. The transaction happened; read its effects from the chain |
+| `the approved transaction already went through` | An execute request with `send: 'app'` was approved again after the signed call it was handed back had landed. The transaction happened; read its effects from the chain |
 | `cancelled by the user` | The user cancelled at sign-in |
 | `refused by the keychain: <problem>` | The request broke a [session rule](/guide/sessions#rules-the-keychain-enforces), or named a [preset](/guide/presets) the keychain does not have or that is not for your origin, and the user went back to your site |
 | `the keychain could not complete the request` | Sign-in or the transaction failed, and the user went back to your site |
 | `an answer arrived but nothing was asked` | No pending request in the store (other tab, cleared storage, different store) |
 | `the answer is not for this request` | The answer's `id` does not match the pending request |
-| `the answer is malformed` | The answer is missing a field |
+| `the answer is malformed` | The answer is missing a field, or a handed-back transaction is not one owner-signed `execute_from_outside_v2` within the request's bounds |
 
 The two `denied by the user, but …` reasons start with `denied by the user`; an app that only needs to know that the user said no can match that prefix, but should not treat them as "nothing happened".
 

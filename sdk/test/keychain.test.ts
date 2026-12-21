@@ -14,7 +14,9 @@ import {
   beginSignMessage,
   finishSignMessage,
   newKeyPair,
+  outsideExecutionCall,
   outsideExecutionHash,
+  ownerEnvelope,
   ownerSignTypedData,
   parseSignMessageRequest,
   sessionSignTypedData,
@@ -240,10 +242,14 @@ describe('keychain to app', () => {
 describe('transaction requests', () => {
   const transfer = { contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, '0x64', '0x0'] };
 
-  function executeFrom(store: KeyValueStore, calls = [transfer]) {
-    const url = new URL(beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, appName: 'Example Game', calls }, store));
+  function executeFrom(store: KeyValueStore, calls = [transfer], send?: 'app') {
+    const url = new URL(beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, appName: 'Example Game', calls, send }, store));
     return { url, request: parseExecuteRequest(url.hash, `${APP}/shop`)! };
   }
+
+  /** What the keychain hands back with `send: 'app'`: `calls` signed by an owner, as calldata. */
+  const handedBack = (calls = [transfer], payload = ['0x1', '0x2']) =>
+    outsideExecutionCall(ACCOUNT, calls, '0x77', { executeBefore: 2_000_000_000 }, ownerEnvelope(0, OWNER_KINDS.STARK, payload)).calldata as string[];
 
   test('the request reaches the keychain intact', () => {
     const store = memoryStore();
@@ -310,6 +316,59 @@ describe('transaction requests', () => {
     expect(finishExecute(back.hash, store)).toEqual({ transactionHash: '0xabc' });
     expect(pendingRequestKind(store)).toBeNull();
     expect(() => finishExecute(back.hash, store)).toThrow(/nothing was asked/);
+  });
+
+  test('send: app reaches the keychain, and only that value is accepted', () => {
+    expect(executeFrom(memoryStore(), [transfer], 'app').request.send).toBe('app');
+    expect(executeFrom(memoryStore()).request.send).toBeUndefined();
+    const copy = JSON.parse(JSON.stringify(executeFrom(memoryStore(), [transfer], 'app').request));
+    copy.send = 'keychain';
+    expect(() => parseExecuteRequest(toFragment(copy), `${APP}/`)).toThrow(/bad send/);
+  });
+
+  test('a handed-back approval returns the signed call, unsent', () => {
+    const store = memoryStore();
+    const { request } = executeFrom(store, [transfer], 'app');
+    const calldata = handedBack();
+    const back = new URL(resultUrl(request, { v: 1, id: request.id, ok: true, account: ACCOUNT, calldata }));
+    expect(finishExecute(back.hash, store)).toEqual({
+      account: ACCOUNT,
+      call: { contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', calldata },
+    });
+    expect(pendingRequestKind(store)).toBeNull();
+  });
+
+  test("a device key's bare [r, s] is accepted as the owner signature", () => {
+    const store = memoryStore();
+    const { request } = executeFrom(store, [transfer], 'app');
+    const calldata = outsideExecutionCall(ACCOUNT, [transfer], '0x77', { executeBefore: 2_000_000_000 }, ['0x1', '0x2']).calldata as string[];
+    expect(finishExecute(toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, calldata }), store)).toMatchObject({ account: ACCOUNT });
+  });
+
+  test('a passkey-sized signature and the largest request both fit in a handed-back answer', () => {
+    // A passkey envelope carries authenticatorData and clientDataJSON: far more than two felts.
+    const longest = Array.from({ length: MAX_EXECUTE_CALLS }, () => ({ ...transfer, calldata: Array.from({ length: MAX_EXECUTE_CALLDATA }, () => '0x1') }));
+    const store = memoryStore();
+    const { request } = executeFrom(store, longest, 'app');
+    const calldata = handedBack(longest, Array.from({ length: 125 }, (_, i) => `0x${(i + 1).toString(16)}`));
+    expect(finishExecute(toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, calldata }), store)).toMatchObject({ account: ACCOUNT });
+  });
+
+  test('a handed-back answer that is not one signed outside execution is refused', () => {
+    const malformed = (calldata: string[]) => {
+      const store = memoryStore();
+      const { request } = executeFrom(store, [transfer], 'app');
+      expect(() => finishExecute(toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, calldata }), store)).toThrow(/malformed/);
+    };
+    const good = handedBack();
+    malformed([]);
+    malformed([...good, '0x0']);
+    malformed(good.slice(0, -1));
+    malformed(['0x1', ...good.slice(1)]);
+    // A signature is an owner's [r, s] or a tagged envelope: not 3 bare felts, not an untagged 5.
+    malformed([...good.slice(0, -6), '0x3', '0x1', '0x2', '0x3']);
+    malformed([...good.slice(0, -6), '0x5', '0x1', '0x2', '0x3', '0x4', '0x5']);
+    malformed(good.map((felt, i) => (i === good.length - 1 ? 'x' : felt)));
   });
 
   test('a refusal, and an answer for another request, both throw', () => {

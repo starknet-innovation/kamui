@@ -60,8 +60,8 @@ Calls inside the session are signed in the browser and sent through your [sponso
 
 <<< @/snippets/react/PlayButtons.tsx
 
-::: danger One-off approvals on hosted Sepolia
-`execute()` (the keychain's `/execute` page) currently fails on the hosted backend with `APP_AUTH_REQUIRED`. See [Status and limitations](/guide/limitations).
+::: tip One-off approvals
+`execute()` asks with `send: 'app'`: the keychain hands the signed transaction back, and the page sends it through your sponsor route when the user returns. An app tied to a [preset](/guide/presets) is paid only for the calls its preset sponsors. See [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals).
 :::
 
 ### 5. Put it together
