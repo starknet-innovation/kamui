@@ -50,6 +50,23 @@ The pinned prover (v1.1.2, `standard` build) ran the same public capture in Chro
 
 All three proofs were valid and byte-identical to the desktop proof of the same capture (231,440 bytes, SHA-256 `0dd8e1aa60af…`); Wasm linear memory 3,203,596,288 bytes, as on desktop. The same capture on this Mac's desktop Chromium: 70 s of proving, 2.2 s of execution. Not measured: battery and temperature, a phone with more memory, and Kamui's own `prove_jwt` (run 11 measured 3.57 GB of Wasm memory for it on desktop, against 3.2 GB here, so an 8 GB phone may not have room).
 
+## Android phone, Kamui's login proof (issue #44, step 1b, 2026-12-21)
+
+The hosted Sepolia keychain (image `69a2c6310cbe`, `KAMUI_MEASURE_PROOF=1` for this run only) made Kamui's own `prove_jwt` login proof in Chrome on the same Pixel 7a (Android 17, Chrome 159, `deviceMemory` 8), through "Measure with Google" for a Google account with an existing Sepolia account. The SDK checked the proof's facts against the account; the proof was not relayed, so the on-chain verifier did not see it. One run, measured at 13:58 UTC. Chrome's memory was sampled over USB every 3 s.
+
+| | Pixel 7a, `prove_jwt` | Pixel 7a, public capture (1a, mean of 3) | Desktop, `prove_jwt` (run 11) |
+|---|---|---|---|
+| Wall time, button to result | 451 s | 196 s | |
+| Recursive proving | 364 s | 187 s | 117 s |
+| Execution (of which state acquisition over the network) | 83 s (80 s) | 5.9 s | |
+| Prover Wasm linear memory | 3,708,354,560 bytes | 3,203,596,288 bytes | 3,574,595,584 bytes |
+| Prover peak requested allocation | 3,692,519,472 bytes | 2,347,735,761 bytes | |
+| Largest Chrome process (RSS) | 3,649 MB | about 3,290 MB | |
+| Least memory left on the phone | 101 MB | 323 to 474 MB | |
+| Proof | 234,033 bytes | 231,440 bytes | 231,792 bytes |
+
+Reading: an 8 GB Android phone can make the login proof in the browser, with no app and no server, but with about 100 MB to spare; with another app in memory Android would likely have stopped the tab. 8 GB is not a safe minimum. A phone with more memory, heat and battery, and repeat runs are not measured. The peak allocation of 3.69 GB leaves little room under the 4 GB limit of 32-bit WebAssembly, which matters for a build without memory64 (#44 step 2).
+
 ## Still required
 
 Run 11 proves the actual Kamui `prove_jwt` workload on the existing account in headed bundled Chromium 153.0.8010.12: 231,792 proof bytes, 117.34 s proving and 3,574,595,584 bytes Wasm linear memory. The recovery succeeded on Sepolia and the new owner survived reload. The earlier public balance artifact itself was not separately submitted or natively verified during this integration task.
