@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, provingSupported } from './proving';
+import { browserProver, assertBrowserProvingSupported, provingRuntimeAvailable, provingSupported, type ProofMetrics } from './proving';
 import { chainIdFelt } from '../server-config';
 import {
   KamuiReader,
@@ -61,9 +61,15 @@ const offersSignIn = () => browserProving() && provingSupported();
 export const BROWSER_CANNOT_PROVE = (services: string) =>
   `This browser cannot create a Kamui account or add itself to one with ${services}: that needs desktop Chrome or Edge on a computer. If you already have an account, use a passkey you added to it. A passkey saved in iCloud Keychain or Google Password Manager is on your phone too. To create an account, open this page on a computer.`;
 
-function assertProvingAvailable() {
+/**
+ * The Sepolia test setting of issue #44: a sign-in that makes the login proof and stops before
+ * anything is sent, offered also on a phone whose browser has memory64, to measure it there.
+ */
+const measureOffered = () => config.measureProof === true && browserProving() && provingRuntimeAvailable();
+
+function assertProvingAvailable(measuring = false) {
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
-  assertBrowserProvingSupported(config.proverRpcUrl, config.chain ?? 'SN_SEPOLIA');
+  assertBrowserProvingSupported(config.proverRpcUrl, config.chain ?? 'SN_SEPOLIA', measuring);
   if (!config.proverReady) throw new Error('Browser prover assets are unavailable. The wallet operator must install the pinned release before recovery.');
   if (![config.proverExecutor, config.jwkRegistry].every(v => /^0x[0-9a-f]+$/i.test(v) && BigInt(v) !== 0n)) throw new Error('Browser proving is not configured for this network.');
 }
@@ -80,14 +86,14 @@ const clientIdOf = (provider: LoginProvider) => (provider === 'google' ? config.
  * `forClass` pins the account class, and `movingFrom` names the account this sign-in replaces,
  * when the sign-in creates the new account of a move (src/migration.ts).
  */
-type StoredAttempt = { attempt: LoginAttempt; fromFile: boolean; forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true };
+type StoredAttempt = { attempt: LoginAttempt; fromFile: boolean; forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true; measure?: true };
 
 /**
  * Where a sign-in is going: a class other than the current one, a move from an existing account,
  * or (`asPrevious`) the account the signed-in one replaces, kept as the previous login so its
  * funds can be moved from here (src/migration.ts).
  */
-export type LoginTarget = { forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true };
+export type LoginTarget = { forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true; measure?: true };
 
 /**
  * Reads a recovery file the user chose and checks what can be checked before the sign-in: that
@@ -124,7 +130,7 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   // new account of a move.
   if (target.asPrevious && !existing?.account.movingFrom) throw new Error('This account does not replace another one. Reload the page.');
   const forClass = target.asPrevious ? existing!.account.movingFrom!.classHash : target.forClass;
-  assertProvingAvailable();
+  assertProvingAvailable(target.measure === true);
   if (file) {
     const issuer = ISSUERS[via];
     if (file.iss !== issuer.iss) {
@@ -379,6 +385,16 @@ export function showSignIn(resume: Resume, reason = '') {
     );
     nodes.push(passkey);
   }
+  if (measureOffered() && !request) {
+    const measure = el('div', '', 'signin-measure');
+    measure.id = 'measure-proof';
+    measure.append(
+      el('h3', 'Measure the login proof (Sepolia test)'),
+      el('p', 'For testing on this network only. Sign in with an account that already exists on Sepolia: this browser makes the login proof, shows how long it took, and stops. Nothing is sent to Starknet and this device is not added to the account.', 'note'),
+      button('Measure with Google', () => withSignInLock(() => startLogin('google', null, resume, { measure: true }))),
+    );
+    nodes.push(measure);
+  }
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
 
   // Everything else folds away, so the page is one decision for a first-time user. Where there
@@ -581,14 +597,15 @@ async function confirmEviction(account: string, deviceKey: string): Promise<void
   throw declined(EVICTION_REFUSED);
 }
 
-export async function finishLogin() {
+/** Finishes a sign-in. 'measured' when it only measured the proof: its result is on the page. */
+export async function finishLogin(): Promise<'measured' | void> {
   if (navigator.locks) return navigator.locks.request(SIGN_IN_LOCK, () => finishLoginHeld());
   return finishLoginHeld();
 }
 
-async function finishLoginHeld() {
+async function finishLoginHeld(): Promise<'measured' | void> {
   const taken = await takeStoredAttempt();
-  const { attempt, fromFile, movingFrom, asPrevious, response, device } = taken;
+  const { attempt, fromFile, movingFrom, asPrevious, response, device, measure } = taken;
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
   const progress = signInProgress();
@@ -608,6 +625,10 @@ async function finishLoginHeld() {
     if (!served) throw new Error('This sign-in is for another version of the Kamui account and cannot be used here.');
     if (!provesHere(served)) {
       throw new Error(`Your account runs an older version of Kamui, and ${signInServices()} sign-in to it is not available on this network yet. Nothing was changed. Sign in with a passkey added to your account, or recover with a guardian.`);
+    }
+    if (measure) {
+      await measureProof(served, classHash, taken, pepper, tell);
+      return 'measured';
     }
     // Everything the login will store is known now. It waits with the key, so that a visit after
     // an interrupted submission can tell whether the key landed (`resumeInterruptedLogin`).
@@ -723,8 +744,65 @@ async function pepperAndClass(taken: TakenAttempt, chainId: string, tell: (text:
   return { pepper, classHash, leftBehind };
 }
 
+/** Thrown where a measured sign-in would send its proof, so nothing is sent. */
+class ProofMeasured extends Error {}
+
+/**
+ * Issue #44: makes the login proof for an account that already exists, then shows the timings and
+ * stops. Nothing is deployed (an account that does not exist yet is refused first, since the
+ * recovery backend would deploy it), nothing goes to /relay, nothing is stored as a login.
+ */
+async function measureProof(
+  served: NonNullable<ReturnType<typeof servedClass>>,
+  classHash: string,
+  taken: TakenAttempt,
+  pepper: Pepper,
+  tell: (text: string) => void,
+) {
+  const account = accountAddressFromLogin(classHash, taken.response.claims, pepper.pepper);
+  if (!(await new KamuiReader(provider, account).isDeployed())) {
+    throw new Error('Measuring needs an account that already exists on Sepolia. Sign in on a computer first to create it. Nothing was changed.');
+  }
+  const chainId = await provider.getChainId();
+  const started = performance.now();
+  let metrics: ProofMetrics = {};
+  try {
+    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, { onMetrics: (m) => { metrics = m; } });
+    throw new Error('This device is already an owner of the account, so no proof was made. Nothing was changed.');
+  } catch (error) {
+    if (!(error instanceof ProofMeasured)) throw error;
+  }
+  const hints = (navigator as { userAgentData?: { mobile?: boolean; platform?: string } }).userAgentData;
+  const result = {
+    measuredAt: new Date().toISOString(),
+    wall_ms: Math.round(performance.now() - started),
+    ...metrics,
+    userAgent: navigator.userAgent,
+    mobile: hints?.mobile ?? null,
+    platform: hints?.platform ?? null,
+    deviceMemoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+  };
+  const pre = el('pre', JSON.stringify(result, null, 2));
+  pre.id = 'proof-measurement';
+  show(
+    el('h2', 'Proof measured'),
+    el('p', `This browser made the login proof in ${Math.round(result.wall_ms / 1000)} seconds. Nothing was sent to Starknet, and this device was not added to your account.`, 'note'),
+    pre,
+    button('Back to sign in', () => location.assign('/')),
+  );
+  status('');
+}
+
 /** Proves the login and submits it, with a cancel button while proving and a leave guard throughout. */
-async function proveAndSubmit(record: AccountRecord, served: NonNullable<ReturnType<typeof servedClass>>, taken: TakenAttempt, pepper: Pepper, tell: (text: string) => void) {
+async function proveAndSubmit(
+  record: Pick<AccountRecord, 'classHash' | 'chainId'>,
+  served: NonNullable<ReturnType<typeof servedClass>>,
+  taken: TakenAttempt,
+  pepper: Pepper,
+  tell: (text: string) => void,
+  measuring?: { onMetrics: (metrics: ProofMetrics) => void },
+) {
   tell('Checking your account on Starknet…');
   const proving = new AbortController();
   const cancel = button('Cancel the sign-in', () => proving.abort());
@@ -736,11 +814,18 @@ async function proveAndSubmit(record: AccountRecord, served: NonNullable<ReturnT
       provider,
       backend: browserRecoverBackend({
         apiUrl: config.apiUrl, provider, classHash: record.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
-        assertSupported: assertProvingAvailable,
+        assertSupported: () => assertProvingAvailable(Boolean(measuring)),
         onStatus: tell,
-        onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
+        onSubmitting: () => {
+          cancel.remove(); // A broadcast cannot be cancelled by closing a Worker.
+          // Measuring stops here: the proof is made and checked, and /relay is never called.
+          if (measuring) throw new ProofMeasured();
+        },
         // A legacy class proves against the registry and executor its own entry pins.
-        prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal }),
+        prove: browserProver({
+          chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal,
+          ...(measuring ? { onPhone: true, onMetrics: measuring.onMetrics } : {}),
+        }),
       }),
       chainId: record.chainId,
       classHash: record.classHash,

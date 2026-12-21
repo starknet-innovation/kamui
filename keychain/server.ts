@@ -63,6 +63,11 @@ const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: proce
 const chain = chainProfile(process.env, deployments, production);
 if (chain.ignored.length) console.warn(`${chain.chain}: browser proving needs a class marked production in class-registry.ts, which pins its registry and PROVER_EXECUTOR_ADDRESS; ignoring ${chain.ignored.join(', ')}`);
 if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
+// Issue #44: a sign-in that makes the login proof, shows how long it took and stops before
+// anything is sent (src/measure.ts). Sepolia only, and off unless set.
+const measureProof = process.env.KAMUI_MEASURE_PROOF === '1';
+if (measureProof && (chain.chain !== 'SN_SEPOLIA' || !chain.browserProving)) throw new Error('KAMUI_MEASURE_PROOF is for Sepolia with browser proving only');
+if (measureProof) console.warn(`${chain.chain}: measure-only sign-in is offered (KAMUI_MEASURE_PROOF=1)`);
 const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
 // On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
 // Apple button on a Google-only class would start sign-ins that can never prove.
@@ -77,6 +82,7 @@ const config = {
   // False on a chain without a pinned proving profile: the page then offers no Google or Apple
   // sign-in, and says why.
   browserProving: chain.browserProving,
+  measureProof,
   proverReady: false,
   proverExecutor: chain.proverExecutor,
   jwkRegistry: chain.jwkRegistry,

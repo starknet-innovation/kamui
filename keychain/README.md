@@ -77,6 +77,8 @@ A new-device sign-in executes and proves locally in dedicated Workers using the 
 
 The SDK submits deployment/recovery transactions as jobs and polls their status, so a submitted transaction can outlive an HTTP connection. The client job ID stays in memory and polling retries transient connection failures. The backend persists results and transaction intents across restart. Closing the page during local proving requires a fresh sign-in; no witness or PIE is stored. Reloading the page does not resume polling. A timed-out sign-in may still complete on chain.
 
+**Measuring the proof (Sepolia only, issue #44).** With `KAMUI_MEASURE_PROOF=1` on a Sepolia keychain with browser proving, the sign-in page also offers "Measure with Google", on a phone too when its browser has memory64. It signs in, makes the login proof for an account that already exists, shows how long it took and the prover's memory figures (numbers only, `#proof-measurement`), and stops where the proof would be sent: nothing is deployed, nothing goes to `/relay`, and no login is stored. An account that does not exist yet is refused, since proving for it would first deploy it. The server refuses the setting on mainnet. `tests/measure.spec.ts` covers it; `tests/android-prover.spec.ts` is the opt-in run of the prover on a USB-connected Android phone with a public input.
+
 ## Sessions
 
 The account page lists the sessions that are live on the account, each with a "Revoke" button, and has "Revoke all sessions".

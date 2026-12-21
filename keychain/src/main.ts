@@ -80,7 +80,8 @@ async function main() {
     const request = parseSignMessageRequest(fragment, document.referrer);
     if (request) sessionStorage.setItem(REQUEST, JSON.stringify({ kind: 'signMessage', request } satisfies Pending));
   } else if (location.pathname === '/callback') {
-    await finishLogin();
+    // A measure-only sign-in (issue #44) leaves its result on the page.
+    if ((await finishLogin()) === 'measured') return;
   }
   await resume();
 }

@@ -38,6 +38,18 @@ KAMUI_TEST_BUNDLED_CHROMIUM=1 SNIP36_SOURCE=/path/to/snip-36-prover-wasm \
 
 The test writes public measurements to its ignored output directory. To use an already running local keychain for this **runtime test only**, set `KAMUI_TEST_EXTERNAL_ORIGIN=http://localhost:5173`. Other UI tests rely on their isolated fake-service origins and must use the default test server.
 
+## Android phone, public capture (issue #44, step 1a, 2026-12-21)
+
+The pinned prover (v1.1.2, `standard` build) ran the same public capture in Chrome on a phone, through `tests/android-prover.spec.ts` (USB, `adb reverse` to the test keychain, Chrome driven over its DevTools socket). Device: Google Pixel 7a (Tensor G2, 7.6 GB visible to Android, `navigator.deviceMemory` 8), Android 17, Chrome 158.0.8127.125. memory64 was available; the `mobile` client hint was true.
+
+| Run | Total | Recursive proving | Execution | Largest Chrome process (RSS) | Least memory left on the phone |
+|---|---|---|---|---|---|
+| 1 | 192 s | 183 s | 5.9 s | 3,266 MB | 323 MB |
+| 2 | 195 s | 186 s | 5.9 s | 3,301 MB | 474 MB |
+| 3 | 202 s | 193 s | 5.9 s | 3,299 MB | 439 MB |
+
+All three proofs were valid and byte-identical to the desktop proof of the same capture (231,440 bytes, SHA-256 `0dd8e1aa60af…`); Wasm linear memory 3,203,596,288 bytes, as on desktop. The same capture on this Mac's desktop Chromium: 70 s of proving, 2.2 s of execution. Not measured: battery and temperature, a phone with more memory, and Kamui's own `prove_jwt` (run 11 measured 3.57 GB of Wasm memory for it on desktop, against 3.2 GB here, so an 8 GB phone may not have room).
+
 ## Still required
 
 Run 11 proves the actual Kamui `prove_jwt` workload on the existing account in headed bundled Chromium 153.0.8010.12: 231,792 proof bytes, 117.34 s proving and 3,574,595,584 bytes Wasm linear memory. The recovery succeeded on Sepolia and the new owner survived reload. The earlier public balance artifact itself was not separately submitted or natively verified during this integration task.

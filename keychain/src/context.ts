@@ -9,6 +9,8 @@ type Config = {
   chain?: string;
   /** False where no proving profile is pinned (SN_MAIN): no Google or Apple sign-in. Absent means true. */
   browserProving?: boolean;
+  /** Sepolia test setting (issue #44): offer a sign-in that only measures the proof. Absent means false. */
+  measureProof?: boolean;
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;

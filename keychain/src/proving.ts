@@ -20,16 +20,20 @@ const MEMORY64 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
  * a reading of the user agent string.
  */
 export function provingSupported(): boolean {
-  if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined' || !WebAssembly.validate(MEMORY64)) return false;
+  if (!provingRuntimeAvailable()) return false;
   const hints = (globalThis.navigator as { userAgentData?: { mobile?: unknown } } | undefined)?.userAgentData;
   return hints?.mobile !== true;
+}
+/** A Worker and WebAssembly memory64: what the prover needs to start at all, phone or not. */
+export function provingRuntimeAvailable(): boolean {
+  return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && WebAssembly.validate(MEMORY64);
 }
 // The primary endpoint per network; the transport itself checks the chain id and falls back.
 const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };
 /** Accepts only the pinned endpoint of the keychain's own network. */
-export function assertBrowserProvingSupported(endpoint: string, chain: string) {
+export function assertBrowserProvingSupported(endpoint: string, chain: string, onPhone = false) {
   if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
-  if (!provingSupported()) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
+  if (!(onPhone ? provingRuntimeAvailable() : provingSupported())) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
 const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -70,7 +74,17 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
   };
 }
 
-type Receipt = { kind: string; proof?: number[]; output_preimage?: string[] };
+type Receipt = { kind: string; proof?: number[]; output_preimage?: string[]; report?: Record<string, unknown>; execution_report?: Record<string, unknown> };
+
+/** Timings and memory sizes from a receipt: numbers only, so no hash of private input leaves it. */
+export type ProofMetrics = Record<string, number>;
+const METRICS = ['load_ms', 'init_ms', 'prove_ms', 'total_ms', 'wasm_linear_memory_bytes', 'rust_requested_peak_bytes', 'proof_bytes'];
+const EXECUTION_METRICS = ['total_ms', 'acquisition_execution_witness_ms', 'virtual_os_ms', 'wasm_linear_memory_bytes', 'rust_requested_peak_bytes'];
+function receiptMetrics(receipt: Receipt): ProofMetrics {
+  const pick = (from: Record<string, unknown> | undefined, keys: string[], prefix: string) =>
+    Object.fromEntries(keys.flatMap((key) => typeof from?.[key] === 'number' ? [[prefix + key, Math.round(from[key] as number)]] : []));
+  return { ...pick(receipt.report, METRICS, 'prover_'), ...pick(receipt.execution_report, EXECUTION_METRICS, 'execution_') };
+}
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
 type WorkerStatus = { kind: string; phase?: string };
 
@@ -111,9 +125,9 @@ function checkedReceipt(receipt: Receipt): { proof: Uint8Array; outputPreimage: 
   return { proof, outputPreimage: receipt.output_preimage };
 }
 
-export function browserProver(args: { chain: string; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal }): ClientProver {
+export function browserProver(args: { chain: string; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
   return async (request, anchor) => {
-    assertBrowserProvingSupported(args.rpcUrl, args.chain);
+    assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
     const lifetime = new AbortController();
     const deadline = Date.now() + PROVING_TIMEOUT_MS;
     let controller: Controller | undefined;
@@ -178,6 +192,7 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt);
+      args.onMetrics?.(receiptMetrics(receipt));
       const proofFacts = clientProofFacts(outputPreimage, recoveryMessage(request.account, identity(claims, request.pepper), request.newPubkey, anchor), chain);
       return { proof: base64(proof), proofFacts };
     };
