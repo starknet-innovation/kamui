@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-21)
 
 Added:
 
@@ -9,6 +9,12 @@ Added:
 - A time window and caller for session calls: `sessionCall` options `validFor`, `executeBefore`, `executeAfter` and `caller` (`SessionWindowOptions`), the same on `KamuiWallet.execute(calls, window?)` and as the wallet's `window` option, and as `sessionOutsideExecution`'s `window`. `sessionWindow(session, options?, now?)` computes the window; `DEFAULT_SESSION_CALL_VALID_FOR` is 600.
 - `unmeteredSpendingEntrypoints(scope)` and `UNMETERED_SPENDING_ENTRYPOINTS`: the scope entries (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`) that move or release tokens without counting against any spending limit, for apps and the keychain to flag.
 - `fetchPepper` option `timeoutMs` (default 15 s; past it a `KamuiServiceError` with code `TIMEOUT`), `completeLogin` option `confirmTimeoutMs` (default `DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS`, 5 minutes, for the wait on the recovery transaction), `MAX_PEPPER` (`2^250 - 1`) exported, `safeServiceText(text, max?)` and `MAX_SERVICE_DETAIL_LENGTH`.
+
+- One-off approvals the app sends itself: `beginExecute` and `executeWithPopup` take `send: 'app'`. The keychain then signs the transaction and hands it back unsent, and `finishExecute` returns `{ account, call }`, the owner-signed `execute_from_outside_v2` call for your own sponsor route, valid for ten minutes and accepted once by the account. Without `send` the answer is `{ transactionHash }` as before. `ExecuteApproval` is the type of either answer.
+- `KamuiWallet` asks for `send: 'app'` when it has a `sponsor`, and sends the handed-back call through it (`resume()` in redirect mode, `approveInKeychain` in popup mode). A call it could not send stays in `unsentApproval`, and `sendApproved()` sends the same call again.
+- `KamuiServiceError` (`service`, `code`, `status`, `detail`, `retryAfterMs`), thrown by the pepper service, recovery and registry clients; `KamuiSponsorError` extends it.
+- `deployedAccounts(classHashes, claims, pepper, provider)` and `findDeployedAccount(...)`: the user's deployed accounts across several account classes, current class first; `isContractNotFound(error)`.
+- `SPONSOR_ERRORS` describes the new backend codes: `SPONSOR_NONCE_IN_FLIGHT`, `SPONSOR_NONCE_USED`, `SWEEP_TOKEN`, `SWEEP_RECIPIENT`, `SWEEP_RECIPIENT_NOT_DEPLOYED`, `SWEEP_FROM_CURRENT_CLASS`, `WALLET_SESSION_TOO_LONG`, `WALLET_SESSION_TOO_MANY_CALLS`, `WALLET_SESSION_FEE_TOO_HIGH`.
 
 Changed:
 
@@ -25,6 +31,8 @@ Breaking:
 
 Fixed:
 
+- `normalizeP256Signature` throws a `TypeError` for a signature that is not an object or whose `r` and `s` are not bigints, and `isOnP256` returns `false` for coordinates that are not bigints, instead of computing with other types.
+- `KamuiWallet`: a disconnect during `resume()`, `connect()` or a popup is not undone by the late answer of the session check or the popup.
 - `completeLogin` refuses an existing account whose class has no `get_owner_at` (owner slots) before the proof and the sponsored `recover`: such an account could be recovered but not used afterwards. New `KamuiReader.supportsOwnerSlots()`.
 
 ## 0.2.0 (2026-12-10)
