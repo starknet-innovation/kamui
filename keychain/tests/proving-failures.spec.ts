@@ -1,13 +1,46 @@
 import { test, expect } from '@playwright/test';
 import { installFakes, newWorld, KEYCHAIN } from './fakes';
 
-test('unsupported proving fails before deployment or relay without server fallback', async ({ page, context }) => {
+test('a browser that cannot make the proof is offered no Google sign-in, says why, and sends nothing', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
   await context.addInitScript(() => { WebAssembly.validate = () => false; });
   const sends: string[] = [];
   page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.goto('/');
+  await expect(page.locator('#browser-cannot-prove')).toContainText('needs desktop Chrome or Edge on a computer');
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+  await expect(page.locator('#recovery-file')).toHaveCount(0);
+  await expect(page.locator('#no-browser-proving')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Recover with a guardian' })).toBeVisible();
+  expect(world.deployed).toBe(false);
+  expect(world.recoverRequests).toHaveLength(0);
+  expect(world.issuerVisits).toBe(0);
+  expect(sends).toEqual([]);
+});
+
+test('Chrome on a phone, which passes the memory64 test, is ruled out by its mobile client hint', async ({ page, context }) => {
+  const world = newWorld();
+  await installFakes(context, world);
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', { value: { mobile: true, brands: [], platform: 'Android' }, configurable: true });
+  });
+  await page.goto('/');
+  await expect(page.locator('#browser-cannot-prove')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+  expect(world.issuerVisits).toBe(0);
+});
+
+test('the prover still refuses to start in a browser that cannot make the proof, if a sign-in reaches it', async ({ page, context }) => {
+  const world = newWorld();
+  await installFakes(context, world);
+  await page.goto('/');
+  // The page offered the button; the browser then turns out not to support memory64.
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await page.evaluate(() => { WebAssembly.validate = () => false; });
+  const sends: string[] = [];
+  page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('alert')).toContainText('needs a recent desktop Chrome or Edge');
   expect(world.deployed).toBe(false);

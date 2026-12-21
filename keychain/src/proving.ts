@@ -12,8 +12,17 @@ export const PROVING_RPC_ENDPOINT = SEPOLIA_PROVER_RPC;
 export const PROVING_RPC_FALLBACK_ENDPOINT = SEPOLIA_PROVER_RPC_FALLBACK;
 const PROVING_TIMEOUT_MS = 20 * 60_000;
 const MEMORY64 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+/**
+ * Whether this browser can make the login proof: a Worker, WebAssembly memory64, and not a phone or
+ * tablet. The pinned prover is measured on desktop Chromium with about 8 GB of memory
+ * (CLIENT_PROVING.md). Safari fails the memory64 test. Chrome on Android passes it, so the
+ * `mobile` client hint (Chromium only) rules it out; this is a feature test and a client hint, not
+ * a reading of the user agent string.
+ */
 export function provingSupported(): boolean {
-  return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && WebAssembly.validate(MEMORY64);
+  if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined' || !WebAssembly.validate(MEMORY64)) return false;
+  const hints = (globalThis.navigator as { userAgentData?: { mobile?: unknown } } | undefined)?.userAgentData;
+  return hints?.mobile !== true;
 }
 // The primary endpoint per network; the transport itself checks the chain id and falls back.
 const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };

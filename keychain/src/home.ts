@@ -294,7 +294,7 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
     const rows = [
       hasPasskey
         ? row(true, 'A passkey is an owner of this account. It signs you in on another device, and a lost browser key does not lock you out.')
-        : row(false, 'Add a passkey, so a cleared or lost browser does not lock you out.', canAddPasskey ? { label: 'Add a passkey', href: '#add-passkey' } : undefined),
+        : row(false, 'Add a passkey, so a cleared or lost browser does not lock you out. A passkey your password manager syncs, such as iCloud Keychain or Google Password Manager, also signs you in on your phone.', canAddPasskey ? { label: 'Add a passkey', href: '#add-passkey' } : undefined),
       guardians.guardians.length
         ? row(true, `${plural(guardians.guardians.length, 'guardian')} can recover this account if you lose every owner.`)
         : row(false, 'Name a guardian: a wallet, or someone you trust, that can get you back in if you lose every owner.', { label: 'Add a guardian', href: '#guardians' }),

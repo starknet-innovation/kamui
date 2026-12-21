@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported } from './proving';
+import { browserProver, assertBrowserProvingSupported, provingSupported } from './proving';
 import { chainIdFelt } from '../server-config';
 import {
   KamuiReader,
@@ -52,6 +52,14 @@ type Resume = () => Promise<void>;
 /** Why Google and Apple sign-in are missing on a chain without browser proving. The first sentence is what the page shows (and a test pins). */
 export const NO_BROWSER_PROVING = 'Accounts cannot be created on this site yet. If you already have an account, sign in with your passkey, or recover it with a guardian. To create one, use a Kamui site that offers Google or Apple sign-in.';
 const browserProving = () => config.browserProving !== false;
+/**
+ * This site offers Google or Apple sign-in and this browser can make the proof it needs. Checked
+ * before the sign-in starts, so a phone is never sent to Google only to fail after it.
+ */
+const offersSignIn = () => browserProving() && provingSupported();
+/** Shown instead of the Google or Apple button in a browser that cannot make the login proof. */
+export const BROWSER_CANNOT_PROVE = (services: string) =>
+  `This browser cannot create a Kamui account or add itself to one with ${services}: that needs desktop Chrome or Edge on a computer. If you already have an account, use a passkey you added to it. A passkey saved in iCloud Keychain or Google Password Manager is on your phone too. To create an account, open this page on a computer.`;
 
 function assertProvingAvailable() {
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
@@ -192,7 +200,7 @@ async function signInWithPasskey(resume: Resume) {
   const match = await findPasskeyOwner(candidates, found.assertion);
   if (!match) {
     throw new Error(
-      `This passkey is not an owner of the account it names. It may have been removed; ${browserProving() ? `sign in with ${signInServices()} to add a key for this device instead` : 'use another passkey added to your account, or recover with your guardians'}.`,
+      `This passkey is not an owner of the account it names. It may have been removed; ${offersSignIn() ? `sign in with ${signInServices()} to add a key for this device instead` : 'use another passkey added to your account, or recover with your guardians'}.`,
     );
   }
   // Acquire the lock after the gesture-sensitive authenticator ceremony, but before reading
@@ -338,7 +346,7 @@ export function showSignIn(resume: Resume, reason = '') {
   // One primary action. A first-time user reads one sentence and presses one button; what the
   // sign-in costs (a few minutes, every session ended) is said once, under it, in plain words.
   const primary = el('div', '', 'signin-primary');
-  if (browserProving()) {
+  if (offersSignIn()) {
     primary.append(
       el('p', `Continue with ${signInServices()} to create your account, or to add this device to the account you already have.`),
       button('Continue with Google', signIn('google'), true),
@@ -347,9 +355,13 @@ export function showSignIn(resume: Resume, reason = '') {
     primary.append(
       el('p', 'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.', 'note'),
     );
-  } else {
+  } else if (!browserProving()) {
     const note = el('p', NO_BROWSER_PROVING, 'note');
     note.id = 'no-browser-proving';
+    primary.append(note);
+  } else {
+    const note = el('p', BROWSER_CANNOT_PROVE(signInServices()), 'note');
+    note.id = 'browser-cannot-prove';
     primary.append(note);
   }
   primary.append(
@@ -374,7 +386,7 @@ export function showSignIn(resume: Resume, reason = '') {
   // when a guardian recovery is in progress from this device.
   const more = el('details', '', 'more');
   more.append(el('summary', 'More ways to sign in'));
-  more.open = !browserProving();
+  more.open = !offersSignIn();
   const guardianNote = el('p', '', 'note');
   const guardianButton = button('Recover with a guardian', () => showGuardianRecovery(resume));
   guardianNote.hidden = true;
@@ -392,7 +404,7 @@ export function showSignIn(resume: Resume, reason = '') {
     more.open = true;
   });
   // A recovery file only serves a Google or Apple sign-in.
-  if (browserProving()) more.append(
+  if (offersSignIn()) more.append(
     el('h3', 'Have a recovery file?'),
     el('p', `Choose it here, then continue with ${signInServices()} as usual. The file tells Kamui which account is yours when its account lookup cannot be reached; it is not a key and does not sign you in by itself.`, 'note'),
     label,

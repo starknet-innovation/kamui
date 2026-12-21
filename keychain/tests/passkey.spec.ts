@@ -63,11 +63,41 @@ test.describe('passkeys', () => {
     return world;
   }
 
+  test('a phone, which cannot make the login proof, is offered no Google sign-in and signs in with a passkey added on a computer', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await expect(page.getByRole('listitem').filter({ hasText: 'also signs you in on your phone' })).toBeVisible();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    // The same passkey, now in Chrome on a phone: the mobile client hint rules the prover out.
+    await page.context().addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgentData', { value: { mobile: true, brands: [], platform: 'Android' }, configurable: true });
+    });
+    await page.reload();
+    await expect(page.locator('#browser-cannot-prove')).toContainText('This browser cannot create a Kamui account');
+    await expect(page.locator('#browser-cannot-prove')).toContainText('on your phone too');
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+    await expect(page.locator('#recovery-file')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Recover with a guardian' })).toBeVisible();
+    const visits = world.issuerVisits;
+    const recoveries = world.recoverRequests.length;
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+    expect(world.issuerVisits).toBe(visits);
+    expect(world.recoverRequests).toHaveLength(recoveries);
+  });
+
   test('a signed-in device adds a passkey as an owner; the passkey then signs in on a forgotten device and signs for the account', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
-    await expect(page.getByRole('listitem').filter({ hasText: 'Add a passkey, so a cleared or lost browser' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Add a passkey, so a cleared or lost browser does not lock you out. A passkey your password manager syncs' })).toBeVisible();
 
     // Add the passkey. The current device key sends add_owner_of_kind through wallet sponsorship.
     await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
