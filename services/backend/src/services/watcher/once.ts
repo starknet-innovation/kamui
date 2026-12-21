@@ -23,17 +23,26 @@ export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, to
   return { code: result.alerts.length || result.governance.length ? 1 : result.issuersUnavailable.length ? 2 : 0, result };
 }
 
-/** The hash of block `blockNumber`, or null when the node cannot return one. */
+/** Attempts at reading a block hash; the request may reach a node that does not have the block yet. */
+const BLOCK_HASH_ATTEMPTS = 3;
+const BLOCK_HASH_RETRY_MS = 500;
+
+/** The hash of block `blockNumber`, or null when the node cannot return one after a few attempts. */
 async function blockHash(deps: WatcherDeps, blockNumber: number): Promise<string | null> {
-  try {
-    const hash = (await deps.provider.getBlock(blockNumber)).block_hash;
-    return typeof hash === 'string' && FELT.test(hash) ? normalizeFelt(hash) : null;
-  } catch { return null; }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const hash = (await deps.provider.getBlock(blockNumber)).block_hash;
+      if (typeof hash === 'string' && FELT.test(hash)) return normalizeFelt(hash);
+    } catch { /* retried below */ }
+    if (attempt >= BLOCK_HASH_ATTEMPTS) return null;
+    await new Promise((resolve) => setTimeout(resolve, BLOCK_HASH_RETRY_MS));
+  }
 }
 
 /**
- * `--once` with a durable boundary. Reads events (and, for hashless events, storage) up to the
- * head captured before the pass, so the boundary written afterwards is exactly what was checked.
+ * `--once` with a durable boundary. Reads events (and, for hashless events, storage) up to a block
+ * fixed before the pass (the head less WATCHER_HEAD_LAG_BLOCKS), so the boundary written afterwards
+ * is exactly what was checked.
  * Writes the new boundary and its block hash only when the pass exits 0. Before the pass:
  * a configured start block after the boundary exits 1; a node behind the stored boundary exits 2;
  * a stored boundary whose block hash is no longer the node's (reorg) or cannot be read exits 1.
@@ -61,21 +70,23 @@ export async function watchOnceWithState(deps: WatcherDeps, statePath: string, b
   } else if (previous) {
     log('warn', 'watcher_boundary_unverified', { last_checked_block: previous.last_checked_block, reason: 'state file version 1 has no block hash' });
   }
-  const headHash = await blockHash(deps, head);
-  if (!headHash) throw new Error('WATCHER_HEAD_INVALID');
+  // Check up to a block every node behind the RPC URL already has, but never before the boundary or the start block.
+  const target = Math.max(head - (deps.headLagBlocks ?? 0), previous ? previous.last_checked_block : 0, Math.min(deps.fromBlock, head));
+  const targetHash = await blockHash(deps, target);
+  if (!targetHash) throw new Error('WATCHER_HEAD_INVALID');
   const liveAfterBlock = previous ? previous.last_checked_block : Infinity;
-  log('info', 'watcher_once_started', { from_block: deps.fromBlock, live_after_block: previous ? previous.last_checked_block : null, to_block: head });
+  log('info', 'watcher_once_started', { from_block: deps.fromBlock, live_after_block: previous ? previous.last_checked_block : null, to_block: target, head });
   // The class hash an earlier run recorded is what this run's reading is compared with, unless one is configured.
   // First sightings of missing keys come from the last checkpoint; a first run (or an older file) starts the clock now.
   const previousMissing = missingKeysFromState(previous);
   const remembered = previous?.version === 3 || previous?.version === 4 ? normalizeFelt(previous.registry_class_hash) : undefined;
-  const { code, result } = await watchOnce(deps, liveAfterBlock, head, remembered, previousMissing);
-  const next = nextWatcherCheckpoint(previous, head, headHash, code, result);
+  const { code, result } = await watchOnce(deps, liveAfterBlock, target, remembered, previousMissing);
+  const next = nextWatcherCheckpoint(previous, target, targetHash, code, result);
   if (next) {
     writeWatcherState(statePath, binding, next.block, next.blockHash, next.classHash, next.missingKeys);
     if (code !== 0) log('info', 'watcher_missing_keys_written', { last_checked_block: next.block, missing_keys: next.missingKeys.size });
   }
   if (code !== 0) return { code, result };
-  log('info', 'watcher_state_written', { last_checked_block: head, last_checked_block_hash: headHash, registry_class_hash: result.classHash, missing_keys: result.missingKeys?.size ?? 0 });
-  return { code, result, boundary: head };
+  log('info', 'watcher_state_written', { last_checked_block: target, last_checked_block_hash: targetHash, registry_class_hash: result.classHash, missing_keys: result.missingKeys?.size ?? 0 });
+  return { code, result, boundary: target };
 }

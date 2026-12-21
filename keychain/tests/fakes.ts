@@ -4,10 +4,11 @@ import { installProverFake } from './prover-fake';
 // interception: a chain with one account, the backend's /recover and /sponsor, the session
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
-import type { BrowserContext, Route } from '@playwright/test';
+import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { identity } from '../../sdk/src/address';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -20,6 +21,23 @@ export const ACCOUNT = accountAddressFromLogin(CLASS_HASH, CLAIMS, PEPPER);
 /** The same person signing in with Apple is another user, with another account. */
 export const APPLE_CLAIMS = { iss: 'https://appleid.apple.com', aud: 'test-apple-client', sub: 'apple-user-1' };
 export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, PEPPER);
+/** A class the test server still serves but no longer creates (KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts). */
+export const LEGACY_CLASS_HASH = '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd';
+/** The Google user's account under the legacy class: the one a move starts from. */
+export const LEGACY_ACCOUNT = accountAddressFromLogin(LEGACY_CLASS_HASH, CLAIMS, PEPPER);
+/** The tokens the test server lists for a move: the shared default, STRK and ETH. */
+export const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
+export const ETH = '0x049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7';
+
+/**
+ * How long a wait for the account page after a whole sign-in may take. The 5 s default of
+ * `expect` covers one page step; a sign-in is many: the callback page loads, then the pepper
+ * request, the fake proof, the relay, the status polls (POLL_MS) and the account page's chain
+ * reads, about 25 requests that the test worker answers through `context.route`. With four
+ * workers on a CI runner this measured 4.8 s, so 5 s failed on load alone (keychain-tests run
+ * 49558958762). A sign-in that is stuck still fails here, well inside the 30 s test timeout.
+ */
+export const signingIn = { timeout: 15_000 };
 
 const selector = (name: string) => BigInt(hash.getSelectorFromName(name));
 const hex = (value: bigint | number) => `0x${BigInt(value).toString(16)}`;
@@ -42,6 +60,14 @@ export type KindOwner = { kind: string; pubkey: string[] };
 
 export type World = {
   deployed: boolean;
+  /** Whether the Google user's account on the legacy class exists. It has its own Stark owners (`legacyOwners`) and anchor. */
+  legacyDeployed: boolean;
+  /** The legacy account's owners anchor. It is its own contract: a fresh account on the current class starts at anchor 0 whatever happened to it. */
+  legacyAnchor: bigint;
+  /** The legacy account's Stark device keys: its own list, so a key added to one account is not an owner of the other. */
+  legacyOwners: string[];
+  /** Token balances: by token address, then by holder. `balance_of` answers from here and `transfer` moves within it. */
+  balances: Map<bigint, Map<bigint, bigint>>;
   /** Stark device keys, as `get_owners` lists them. */
   owners: string[];
   /** Owners of other kinds, listed after the Stark keys. */
@@ -53,7 +79,9 @@ export type World = {
   tokens: Map<bigint, { symbol: string; decimals: number }>;
   /** What the keychain asked the outside world to do. */
   recoverRequests: any[];
-  sponsorRequests: { endpoint: string; account: string; calls: { to: string; selector: bigint; data: string[] }[]; signature: string[] }[];
+  sponsorRequests: { endpoint: string; account: string; nonce: string; calls: { to: string; selector: bigint; data: string[] }[]; signature: string[] }[];
+  /** Outside-execution nonces the account has taken, as `is_valid_outside_execution_nonce` reports them. */
+  usedNonces: Set<string>;
   pepperRequests: any[];
   /** Every signature the account was asked about (`is_valid_signature`). */
   signatureChecks: { hash: string; signature: string[] }[];
@@ -62,12 +90,34 @@ export type World = {
   appleVisits: Record<string, string>[];
   /** Make the next /sponsor fail with this error. */
   sponsorError?: string;
+  /**
+   * The next /sponsor answers 502 WALLET_SUBMISSION_UNCERTAIN: after sending the transaction all
+   * the same (`applied`), or without having sent it (`dropped`).
+   */
+  sponsorUncertain?: 'applied' | 'dropped' | 'pending';
+  /**
+   * With `pending`, the transaction the relayer took but the network has not taken yet: its nonce
+   * is spoken for, so another copy is refused at preflight, and `landPending` puts it on chain.
+   */
+  pendingSponsored?: { nonce: string; calls: { to: string; selector: bigint; data: string[] }[]; account?: string };
+  /** Every /sponsor waits this long before doing anything, so a page can be closed meanwhile. */
+  sponsorDelayMs?: number;
   /** Apple answers with this error instead of a token. */
   appleError?: string;
   /** Google's page sets Cross-Origin-Opener-Policy, which cuts a popup off from the page that opened it. */
   issuerIsolatesOpener?: boolean;
   /** The pepper service answers 503. */
   pepperDown?: boolean;
+  /** What the pepper service answers instead of PEPPER, as after a change of its key. */
+  pepper?: string;
+  /** When set, only this address is deployed; every other address is "Contract not found". */
+  onlyDeployed?: string;
+  /** The node cannot say whether any address is deployed: `starknet_getClassHashAt` fails with an error that is not "Contract not found". */
+  classHashUnreadable?: boolean;
+  /** The node cannot read the account's owners: `get_owners` and `get_owner_at` fail. */
+  ownersUnreadable?: boolean;
+  /** Tokens whose `balance_of` fails, as a node that rate-limits the read would. */
+  balancesUnreadable?: Set<bigint>;
   /** The session registry's records, by session key (hex without leading zeros). */
   registry: Map<string, any>;
   /** Every request the registry got, accepted or not. */
@@ -91,7 +141,10 @@ export type World = {
   guardians: ({ kind: string; pubkey: string[]; weight: number } | undefined)[];
   guardianThreshold: number;
   recoveryNonce: number;
+  lastInitiatedAt: number;
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
+  /** What /api/health/api answers for `wallet`: false as when the API's wallet budget is zero. */
+  walletChangesPaid?: boolean;
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -117,12 +170,13 @@ function startRecovery(world: World, body: any): void {
   const now = Math.floor(Date.now() / 1000);
   world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
   world.recoveryNonce += 1;
+  world.lastInitiatedAt = now;
 }
 
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -143,8 +197,21 @@ function token(nonce: string, claims: { iss: string; aud: string; sub: string } 
   return `${message}.${sign('RSA-SHA256', Buffer.from(message), fixtureRsa.privateKey).toString('base64url')}`;
 }
 
-/** The fake chain has one account's state, reachable at the Google and the Apple address. */
-const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT);
+/** The fake chain has one account's state, reachable at the Google, the Apple and the legacy-class address. */
+const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
+/** Whether the account at `contract` exists on the fake chain. */
+/**
+ * Whether a contract exists: the legacy account by its own flag; the Google and Apple accounts and
+ * the wallet contracts by `deployed`; any other address, such as a sign-in's address under a class
+ * it never used, does not, as on a real chain.
+ */
+const deployedAt = (world: World, contract: string) => {
+  if (same(contract, LEGACY_ACCOUNT)) return world.legacyDeployed;
+  return (isAccount(contract) || world.walletContracts.has(BigInt(contract))) && world.deployed;
+};
+const balanceOf = (world: World, token: bigint, holder: bigint) => world.balances.get(token)?.get(holder) ?? 0n;
+/** The owners anchor of the account at `contract`. */
+export const anchorOf = (world: World, contract: string) => same(contract, LEGACY_ACCOUNT) ? world.legacyAnchor : world.anchor;
 const u256 = (value: bigint) => [hex(value & ((1n << 128n) - 1n)), hex(value >> 128n)];
 
 /** Whether `[r, s]` is the signature of `messageHash` by the key whose public x coordinate is `publicKey`. */
@@ -160,9 +227,13 @@ export function signedBy(messageHash: string, r: string, s: string, publicKey: s
   return false;
 }
 
+/** The Stark owner keys of the account at `contract`: the legacy account keeps its own list. */
+const starkOwnersOf = (world: World, contract?: string) => (contract && same(contract, LEGACY_ACCOUNT) ? world.legacyOwners : world.owners);
+
 /** Every owner by slot: Stark keys first, then the other kinds, as the fake account fills its slots. */
-function slots(world: World): { kind: string; pubkey: string[] }[] {
-  return [...world.owners.map((key) => ({ kind: OWNER_KINDS.STARK, pubkey: [key] })), ...world.kindOwners];
+function slots(world: World, contract?: string): { kind: string; pubkey: string[] }[] {
+  const legacy = !!contract && same(contract, LEGACY_ACCOUNT);
+  return [...starkOwnersOf(world, contract).map((key) => ({ kind: OWNER_KINDS.STARK, pubkey: [key] })), ...(legacy ? [] : world.kindOwners)];
 }
 
 /** Cairo's ByteArray felts back to bytes. */
@@ -212,89 +283,120 @@ function envelopeSigned(world: World, messageHash: string, signature: string[]):
   return false;
 }
 
+/** `is_valid_outside_execution_nonce`: true until an outside execution has used the nonce. */
+function nonceAvailable(world: World, nonce: string): string {
+  return world.usedNonces.has(hex(BigInt(nonce))) ? '0x0' : '0x1';
+}
+
+/** A call to a contract other than the account: a wallet's `get_owner`, a token's `symbol`, `decimals` and `balance_of`. */
+function otherContractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
+  const walletKey = world.walletContracts.get(BigInt(contract));
+  if (walletKey && entry === selector('get_owner')) return [walletKey];
+  const token = world.tokens.get(BigInt(contract));
+  if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
+  if (token && entry === selector('decimals')) return [hex(token.decimals)];
+  if (token && entry === selector('balance_of') && world.balancesUnreadable?.has(BigInt(contract))) throw new Error('fake chain: the balance cannot be read');
+  if (token && entry === selector('balance_of')) return u256(balanceOf(world, BigInt(contract), BigInt(calldata[0]!)));
+  throw new Error(`contract ${contract} has no such entry point`);
+}
+
+/** Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope. */
+function isValidSignature(world: World, calldata: string[], contract?: string): string[] {
+  const [messageHash, length, ...signature] = calldata as [string, string, ...string[]];
+  world.signatureChecks.push({ hash: messageHash, signature });
+  if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
+  const valid = signature.length === 2
+    ? starkOwnersOf(world, contract).some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
+    : envelopeSigned(world, messageHash, signature);
+  return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
+}
+
+function verifierClass(world: World, calldata: string[]): string[] {
+  const kind = hex(BigInt(calldata[0]!));
+  if (same(OWNER_KINDS.EIP191_SECP256K1, kind)) {
+    if (world.eip191Lookup === 'failed') throw new Error('EIP-191 verifier lookup failed');
+    if (world.eip191Lookup === 'unavailable') return ['0x0'];
+  }
+  const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12, OWNER_KINDS.EIP191_SECP256K1].some((k) => same(k, kind));
+  return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : '0x0'];
+}
+
+function pendingOp(world: World, calldata: string[]): string[] {
+  const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
+  if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+  return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0', hex(op.generation)];
+}
+
+function spendingPolicy(world: World, calldata: string[]): string[] {
+  const policy = world.sessions.get(hex(BigInt(calldata[0]!)))?.policies.get(BigInt(calldata[1]!));
+  if (!policy) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+  return [...u256(policy.maxPerCall), ...u256(policy.maxPerWindow), hex(policy.windowSeconds), '0x0', '0x0', '0x0'];
+}
+
+/** The account's view entry points, by selector. The third argument is the address called: the Google and Apple accounts share one owner state and differ in identity; the legacy-class account has its own Stark owners and anchor. */
+const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: string) => string[]][] = [
+  ['identity', (_world, _calldata, contract) => [identity(same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
+  ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
+  ['is_valid_signature', isValidSignature],
+  ['get_owners', (world, _calldata, contract) => {
+    if (world.ownersUnreadable) throw new Error('fake chain: the owners cannot be read');
+    const all = slots(world, contract).map((o) => ownerKey(o.kind, o.pubkey));
+    return [hex(all.length), ...all];
+  }],
+  ['get_owner_at', (world, calldata, contract) => {
+    if (world.ownersUnreadable) throw new Error('fake chain: the owners cannot be read');
+    const owner = slots(world, contract)[Number(BigInt(calldata[0]!))];
+    return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
+  }],
+  ['get_verifier_class', verifierClass],
+  ['get_guardian_count', (world) => [hex(world.guardians.filter(Boolean).length)]],
+  ['get_guardian', (world, calldata) => {
+    const g = world.guardians[Number(BigInt(calldata[0]!))];
+    return g ? [g.kind, hex(g.pubkey.length), ...g.pubkey, hex(g.weight)] : ['0x0', '0x0', '0x0'];
+  }],
+  ['get_guardian_threshold', (world) => [hex(world.guardianThreshold)]],
+  ['get_guardians_version', () => ['0x1']],
+  ['get_recovery_nonce', (world) => [hex(world.recoveryNonce)]],
+  ['guardian_recovery_hash', (world, calldata) => [hash.computePoseidonHashOnElements([shortStringFelt('recovery'), hex(world.anchor), hex(world.recoveryNonce), ...calldata.map((f) => hex(BigInt(f)))])]],
+  ['get_pending_guardian_recovery', (world) => {
+    const r = world.pendingRecovery;
+    return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+  }],
+  ['get_pending_op', pendingOp],
+  ['get_owners_anchor', (world, _calldata, contract) => [hex(anchorOf(world, contract))]],
+  ['get_session_epoch', (world) => [hex(world.epoch)]],
+  ['get_session_data', (world, calldata) => {
+    const session = world.sessions.get(hex(BigInt(calldata[0]!)));
+    return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
+  }],
+  ['is_valid_outside_execution_nonce', (world, calldata) => [nonceAvailable(world, calldata[0]!)]],
+  ['is_session_call_allowed', (world, calldata) => {
+    const session = world.sessions.get(hex(BigInt(calldata[0]!)));
+    const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));
+    return [allowed ? '0x1' : '0x0'];
+  }],
+  ['get_spending_policy', spendingPolicy],
+];
+
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
-  if (!isAccount(contract)) {
-    const walletKey = world.walletContracts.get(BigInt(contract));
-    if (walletKey && entry === selector('get_owner')) return [walletKey];
-    const token = world.tokens.get(BigInt(contract));
-    if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
-    if (token && entry === selector('decimals')) return [hex(token.decimals)];
-    throw new Error(`contract ${contract} has no such entry point`);
+  if (!isAccount(contract)) return otherContractCall(world, contract, entry, calldata);
+  const handler = ACCOUNT_ENTRIES.find(([name]) => selector(name) === entry)?.[1];
+  if (!handler) throw new Error(`unexpected entry point ${hex(entry)}`);
+  return handler(world, calldata, contract);
+}
+
+function storageAt(world: World, params: any): string {
+  // The PendingOps storage the reader reads directly: the generation, and the live pointer
+  // per (kind, payload), which names the op proposed last for it until it executes or is cancelled.
+  const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
+  if (!isAccount(contract)) return '0x0';
+  if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
+  if (key === hash.starknetKeccak('Guardians_last_initiated_at')) return hex(world.lastInitiatedAt);
+  let live = '0x0';
+  for (const [opId, op] of world.pendingOps) {
+    if (BigInt(pendingLiveStorageKey(op.kind, op.payload)) === key && !op.executed && !op.cancelled) live = opId;
   }
-  switch (entry) {
-    case selector('is_owner'):
-      return [slots(world).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0'];
-    case selector('is_valid_signature'): {
-      // Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope.
-      const [messageHash, length, ...signature] = calldata as [string, string, ...string[]];
-      world.signatureChecks.push({ hash: messageHash, signature });
-      if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
-      const valid = signature.length === 2
-        ? world.owners.some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
-        : envelopeSigned(world, messageHash, signature);
-      return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
-    }
-    case selector('get_owners'): {
-      const all = slots(world).map((o) => ownerKey(o.kind, o.pubkey));
-      return [hex(all.length), ...all];
-    }
-    case selector('get_owner_at'): {
-      const owner = slots(world)[Number(BigInt(calldata[0]!))];
-      return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
-    }
-    case selector('get_verifier_class'): {
-      const kind = hex(BigInt(calldata[0]!));
-      if (same(OWNER_KINDS.EIP191_SECP256K1, kind)) {
-        if (world.eip191Lookup === 'failed') throw new Error('EIP-191 verifier lookup failed');
-        if (world.eip191Lookup === 'unavailable') return ['0x0'];
-      }
-      const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12, OWNER_KINDS.EIP191_SECP256K1].some((k) => same(k, kind));
-      return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : '0x0'];
-    }
-    case selector('get_guardian_count'):
-      return [hex(world.guardians.filter(Boolean).length)];
-    case selector('get_guardian'): {
-      const g = world.guardians[Number(BigInt(calldata[0]!))];
-      return g ? [g.kind, hex(g.pubkey.length), ...g.pubkey, hex(g.weight)] : ['0x0', '0x0', '0x0'];
-    }
-    case selector('get_guardian_threshold'):
-      return [hex(world.guardianThreshold)];
-    case selector('get_guardians_version'):
-      return ['0x1'];
-    case selector('get_recovery_nonce'):
-      return [hex(world.recoveryNonce)];
-    case selector('guardian_recovery_hash'):
-      return [hash.computePoseidonHashOnElements([shortStringFelt('recovery'), hex(world.anchor), hex(world.recoveryNonce), ...calldata.map((f) => hex(BigInt(f)))])];
-    case selector('get_pending_guardian_recovery'): {
-      const r = world.pendingRecovery;
-      return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-    }
-    case selector('get_pending_op'): {
-      const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
-      if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-      return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0', hex(op.generation)];
-    }
-    case selector('get_owners_anchor'):
-      return [hex(world.anchor)];
-    case selector('get_session_epoch'):
-      return [hex(world.epoch)];
-    case selector('get_session_data'): {
-      const session = world.sessions.get(hex(BigInt(calldata[0]!)));
-      return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
-    }
-    case selector('is_session_call_allowed'): {
-      const session = world.sessions.get(hex(BigInt(calldata[0]!)));
-      const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));
-      return [allowed ? '0x1' : '0x0'];
-    }
-    case selector('get_spending_policy'): {
-      const policy = world.sessions.get(hex(BigInt(calldata[0]!)))?.policies.get(BigInt(calldata[1]!));
-      if (!policy) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
-      return [...u256(policy.maxPerCall), ...u256(policy.maxPerWindow), hex(policy.windowSeconds), '0x0', '0x0', '0x0'];
-    }
-    default:
-      throw new Error(`unexpected entry point ${hex(entry)}`);
-  }
+  return live;
 }
 
 function rpc(world: World, method: string, params: any): unknown {
@@ -307,26 +409,19 @@ function rpc(world: World, method: string, params: any): unknown {
     case 'starknet_getNonce': return '0x0';
     case 'starknet_blockNumber':
       return 100;
-    case 'starknet_getClassHashAt':
-      if (!world.deployed) throw { code: 20, message: 'Contract not found' };
-      return CLASS_HASH;
+    case 'starknet_getClassHashAt': {
+      const address = String(params.contract_address ?? params[1] ?? params[0]);
+      if (world.classHashUnreadable) throw { code: -32000, message: 'fake chain: the node is unavailable' };
+      if (!deployedAt(world, address) || (world.onlyDeployed && BigInt(address) !== BigInt(world.onlyDeployed))) throw { code: 20, message: 'Contract not found' };
+      return same(address, LEGACY_ACCOUNT) ? LEGACY_CLASS_HASH : CLASS_HASH;
+    }
     case 'starknet_call': {
       const request = params.request ?? params[0];
       if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
       return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
     }
-    case 'starknet_getStorageAt': {
-      // The PendingOps storage the reader reads directly: the generation, and the live pointer
-      // per (kind, payload), which names the op proposed last for it until it executes or is cancelled.
-      const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
-      if (!isAccount(contract)) return '0x0';
-      if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
-      let live = '0x0';
-      for (const [opId, op] of world.pendingOps) {
-        if (BigInt(pendingLiveStorageKey(op.kind, op.payload)) === key && !op.executed && !op.cancelled) live = opId;
-      }
-      return live;
-    }
+    case 'starknet_getStorageAt':
+      return storageAt(world, params);
     case 'starknet_getTransactionStatus':
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
     case 'starknet_getTransactionReceipt':
@@ -366,80 +461,125 @@ function outsideSignature(calldata: string[]): string[] {
   return calldata.slice(at + 1, at + 1 + Number(BigInt(calldata[at]!)));
 }
 
-function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
+/** The network takes the transaction the relayer left pending (`sponsorUncertain: 'pending'`). */
+export function landPending(world: World) {
+  const pending = world.pendingSponsored;
+  if (!pending) throw new Error('nothing pending');
+  world.pendingSponsored = undefined;
+  applySponsored(world, pending.calls, pending.account);
+  world.usedNonces.add(pending.nonce);
+}
+
+/** What a sponsored call does to the world, by the account entry point it calls. */
+const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
+  ['add_or_update_scoped_session_key', (world, data) => {
+    const scope = [];
+    for (let i = 0; i < Number(BigInt(data[4]!)); i++) scope.push({ to: BigInt(data[5 + 2 * i]!), selector: BigInt(data[6 + 2 * i]!) });
+    world.sessions.set(hex(BigInt(data[0]!)), {
+      validUntil: BigInt(data[1]!),
+      maxCalls: BigInt(data[2]!),
+      maxFee: BigInt(data[3]!),
+      scope,
+      policies: new Map(),
+    });
+  }],
+  ['set_spending_policy', (world, data) => {
+    const [low, high, windowLow, windowHigh] = data.slice(2, 6).map((felt) => BigInt(felt));
+    world.sessions.get(hex(BigInt(data[0]!)))?.policies.set(BigInt(data[1]!), {
+      maxPerCall: (high! << 128n) + low!,
+      maxPerWindow: (windowHigh! << 128n) + windowLow!,
+      windowSeconds: BigInt(data[6]!),
+    });
+  }],
+  ['revoke_session_key', (world, data) => {
+    world.sessions.delete(hex(BigInt(data[0]!)));
+  }],
+  ['revoke_all_sessions', (world) => {
+    world.epoch += 1;
+    world.sessions.clear();
+  }],
+  ['remove_owner', (world, data) => {
+    world.owners = world.owners.filter((o) => !same(o, data[0]!));
+    world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), data[0]!));
+    ownersChanged(world);
+  }],
+  ['propose_add_guardian', (world, data) => {
+    const [kind, length] = [hex(BigInt(data[0]!)), Number(BigInt(data[1]!))];
+    const pubkey = data.slice(2, 2 + length).map((f) => hex(BigInt(f)));
+    const weight = Number(BigInt(data[2 + length]!));
+    propose(world, hex(BigInt(guardianOpId({ add: { kind, pubkey, weight } }, world.proposalCount))), 'ADD_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('add'), ownerCommitment(kind, pubkey), hex(weight)]));
+  }],
+  ['execute_add_guardian', (world, data) => {
+    const [kind, length] = [hex(BigInt(data[1]!)), Number(BigInt(data[2]!))];
+    const pubkey = data.slice(3, 3 + length).map((f) => hex(BigInt(f)));
+    executeOp(world, hex(BigInt(data[0]!)));
+    // The first empty slot, as execute_add_guardian picks it.
+    const slot = world.guardians.findIndex((g) => !g);
+    world.guardians[slot === -1 ? world.guardians.length : slot] = { kind, pubkey, weight: Number(BigInt(data[3 + length]!)) };
+    if (world.guardianThreshold === 0) world.guardianThreshold = 1;
+    if (world.pendingRecovery) world.pendingRecovery.active = false;
+  }],
+  ['propose_remove_guardian', (world, data) => {
+    const id = Number(BigInt(data[0]!));
+    const g = world.guardians[id]!;
+    propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
+  }],
+  ['execute_remove_guardian', (world, data) => {
+    executeOp(world, hex(BigInt(data[0]!)));
+    // The slot is emptied, the others stay where they are (execute_remove_guardian).
+    world.guardians[Number(BigInt(data[1]!))] = undefined;
+    world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
+  }],
+  ['propose_guardian_threshold', (world, data) => {
+    const t = Number(BigInt(data[0]!));
+    propose(world, hex(BigInt(guardianOpId({ threshold: t }, world.proposalCount))), 'GUARDIAN_THRESHOLD', hash.computePoseidonHashOnElements([shortStringFelt('threshold'), hex(t)]));
+  }],
+  ['execute_guardian_threshold', (world, data) => {
+    executeOp(world, hex(BigInt(data[0]!)));
+    world.guardianThreshold = Number(BigInt(data[1]!));
+    if (world.pendingRecovery) world.pendingRecovery.active = false;
+  }],
+  ['cancel_guardian_recovery', (world, data) => {
+    if (!world.pendingRecovery?.active) throw new Error('cancel_guardian_recovery: nothing pending');
+    world.pendingRecovery.active = false;
+    world.recoveryNonce += 1;
+  }],
+  ['add_owner_of_kind', (world, data) => {
+    // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
+    // the acceptance hash; the fake records the owner and checks the shape, as the account would
+    // have checked the signature.
+    const length = Number(BigInt(data[1]!));
+    const pubkey = data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
+    const acceptance = data.slice(3 + length);
+    if (Number(BigInt(data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
+    world.kindOwners.push({ kind: hex(BigInt(data[0]!)), pubkey });
+    ownersChanged(world);
+  }],
+];
+
+/** Runs the calls of an outside execution from `from` (the account that signed it) on the fake chain. */
+function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>, from?: string) {
   for (const call of calls) {
-    if (call.selector === selector('add_or_update_scoped_session_key')) {
-      const scope = [];
-      for (let i = 0; i < Number(BigInt(call.data[4]!)); i++) scope.push({ to: BigInt(call.data[5 + 2 * i]!), selector: BigInt(call.data[6 + 2 * i]!) });
-      world.sessions.set(hex(BigInt(call.data[0]!)), {
-        validUntil: BigInt(call.data[1]!),
-        maxCalls: BigInt(call.data[2]!),
-        maxFee: BigInt(call.data[3]!),
-        scope,
-        policies: new Map(),
-      });
-    } else if (call.selector === selector('set_spending_policy')) {
-      const [low, high, windowLow, windowHigh] = call.data.slice(2, 6).map((felt) => BigInt(felt));
-      world.sessions.get(hex(BigInt(call.data[0]!)))?.policies.set(BigInt(call.data[1]!), {
-        maxPerCall: (high! << 128n) + low!,
-        maxPerWindow: (windowHigh! << 128n) + windowLow!,
-        windowSeconds: BigInt(call.data[6]!),
-      });
-    } else if (call.selector === selector('revoke_session_key')) {
-      world.sessions.delete(hex(BigInt(call.data[0]!)));
-    } else if (call.selector === selector('revoke_all_sessions')) {
-      world.epoch += 1;
-      world.sessions.clear();
-    } else if (call.selector === selector('remove_owner')) {
-      world.owners = world.owners.filter((o) => !same(o, call.data[0]!));
-      world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), call.data[0]!));
-      ownersChanged(world);
-    } else if (call.selector === selector('propose_add_guardian')) {
-      const [kind, length] = [hex(BigInt(call.data[0]!)), Number(BigInt(call.data[1]!))];
-      const pubkey = call.data.slice(2, 2 + length).map((f) => hex(BigInt(f)));
-      const weight = Number(BigInt(call.data[2 + length]!));
-      propose(world, hex(BigInt(guardianOpId({ add: { kind, pubkey, weight } }, world.proposalCount))), 'ADD_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('add'), ownerCommitment(kind, pubkey), hex(weight)]));
-    } else if (call.selector === selector('execute_add_guardian')) {
-      const [kind, length] = [hex(BigInt(call.data[1]!)), Number(BigInt(call.data[2]!))];
-      const pubkey = call.data.slice(3, 3 + length).map((f) => hex(BigInt(f)));
-      executeOp(world, hex(BigInt(call.data[0]!)));
-      // The first empty slot, as execute_add_guardian picks it.
-      const slot = world.guardians.findIndex((g) => !g);
-      world.guardians[slot === -1 ? world.guardians.length : slot] = { kind, pubkey, weight: Number(BigInt(call.data[3 + length]!)) };
-      if (world.guardianThreshold === 0) world.guardianThreshold = 1;
-      if (world.pendingRecovery) world.pendingRecovery.active = false;
-    } else if (call.selector === selector('propose_remove_guardian')) {
-      const id = Number(BigInt(call.data[0]!));
-      const g = world.guardians[id]!;
-      propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
-    } else if (call.selector === selector('execute_remove_guardian')) {
-      executeOp(world, hex(BigInt(call.data[0]!)));
-      // The slot is emptied, the others stay where they are (execute_remove_guardian).
-      world.guardians[Number(BigInt(call.data[1]!))] = undefined;
-      world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
-    } else if (call.selector === selector('propose_guardian_threshold')) {
-      const t = Number(BigInt(call.data[0]!));
-      propose(world, hex(BigInt(guardianOpId({ threshold: t }, world.proposalCount))), 'GUARDIAN_THRESHOLD', hash.computePoseidonHashOnElements([shortStringFelt('threshold'), hex(t)]));
-    } else if (call.selector === selector('execute_guardian_threshold')) {
-      executeOp(world, hex(BigInt(call.data[0]!)));
-      world.guardianThreshold = Number(BigInt(call.data[1]!));
-      if (world.pendingRecovery) world.pendingRecovery.active = false;
-    } else if (call.selector === selector('cancel_guardian_recovery')) {
-      if (!world.pendingRecovery?.active) throw new Error('cancel_guardian_recovery: nothing pending');
-      world.pendingRecovery.active = false;
-      world.recoveryNonce += 1;
-    } else if (call.selector === selector('add_owner_of_kind')) {
-      // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
-      // the acceptance hash; the fake records the owner and checks the shape, as the account would
-      // have checked the signature.
-      const length = Number(BigInt(call.data[1]!));
-      const pubkey = call.data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
-      const acceptance = call.data.slice(3 + length);
-      if (Number(BigInt(call.data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
-      world.kindOwners.push({ kind: hex(BigInt(call.data[0]!)), pubkey });
-      ownersChanged(world);
+    if (isAccount(call.to)) {
+      SPONSORED_ENTRIES.find(([name]) => selector(name) === call.selector)?.[1](world, call.data);
+    } else if (world.tokens.has(BigInt(call.to)) && call.selector === selector('transfer') && from) {
+      // A token transfer from the account, as a move to a new account makes them.
+      transferToken(world, BigInt(call.to), BigInt(from), call.data);
     }
+    // A site's own call (a game move) changes nothing the fake tracks.
   }
+}
+
+/** ERC20 `transfer(to, amount)` out of `from`, over the world's balances. */
+function transferToken(world: World, token: bigint, from: bigint, data: string[]) {
+  const [to, low, high] = data.map((felt) => BigInt(felt)) as [bigint, bigint, bigint];
+  const amount = (high << 128n) | low;
+  const holders = world.balances.get(token) ?? new Map<bigint, bigint>();
+  const held = holders.get(from) ?? 0n;
+  if (held < amount) throw new Error('ERC20: insufficient balance');
+  holders.set(from, held - amount);
+  holders.set(to, (holders.get(to) ?? 0n) + amount);
+  world.balances.set(token, holders);
 }
 
 /** Records a timelocked proposal the way the account's PendingOps does, 48 h unless the world says the timelock has elapsed. */
@@ -458,6 +598,47 @@ function executeOp(world: World, opId: string) {
 const cors = { 'access-control-allow-origin': KEYCHAIN, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' };
 const json = (route: Route, body: unknown, status = 200, headers: Record<string, string> = {}) =>
   route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+
+/** The guardian recovery route's `initiate`: the approvals reach the threshold, and a recovery starts. */
+function initiateGuardianRecovery(world: World, route: Route, body: any) {
+  // parseGuardianRecovery refuses a guardian named twice before anything else.
+  const ids = (body.approvals as { guardianId: number }[]).map((a) => a.guardianId);
+  if (new Set(ids).size !== ids.length) return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
+  const weight = (body.approvals as { guardianId: number; signature: string[] }[]).reduce((n, a) => n + (world.guardians[a.guardianId]?.weight ?? 0), 0);
+  if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+  if (world.initiationHeld) {
+    world.initiationHeld = false;
+    world.heldInitiation = body;
+    return json(route, { error: 'BAD_GATEWAY' }, 502);
+  }
+  startRecovery(world, body);
+  if (world.initiationAnswerLost) {
+    world.initiationAnswerLost = false;
+    return json(route, { error: 'BAD_GATEWAY' }, 502);
+  }
+  return json(route, { transaction_hash: '0xccc' });
+}
+
+/** The guardian recovery route's `clear`: a recovery past its finalize window ends. */
+function clearGuardianRecovery(world: World, route: Route, now: number) {
+  const r = world.pendingRecovery;
+  if (!r?.active || now <= r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+  r.active = false;
+  world.recoveryNonce += 1;
+  return json(route, { transaction_hash: '0xeee' });
+}
+
+/** The guardian recovery route's `finalize`: inside the window, the new owner is added. */
+function finalizeGuardianRecovery(world: World, route: Route, body: any, now: number) {
+  const r = world.pendingRecovery;
+  if (!r?.active || r.readyAt > now || now > r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+  r.active = false;
+  world.recoveryNonce += 1;
+  if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));
+  else world.kindOwners.push({ kind: hex(BigInt(body.newKind)), pubkey: body.newPubkey.map((f: string) => hex(BigInt(f))) });
+  ownersChanged(world);
+  return json(route, { transaction_hash: '0xddd' });
+}
 
 /**
  * The registry's check of a request, as the protocol describes it: a fresh timestamp, and
@@ -514,11 +695,13 @@ export async function installFakes(context: BrowserContext, world: World) {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     world.pepperRequests.push(route.request().postDataJSON());
     if (world.pepperDown) return json(route, { error: 'unavailable' }, 503, cors);
-    return json(route, { pepper: PEPPER, key_version: 1 }, 200, cors);
+    return json(route, { pepper: world.pepper ?? PEPPER, key_version: 1 }, 200, cors);
   });
 
   await context.route(`${KEYCHAIN}/api/deploy/authenticated`, async route => {
     const r = route.request().postDataJSON();
+    // The backend never deploys an account of a legacy class (LEGACY_CLASS_NOT_DEPLOYABLE).
+    if (same(String(r.account), LEGACY_ACCOUNT)) return json(route, { error: 'LEGACY_CLASS_NOT_DEPLOYABLE' }, 400);
     world.deployed = true;
     return json(route, {jobId:r.jobId}, 202);
   });
@@ -526,11 +709,31 @@ export async function installFakes(context: BrowserContext, world: World) {
   await context.route(`${KEYCHAIN}/api/relay`, async (route) => {
     const request = route.request().postDataJSON();
     world.recoverRequests.push(request);
-    world.deployed = true;
-    world.owners.push(request.newPubkey);
-    ownersChanged(world);
+    // The same key may already own the account (a move keeps the device key): no second slot.
+    const owners = starkOwnersOf(world, String(request.account));
+    if (same(String(request.account), LEGACY_ACCOUNT)) {
+      if (!owners.some((owner) => same(owner, request.newPubkey))) owners.push(request.newPubkey);
+      world.legacyDeployed = true;
+      world.legacyAnchor += 1n;
+    } else if (!owners.some((owner) => same(owner, request.newPubkey))) {
+      world.deployed = true;
+      // A full set: the account replaces the owner `get_owners` lists first (`_add` in owners.cairo).
+      if (slots(world).length >= MAX_OWNERS) {
+        if (world.owners.length) world.owners.shift();
+        else world.kindOwners.shift();
+      }
+      world.owners.push(request.newPubkey);
+      ownersChanged(world);
+    } else {
+      world.deployed = true;
+      ownersChanged(world);
+    }
     return json(route, { jobId: request.jobId }, 202);
   });
+
+  await context.route(`${KEYCHAIN}/api/health/api`, async (route) =>
+    json(route, { ok: true, chain: 'SN_SEPOLIA', deploys: true, sponsor: true, wallet: world.walletChangesPaid ?? true, proving: 'browser' }),
+  );
 
   await context.route(`${KEYCHAIN}/api/recover/status`, async (route) => {
     return json(route, { status: 'succeeded', result: { transaction_hash: '0xaaa' } });
@@ -538,15 +741,31 @@ export async function installFakes(context: BrowserContext, world: World) {
 
   await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
     const request = route.request().postDataJSON();
+    // The page that asked may close after the request reaches the relayer.
+    const reply = (body: unknown, status = 200) => json(route, body, status).catch(() => {});
     if (world.sponsorError) {
       const error = world.sponsorError;
       world.sponsorError = undefined;
-      return json(route, { error }, 400);
+      return reply({ error }, 400);
     }
+    const uncertain = world.sponsorUncertain;
+    world.sponsorUncertain = undefined;
+    const nonce = hex(BigInt(request.calldata[1]));
     const calls = outsideCalls(request.calldata);
-    world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, calls, signature: outsideSignature(request.calldata) });
-    applySponsored(world, calls);
-    return json(route, { transaction_hash: '0xbbb' });
+    world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, nonce, calls, signature: outsideSignature(request.calldata) });
+    if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
+    if (uncertain === 'dropped') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    if (uncertain === 'pending') {
+      world.pendingSponsored = { nonce, calls, account: request.account };
+      return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    }
+    if (world.pendingSponsored?.nonce === nonce) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
+    // The account takes a nonce once; the relayer's preflight sees the second use revert, as the chain would.
+    if (world.usedNonces.has(nonce)) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
+    applySponsored(world, calls, request.account);
+    world.usedNonces.add(nonce);
+    if (uncertain === 'applied') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    return reply({ transaction_hash: '0xbbb' });
   });
 
   // The backend's guardian recovery route: anyone's call, relayed; the fake account checks the
@@ -555,41 +774,9 @@ export async function installFakes(context: BrowserContext, world: World) {
     const body = route.request().postDataJSON();
     world.guardianRecoveryRequests.push(body);
     const now = Math.floor(Date.now() / 1000);
-    if (body.action === 'initiate') {
-      // parseGuardianRecovery refuses a guardian named twice before anything else.
-      const ids = (body.approvals as { guardianId: number }[]).map((a) => a.guardianId);
-      if (new Set(ids).size !== ids.length) return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
-      const weight = (body.approvals as { guardianId: number; signature: string[] }[]).reduce((n, a) => n + (world.guardians[a.guardianId]?.weight ?? 0), 0);
-      if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      if (world.initiationHeld) {
-        world.initiationHeld = false;
-        world.heldInitiation = body;
-        return json(route, { error: 'BAD_GATEWAY' }, 502);
-      }
-      startRecovery(world, body);
-      if (world.initiationAnswerLost) {
-        world.initiationAnswerLost = false;
-        return json(route, { error: 'BAD_GATEWAY' }, 502);
-      }
-      return json(route, { transaction_hash: '0xccc' });
-    }
-    if (body.action === 'clear') {
-      const r = world.pendingRecovery;
-      if (!r?.active || now <= r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      r.active = false;
-      world.recoveryNonce += 1;
-      return json(route, { transaction_hash: '0xeee' });
-    }
-    if (body.action === 'finalize') {
-      const r = world.pendingRecovery;
-      if (!r?.active || r.readyAt > now || now > r.readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
-      r.active = false;
-      world.recoveryNonce += 1;
-      if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));
-      else world.kindOwners.push({ kind: hex(BigInt(body.newKind)), pubkey: body.newPubkey.map((f: string) => hex(BigInt(f))) });
-      ownersChanged(world);
-      return json(route, { transaction_hash: '0xddd' });
-    }
+    if (body.action === 'initiate') return initiateGuardianRecovery(world, route, body);
+    if (body.action === 'clear') return clearGuardianRecovery(world, route, now);
+    if (body.action === 'finalize') return finalizeGuardianRecovery(world, route, body, now);
     return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
   });
 
@@ -648,3 +835,10 @@ export async function installApp(context: BrowserContext, origin: string) {
 }
 
 export const selectorOf = selector;
+
+
+/** Opens the sign-in options for guardians and recovery files. */
+export async function moreWaysToSignIn(page: Page): Promise<void> {
+  const details = page.locator('details.more');
+  if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open))) await details.locator('summary').click();
+}

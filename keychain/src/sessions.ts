@@ -1,17 +1,50 @@
 // Sessions: the registry, and what the account says.
 import {
   KamuiReader,
+  KamuiServiceError,
   SPENDING_ENTRYPOINTS,
   type RegistryEntry,
   type RegistrySession,
   type ScopedCall,
 } from '../../sdk/src';
-import { loadUnrecordedSessions, saveUnrecordedSessions, type AccountRecord } from './vault';
+import { pendingUploads, queueSession, transitionUpload, type SessionUpload, type AccountRecord } from './vault';
 import type { Signing } from './owner';
+import { reconcileSubmissions } from './submissions';
 import type { Limit } from './tokens';
 import { sameFelt } from './ui';
 
 export const registryFor = (signing: Signing, _record: AccountRecord) => signing.registry();
+
+// Without Web Locks we can exclude duplicate uploads within the current tab only.
+const localUploads = new Set<bigint>();
+async function tryUpload(key: bigint, send: () => Promise<void>): Promise<void> {
+  if (navigator.locks) {
+    await navigator.locks.request(`kamui:upload:${key}`, { ifAvailable: true }, (lock) => lock ? send() : undefined);
+    return;
+  }
+  if (localUploads.has(key)) return;
+  localUploads.add(key);
+  try { await send(); } finally { localUploads.delete(key); }
+}
+
+// Allow only one send per key across tabs. A renewal can still be queued while a
+// previous approval waits for a signature. Leave it for the next visit in that case.
+async function upload(registry: ReturnType<typeof registryFor>, { session, revision }: SessionUpload, onFull?: () => void) {
+  await tryUpload(BigInt(session.publicKey), async () => {
+    if (!await transitionUpload(revision, 'start')) return;
+    try {
+      await registry.put(session);
+    } catch (error) {
+      const refused = (code: string) => error instanceof KamuiServiceError
+        ? error.service === 'registry' && error.code === code
+        : error instanceof Error && error.message.includes(code);
+      const current = await transitionUpload(revision, refused('SESSION_EXPIRED') ? 'expired' : 'failed');
+      if (current && refused('REGISTRY_FULL')) onFull?.();
+      return;
+    }
+    await transitionUpload(revision, 'registered');
+  });
+}
 
 /**
  * Records an approved session in the registry, so it can be listed and revoked later. It never
@@ -23,10 +56,8 @@ export const registryFor = (signing: Signing, _record: AccountRecord) => signing
  */
 export async function recordSession(signing: Signing, record: AccountRecord, session: RegistrySession): Promise<void> {
   try {
-    const others = (await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey));
-    await saveUnrecordedSessions([...others, session]);
-    await registryFor(signing, record).put(session);
-    await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey)));
+    const entry = await queueSession(session);
+    await upload(registryFor(signing, record), entry);
   } catch {
     // Still in this device's storage, unless storing it is what failed.
   }
@@ -38,12 +69,44 @@ export async function recordSession(signing: Signing, record: AccountRecord, ses
  */
 export async function recordedOrigin(signing: Signing, record: AccountRecord, publicKey: string): Promise<string | null> {
   try {
-    const waiting = (await loadUnrecordedSessions()).find((session) => sameFelt(session.publicKey, publicKey));
-    if (waiting) return waiting.origin;
+    const waiting = (await pendingUploads()).find(({ session }) => sameFelt(session.publicKey, publicKey));
+    if (waiting) return waiting.session.origin;
     const listed = await registryFor(signing, record).list();
     return listed.find((entry) => sameFelt(entry.publicKey, publicKey))?.origin ?? null;
   } catch {
     return null;
+  }
+}
+
+/** A live session recorded for a site, as the approval page names it. `calls` is what the record claims. */
+export type RecordedLiveSession = { publicKey: string; validUntil: number; calls: ScopedCall[] };
+
+/**
+ * The live sessions recorded for `origin` on this account, other than the key `except`: this
+ * device's own records and, when this owner is a device key, the registry's. A passkey owner
+ * would have to sign the registry request, and a passkey prompt before the request is even shown
+ * is not worth a line of text, so for one only this device's records are read. Each record is
+ * checked against the account. Never throws; a registry that cannot be reached adds nothing.
+ */
+export async function recordedSessionsFor(signing: Signing, record: AccountRecord, reader: KamuiReader, origin: string, except: string): Promise<RecordedLiveSession[]> {
+  try {
+    const waiting = (await pendingUploads()).map(({ session }) => session);
+    const listed: RegistrySession[] = signing.owner.kind === 'STARK' ? await registryFor(signing, record).list().catch(() => []) : [];
+    const seen = new Set<string>();
+    const claimed = [...waiting, ...listed].filter((session) => {
+      const key = BigInt(session.publicKey).toString();
+      if (session.origin !== origin || sameFelt(session.publicKey, except) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const data = await Promise.all(claimed.map((session) => reader.session(session.publicKey)));
+    const now = Math.floor(Date.now() / 1000);
+    return claimed.flatMap((session, index) => {
+      const live = data[index]!;
+      return live.exists && live.validUntil >= now ? [{ publicKey: session.publicKey, validUntil: live.validUntil, calls: session.calls }] : [];
+    });
+  } catch {
+    return [];
   }
 }
 
@@ -106,8 +169,9 @@ async function readLiveSession(reader: KamuiReader, claimed: RegistrySession): P
  * called, possibly after this returns, if the registry has no room for one.
  */
 export async function loadSessions(signing: Signing, record: AccountRecord, reader: KamuiReader, onFull: () => void): Promise<{ sessions: LiveSession[]; registryReachable: boolean }> {
+  await reconcileSubmissions(record, reader);
   const registry = registryFor(signing, record);
-  const waiting = await loadUnrecordedSessions();
+  const waiting = await pendingUploads();
   let listed: RegistryEntry[] = [];
   let registryReachable = true;
   try {
@@ -117,14 +181,17 @@ export async function loadSessions(signing: Signing, record: AccountRecord, read
   }
 
   // This device's own record of a session wins over the registry's.
-  const isWaiting = (publicKey: string) => waiting.some((session) => sameFelt(session.publicKey, publicKey));
-  const claimed: RegistrySession[] = [...waiting, ...listed.filter((entry) => !isWaiting(entry.publicKey))];
+  const isWaiting = (publicKey: string) => waiting.some(({ session }) => sameFelt(session.publicKey, publicKey));
+  const claimed: RegistrySession[] = [...waiting.map((entry) => entry.session), ...listed.filter((entry) => !isWaiting(entry.publicKey))];
   const read = await Promise.all(claimed.map((session) => readLiveSession(reader, session)));
   const sessions = read.filter((session): session is LiveSession => session !== null);
   const isLive = (publicKey: string) => sessions.some((session) => sameFelt(session.publicKey, publicKey));
 
-  const stillWaiting = waiting.filter((session) => isLive(session.publicKey));
-  if (stillWaiting.length !== waiting.length) await saveUnrecordedSessions(stillWaiting);
+  const stillWaiting: SessionUpload[] = [];
+  for (const entry of waiting) {
+    if (isLive(entry.session.publicKey)) stillWaiting.push(entry);
+    else await transitionUpload(entry.revision, 'revoked');
+  }
 
   if (registryReachable) {
     // Tidy the registry without holding the page up. Whatever fails is tried on the next visit.
@@ -132,19 +199,7 @@ export async function loadSessions(signing: Signing, record: AccountRecord, read
       for (const entry of listed) {
         if (!isLive(entry.publicKey)) await registry.remove(entry.publicKey).catch(() => {});
       }
-      for (const session of stillWaiting) {
-        let settled = false;
-        try {
-          await registry.put(session);
-          settled = true;
-        } catch (error) {
-          // The registry will never take a session that has expired. A full registry may take
-          // it later; until then it stays in this device's storage, and the page says so.
-          if ((error as Error).message.includes('SESSION_EXPIRED')) settled = true;
-          else if ((error as Error).message.includes('REGISTRY_FULL')) onFull();
-        }
-        if (settled) await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey))).catch(() => {});
-      }
+      for (const entry of stillWaiting) await upload(registry, entry, onFull).catch(() => {});
     })();
   }
   return { sessions, registryReachable };

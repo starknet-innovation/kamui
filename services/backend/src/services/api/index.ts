@@ -18,21 +18,24 @@
 // Run: bun run service:api. Settings: .env.example.
 
 import { Account } from 'starknet';
-import { accountClassHash, env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
+import { env, exitOnWrongChain, makeProvider, resolveChain, servedAccountClasses } from '../../env';
 import { JwksCache } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
 import { log } from '../../log';
 import { fetchWithTimeout } from '../../net';
 import { loadRuntimeSecretFiles, secretSource } from '../../secrets';
 import { pepperSettings } from '../recovery/pepper';
-import { openBackendStorage } from '../../storage/backend-storage';
+import { openBackendStorage, recoveryBinding } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
-import { mainnetStartupRefusal } from '@kamui/shared/class-registry';
+import { sameClass, sweepTokens, type AccountClasses } from '@kamui/shared/account-classes';
+import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
+import { walletFeeMargins } from '../recovery/fees';
+import { sessionCeilings } from '../recovery/management/sessions';
 import { buildApp, metricsResponse, parseLimits } from './app';
 import { gcpKmsRelayerSigner, parseRelayerSigner, relayerStartupEvent } from '../../kms/relayer-signer';
 
@@ -63,27 +66,59 @@ function loadPresetsFor(policy: FundingPolicy, chain: string): SponsoredPresets 
   return presets;
 }
 
+
+/**
+ * On mainnet the class decides the registry (class-registry.ts): a registry setting that names
+ * another one would have the gate and the watcher check a registry the accounts do not trust, a
+ * class the table does not know cannot be checked, and an issuer whose keys the registry does not
+ * hold would accept sign-ins that never prove. Each exits.
+ */
+function exitOnMainnetClassRefusal(chain: string, classes: AccountClasses) {
+  const settings = {
+    SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
+    SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
+  };
+  const refusals: [string, 'current' | 'legacy', ReturnType<typeof mainnetStartupRefusal>][] = [
+    // The registry settings describe the current class's registry: they must agree with it.
+    [classes.current, 'current', mainnetStartupRefusal(classes.current, settings)],
+    // A legacy class proves against the registry its own entry pins, not the configured one; it
+    // only has to be in the table. The proof class 0x10af trusts the test registry, and listing
+    // it as legacy must not stop a deployment whose current class trusts the Foundation's.
+    ...classes.legacy.map((classHash): [string, 'legacy', ReturnType<typeof mainnetStartupRefusal>] => [classHash, 'legacy', mainnetLegacyClassRefusal(classHash)]),
+  ];
+  for (const [classHash, role, refusal] of refusals) {
+    if (refusal) {
+      log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain, class: classHash, role });
+      process.exit(1);
+    }
+  }
+  // An issuer whose keys the current class's registry does not hold (class-registry.ts
+  // `issuers`) would accept sign-ins that fail to prove, possibly after a paid deploy.
+  const issuerSetting = mainnetIssuerRefusal(classes.current, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID });
+  if (issuerSetting) { log('error', 'class_issuer_unavailable', { setting: issuerSetting, chain }); process.exit(1); }
+}
+
+/** The classes configured for the chain, or exit: unset current class, or a malformed legacy list. */
+function servedClassesOrExit(chain: string): AccountClasses {
+  try { return servedAccountClasses(chain); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    log('error', /not set/.test(message) ? 'account_class_unset' : 'account_class_list_invalid', { chain });
+    process.exit(1);
+  }
+}
+
 async function main(): Promise<void> {
   try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
   try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
-  const provider = makeProvider();
+  // A definite admission refusal can release a debit only after a single broadcast attempt.
+  const provider = makeProvider({ singleAttemptInvoke: true });
   // Kamui: with CHAIN_ID set the api starts without the RPC and checks the chain in the background.
   const { chain, chainId, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
-  // On mainnet the class decides the registry (class-registry.ts): a registry setting that names
-  // another one would have the gate and the watcher check a registry the accounts do not trust, and
-  // a class the table does not know (say, newly declared but not yet added) cannot be checked.
-  if (chain === 'SN_MAIN') {
-    let refusal: ReturnType<typeof mainnetStartupRefusal>;
-    try {
-      refusal = mainnetStartupRefusal(accountClassHash(chain), {
-        SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
-        SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
-      });
-    } catch { log('error', 'account_class_unset', { chain }); process.exit(1); }
-    if (refusal) { log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain }); process.exit(1); }
-  }
+  const classes = servedClassesOrExit(chain);
+  if (chain === 'SN_MAIN') exitOnMainnetClassRefusal(chain, classes);
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
   if (governanceFlag === 'true') {
@@ -117,18 +152,20 @@ async function main(): Promise<void> {
     assertPaidAvailable: () => assertRestoreReady(process.env),
     chain,
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
-    classHash: accountClassHash(chain),
+    classHash: classes.current,
+    knownClassHashes: classes.known,
     audiences: {
       'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
       ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID } : {}),
     },
+    registryAddress: chain === 'SN_MAIN' ? mainnetClassRegistry(classes.current)?.registry : undefined,
     deploysPerHour: number('DEPLOYS_PER_HOUR', 30),
     pepper: pepperSettings(chain, process.env.PEPPER_SERVICE_URL),
     jwks: new JwksCache(),
     limiter,
   };
   const rotatorUrl = process.env.ROTATOR_URL ?? 'http://localhost:3001';
-  const storage = await openBackendStorage(process.env, `${chainId}:${ctx.classHash}`, () => {
+  const storage = await openBackendStorage(process.env, recoveryBinding(chainId, classes), () => {
     log('error', 'postgres_writer_lease_lost');
     process.exit(1);
   }).catch((e) => {
@@ -170,8 +207,9 @@ async function main(): Promise<void> {
     admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
-    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
-    registry: { provider, classHash: ctx.classHash, chainId, store },
+    // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
+    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env) },
+    registry: { provider, classHash: ctx.classHash, knownClassHashes: ctx.knownClassHashes, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),
     // TRUST_PROXY=true is the pepper service's spelling of one trusted proxy.

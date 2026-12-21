@@ -1,6 +1,8 @@
 # Owners
 
-An owner is who may act as the account: send its transactions, approve and revoke sessions, add and remove other owners, sign messages in its name. An account has up to five owners. Each one is a pair `(kind, pubkey)`: the kind says which verifier class checks its signatures, the key is what that verifier checks them against. Any change of owners revokes every session on the account; your app learns about it as described in [Sessions](/guide/sessions#being-told-when-it-ends).
+An owner is who may act as the account: send its transactions, approve and revoke sessions, add and remove other owners, sign messages in its name. An account has up to five owners. A Google or Apple sign-in on a new device adds that device's key, and when the account already has five owners it replaces the oldest one, whatever its kind; the keychain reads the owners first, names the one that would go and asks before the device is added. Each one is a pair `(kind, pubkey)`: the kind says which verifier class checks its signatures, the key is what that verifier checks them against. Any change of owners revokes every session on the account; your app learns about it as described in [Sessions](/guide/sessions#being-told-when-it-ends).
+
+When all five slots are taken, a completed guardian recovery also replaces the owner that was added first, whatever its kind, and the keychain does not ask first, because anyone can finalize a recovery; adding a passkey or a wallet from the keychain's account page is refused instead, until an owner is removed. Users should remove the device keys they no longer use.
 
 Most apps never touch owners: they hold a session key and let the keychain deal with the rest. Read on if you show who owns an account, verify owner-signed messages, or let a user act as an owner from your own page (a passkey, a Starknet wallet).
 
@@ -13,7 +15,11 @@ Most apps never touch owners: they hold a session key and let the keychain deal 
 | `STARK_SNIP12` | A Starknet wallet (Ready, Braavos) | `[stark_pubkey, wallet_address]` | `[r, s]` over the SNIP-12 `Approval` typed data |
 | `EIP191_SECP256K1` | An Ethereum wallet (MetaMask, Rabby, Coinbase Wallet) through `personal_sign` | `[x_low, x_high, y_low, y_high]` | `[r_low, r_high, s_low, s_high, y_parity]` over the EIP-191 digest of the hash |
 
-The verifier for each kind is pinned in the account class; `KamuiReader.verifierClass(kind)` returns it, `0` for an unknown kind. `OWNER_KINDS` holds the four short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet", "Ethereum wallet".
+The verifier for each kind is pinned in the account class; `KamuiReader.verifierClass(kind)` returns it, `0` for an unknown kind. `OWNER_KINDS` holds the four short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet", "Ethereum wallet". The four kinds are fixed per class: a new kind means a new account class, and an account keeps the class it was deployed with.
+
+### The sign-in is an owner too
+
+The Google account a user signed in with stays able to add an owner for the account's whole life: a fresh login for the account's own keychain adds the signing-in device's key at once, with no delay and no confirmation from the owners already there. Passkeys and wallets added as owners do not restrict that path. Every owner on this page protects a user against losing a device; none of them protects against losing the Google account. See [What a Kamui account trusts](/guide/limitations#what-a-kamui-account-trusts).
 
 ## The envelope
 
@@ -73,7 +79,7 @@ An Ethereum wallet owns an account with its uncompressed secp256k1 point. The wa
 
 <<< @/snippets/owners/evm.ts
 
-From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. Current account classes pin the verifier. Older accounts can use Ethereum wallets if the verifier was enabled through their registry. If it is missing, adding an Ethereum owner or guardian through the keychain requires moving to a new Kamui account with EIP-191 support. Existing accounts keep their original class.
+From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. The verifier classes are pinned in the account class when it is compiled; there is no registry or proposal that can add a kind to an account once it is deployed. An account whose class lacks the EIP-191 verifier cannot gain it: adding an Ethereum owner or guardian then means a new Kamui account of a class that has it. Existing accounts keep their original class; [Account classes](/guide/account-classes) describes the move.
 
 Signing uses `personal_sign` (kind `EIP191_SECP256K1`), which hashes our 32-byte hash behind the `\x19Ethereum Signed Message:\n32` prefix; the wallet shows that hash as hex, so the owner approves an opaque value, as with a Starknet wallet. The verifier recomputes the digest on chain from the hash the account passes it, recovers the point from `[r, s, y_parity]` and compares it with the stored one; `s` is folded to low form by `parseEvmSignature` before it leaves the page.
 

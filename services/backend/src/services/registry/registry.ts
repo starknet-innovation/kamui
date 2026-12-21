@@ -23,12 +23,13 @@ import { RpcError, hash, uint256 } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
+import { readServedClass } from '../recovery/account-class';
 import type { RecoverContext } from '../recovery/recover';
 import type { ListedSession, RegistryStorage, StoredSession } from './store';
 import { shortStringFelt } from '../../short-string';
 
 export type RegistryAction = 'put' | 'list' | 'remove';
-export type RegistryContext = Pick<RecoverContext, 'provider' | 'classHash'> & {
+export type RegistryContext = Pick<RecoverContext, 'provider' | 'classHash' | 'knownClassHashes'> & {
   /** The chain id felt, as hex. Part of the signed message, so a signature for one network is useless on another. */
   chainId: string;
   store: RegistryStorage;
@@ -147,14 +148,8 @@ export async function authorise(body: Envelope, action: RegistryAction, subject:
   if (!isOwnerSignature(body.signature)) throw bad('BAD_SIGNATURE_FORMAT');
   if (Math.abs(now - body.timestamp) > MAX_CLOCK_SKEW_SECONDS) throw new HttpError(401, 'STALE_TIMESTAMP');
 
-  let classHash: string;
-  try {
-    classHash = await ctx.provider.getClassHashAt(body.account);
-  } catch (e) {
-    if (e instanceof RpcError && e.isType('CONTRACT_NOT_FOUND')) throw bad('ACCOUNT_NOT_DEPLOYED');
-    throw e;
-  }
-  if (BigInt(classHash) !== BigInt(ctx.classHash)) throw bad('WRONG_CLASS');
+  // ACCOUNT_NOT_DEPLOYED or WRONG_CLASS, as every account route answers them.
+  await readServedClass(ctx.provider, body.account, ctx);
 
   const message = registryMessageHash(ctx.chainId, body.account, action, body.timestamp, body.nonce, subject, content);
   let answer: string[];

@@ -6,7 +6,7 @@ The code on this page is type-checked against the SDK in CI. The full files are 
 
 ## Installation
 
-Install the SDK and `starknet`. Before the first npm release, install the SDK from a file as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
+Install the SDK and `starknet` ([Quickstart](/guide/quickstart#_1-add-the-sdk) has the package details).
 
 ::: code-group
 

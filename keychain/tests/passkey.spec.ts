@@ -6,7 +6,7 @@
 // class does.
 import { expect, test, type Page } from '@playwright/test';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginSignMessage, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
-import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
 
 const APP = 'http://localhost:5199';
@@ -25,7 +25,7 @@ test.describe('passkeys', () => {
   async function signInWithGoogle(page: Page) {
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
   }
 
   /** Answers the page's own confirmation. */
@@ -67,11 +67,14 @@ test.describe('passkeys', () => {
     const world = await setup(page);
     await signInWithGoogle(page);
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Add a passkey, so a cleared or lost browser' })).toBeVisible();
 
     // Add the passkey. The current device key sends add_owner_of_kind through wallet sponsorship.
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    // The checklist ticks the passkey off.
+    await expect(page.getByRole('listitem').filter({ hasText: 'A passkey is an owner of this account' })).toBeVisible();
     await expect(page.getByText('passkey', { exact: true })).toBeVisible();
     expect(world.kindOwners).toHaveLength(1);
     expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
@@ -84,17 +87,17 @@ test.describe('passkeys', () => {
     // A second registration from the same authenticator is excluded: nothing is added twice.
     await page.getByRole('button', { name: 'Add a passkey' }).click();
     await confirm(page, true);
-    await expect(page.locator('p.error')).toBeVisible();
+    await expect(page.getByRole('alert')).toBeVisible();
     expect(world.kindOwners).toHaveLength(1);
 
-    // Forget this device: the passkey stays an owner, and signs the user back in without a login.
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    // Sign out: the passkey stays an owner, and signs the user back in without a login.
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     const visits = world.issuerVisits;
     const recoveries = world.recoverRequests.length;
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
     await expect(page.getByText('You signed in with a passkey, so this device holds no recovery file.')).toBeVisible();
     expect(world.issuerVisits).toBe(visits);
@@ -133,31 +136,59 @@ test.describe('passkeys', () => {
   test('an authenticator that does not verify the user is refused before anything is sent', async ({ page }) => {
     const world = await setup(page, false);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     // Chrome refuses the request itself when `userVerification: 'required'` cannot be met; an
     // authenticator that answered anyway would be refused by the keychain's own flag check.
-    await expect(page.locator('p.error')).toContainText(/did not verify the user|not allowed/);
+    await expect(page.getByRole('alert')).toContainText(/did not confirm it was you|cancelled, or the passkey prompt timed out/);
     expect(world.kindOwners).toHaveLength(0);
     expect(world.sponsorRequests).toHaveLength(0);
-    await expect(page.getByRole('button', { name: 'Add a passkey and keep this device key' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' })).toBeEnabled();
   });
 
   test('a passkey that was removed from the account cannot sign in, and the page says so', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     // Another device removed the passkey meanwhile.
     world.kindOwners = [];
     world.anchor += 1n;
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.locator('p.error')).toContainText('not an owner of the account it names');
+    await expect(page.getByRole('alert')).toContainText('not an owner of the account it names');
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+  });
+
+  test('a stale sign-in tab does not store a passkey login over a device that signed in meanwhile', async ({ page, context }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    // Another tab signs this device in with Google while the first still offers "Use a passkey".
+    const fresh = await context.newPage();
+    await fresh.goto('/');
+    await fresh.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(fresh.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    expect(world.owners).toHaveLength(2); // the forgotten key stays an owner on chain, and the new one joins it
+
+    // The passkey ceremony runs, but the device key is kept: it is what this device signs with.
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    await expect(page.getByText('This device was already signed in from another tab. Nothing was changed.')).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    await expect(page.getByText('this passkey', { exact: true })).toHaveCount(0);
+    const keys = await vaultKeys(page);
+    expect(keys).toContain('device');
+    expect(keys).not.toContain('owner');
   });
 
   /** The keys in the vault's object store, so a test can see what the device keeps. */
@@ -221,26 +252,26 @@ test.describe('passkeys', () => {
     await signInWithGoogle(page);
     expect(await page.evaluate(() => PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())).toBe(false);
 
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.kindOwners).toHaveLength(1);
     expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
 
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
   });
 
   test('a device signed in with a synced passkey it never added still excludes that passkey from a new registration', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     // A browser that never added the passkey: it has no record of it, only the synced credential.
     await dropVaultKey(page, 'passkeys');
@@ -252,7 +283,7 @@ test.describe('passkeys', () => {
     const sent = world.sponsorRequests.length;
     await page.getByRole('button', { name: 'Add a passkey', exact: true }).click();
     await confirm(page, true);
-    await expect(page.locator('p.error')).toContainText(/InvalidState|exclude|already|registered/i);
+    await expect(page.getByRole('alert')).toContainText(/already registered|already an owner/i);
     expect(world.kindOwners).toHaveLength(1);
     expect(world.sponsorRequests).toHaveLength(sent);
 
@@ -266,11 +297,11 @@ test.describe('passkeys', () => {
   test('a passkey this device added to another account does not block a registration for this one', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     const first = world.kindOwners[0]!;
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
 
     // Another account (the fake chain serves one state at both addresses, so its owners are reset
@@ -279,10 +310,10 @@ test.describe('passkeys', () => {
     world.anchor += 1n;
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
     await expect(page.getByText(APPLE_ACCOUNT)).toBeVisible();
-    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByText('passkey', { exact: true })).toBeVisible();
-    await expect(page.locator('p.error')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
     expect(world.kindOwners).toHaveLength(1);
     expect(world.kindOwners[0]!.pubkey).not.toEqual(first.pubkey);
   });
@@ -290,7 +321,7 @@ test.describe('passkeys', () => {
   test('a passkey owner that takes a while to approve the registry request still gets the session list', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
+    await page.getByRole('button', { name: 'Replace this device\'s key with a passkey' }).click();
     await confirm(page, true);
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
 
@@ -313,6 +344,24 @@ test.describe('passkeys', () => {
     expect(world.registryRequests.slice(asked).some((request) => request.action === 'list')).toBe(true);
   });
 
+  test('with Kamui paying no fees for account changes, the page says so before a change is refused', async ({ page }) => {
+    const unpaid = 'Kamui is not paying the fees of changes to your account on this network for now, so adding a passkey, a wallet or a guardian, removing an owner and revoking a session are refused. Your account and its sessions keep working.';
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByText(unpaid)).toHaveCount(0);
+
+    world.walletChangesPaid = false;
+    await page.reload();
+    await expect(page.getByText(unpaid)).toBeVisible({ timeout: 15_000 });
+    world.sponsorError = 'FUNDING_DISABLED';
+    await page.getByRole('button', { name: 'Replace this device\'s key with a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('alert')).toContainText('Kamui has paused paying for transactions.');
+    expect(world.kindOwners).toHaveLength(0);
+    expect(await vaultKeys(page)).toContain('device');
+  });
+
   test('a new account replaces its browser key with a passkey in one sponsored transaction, keeps its recovery file, and signs as the passkey', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
@@ -321,7 +370,7 @@ test.describe('passkeys', () => {
     const deviceKey = world.recoverRequests[0]!.newPubkey as string;
     expect(await vaultKeys(page)).toContain('device');
 
-    await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
+    await page.getByRole('button', { name: 'Replace this device\'s key with a passkey' }).click();
     await confirm(page, true);
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
@@ -365,15 +414,42 @@ test.describe('passkeys', () => {
     const world = await setup(page);
     await signInWithGoogle(page);
     world.sponsorError = 'SPONSOR_CAP';
-    await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
+    await page.getByRole('button', { name: 'Replace this device\'s key with a passkey' }).click();
     await confirm(page, true);
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
+    await expect(page.getByRole('alert')).toContainText('sponsor: SPONSOR_CAP');
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Replace this device key with a passkey' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Replace this device\'s key with a passkey' })).toBeEnabled();
     expect(world.owners).toHaveLength(1);
     expect(world.kindOwners).toHaveLength(0);
     expect(world.sponsorRequests).toHaveLength(0);
     expect(await vaultKeys(page)).toContain('device');
     expect(await vaultKeys(page)).not.toContain('owner');
+  });
+
+  test('passkey sign-in preserves a pending device while the other tab submits', async ({ page, context }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    const before = world.recoverRequests.length;
+    await context.route(`${KEYCHAIN}/api/recover/status`, route => route.fulfill({
+      json: world.recoverRequests.length > before ? {status: 'running'} : {status: 'succeeded', result: { transaction_hash: '0xaaa' } },
+    }));
+    const oauth = await context.newPage();
+    await oauth.goto('/');
+    await oauth.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(oauth.locator('#status')).toHaveText(/Submitting your proof/);
+    await expect.poll(() => world.recoverRequests.length).toBe(before + 1);
+    expect(await vaultKeys(page)).toEqual(expect.arrayContaining(['pending-device', 'pending-account']));
+
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' }).or(page.getByRole('alert'))).toBeVisible();
+    expect(await vaultKeys(page)).toEqual(expect.arrayContaining(['pending-device', 'pending-account']));
   });
 });

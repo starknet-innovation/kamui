@@ -1,7 +1,7 @@
 // Where a Kamui account lives. The derivation is the one in keep-starknet-strange/social-account
 // (MIT), which Kamui's account keeps: see `identity` in contracts/src/jwt/types.cairo.
 import { CallData, Deployer, byteArray, hash, type BigNumberish, type Call } from 'starknet';
-import { toHex } from './utils.js';
+import { isContractNotFound, toHex } from './utils.js';
 
 /** The claims of a login token that identify the user. */
 export type LoginClaims = { iss: string; aud: string; sub: string };
@@ -57,4 +57,43 @@ export function deployAccountCall(classHash: string, aud: string, accountIdentit
     },
     '0x0',
   ).calls[0]!;
+}
+
+/**
+ * The accounts a login maps to when a deployment serves more than one class: for each class in
+ * `classHashes`, in that order, the address derived under it when that address is deployed. Only
+ * "not deployed" (CONTRACT_NOT_FOUND) skips a class; any other failure to read the chain is
+ * thrown, so a timeout or a rate limit never passes a user's existing account off as missing.
+ */
+export async function deployedAccounts(
+  classHashes: readonly string[],
+  claims: LoginClaims,
+  pepper: BigNumberish,
+  provider: { getClassHashAt(address: string): Promise<string> },
+): Promise<{ classHash: string; account: string }[]> {
+  const found: { classHash: string; account: string }[] = [];
+  for (const classHash of classHashes) {
+    const account = accountAddressFromLogin(classHash, claims, pepper);
+    try {
+      await provider.getClassHashAt(account);
+      found.push({ classHash, account });
+    } catch (error) {
+      if (!isContractNotFound(error)) throw error;
+    }
+  }
+  return found;
+}
+
+/**
+ * The account a login signs in to when a deployment serves more than one class: the first class
+ * in `classHashes` whose address is deployed, or null when none is. Pass the current class first,
+ * then the legacy ones, so a user with an account on both signs in to the current one.
+ */
+export async function findDeployedAccount(
+  classHashes: readonly string[],
+  claims: LoginClaims,
+  pepper: BigNumberish,
+  provider: { getClassHashAt(address: string): Promise<string> },
+): Promise<{ classHash: string; account: string } | null> {
+  return (await deployedAccounts(classHashes, claims, pepper, provider))[0] ?? null;
 }

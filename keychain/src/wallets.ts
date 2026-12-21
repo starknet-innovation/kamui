@@ -66,7 +66,7 @@ const refuseIfOwner = (owners: OwnerRecord[], signer: OwnerSigner, what: string)
  * key is read from the wallet contract, and the signature it returns is checked against that key
  * before anything is sent. Returns the call for `add_owner_of_kind` and the signer.
  */
-export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, chainId: string, account: string, owners: OwnerRecord[], anchor: string) {
+export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, chainId: string, account: string, owners: OwnerRecord[], anchor: string, alsoRefuse?: (signer: OwnerSigner) => void) {
   const accounts = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
   const walletAddress = accounts?.[0];
   if (!walletAddress) throw new Error(`${wallet.name} gave no account.`);
@@ -83,6 +83,7 @@ export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, c
     selectedAddress: async () => ((await wallet.request({ type: 'wallet_requestAccounts' })) as string[])[0]!,
   });
   refuseIfOwner(owners, signer, 'This wallet');
+  alsoRefuse?.(signer);
   const acceptance = await signNewOwnerWith(signer, account, anchor);
   return { signer, call: addOwnerOfKindCall(account, signer.kind, signer.pubkey, acceptance) };
 }
@@ -92,20 +93,15 @@ export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, c
  * it signs, so the acceptance signature is what reveals it; the signer checks that the signature
  * came from the selected address. Returns the call for `add_owner_of_kind` and the signer.
  */
-export async function ethereumWalletAcceptance(ethereum: Eip1193Provider, account: string, owners: OwnerRecord[], anchor: string) {
+export async function ethereumWalletAcceptance(ethereum: Eip1193Provider, account: string, owners: OwnerRecord[], anchor: string, alsoRefuse?: (signer: OwnerSigner) => void) {
   const accounts = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
   const address = accounts?.[0];
   if (!address) throw new Error('The Ethereum wallet gave no account.');
   const signer = evmOwnerSigner({ provider: ethereum, address });
   const acceptance = await signNewOwnerWith(signer, account, anchor);
   refuseIfOwner(owners, signer, 'This wallet');
+  alsoRefuse?.(signer);
   return { signer, call: addOwnerOfKindCall(account, signer.kind, signer.pubkey, acceptance) };
 }
 
-/** "in 47 hours", "in 3 minutes", "now". */
-export function inWords(validAfter: number): string {
-  const seconds = validAfter - Math.floor(Date.now() / 1000);
-  if (seconds <= 0) return 'now';
-  if (seconds < 3600) return `in ${Math.max(1, Math.ceil(seconds / 60))} minutes`;
-  return `in ${Math.ceil(seconds / 3600)} hours`;
-}
+export { inWords } from './time';

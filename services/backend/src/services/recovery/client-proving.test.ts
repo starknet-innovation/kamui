@@ -10,7 +10,7 @@ import { accountAddress, expectedNonce, extractIdentity, recoverMessageHash } fr
 import { buildApp } from '../api/app';
 import { prepareDeployment } from './authenticated-deploy';
 import { RecoveryJobs } from './jobs';
-import { assertProofProfileAvailable, parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
+import { assertAnyProofProfileAvailable, assertProofProfileAvailable, parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
 import { signedTransactionHash } from './transaction';
 import type { RecoverContext, RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
@@ -76,6 +76,31 @@ describe('client proof validation', () => {
     expect(() => checkRelay(request, { ...chain, classHash: '0x99' }, ctx)).toThrow('WRONG_CLASS');
     expect(() => checkRelay(request, chain, { ...ctx, audiences: { [ISS]: 'another-client' } })).toThrow('WRONG_AUDIENCE');
     expect(() => checkRelay(request, { ...chain, head: 85 }, ctx)).toThrow('PROOF_TOO_RECENT');
+  });
+  test('an account of a legacy class relays with its own address derivation, not the current class\'s', () => {
+    const request = parseRelayRequest(relay(), 'SN_SEPOLIA');
+    // The deployment moved to class 0x99; this account was deployed with CLASS, now legacy.
+    const chain = { head: 100, classHash: CLASS, identity: IDENTITY, currentPubkey: ANCHOR };
+    const ctx = { classHash: '0x99', knownClassHashes: ['0x99', CLASS], audiences: { [ISS]: AUD } };
+    expect(checkRelay(request, chain, ctx)).toBe(IDENTITY);
+    expect(() => checkRelay(request, chain, { ...ctx, knownClassHashes: ['0x99'] })).toThrow('WRONG_CLASS');
+    // An address derived with the current class for this identity is not this account's.
+    expect(() => checkRelay({ ...request, account: accountAddress(AUD, IDENTITY, '0x99') }, chain, ctx)).toThrow('PROOF_MISMATCH');
+  });
+  test('relaying needs one served class that may relay proofs; a legacy class that may not is refused once read', async () => {
+    const table = { '0xc1': { registry: '0xabc', production: true, executor: '0xe1', note: 'test' }, '0xc2': { registry: '0xdef', production: false, note: 'test' } };
+    expect(() => assertAnyProofProfileAvailable('SN_MAIN', ['0xc2', '0xc1'], table)).not.toThrow();
+    expect(() => assertAnyProofProfileAvailable('SN_MAIN', ['0xc2', '0xc3'], table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(() => assertAnyProofProfileAvailable('SN_MAIN', [], table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    // The Foundation class is production; Carlos's proof class, kept as legacy, is not. An
+    // account of the proof class is refused after its class is read, before any signature.
+    const FOUNDATION = '0x3d42ef387d26be1c300c9590a17b3941ee5fe3389bd868ceb3334385401edc7';
+    const PROOF = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
+    const { ctx, seen } = context();
+    ctx.provider.getClassHashAt = async () => (seen.reads++, PROOF);
+    await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash: FOUNDATION, knownClassHashes: [FOUNDATION, PROOF] }, { beforeSend() {} })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(seen.reads).toBe(2);
+    expect(seen.signed).toBe(0);
   });
   test('old/tampered circuits, invalid facts, noncanonical base64, oversized inputs and non-boolean overrides fail before admission', () => {
     for (const index of [0, 1, 2, 3, 6, 7]) {

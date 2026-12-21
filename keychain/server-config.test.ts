@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -57,6 +58,54 @@ test('served callback stays pinned when Host and forwarding headers are spoofed'
     expect(config.appleClientId).toBe('test-apple-client');
     const frameResponse = await fetch(`http://127.0.0.1:${port}/frame`);
     expect(frameResponse.status).toBe(404);
+    // An unknown path is answered with the same security headers as a page, and no HSTS unless asked.
+    for (const unknown of [frameResponse, await fetch(`http://127.0.0.1:${port}${PROVER_ASSETS}nope.wasm`)]) {
+      expect([404, 503]).toContain(unknown.status);
+      expect(unknown.headers.get('content-security-policy')).toBe(response.headers.get('content-security-policy'));
+      expect(unknown.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(unknown.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(unknown.headers.get('cache-control')).toBe('no-store');
+      expect(unknown.headers.get('strict-transport-security')).toBeNull();
+    }
+    expect(response.headers.get('strict-transport-security')).toBeNull();
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+}, 10_000);
+
+test('KEYCHAIN_HSTS: off unless true, one year with subdomains and no preload when on', () => {
+  expect(hstsHeader(undefined)).toBeNull();
+  expect(hstsHeader('')).toBeNull();
+  expect(hstsHeader('false')).toBeNull();
+  expect(hstsHeader('true')).toBe('max-age=31536000; includeSubDomains');
+  for (const bad of ['yes', '1', 'TRUE', ' true']) expect(() => hstsHeader(bad)).toThrow(/KEYCHAIN_HSTS/);
+});
+
+test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s included', async () => {
+  const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
+  const port = reservation.port!;
+  reservation.stop(true);
+  const child = Bun.spawn([process.execPath, 'server.ts'], {
+    cwd: import.meta.dir,
+    env: { ...process.env, PORT: String(port), KEYCHAIN_PUBLIC_ORIGIN: 'https://sepolia.kamui.page', KEYCHAIN_HSTS: 'true',
+      GOOGLE_CLIENT_ID: 'test-google-client', RPC_URL: 'https://rpc.example.test', PEPPER_URL: 'https://pepper.example.test',
+      KAMUI_ACCOUNT_CLASS_HASH: '0x1', API_URL: 'http://127.0.0.1:5195' },
+    stdout: 'ignore', stderr: 'ignore',
+  });
+  try {
+    let ready = false;
+    for (let i = 0; i < 100 && !ready; i++) {
+      try { ready = (await fetch(`http://127.0.0.1:${port}/live`)).ok; } catch { await Bun.sleep(20); }
+    }
+    if (!ready) throw new Error('Test keychain server did not become ready');
+    const hsts = 'max-age=31536000; includeSubDomains';
+    for (const [path, statuses] of [['/', [200]], ['/config.json', [200]], ['/main.js', [200]], ['/live', [200]], ['/nope', [404]], ['/api/metrics', [404]], [`${PROVER_ASSETS}nope.wasm`, [404, 503]]] as const) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`);
+      expect(statuses).toContain(response.status);
+      expect(response.headers.get('strict-transport-security')).toBe(hsts);
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    }
   } finally {
     child.kill();
     await child.exited;
@@ -149,7 +198,7 @@ describe('chain profile', () => {
       expect(chainProfile(env, deployments)).toEqual({
         chain: 'SN_SEPOLIA', browserProving: true,
         proverRpcUrl: SEPOLIA_PROVER_RPC, proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
-        proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5',
+        proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN],
         defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10', ignored: [],
       });
     }
@@ -161,8 +210,28 @@ describe('chain profile', () => {
     const profile = chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments);
     expect(profile).toEqual({
       chain: 'SN_MAIN', browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '',
-      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', defaultRpcUrl: undefined, ignored: [],
+      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], defaultRpcUrl: undefined, ignored: [],
     });
+  });
+
+  test('legacy classes are served next to the current one: on Sepolia they prove as it does, on mainnet only a production entry proves', () => {
+    const registries = {
+      '0xc1': { registry: '0xabc', production: true, executor: '0x123', note: 'current' },
+      '0xc0': { registry: '0xaaa', production: true, executor: '0x122', note: 'the class before' },
+      '0xc2': { registry: '0xdef', production: false, note: 'proof class' },
+    };
+    const sepolia = chainProfile({}, { ...deployments, SN_SEPOLIA_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc4, 0x00c5' });
+    // The current class is never listed as legacy, however the file spells it.
+    expect(sepolia.legacyClasses).toEqual([{ classHash: '0xc4', jwkRegistry: '0x5e', proverExecutor: '0xe1' }]);
+    expect(chainProfile({ KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '' }, { ...deployments, SN_SEPOLIA_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc4' }).legacyClasses).toEqual([]);
+    const mainnet = chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc0,0xc2,0xc9', SN_MAIN_SWEEP_TOKENS: '0x77' }, deployments, false, registries);
+    expect(mainnet.legacyClasses).toEqual([
+      { classHash: '0xc0', jwkRegistry: '0xaaa', proverExecutor: '0x122' },
+      { classHash: '0xc2', jwkRegistry: '', proverExecutor: '' },
+      { classHash: '0xc9', jwkRegistry: '', proverExecutor: '' },
+    ]);
+    expect(mainnet.sweepTokens).toEqual([STRK_TOKEN, ETH_TOKEN, '0x77']);
+    expect(() => chainProfile({ CHAIN_ID: 'SN_MAIN', KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: 'class' }, deployments, false, registries)).toThrow('KAMUI_LEGACY_ACCOUNT_CLASS_HASHES holds a value that is not a class hash');
   });
 
   // A production entry for the tests: the real table has none until the Foundation's class exists.
@@ -184,7 +253,7 @@ describe('chain profile', () => {
     const full = {
       chain: 'SN_MAIN', browserProving: true,
       proverRpcUrl: MAINNET_PROVER_RPC, proverRpcFallbackUrl: MAINNET_PROVER_RPC_FALLBACK,
-      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', defaultRpcUrl: undefined, ignored: [],
+      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], defaultRpcUrl: undefined, ignored: [],
     };
     // Unset executor and registry take the table's values; the same values written another way are accepted.
     expect(chainProfile(on, deployments, false, registries)).toEqual(full);

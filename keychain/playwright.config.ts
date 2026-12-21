@@ -26,8 +26,11 @@ export default defineConfig({
     trace: process.env.CI ? 'retain-on-failure' : 'off',
   },
   projects: [
-    // The installed Chrome, so nothing has to be downloaded for it.
-    { name: 'chrome', use: { ...devices['Desktop Chrome'], ...(process.env.KAMUI_TEST_BUNDLED_CHROMIUM ? {} : { channel: 'chrome' }), launchOptions: { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: 'C.UTF-8' } } } },
+    // The installed Chrome, so nothing has to be downloaded for it. Playwright starts it with
+    // --disable-sync; a Chrome enrolled in cloud management (Chrome 159 and 160 on macOS) then
+    // crashes about 5 s after start, with or without a page. The profile is a new temporary
+    // one that is never signed in, so leaving sync on changes nothing for the tests.
+    { name: 'chrome', use: { ...devices['Desktop Chrome'], ...(process.env.KAMUI_TEST_BUNDLED_CHROMIUM ? {} : { channel: 'chrome' }), launchOptions: { ignoreDefaultArgs: ['--disable-sync'], env: { PATH: process.env.PATH!, HOME: process.env.HOME!, LANG: 'C.UTF-8' } } } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
   ],
@@ -47,6 +50,8 @@ export default defineConfig({
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
       KAMUI_ACCOUNT_CLASS_HASH: '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
+      // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts).
+      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
     },

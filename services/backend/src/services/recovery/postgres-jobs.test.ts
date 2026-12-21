@@ -3,7 +3,7 @@ import { SQL } from 'bun';
 import { randomUUID } from 'node:crypto';
 import { PostgresRecoveryJobs, RECOVERY_POSTGRES_SCHEMA } from './postgres-store';
 import { digest, type JobRequest, type RecoveryJournal, type RecoveryStatus } from './jobs';
-import { journaledTransaction, signedMaxFee } from './transaction';
+import { forgetRelayerNonce, journaledTransaction, signedMaxFee } from './transaction';
 import { makeProvider } from '../../env';
 import { disabledFundingPolicy, FUNDING_SCHEMA_SQL, PostgresFunding } from '../sponsor/funding';
 import { setLogSink } from '../../log';
@@ -50,6 +50,25 @@ test('an asynchronous intent commit finishes before broadcast and rejection prev
   commit(); await work; expect(sends).toBe(1);
   await expect(journaledTransaction(ctx,{contractAddress:'0x1',entrypoint:'recover'},{},{beforeSend:async()=>{throw Error('COMMIT_FAILED');}},'recover',result)).rejects.toThrow('COMMIT_FAILED');
   expect(sends).toBe(1);
+});
+
+test('a journaled transaction signs with the shared relayer nonce and hands it back when nothing was sent', async () => {
+  const nonces: unknown[] = [];
+  let reject = false;
+  const relayer = { getNonce: async () => 4n, estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: { l1_gas: { max_amount: 1n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 2n }, l1_data_gas: { max_amount: 1n, max_price_per_unit: 1n } } }), getSignedTransaction: async (_call: unknown, details: { nonce?: bigint }) => { nonces.push(details.nonce); return fixture.transaction; } };
+  const ctx: any = { relayer, provider: { getChainId: async () => fixture.chainId, invokeSignedTx: async () => { if (reject) throw new RpcError({ code: 55, message: 'Account validation failed' } as any, 'starknet_addInvokeTransaction', {}); return { transaction_hash: fixture.transaction_hash }; } } };
+  const journal = { beforeSend: async () => {} };
+  await journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, journal, 'recover', result);
+  await journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, journal, 'prepare', result);
+  // The journal refused to record: nothing was sent, the nonce is handed back.
+  await expect(journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, { beforeSend: async () => { throw Error('COMMIT_FAILED'); } }, 'recover', result)).rejects.toThrow('COMMIT_FAILED');
+  // The gateway refused the transaction: not in the pool, the nonce is handed back.
+  reject = true;
+  await expect(journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, journal, 'recover', result)).rejects.toThrow('Account validation failed');
+  reject = false;
+  await journaledTransaction(ctx, { contractAddress: '0x1', entrypoint: 'recover' }, {}, journal, 'recover', result);
+  expect(nonces).toEqual([4n, 5n, 6n, 6n, 6n]);
+  forgetRelayerNonce(relayer);
 });
 
 describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',()=>{

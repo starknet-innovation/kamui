@@ -20,12 +20,25 @@ export interface SponsoredPaymaster {
   execute(account: string, execution: SignedOutsideExecution): Promise<{ transaction_hash: string }>;
 }
 
+/** The fields of an `execute_from_outside_v2` payload, as the account reads them. */
+export type ParsedOutsideExecution = {
+  caller: string;
+  /** The SNIP-9 nonce: an owner's random felt, or one of a session's reserved nonces. */
+  nonce: string;
+  executeAfter: bigint;
+  executeBefore: bigint;
+  calls: Call[];
+  signature: string[];
+};
+
 /**
- * Decode the existing signed Cairo payload without changing its calls, nonce or signature.
- * `anyCaller` (the default) refuses an explicit caller, which an external paymaster can never
- * honour; a check that only reads the calls, before the local relayer sends them, passes false.
+ * Read the signed Cairo payload's fields without changing its calls, nonce or signature: the
+ * caller, the nonce, the window, the calls (selectors as given) and the signature. Pure and
+ * cheap, so it runs before any RPC or debit. `anyCaller` (the default) refuses an explicit
+ * caller, which an external paymaster can never honour; a check for the local relayer passes
+ * false. The SDK's `outsideExecutionCall` (sdk/src/outside.ts) writes this layout.
  */
-export function decodeOutsideExecution(calldata: string[], chainId: string, { anyCaller = true }: { anyCaller?: boolean } = {}): SignedOutsideExecution {
+export function parseOutsideExecution(calldata: string[], { anyCaller = true }: { anyCaller?: boolean } = {}): ParsedOutsideExecution {
   if (calldata.length > 600 || calldata.some((v) => !/^0x[0-9a-fA-F]{1,64}$/.test(v) || BigInt(v) >= PRIME)) throw new HttpError(400, 'BAD_CALLDATA');
   let offset = 0;
   const take = () => {
@@ -43,9 +56,9 @@ export function decodeOutsideExecution(calldata: string[], chainId: string, { an
   // either fail the preflight or fail later at the paymaster, so require ANY_CALLER.
   if (anyCaller && BigInt(caller) !== BigInt(ANY_CALLER)) throw new HttpError(400, 'PAYMASTER_CALLER_MUST_BE_ANY');
   const nonce = take();
-  const after = BigInt(take());
-  const before = BigInt(take());
-  if (after > BigInt(Number.MAX_SAFE_INTEGER) || before > BigInt(Number.MAX_SAFE_INTEGER) || before <= after) throw new HttpError(400, 'BAD_OUTSIDE_WINDOW');
+  const executeAfter = BigInt(take());
+  const executeBefore = BigInt(take());
+  if (executeAfter > BigInt(Number.MAX_SAFE_INTEGER) || executeBefore > BigInt(Number.MAX_SAFE_INTEGER) || executeBefore <= executeAfter) throw new HttpError(400, 'BAD_OUTSIDE_WINDOW');
   const calls: Call[] = [];
   const n = count();
   for (let i = 0; i < n; i++) {
@@ -59,6 +72,15 @@ export function decodeOutsideExecution(calldata: string[], chainId: string, { an
   const signature = Array.from({ length: count() }, take);
   // An owner's `[r, s]`, a session's four felts, or an owner envelope of any kind.
   if (offset !== calldata.length || (![2, 4].includes(signature.length) && !isOwnerSignature(signature))) throw new HttpError(400, 'BAD_CALLDATA');
+  return { caller, nonce, executeAfter, executeBefore, calls, signature };
+}
+
+/**
+ * Decode the existing signed Cairo payload into the SNIP-12 typed data the account hashed,
+ * without changing its calls, nonce or signature. `anyCaller` as in `parseOutsideExecution`.
+ */
+export function decodeOutsideExecution(calldata: string[], chainId: string, options: { anyCaller?: boolean } = {}): SignedOutsideExecution {
+  const { caller, nonce, executeAfter: after, executeBefore: before, calls, signature } = parseOutsideExecution(calldata, options);
   const typedData = outsideExecution.getTypedData(chainId as Parameters<typeof outsideExecution.getTypedData>[0],
       { caller, execute_after: Number(after), execute_before: Number(before) }, nonce, calls, OutsideExecutionVersion.V2);
   // getTypedData hashes entrypoint names. Here the Cairo payload already holds selectors;

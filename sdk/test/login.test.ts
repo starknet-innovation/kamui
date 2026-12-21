@@ -10,6 +10,7 @@ import {
   decodeIdToken,
   exportPepper,
   fetchPepper,
+  type KamuiServiceError,
   keyProof,
   loginNonce,
   newKeyPair,
@@ -235,6 +236,19 @@ describe('completing a login', () => {
     expect(requests).toHaveLength(0);
   });
 
+  test('the wait for the recovery transaction is bounded', async () => {
+    const { device, attempt, idToken, pepper } = signedIn();
+    const chain = fakeChain({ deployed: false, owners: [], anchor: '0x0' });
+    const { backend } = fakeBackend(chain);
+    chain.provider.waitForTransaction = () => new Promise(() => {});
+    const args = { provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper };
+    await expect(completeLogin({ ...args, confirmTimeoutMs: 20 })).rejects.toThrow(/login: the recovery transaction 0xabc was sent but not confirmed within 0 s; it may still land/);
+    await expect(completeLogin({ ...args, confirmTimeoutMs: 0 })).rejects.toThrow(/confirmTimeoutMs/);
+    // The next login on this device finds the key an owner and sends nothing more.
+    chain.provider.waitForTransaction = async () => ({});
+    expect(await completeLogin(args)).toMatchObject({ status: 'already-owner' });
+  });
+
   test('fails loudly if the recovery lands but the key is not an owner', async () => {
     const { device, attempt, idToken, pepper } = signedIn();
     const chain = fakeChain({ deployed: false, owners: [], anchor: '0x0' });
@@ -308,6 +322,35 @@ describe('against the pepper service', async () => {
   test('service errors surface with their code, never as pepper 0', async () => {
     const { device, attempt, idToken } = await login({ aud: 'some-other-app' });
     await expect(fetchPepper({ serviceUrl: 'http://pepper.test', idToken, attempt, device, fetch: viaService })).rejects.toThrow(/pepper service:/);
+  });
+
+  test('a pepper above 2^250 - 1 is refused: no recovery file could hold it', async () => {
+    const { device, attempt, idToken } = await login();
+    const tooBig = `0x${(1n << 250n).toString(16)}`;
+    const answers = (body: unknown) => async () => Response.json(body);
+    const error = await fetchPepper({ serviceUrl: 'u', idToken, attempt, device, fetch: answers({ pepper: tooBig, key_version: 1 }) }).then(() => null, (e: unknown) => e as KamuiServiceError);
+    expect(error).toMatchObject({ service: 'pepper', code: 'INVALID_PEPPER', status: 200 });
+    expect(error!.message).toMatch(/pepper service: the pepper is out of range/);
+    expect(JSON.stringify(error)).not.toContain(tooBig);
+    // The largest pepper is fine, and so is what the export path accepts.
+    const largest = `0x${((1n << 250n) - 1n).toString(16)}`;
+    expect(await fetchPepper({ serviceUrl: 'u', idToken, attempt, device, fetch: answers({ pepper: largest, key_version: 1 }) })).toEqual({ pepper: largest, keyVersion: 1 });
+    expect(() => exportPepper({ chainId: SEPOLIA, classHash: CLASS_HASH, claims: { iss: GOOGLE, aud: AUD, sub: SUB }, pepper: largest, keyVersion: 1 })).not.toThrow();
+  });
+
+  test('a service that does not answer is a TIMEOUT, also when the transport ignores the signal', async () => {
+    const { device, attempt, idToken } = await login();
+    let aborted = false;
+    const silent = (_url: string, init: { signal?: AbortSignal }) => new Promise<Response>(() => { init.signal?.addEventListener('abort', () => { aborted = true; }); });
+    const error = await fetchPepper({ serviceUrl: 'u', idToken, attempt, device, fetch: silent, timeoutMs: 20 }).then(() => null, (e: unknown) => e as KamuiServiceError);
+    expect(error).toMatchObject({ service: 'pepper', code: 'TIMEOUT', status: 0, message: 'pepper service: no answer within 20 ms' });
+    expect(aborted).toBe(true);
+    const deaf = () => new Promise<Response>(() => {});
+    await expect(fetchPepper({ serviceUrl: 'u', idToken, attempt, device, fetch: deaf, timeoutMs: 20 })).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await expect(fetchPepper({ serviceUrl: 'u', idToken, attempt, device, fetch: deaf, timeoutMs: 0 })).rejects.toMatchObject({ code: 'INVALID_TIMEOUT' });
+    // A body that never finishes arriving is bounded too.
+    const headersOnly = async () => new Response(new ReadableStream(), { status: 200, headers: { 'content-type': 'application/json' } });
+    await expect(fetchPepper({ serviceUrl: 'u', idToken, attempt, device, fetch: headersOnly, timeoutMs: 20 })).rejects.toMatchObject({ code: 'TIMEOUT' });
   });
 });
 

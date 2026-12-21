@@ -73,6 +73,7 @@ export function makeService(issuers: Issuer[], over: Partial<AppConfig> = {}) {
     maxTokenAgeSeconds: 600,
     allowedOrigins: ['https://keychain.example'],
     limits: { ipBurst: 1000, ipPerMinute: 1000, subjectBurst: 1000, subjectPerHour: 1000 },
+    replay: { maxUses: 2, maxEntries: 10_000 },
     ...over,
   };
   const handle = createApp(cfg);

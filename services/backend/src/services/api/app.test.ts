@@ -12,16 +12,19 @@ import { RegistryStore } from '../registry/store';
 import { DEFAULT_MAX_FEE_PER_TX, MemoryFunding, type FundingLimit, type FundingPolicy } from '../sponsor/funding';
 import { DEFAULT_LIMITS, buildApp, describeError, metricsResponse, parseLimits, type AppDeps, type RouteName } from './app';
 import { shortStringFelt } from '../../short-string';
+import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 
 const CLASS = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
+const CHAIN_ID = '0x534e5f5345504f4c4941';
 const APP_KEY = 'kamui_app_test_0123456789abcdef';
 
 function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { perClient: number; global: number }>> = {}) {
-  const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false };
+  const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false, sendFails: undefined as Error | undefined };
   const provider: any = {
     getClassHashAt: async () => (seen.rpc++, CLASS),
-    callContract: async () => (seen.rpc++, ['0x0']),
+    // The outside nonce is unused for /sponsor; every other read (an owner signature) is refused.
+    callContract: async (c: { entrypoint: string }) => (seen.rpc++, [c.entrypoint === 'is_valid_outside_execution_nonce' ? '0x1' : '0x0']),
     getBlockNumber: async () => (seen.rpc++, 1000),
     waitForTransaction: async () => ({}),
   };
@@ -30,7 +33,7 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
       if (seen.estimateFails) throw new RpcError({ code: 41, message: 'x', data: 'Kamui: invalid owner signature' } as any, 'starknet_estimateFee', {});
       return { overall_fee: 1000n, resourceBounds: {} };
     },
-    execute: async () => (seen.sent++, { transaction_hash: '0xabc' }),
+    execute: async () => { if (seen.sendFails) throw seen.sendFails; return (seen.sent++, { transaction_hash: '0xabc' }); },
   };
   const limiter = new MemoryLimiter();
   const ctx: any = {
@@ -55,8 +58,8 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
   const built = buildApp({
     chain: 'SN_SEPOLIA',
     ctx,
-    sponsor: { ...ctx, funding },
-    registry: { provider, classHash: CLASS, chainId: '0x534e5f5345504f4c4941', store: new RegistryStore(':memory:') },
+    sponsor: { ...ctx, funding, chainId: CHAIN_ID },
+    registry: { provider, classHash: CLASS, chainId: CHAIN_ID, store: new RegistryStore(':memory:') },
     limiter,
     limits: { ...DEFAULT_LIMITS, ...limits },
     ...over,
@@ -67,13 +70,17 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
   return { post, get, seen };
 }
 
+let sponsorNonces = 0;
+/** A session-signed outside execution with a fresh SNIP-9 nonce: /sponsor pays for each nonce once. */
+const sponsorBody = () => ({ account: ACCOUNT, calldata: outsideExecutionCall(ACCOUNT, [{ contractAddress: '0x456', entrypoint: 'transfer', calldata: ['0x789', '0x1', '0x0'] }], `0x${(++sponsorNonces).toString(16)}`, { executeBefore: 2_000_000_000 }, ['0x1', '0x2', '0x3', '0x4']).calldata as string[] });
+
 /** A body that passes each route's field check and then fails early in its handler. */
 const BODIES: Record<string, unknown> = {
   '/recover/status': { jobId: '0x' + 'a'.repeat(62) },
   '/recover': { jobId: '0x' + 'a'.repeat(62), jwt: 'a.b.c', account: ACCOUNT, newPubkey: '0x1', blinding: '0x2', pepper: '0x3', signature: ['0x1', '0x2'] },
   '/relay': { account: ACCOUNT, newPubkey: '0x1', proof: 'AAAA', signature: ['0x1', '0x2'], proofFacts: [] },
   '/deploy': { aud: 'not-ours', identity: '0x1' },
-  '/sponsor': { account: ACCOUNT, calldata: ['0x1'] },
+  get '/sponsor'() { return sponsorBody(); },
   '/wallet/sponsor': { account: ACCOUNT, calldata: ['0x1'] },
   '/registry/sessions': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'], session: {} },
   '/registry/sessions/list': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'] },
@@ -159,6 +166,10 @@ describe('sponsor over HTTP', () => {
       expect(await (await post('/sponsor', BODIES['/sponsor'], headers)).json()).toEqual({ transaction_hash: '0xabc' });
       const spent = await post('/sponsor', BODIES['/sponsor'], headers);
       expect([spent.status, await spent.json()]).toEqual([429, { error: 'FUNDING_CAP' }]);
+      // The budget's window slides: a retry can pass once the one debit in it leaves, about an hour from now.
+      const retryAfter = Number(spent.headers.get('retry-after'));
+      expect(retryAfter).toBeGreaterThan(3500);
+      expect(retryAfter).toBeLessThanOrEqual(3600);
       expect((await post('/sponsor', BODIES['/sponsor'])).status).toBe(200);
       const unknown = await post('/sponsor', BODIES['/sponsor'], { 'x-kamui-app-key': 'kamui_app_nobody_0123456789' });
       expect([unknown.status, await unknown.json()]).toEqual([403, { error: 'UNKNOWN_APP_KEY' }]);
@@ -179,14 +190,31 @@ describe('answers', () => {
       expect((await get('/nope')).status).toBe(404);
       expect((await get('/recover')).status).toBe(405);
       expect((await post('/health/api', {})).status).toBe(405);
-      expect(await (await get('/health/api')).json()).toMatchObject({ ok: true, chain: 'SN_SEPOLIA', sponsor: true });
+      expect(await (await get('/health/api')).json()).toMatchObject({ ok: true, chain: 'SN_SEPOLIA', sponsor: true, wallet: true });
+    });
+  });
+
+  test('a relayer nonce the gateway refused is 503 RELAYER_BUSY with retry-after 1; other 503s keep 60', async () => {
+    const { post, seen } = app();
+    await quietly(async () => {
+      seen.sendFails = new RpcError({ code: 52, message: 'nonce' } as any, 'starknet_addInvokeTransaction', {});
+      const busy = await post('/sponsor', BODIES['/sponsor']);
+      expect([busy.status, (await busy.json()).error, busy.headers.get('retry-after')]).toEqual([503, 'RELAYER_BUSY', '1']);
+      seen.sendFails = new RpcError({ code: 54, message: 'balance' } as any, 'starknet_addInvokeTransaction', {});
+      const unfunded = await post('/sponsor', BODIES['/sponsor']);
+      expect([unfunded.status, (await unfunded.json()).error, unfunded.headers.get('retry-after')]).toEqual([503, 'RELAYER_UNFUNDED', '60']);
+      seen.sendFails = new RpcError({ code: 63, message: 'unexpected' } as any, 'starknet_addInvokeTransaction', {});
+      const node = await post('/sponsor', BODIES['/sponsor']);
+      expect([node.status, (await node.json()).error, node.headers.get('retry-after')]).toEqual([502, 'RPC_ERROR', null]);
     });
   });
 
   test('only our own codes reach the client; an RPC or unknown error does not echo its text', () => {
     const rpc = new RpcError({ code: 1, message: 'boom', data: 'calldata 0xdeadbeef' } as any, 'starknet_call', { secret: '0xdeadbeef' });
     expect(describeError(rpc)).toEqual({ status: 502, error: 'RPC_ERROR' });
-    expect(describeError(new Error('WRONG_ACCOUNT'))).toEqual({ status: 400, error: 'WRONG_ACCOUNT' });
+    // One of our names on a plain Error is a broken invariant: the client is told the name, and that it was not its fault.
+    expect(describeError(new Error('FUNDING_DEBIT_INVALID'))).toEqual({ status: 500, error: 'FUNDING_DEBIT_INVALID' });
+    expect(describeError(new HttpError(400, 'WRONG_ACCOUNT'))).toEqual({ status: 400, error: 'WRONG_ACCOUNT' });
     expect(describeError(new SyntaxError('Unexpected token eyJhbGciOi'))).toEqual({ status: 500, error: 'INTERNAL' });
     expect(describeError(new Error('The operation timed out'))).toEqual({ status: 502, error: 'UPSTREAM_UNAVAILABLE' });
   });
@@ -262,7 +290,8 @@ test('HTTP sponsorship forwards the approved server credential and never logs it
   let reads = 0, sends = 0, debits = 0;
   const sponsor: any = {
     classHash: CLASS,
-    provider: { getClassHashAt: async () => { reads++; return CLASS; } },
+    chainId: CHAIN_ID,
+    provider: { getClassHashAt: async () => { reads++; return CLASS; }, callContract: async () => ['0x1'] },
     relayer: { estimateInvokeFee: async () => ({ overall_fee: 10n, resourceBounds: { l1_gas: { max_amount: 0n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 5n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 1n } } }), execute: async () => { sends++; return { transaction_hash: '0xabc' }; } },
     funding: { durable: true, authorizeApp: (key: string, token: string) => { if (key !== APP_KEY || token !== credential) throw new HttpError(403, 'APP_AUTH_REQUIRED'); }, debit: async () => { debits++; } },
   };

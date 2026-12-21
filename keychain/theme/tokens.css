@@ -1,0 +1,124 @@
+/*
+ * Kamui design tokens. Written by scripts/theme-build.ts from tokens.json: edit that file and run
+ * the script, or edit this one directly if you do not use the JSON.
+ * Kamui keychain design tokens. Keys of a theme group are the custom property names without the --k- prefix; the starknet group is the brand palette for aliasing.
+ */
+
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('/theme/fonts/inter.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 100 800; font-display: swap; src: url('/theme/fonts/jetbrains-mono.woff2') format('woff2'); }
+
+/* Animatable custom property (Chrome, Safari 16.4+, Firefox 128+). Elsewhere the border light is static. */
+@property --k-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+/* Threshold, the dark theme and the base: every token is defined here and written to :root. */
+:root {
+  color-scheme: dark;
+  --k-bg: #0c0c4f; /* Page background */
+  --k-surface: #131360; /* Buttons and cards */
+  --k-surface-2: #1c1c84; /* Disabled buttons, code chips, the confirm card */
+  --k-ink: #fbfbfb; /* Body text */
+  --k-mute: #a1a1d6; /* Secondary text */
+  --k-line: #a1a1d638; /* Hairlines */
+  --k-line-strong: #a1a1d66b; /* Hover borders */
+  --k-accent: #ec796b; /* Links, focus rings, first stop of the gradient */
+  --k-accent-2: #d672ef; /* Second stop of the gradient */
+  --k-on-accent: #0c0c4f; /* Text on a primary button */
+  --k-gradient: linear-gradient(90deg, var(--k-accent) 0%, var(--k-accent-2) 100%); /* Primary buttons, the mark, the session border light */
+  --k-ok: #90eac4;
+  --k-ok-bg: #90eac41a;
+  --k-ok-line: #90eac466;
+  --k-warn: #fbf2b1;
+  --k-warn-bg: #fbf2b11a;
+  --k-warn-line: #fbf2b166;
+  --k-danger: #ff8a80; /* Functional, not brand */
+  --k-danger-bg: #ff8a801f;
+  --k-danger-line: #ff8a8073;
+  --k-font-display: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; /* Headings and app names */
+  --k-font-body: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --k-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; /* Addresses, hashes, calldata */
+  --k-weight-display: 700;
+  --k-tracking-display: -0.03em;
+  --k-radius-s: 8px;
+  --k-radius-m: 14px; /* Buttons, boxes, cards */
+  --k-radius-l: 24px;
+  --k-shadow: 0px 24px 64px #0000148c; /* Elevated cards */
+  --k-glow: 0px 10px 30px #ec796b4c; /* Under a primary button */
+  --k-dur-fast: 160ms; /* Hover and press */
+  --k-dur: 260ms; /* Most transitions */
+  --k-dur-slow: 600ms; /* Long entrances */
+  --k-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --k-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --k-backdrop: conic-gradient(from 200deg at 50% 50%, transparent 0 40%, rgba(236, 121, 107, 0.55) 55%, rgba(214, 114, 239, 0.55) 75%, transparent 90%); /* Raw CSS: the slow gradient behind the page. none removes it */
+  --k-backdrop-opacity: 0.5;
+}
+[data-theme='dark'] { color-scheme: dark; }
+
+/* Misaki, the light theme: only what differs from the base. Also what auto shows on a device set to light. */
+[data-theme='light'] {
+  color-scheme: light;
+  --k-bg: #fbfbfb;
+  --k-surface: #ffffff;
+  --k-surface-2: #f1f1f8;
+  --k-ink: #0c0c4f;
+  --k-mute: #4c627a;
+  --k-line: #cdcde8;
+  --k-line-strong: #a1a1d6;
+  --k-accent: #2b5ec2;
+  --k-accent-2: #1c1c84;
+  --k-on-accent: #fbfbfb;
+  --k-ok: #15803d;
+  --k-ok-bg: #effaf4;
+  --k-ok-line: #90eac4;
+  --k-warn: #9a6700;
+  --k-warn-bg: #fdf9e3;
+  --k-warn-line: #fbf2b1;
+  --k-danger: #c2410c;
+  --k-danger-bg: #fdf0ee;
+  --k-danger-line: #f6c9ce;
+  --k-weight-display: 800;
+  --k-tracking-display: -0.025em;
+  --k-radius-m: 16px;
+  --k-shadow: 0px 24px 64px #0c0c4f1f;
+  --k-glow: 0px 10px 30px #3f8cff4c;
+  --k-backdrop: radial-gradient(40% 60% at 30% 30%, rgba(133, 182, 255, 0.55), transparent 70%), radial-gradient(40% 60% at 70% 20%, rgba(193, 243, 252, 0.70), transparent 70%), radial-gradient(30% 40% at 55% 60%, rgba(246, 201, 206, 0.45), transparent 70%);
+  --k-backdrop-opacity: 1;
+}
+@media (prefers-color-scheme: light) {
+  [data-theme='auto'] {
+    color-scheme: light;
+    --k-bg: #fbfbfb;
+    --k-surface: #ffffff;
+    --k-surface-2: #f1f1f8;
+    --k-ink: #0c0c4f;
+    --k-mute: #4c627a;
+    --k-line: #cdcde8;
+    --k-line-strong: #a1a1d6;
+    --k-accent: #2b5ec2;
+    --k-accent-2: #1c1c84;
+    --k-on-accent: #fbfbfb;
+    --k-ok: #15803d;
+    --k-ok-bg: #effaf4;
+    --k-ok-line: #90eac4;
+    --k-warn: #9a6700;
+    --k-warn-bg: #fdf9e3;
+    --k-warn-line: #fbf2b1;
+    --k-danger: #c2410c;
+    --k-danger-bg: #fdf0ee;
+    --k-danger-line: #f6c9ce;
+    --k-weight-display: 800;
+    --k-tracking-display: -0.025em;
+    --k-radius-m: 16px;
+    --k-shadow: 0px 24px 64px #0c0c4f1f;
+    --k-glow: 0px 10px 30px #3f8cff4c;
+    --k-backdrop: radial-gradient(40% 60% at 30% 30%, rgba(133, 182, 255, 0.55), transparent 70%), radial-gradient(40% 60% at 70% 20%, rgba(193, 243, 252, 0.70), transparent 70%), radial-gradient(30% 40% at 55% 60%, rgba(246, 201, 206, 0.45), transparent 70%);
+    --k-backdrop-opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --k-dur-fast: 0ms;
+    --k-dur: 0ms;
+    --k-dur-slow: 0ms;
+  }
+}

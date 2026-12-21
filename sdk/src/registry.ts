@@ -16,6 +16,7 @@
 //   covers everything the record says, so nobody can change a record on its way to the server.
 // - `nonce` is a random felt. The server accepts each signed message once.
 import { hash } from 'starknet';
+import { KamuiServiceError, serviceRefusal } from './service-error.js';
 import type { WireSession } from './keychain.js';
 import { ownerEnvelope, type OwnerSigner } from './signers.js';
 import { randomFelt, shortStringFelt, signHash, toHex, u256Calldata } from './utils.js';
@@ -152,8 +153,12 @@ function parseEntry(data: any): RegistryEntry | null {
  * they are arbitrary text and must be shown as text. Throws if the answer is not a listing.
  */
 export function parseRegistryList(body: unknown): RegistryEntry[] {
+  return readRegistryList(body, 0);
+}
+
+function readRegistryList(body: unknown, status: number): RegistryEntry[] {
   const list = (body as any)?.sessions;
-  if (!Array.isArray(list)) throw new Error('registry: the answer is not a list of sessions');
+  if (!Array.isArray(list)) throw new KamuiServiceError('registry', 'MALFORMED_SESSION_LIST', status, { message: 'registry: the answer is not a list of sessions' });
   const entries: RegistryEntry[] = [];
   const seen = new Set<bigint>();
   for (const item of list) {
@@ -205,7 +210,7 @@ export function registryClient(args: {
   if (!args.sign && !args.ownerPrivateKey) throw new Error('registry: an owner key or a signer is needed');
   const sign = args.sign ?? (async (request: RegistryRequest) => signRegistryRequest({ ...request, ownerPrivateKey: args.ownerPrivateKey! }));
 
-  async function post(path: string, action: RegistryAction, subject: string | undefined, extra: { session?: RegistrySession; publicKey?: string }): Promise<unknown> {
+  async function post(path: string, action: RegistryAction, subject: string | undefined, extra: { session?: RegistrySession; publicKey?: string }) {
     const timestamp = now();
     const nonce = newNonce();
     const signature = await sign({ chainId: args.chainId, account: args.account, action, timestamp, nonce, subject, session: extra.session });
@@ -215,8 +220,8 @@ export function registryClient(args: {
       body: JSON.stringify({ account: args.account, timestamp, nonce, signature, ...extra }),
     });
     const body = (await response.json().catch(() => ({}))) as { error?: unknown };
-    if (!response.ok) throw new Error(`registry: ${typeof body?.error === 'string' ? body.error : response.status}`);
-    return body;
+    if (!response.ok) throw serviceRefusal('registry', response, body?.error);
+    return { body, status: response.status };
   }
 
   return {
@@ -235,7 +240,8 @@ export function registryClient(args: {
       await post('', 'put', session.publicKey, { session: body });
     },
     async list() {
-      return parseRegistryList(await post('/list', 'list', undefined, {}));
+      const { body, status } = await post('/list', 'list', undefined, {});
+      return readRegistryList(body, status);
     },
     async remove(sessionPublicKey) {
       await post('/remove', 'remove', sessionPublicKey, { publicKey: sessionPublicKey });

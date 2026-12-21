@@ -1,4 +1,4 @@
-// Public synthetic vector shared with infra/aws/registry-admin/public-vector.json.
+// Public synthetic vector shared with infra/registry-admin/public-vector.json.
 pub const X: u256 = 0xc97c8e6ca3518adb1dc71c19a522da5650ff1820275c3b139c3c02f3566b29cf;
 pub const Y: u256 = 0xd85d1edd0c0fc71cf5249d32d72c543d557f96d53d3345995c067924fdd02c36;
 pub const HASH: felt252 = 0x123456789abcdef;

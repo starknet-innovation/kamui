@@ -81,7 +81,7 @@ const status = (p: Promise<unknown>) => p.then(() => 'ok', (e: HttpError) => `${
 describe('finding #3: work before authentication', () => {
   test('repeated unsigned tokens cause one issuer fetch, not one each, and nothing else', async () => {
     const { ctx, seen } = context();
-    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false })), '203.0.113.1', ctx))).toBe('BAD_SIGNATURE');
+    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false })), '203.0.113.1', ctx))).toBe('400 BAD_SIGNATURE');
     expect(seen.issuerFetches).toBe(1);
     expect(seen.rpc).toBe(0);
     expect(seen.sent).toHaveLength(0);
@@ -89,7 +89,7 @@ describe('finding #3: work before authentication', () => {
 
   test('unsigned tokens with made-up kids do not cause a fetch each either', async () => {
     const { ctx, seen } = context();
-    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false, kid: `fake-${i}` })), '203.0.113.1', ctx))).toBe('UNKNOWN_KID');
+    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false, kid: `fake-${i}` })), '203.0.113.1', ctx))).toBe('400 UNKNOWN_KID');
     expect(seen.issuerFetches).toBe(1);
   });
 
@@ -127,6 +127,20 @@ describe('pepper confirmation and deployment', () => {
     expect(seen.sent).toHaveLength(0);
   });
 
+  test('a legacy address that is deployed signs in; one that is not is never deployed', async () => {
+    const LEGACY = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd';
+    const { ctx, seen } = context({ classHash: LEGACY, knownClassHashes: [LEGACY, CLASS], pepper: unreachable });
+    // request() names the address under CLASS, now a legacy class of this context.
+    const deployed = await prepareDeployment({ ...request(await token()), keyProof: undefined }, '203.0.113.1', ctx);
+    expect((await deployed(fakeJournal())).transaction_hash).toBe('0x0');
+    (ctx.provider as any).getClassHashAt = async () => notDeployed();
+    const absent = await prepareDeployment({ ...request(await token()), keyProof: ['0x1', '0x2'] }, '203.0.113.1', ctx);
+    expect(await status(absent(fakeJournal()))).toBe('400 LEGACY_CLASS_NOT_DEPLOYABLE');
+    expect(seen.sent).toHaveLength(0);
+    // An address under a class the context does not serve is not this user's account.
+    expect(await status(prepareDeployment(request(await token()), '203.0.113.1', { ...ctx, knownClassHashes: [LEGACY] }))).toBe('400 WRONG_ACCOUNT');
+  });
+
   test('a new account is not deployed unless the pepper service confirms the pepper', async () => {
     const { ctx, seen } = context({ pepper: unreachable });
     (ctx.provider as any).getClassHashAt = async () => notDeployed();
@@ -141,6 +155,23 @@ describe('pepper confirmation and deployment', () => {
     const run = await prepareDeployment(request(await token()), '203.0.113.1', ctx);
     expect(await status(run(fakeJournal()))).toBe('400 KEY_PROOF_REQUIRED');
     expect(seen.sent).toHaveLength(0);
+  });
+
+  test('a new account whose token key is not in the class registry is refused before anything is paid for', async () => {
+    const registryCalls: string[] = [];
+    const absent = { ...context({ pepper: unreachable, registryAddress: '0x42' }) };
+    (absent.ctx.provider as any).getClassHashAt = async () => notDeployed();
+    (absent.ctx.provider as any).callContract = async (call: { contractAddress: string; entrypoint: string }) => {
+      registryCalls.push(`${call.contractAddress} ${call.entrypoint}`);
+      throw new Error('execution reverted: UNKNOWN_KID');
+    };
+    const run = await prepareDeployment({ ...request(await token()), keyProof: ['0x1', '0x2'] }, '203.0.113.1', absent.ctx);
+    expect(await status(run(fakeJournal()))).toBe('409 KEY_NOT_IN_REGISTRY');
+    expect(registryCalls).toEqual(['0x42 get_key']);
+    expect(absent.seen.sent).toHaveLength(0);
+    // With the key present the check passes and the next one (the pepper service) is reached.
+    (absent.ctx.provider as any).callContract = async () => Array(24).fill('0x1');
+    expect(await status(run(fakeJournal()))).toBe('502 PEPPER_SERVICE_UNAVAILABLE');
   });
 
   test('pepper 0 is refused on mainnet even for an existing account', async () => {

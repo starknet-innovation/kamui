@@ -4,6 +4,7 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    "./account-classes": "./src/account-classes.ts",
     "./class-registry": "./src/class-registry.ts",
     "./gcp-kms-core": "./src/gcp-kms-core.ts"
   }

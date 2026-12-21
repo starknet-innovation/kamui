@@ -1,7 +1,8 @@
 // Tokens: what an amount means, and session limits as the approval and account pages show them.
-import { describeAmount, readTokenInfo, type TokenInfo } from '../../sdk/src';
+import { describeAmount, formatTokenAmount, readTokenInfo, type TokenInfo } from '../../sdk/src';
 import { provider } from './context';
-import { code, el, short, table } from './ui';
+import { durationWords, localTimeWithZone, relative } from './time';
+import { addressCode, el, table } from './ui';
 
 /** Looks up every token an approval screen will mention, once. */
 export async function lookUpTokens(addresses: string[]): Promise<(address: string) => TokenInfo> {
@@ -14,7 +15,7 @@ export async function lookUpTokens(addresses: string[]): Promise<(address: strin
 export function tokenCell(info: TokenInfo): Node {
   const cell = el('span');
   const name = info.status === 'named' ? info.symbol : 'unidentified';
-  cell.append(document.createTextNode(`${name} `), code(short(info.address)));
+  cell.append(document.createTextNode(`${name} `), addressCode(info.address));
   return cell;
 }
 
@@ -26,12 +27,17 @@ export function tokenCaution(info: TokenInfo): Node | null {
 
 export type Limit = { token: string; maxPerCall: bigint; maxPerWindow: bigint; windowSeconds: number };
 
-/** A session's expiry, transaction count and fee cap, as table rows. */
+/**
+ * A session's expiry, transaction count and fee cap, as table rows. The transaction row agrees
+ * with the fee row: when the session may not spend the account's STRK on fees, every transaction
+ * is paid by Kamui, and the row says so instead of counting ones the account would pay.
+ */
 export function limitRows(validUntil: number, maxCalls: number, maxFeePerTx: bigint): (string | Node)[][] {
+  const expiry = relative(validUntil);
   return [
-    ['Until', new Date(validUntil * 1000).toLocaleString()],
-    ['Transactions', `at most ${maxCalls} sponsored, and ${maxCalls} paid by your account`],
-    ['Fees from your account', maxFeePerTx === 0n ? 'none: every transaction must be sponsored' : `at most ${Number(maxFeePerTx) / 1e18} STRK per transaction`],
+    ['Until', `${localTimeWithZone(validUntil)}${expiry === 'now' ? ' (expired)' : ` (${expiry})`}`],
+    ['Transactions', maxFeePerTx === 0n ? `at most ${maxCalls}, all paid by Kamui` : `at most ${maxCalls} paid by Kamui, and ${maxCalls} paid by your account`],
+    ['Fees from your account', maxFeePerTx === 0n ? 'none: every transaction is paid by Kamui' : `at most ${formatTokenAmount(maxFeePerTx, 18)} STRK per transaction`],
   ];
 }
 
@@ -42,7 +48,7 @@ export function spendingLimits(limits: Limit[], tokenOf: (address: string) => To
       ['Token', 'Per call', 'Per period'],
       limits.map((limit) => {
         const info = tokenOf(limit.token);
-        return [tokenCell(info), describeAmount(limit.maxPerCall, info), `${describeAmount(limit.maxPerWindow, info)} every ${Math.round(limit.windowSeconds / 60)} min`];
+        return [tokenCell(info), describeAmount(limit.maxPerCall, info), `${describeAmount(limit.maxPerWindow, info)} every ${durationWords(limit.windowSeconds)}`];
       }),
     ),
   ];

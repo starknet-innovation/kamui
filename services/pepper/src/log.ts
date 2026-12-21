@@ -22,9 +22,7 @@ export type LogEntry = {
   error_class?: string;
   port?: number;
   /** Which KMS holds the key. Logged once at startup. */
-  kms_provider?: 'aws' | 'gcp';
-  /** Whether the AWS KMS key has replicas in other Regions. Logged once at startup. */
-  multi_region?: boolean;
+  kms_provider?: 'gcp';
   /** Cloud KMS protection level of the key version. Logged once at startup. */
   protection_level?: 'HSM' | 'SOFTWARE';
 };

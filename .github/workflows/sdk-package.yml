@@ -46,7 +46,7 @@ jobs:
       run:
         working-directory: sdk
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The tag check below needs main's history.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
@@ -68,21 +68,27 @@ jobs:
             exit 1
           fi
 
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
 
       # The oldest Node that starknet.js 11 supports (its `engines`, and the SDK's: 22.12 is the
       # first 22.x that can require() an ES module), so the plain-Node check is the strict one.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.12'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
 
       # The SDK's tests pin the backend's copies of shared code and use the pepper service's
       # test helpers, so those install too (as in unit-tests.yml).
       - name: Install dependencies
         working-directory: .
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
         run: bun run typecheck
@@ -97,7 +103,7 @@ jobs:
       - name: Pack, and use the tarball from a scratch project
         run: node scripts/check-package.mjs "$RUNNER_TEMP/sdk-package"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-package
           path: ${{ runner.temp }}/sdk-package/*.tgz
@@ -112,14 +118,13 @@ jobs:
     # Waits for this environment's reviewers. npm trusts only this workflow in this environment.
     environment: npm
     permissions:
-      contents: read
       id-token: write # npm trusted publishing and provenance
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sdk-package
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org

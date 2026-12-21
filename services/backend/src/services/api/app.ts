@@ -13,7 +13,8 @@ import { errorCode, log } from '../../log';
 import { metrics, renderMetrics } from '../../metrics';
 import { clientAddress } from '../../net';
 import type { RecoverContext, RecoverRequest } from '../recovery/recover';
-import { relayProof, assertProofProfileAvailable, parseRelayRequest, type RelayRequest } from '../recovery/relay';
+import { knownClasses } from '../recovery/account-class';
+import { relayProof, assertAnyProofProfileAvailable, assertProofProfileAvailable, parseRelayRequest, type RelayRequest } from '../recovery/relay';
 import { sponsorOutsideExecution, type SponsorContext, type SponsorRequest } from '../recovery/sponsor';
 import { listSessions, putSession, removeSession, type RegistryContext } from '../registry/registry';
 import { type RecoveryJobsService, RecoveryJobs } from '../recovery/jobs';
@@ -75,13 +76,18 @@ type Route = { limit: RouteName; fields: string[]; handler: Handler; status?: nu
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
 
-/** Status and the text the client gets. Only our own codes are echoed. */
+/**
+ * Status and the text the client gets. Only our own codes are echoed. A handler refuses a
+ * request with an HttpError; a plain Error whose message is one of our SCREAMING_CASE names
+ * is a broken invariant (FUNDING_DEBIT_INVALID, TRANSACTION_HASH_MISMATCH), so it keeps its
+ * name for the logs and the client but is a server failure, not the client's.
+ */
 export function describeError(e: unknown): { status: number; error: string } {
   if (e instanceof HttpError) return { status: e.status, error: e.message };
   // An RPC error's message repeats the request it was for (calldata, a proof), so it is not passed on.
   if (e instanceof RpcError) return { status: 502, error: 'RPC_ERROR' };
   const message = e instanceof Error ? e.message : '';
-  if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return { status: 400, error: message };
+  if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return { status: 500, error: message };
   if (e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError' || /timed out|fetch failed|ECONN|socket/i.test(message))) return { status: 502, error: 'UPSTREAM_UNAVAILABLE' };
   return { status: 500, error: 'INTERNAL' };
 }
@@ -119,7 +125,8 @@ export function buildApp(deps: AppDeps) {
       return { jobId: b.jobId };
     } },
     '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }, client) => {
-      assertProofProfileAvailable(deps.chain, ctx.classHash);
+      // The account's own class is checked in relayProof once it is read.
+      assertAnyProofProfileAvailable(deps.chain, knownClasses(ctx));
       parseRelayRequest(b, deps.chain);
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);
@@ -143,6 +150,7 @@ export function buildApp(deps: AppDeps) {
         deploys: ctx.deploysPerHour > 0,
         pepper_service: Boolean(ctx.pepper.serviceUrl),
         sponsor: deps.sponsor.funding.hasSponsorEnabled?.() ?? true,
+        wallet: deps.sponsor.funding.hasWalletEnabled?.() ?? true,
         proving: 'browser',
       }),
     '/health/rotator': async () => json((await deps.health?.rotator?.()) ?? { ok: false, reason: 'not configured' }),
@@ -177,7 +185,8 @@ export function buildApp(deps: AppDeps) {
       const { status, error } = describeError(e);
       if (e instanceof RpcError) metrics.outboundFailures.inc({ target: 'rpc' });
       log(status >= 500 ? 'error' : 'info', 'request_failed', { route: path, status, error: errorCode(e) });
-      return json({ error }, status, status === 503 || status === 429 ? { 'retry-after': '60' } : {});
+      const retryAfter = e instanceof HttpError && e.retryAfterSeconds !== undefined ? e.retryAfterSeconds : 60;
+      return json({ error }, status, status === 503 || status === 429 ? { 'retry-after': String(retryAfter) } : {});
     }
   }
 

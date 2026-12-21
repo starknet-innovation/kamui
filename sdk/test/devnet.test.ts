@@ -184,6 +184,33 @@ describe.skipIf(!devnetUp)('devnet', () => {
     expect(BigInt(await deployed.ownersAnchor())).toBe(0n);
   }, TIMEOUT);
 
+  // The move between account classes (docs/guide/account-classes.md), on-chain part: the account
+  // the device key owns (this DevAccount, standing in for the legacy class, since a KamuiAccount
+  // has no owner here without a login proof) sends the keychain's move, one `transfer` of its
+  // whole balance per token, to the user's address under the current class, deployed and
+  // ownerless as /deploy/authenticated leaves it. The backend's checks on that request are unit
+  // tested in services/backend (wallet-sponsor.test.ts).
+  test('an owner moves the account\'s STRK to the same user\'s address under the current class', async () => {
+    const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
+    const balance = async (holder: string) => {
+      const [low, high] = await provider.callContract({ contractAddress: STRK_TOKEN, entrypoint: 'balance_of', calldata: [holder] });
+      return (BigInt(high!) << 128n) | BigInt(low!);
+    };
+    const classHash = await declare('KamuiAccount');
+    const identity = num.toHex(BigInt(Date.now()) + 1n);
+    await relay(deployAccountCall(classHash, 'some-aud.apps.example', identity));
+    const newAccount = accountAddress(classHash, 'some-aud.apps.example', identity);
+    const held = await balance(account);
+    expect(held).toBeGreaterThan(0n);
+    const newBefore = await balance(newAccount);
+    const move: Call = { contractAddress: STRK_TOKEN, entrypoint: 'transfer', calldata: [newAccount, num.toHex(held & ((1n << 128n) - 1n)), num.toHex(held >> 128n)] };
+    await asOwner([move]);
+    expect(await balance(account)).toBe(0n);
+    expect(await balance(newAccount)).toBe(newBefore + held);
+    // Put it back: the tests after this one spend from the account.
+    await rpc('devnet_mint', { address: account, amount: Number(held), unit: 'FRI' });
+  }, TIMEOUT);
+
   test('reads the account', async () => {
     expect((await reader.owners()).map(BigInt)).toEqual([BigInt(owner.publicKey)]);
     expect(await reader.isOwner(owner.publicKey)).toBe(true);

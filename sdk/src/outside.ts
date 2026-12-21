@@ -111,9 +111,54 @@ export async function ownerOutsideExecutionWith(args: {
   return outsideExecutionCall(args.account, args.calls, nonce, args.window, ownerEnvelope(args.slot, args.signer.kind, payload));
 }
 
+/** How long a session call signed now stays valid, in seconds, unless the caller says otherwise. */
+export const DEFAULT_SESSION_CALL_VALID_FOR = 600;
+
+/**
+ * The time window and caller of a session's sponsored call. A signed call is a bearer object:
+ * whoever holds it (the sponsor route, a proxy, a log) can submit it at any moment inside the
+ * window, so keep the window short. Replay of the same call is stopped by its nonce.
+ */
+export type SessionWindowOptions = {
+  /**
+   * Seconds from now the call stays valid for (default `DEFAULT_SESSION_CALL_VALID_FOR`, 600).
+   * Never past the session's `validUntil`. Ignored when `executeBefore` is given.
+   */
+  validFor?: number;
+  /** Unix seconds; the call is valid strictly after this. Defaults to 0 (no lower bound). */
+  executeAfter?: number;
+  /** Unix seconds; the call is valid strictly before this. Taken as is: pass `session.validUntil` for the longest window. */
+  executeBefore?: number;
+  /** Who may submit it. Defaults to anyone (`ANY_CALLER`), which the external paymaster path requires. */
+  caller?: string;
+};
+
+/**
+ * The window a session call is signed for: `executeBefore` as given, else `now + validFor`
+ * clamped to the session's `validUntil`. Throws on a window that can never pass (`executeBefore`
+ * not after `executeAfter`) or a `validFor` that is not a positive number of seconds.
+ */
+export function sessionWindow(
+  session: { validUntil: number },
+  options: SessionWindowOptions = {},
+  now = Math.floor(Date.now() / 1000),
+): OutsideWindow {
+  const validFor = options.validFor ?? DEFAULT_SESSION_CALL_VALID_FOR;
+  if (!Number.isFinite(validFor) || validFor <= 0) throw new Error('session call: validFor must be a positive number of seconds');
+  const executeAfter = options.executeAfter ?? 0;
+  const executeBefore = options.executeBefore ?? Math.min(session.validUntil, Math.floor(now + validFor));
+  if (!Number.isInteger(executeBefore) || !Number.isInteger(executeAfter) || executeAfter < 0) {
+    throw new Error('session call: executeAfter and executeBefore must be unix seconds');
+  }
+  if (executeBefore <= executeAfter) throw new Error('session call: executeBefore must come after executeAfter');
+  return { caller: options.caller ?? ANY_CALLER, executeAfter, executeBefore };
+}
+
 /**
  * A sponsored call signed by a session key. The nonce must be one of the session's reserved
- * nonces (`nextSessionNonce`); the contract refuses any other.
+ * nonces (`nextSessionNonce`); the contract refuses any other. Without `window` the call is
+ * valid for `DEFAULT_SESSION_CALL_VALID_FOR` seconds from now, or until the session's
+ * `validUntil` if that comes first (`sessionWindow`).
  */
 export function sessionOutsideExecution(args: {
   chainId: string;
@@ -121,9 +166,9 @@ export function sessionOutsideExecution(args: {
   calls: Call[];
   session: { privateKey: string; publicKey: string; validUntil: number };
   nonce: BigNumberish;
-  window?: OutsideWindow;
+  window?: SessionWindowOptions;
 }): Call {
-  const window = args.window ?? { executeBefore: args.session.validUntil };
+  const window = sessionWindow(args.session, args.window);
   const messageHash = outsideExecutionHash(args.chainId, args.account, args.calls, args.nonce, window);
   return outsideExecutionCall(args.account, args.calls, args.nonce, window, sessionSignature(messageHash, args.session));
 }

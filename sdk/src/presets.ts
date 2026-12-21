@@ -123,52 +123,14 @@ export function presetProblems(value: unknown, id?: string): string[] {
 }
 
 function chainProblems(value: unknown): string[] {
-  const problems: string[] = [];
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return ['the network entry must be an object'];
   const scope = value as Record<string, unknown>;
   if (!Array.isArray(scope.contracts) || scope.contracts.length === 0) return ['contracts must list at least one contract'];
   const addresses: string[] = [];
-  for (const contract of scope.contracts as Record<string, unknown>[]) {
-    if (typeof contract !== 'object' || contract === null) {
-      problems.push('a contract entry is not an object');
-      continue;
-    }
-    const where = typeof contract.address === 'string' ? contract.address : '(no address)';
-    if (!HEX.test(where)) problems.push(`contract ${where}: address must be a hex felt`);
-    else if (addresses.some((other) => sameFelt(other, where))) problems.push(`contract ${where}: listed twice`);
-    else addresses.push(where);
-    if (!text(contract.name, MAX_PRESET_NAME)) problems.push(`contract ${where}: name must be text of at most ${MAX_PRESET_NAME} characters`);
-    if (contract.description !== undefined && !text(contract.description, MAX_PRESET_DESCRIPTION)) problems.push(`contract ${where}: description too long`);
-    if (!Array.isArray(contract.methods) || contract.methods.length === 0) {
-      problems.push(`contract ${where}: methods must list at least one function`);
-      continue;
-    }
-    const entrypoints = new Set<string>();
-    for (const method of contract.methods as Record<string, unknown>[]) {
-      if (typeof method !== 'object' || method === null) {
-        problems.push(`contract ${where}: a method entry is not an object`);
-        continue;
-      }
-      const entrypoint = typeof method.entrypoint === 'string' ? method.entrypoint : '(no entrypoint)';
-      if (!ENTRYPOINT.test(entrypoint)) problems.push(`contract ${where}: bad entrypoint ${JSON.stringify(method.entrypoint)}`);
-      else if (entrypoints.has(entrypoint)) problems.push(`contract ${where}: ${entrypoint} is listed twice`);
-      entrypoints.add(entrypoint);
-      if (!text(method.name, MAX_PRESET_NAME)) problems.push(`contract ${where}, ${entrypoint}: name must be text of at most ${MAX_PRESET_NAME} characters`);
-      if (method.description !== undefined && !text(method.description, MAX_PRESET_DESCRIPTION)) problems.push(`contract ${where}, ${entrypoint}: description too long`);
-      if (method.sponsored !== undefined && typeof method.sponsored !== 'boolean') problems.push(`contract ${where}, ${entrypoint}: sponsored must be true or false`);
-    }
-  }
-  if (scope.limits !== undefined) {
-    if (!Array.isArray(scope.limits)) problems.push('limits must be a list');
-    else {
-      for (const limit of scope.limits as Record<string, unknown>[]) {
-        if (typeof limit !== 'object' || limit === null || !HEX.test(String(limit.token)) || !HEX.test(String(limit.maxPerCall)) || !HEX.test(String(limit.maxPerWindow)) ||
-            typeof limit.windowSeconds !== 'number' || !Number.isInteger(limit.windowSeconds) || limit.windowSeconds <= 0) {
-          problems.push('a spending limit needs token, maxPerCall and maxPerWindow as hex strings and windowSeconds as a positive integer');
-        }
-      }
-    }
-  }
+  const problems: string[] = [];
+  // for...of, not flatMap: a hole in a sparse array is visited as undefined and refused.
+  for (const contract of scope.contracts as unknown[]) problems.push(...contractProblems(contract, addresses));
+  problems.push(...limitsProblems(scope.limits));
   if (problems.length) return problems;
 
   // The same rules the keychain applies to a request. The account and the key are placeholders:
@@ -176,6 +138,60 @@ function chainProblems(value: unknown): string[] {
   const { calls, limits } = presetScope(scope as unknown as PresetChain);
   const session: WireSession = { publicKey: '0x1', validUntil: 2, maxCalls: 1, maxFeePerTx: '0x0', calls, limits };
   return sessionProblems('0x1', session, 1);
+}
+
+/** Problems with one contract entry. `addresses` collects the valid addresses seen so far. */
+function contractProblems(value: unknown, addresses: string[]): string[] {
+  if (typeof value !== 'object' || value === null) return ['a contract entry is not an object'];
+  const contract = value as Record<string, unknown>;
+  const problems: string[] = [];
+  const where = typeof contract.address === 'string' ? contract.address : '(no address)';
+  if (!HEX.test(where)) problems.push(`contract ${where}: address must be a hex felt`);
+  else if (addresses.some((other) => sameFelt(other, where))) problems.push(`contract ${where}: listed twice`);
+  else addresses.push(where);
+  if (!text(contract.name, MAX_PRESET_NAME)) problems.push(`contract ${where}: name must be text of at most ${MAX_PRESET_NAME} characters`);
+  if (contract.description !== undefined && !text(contract.description, MAX_PRESET_DESCRIPTION)) problems.push(`contract ${where}: description too long`);
+  if (!Array.isArray(contract.methods) || contract.methods.length === 0) {
+    problems.push(`contract ${where}: methods must list at least one function`);
+    return problems;
+  }
+  const entrypoints = new Set<string>();
+  for (const method of contract.methods as unknown[]) problems.push(...methodProblems(method, where, entrypoints));
+  return problems;
+}
+
+/** Problems with one method of the contract at `where`. `entrypoints` collects those seen so far. */
+function methodProblems(value: unknown, where: string, entrypoints: Set<string>): string[] {
+  if (typeof value !== 'object' || value === null) return [`contract ${where}: a method entry is not an object`];
+  const method = value as Record<string, unknown>;
+  const problems: string[] = [];
+  const entrypoint = typeof method.entrypoint === 'string' ? method.entrypoint : '(no entrypoint)';
+  if (!ENTRYPOINT.test(entrypoint)) problems.push(`contract ${where}: bad entrypoint ${JSON.stringify(method.entrypoint)}`);
+  else if (entrypoints.has(entrypoint)) problems.push(`contract ${where}: ${entrypoint} is listed twice`);
+  entrypoints.add(entrypoint);
+  if (!text(method.name, MAX_PRESET_NAME)) problems.push(`contract ${where}, ${entrypoint}: name must be text of at most ${MAX_PRESET_NAME} characters`);
+  if (method.description !== undefined && !text(method.description, MAX_PRESET_DESCRIPTION)) problems.push(`contract ${where}, ${entrypoint}: description too long`);
+  if (method.sponsored !== undefined && typeof method.sponsored !== 'boolean') problems.push(`contract ${where}, ${entrypoint}: sponsored must be true or false`);
+  return problems;
+}
+
+/** Problems with a network entry's optional spending limits. */
+function limitsProblems(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return ['limits must be a list'];
+  const problems: string[] = [];
+  // for...of, not filter: a hole in a sparse array is visited as undefined and refused.
+  for (const limit of value as unknown[]) {
+    if (!isSpendingLimit(limit)) problems.push('a spending limit needs token, maxPerCall and maxPerWindow as hex strings and windowSeconds as a positive integer');
+  }
+  return problems;
+}
+
+function isSpendingLimit(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const limit = value as Record<string, unknown>;
+  return HEX.test(String(limit.token)) && HEX.test(String(limit.maxPerCall)) && HEX.test(String(limit.maxPerWindow)) &&
+    typeof limit.windowSeconds === 'number' && Number.isInteger(limit.windowSeconds) && limit.windowSeconds > 0;
 }
 
 /** Reads a preset, throwing with the first problem. */

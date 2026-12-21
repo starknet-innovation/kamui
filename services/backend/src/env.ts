@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { RpcProvider } from 'starknet';
 import { shortStringFelt } from './short-string';
+import { accountClasses, type AccountClasses } from '@kamui/shared/account-classes';
 
 // Kamui: public deployment addresses live in deployments.env, loaded here. Upstream keeps them
 // in a committed .env, which this repository's rules do not allow. Values already in the
@@ -20,9 +21,17 @@ if (existsSync(DEPLOYMENTS)) {
  * (how deployed services are configured) wins.
  */
 export function accountClassHash(chain: string, vars: Record<string, string | undefined> = process.env): string {
-  const value = vars.KAMUI_ACCOUNT_CLASS_HASH || vars[`${chain}_KAMUI_ACCOUNT_CLASS_HASH`];
-  if (!value) throw new Error(`KAMUI_ACCOUNT_CLASS_HASH is not set, nor ${chain}_KAMUI_ACCOUNT_CLASS_HASH`);
-  return value;
+  return accountClasses(chain, vars).current;
+}
+
+/**
+ * The classes this deployment serves for `chain`: the current one and the legacy ones from
+ * `KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` or `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` (comma
+ * separated; scripts/declare-account.ts moves the previous current class there). Accounts of a
+ * legacy class are served but never deployed (packages/shared/src/account-classes.ts).
+ */
+export function servedAccountClasses(chain: string, vars: Record<string, string | undefined> = process.env): AccountClasses {
+  return accountClasses(chain, vars);
 }
 
 export function env(name: string): string {
@@ -40,19 +49,26 @@ export function rpcUnavailable(status: number) {
 // that stops answering fails a request instead of holding it. With RPC_FALLBACK_URL set, a
 // request the primary node cannot serve (network error, timeout, 429 or 5xx) is sent once to the
 // fallback. Answers are never mixed within one request, and JSON-RPC errors are not retried.
-// Resending a signed transaction is safe: it has the same hash on either node.
-export function makeProvider({ singleAttempt = false } = {}) {
+// The API opts out for invoke broadcasts because a fallback refusal cannot establish what
+// happened at the primary, even when both saw the same transaction hash.
+export function makeProvider({ singleAttempt = false, singleAttemptInvoke = false } = {}) {
   const timeoutMs = Number(process.env.RPC_TIMEOUT_MS ?? 30_000);
   const primary = env('RPC_URL');
   const fallback = singleAttempt ? undefined : process.env.RPC_FALLBACK_URL || undefined;
-  const send = (url: RequestInfo | URL, init?: RequestInit) => fetch(url, {
+  const send = (url: RequestInfo | URL, init?: RequestInit, noRedirect = singleAttempt) => fetch(url, {
     ...init,
-    ...(singleAttempt ? { redirect: 'error' as const } : {}),
+    ...(noRedirect ? { redirect: 'error' as const } : {}),
     signal: AbortSignal.timeout(timeoutMs),
   });
   return new RpcProvider({
     nodeUrl: primary,
     baseFetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      // starknet.js passes the serialized JSON-RPC request as the fetch body.
+      if (singleAttemptInvoke && (typeof init?.body !== 'string' || JSON.parse(init.body).method === 'starknet_addInvokeTransaction')) {
+        const answer = await send(input, init, true);
+        if (!answer.ok) throw new Error(`RPC broadcast fetch failed (HTTP ${answer.status})`);
+        return answer;
+      }
       if (!fallback) return send(input, init);
       try {
         const answer = await send(input, init);

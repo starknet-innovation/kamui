@@ -1,6 +1,6 @@
 // Pepper export: a recovery file a user can keep.
 //
-// The pepper service's key lives only in AWS KMS and has no backup (services/pepper/DESIGN.md,
+// The pepper service's key lives only in Cloud KMS and has no backup (services/pepper/DESIGN.md,
 // section 13). If it were ever lost, a user without a working device could not reach their
 // account again, unless they kept their pepper. This file is that copy.
 //
@@ -10,8 +10,8 @@ import type { BigNumberish } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { sameFelt, toHex } from './utils.js';
 
-/** Peppers are 250-bit values (services/pepper/src/derive.ts). */
-const MAX_PEPPER = (1n << 250n) - 1n;
+/** Peppers are 250-bit values (services/pepper/src/derive.ts). `fetchPepper` and the file parsers refuse anything above it. */
+export const MAX_PEPPER = (1n << 250n) - 1n;
 
 export type PepperFile = {
   kind: 'kamui-pepper';

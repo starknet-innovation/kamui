@@ -63,6 +63,45 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
 
 type Receipt = { kind: string; proof?: number[]; output_preimage?: string[] };
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
+type WorkerStatus = { kind: string; phase?: string };
+
+/** The key id of an RS256 login token's header. */
+function loginTokenKid(header: string): string {
+  try {
+    const h = JSON.parse(new TextDecoder().decode(bytes(header)));
+    if (h.alg !== 'RS256' || typeof h.kid !== 'string') throw Error();
+    return h.kid;
+  } catch { throw new Error('prover: unsupported login token'); }
+}
+
+/** The RSA modulus the registry holds, as 24 limbs of 96 bits. */
+function registeredModulus(limbs: string[]): bigint {
+  if (limbs.length !== 24 || limbs.some(l => BigInt(l) >= 1n << 96n)) throw new Error('prover: invalid registered RSA key');
+  return limbs.reduce((n, l, i) => n | BigInt(l) << (96n * BigInt(i)), 0n);
+}
+
+/** The RSA signature witness of the login token. */
+function signatureWitness(header: string, payload: string, signature: string, modulus: bigint): bigint[] {
+  try { return rsa2048Sha256CalldataBuilder(integer(bytes(signature)), new TextEncoder().encode(`${header}.${payload}`), modulus, false); }
+  catch { throw new Error('prover: could not prepare the RSA signature witness'); }
+}
+
+/** Shows a worker status. No raw worker errors, panics, captures or request data in UI/logs/telemetry. */
+function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
+  if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
+  else if (s.kind === 'cancelled') fail(cancelled());
+  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? 'Verifying your sign-in in this browser. Keep this page open…' : 'Preparing your sign-in in this browser…');
+}
+
+/** The proof and its output preimage, once the receipt is a proof of the expected profile. */
+function checkedReceipt(receipt: Receipt): { proof: Uint8Array; outputPreimage: string[] } {
+  if (receipt.kind !== 'proof' || !receipt.proof || !receipt.output_preimage) throw new Error('prover: no proof returned');
+  const proof = Uint8Array.from(receipt.proof);
+  const expectedHeader = Uint8Array.from(V2_HEADER.match(/../g)!, x => parseInt(x, 16));
+  if (proof.length > 480_000 || proof.length <= expectedHeader.length || !expectedHeader.every((b, i) => proof[i] === b)) throw new Error('prover: incompatible proof profile');
+  return { proof, outputPreimage: receipt.output_preimage };
+}
+
 export function browserProver(args: { chain: string; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain);
@@ -101,22 +140,14 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
       const [chain, nonce] = await Promise.all([provider.getChainId(), provider.getNonceForAddress(args.executor, block.block_hash)]);
       check();
       const [header, payload, signature] = request.jwt.split('.');
-      let kid: string;
-      try {
-        const h = JSON.parse(new TextDecoder().decode(bytes(header!)));
-        if (h.alg !== 'RS256' || typeof h.kid !== 'string') throw Error();
-        kid = h.kid;
-      } catch { throw new Error('prover: unsupported login token'); }
+      const kid = loginTokenKid(header!);
       args.onStatus('Preparing the browser proof…');
       const limbs = await provider.callContract({ contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) }, block.block_hash);
       check();
-      if (limbs.length !== 24 || limbs.some(l => BigInt(l) >= 1n << 96n)) throw new Error('prover: invalid registered RSA key');
-      const modulus = limbs.reduce((n, l, i) => n | BigInt(l) << (96n * BigInt(i)), 0n);
+      const modulus = registeredModulus(limbs);
       await init();
       check();
-      let hint: bigint[];
-      try { hint = rsa2048Sha256CalldataBuilder(integer(bytes(signature!)), new TextEncoder().encode(`${header}.${payload}`), modulus, false); }
-      catch { throw new Error('prover: could not prepare the RSA signature witness'); }
+      const hint = signatureWitness(header!, payload!, signature!, modulus);
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);
@@ -129,24 +160,16 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
         controller = new module.PublicRunController({
           workerFactory: (url: string) => new Worker(new URL(url, base), { type: 'module' }),
           save: async () => {}, // Never persist receipts, private requests, captures or PIE.
-          onStatus: (s: { kind: string; phase?: string }) => {
-            // No raw worker errors, panics, captures or request data in UI/logs/telemetry.
-            if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
-            else if (s.kind === 'cancelled') fail(interruption().message);
-            else if (s.kind === 'phase') args.onStatus(s.phase === 'recursive proving' ? 'Proving in this browser. Keep this page open…' : 'Executing the recovery in this browser…');
-          },
+          onStatus: (s: WorkerStatus) => workerStatus(s, fail, () => interruption().message, args.onStatus),
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the browser prover (about 98 MiB on first use)…');
+        args.onStatus('Loading the verifier (about 98 MiB on first use)…');
         controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } });
       });
       check();
-      if (receipt.kind !== 'proof' || !receipt.proof || !receipt.output_preimage) throw new Error('prover: no proof returned');
-      const proof = Uint8Array.from(receipt.proof);
-      const expectedHeader = Uint8Array.from(V2_HEADER.match(/../g)!, x => parseInt(x, 16));
-      if (proof.length > 480_000 || proof.length <= expectedHeader.length || !expectedHeader.every((b, i) => proof[i] === b)) throw new Error('prover: incompatible proof profile');
-      const proofFacts = clientProofFacts(receipt.output_preimage, recoveryMessage(request.account, identity(claims, request.pepper), request.newPubkey, anchor), chain);
+      const { proof, outputPreimage } = checkedReceipt(receipt);
+      const proofFacts = clientProofFacts(outputPreimage, recoveryMessage(request.account, identity(claims, request.pepper), request.newPubkey, anchor), chain);
       return { proof: base64(proof), proofFacts };
     };
     try {

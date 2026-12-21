@@ -187,6 +187,107 @@ describe('rate limiting', () => {
     for (let i = 0; i < 3; i++) expect((await svc.post(await request({}, other))).status).toBe(401);
     expect((await svc.post(await request())).status).toBe(200);
   });
+
+  test('the client bucket is charged before the body is read', async () => {
+    const svc = makeService([issuer], { limits: { ipBurst: 1, ipPerMinute: 1, subjectBurst: 1000, subjectPerHour: 1000 } });
+    expect((await svc.post(await request(), {}, '198.51.100.9')).status).toBe(200);
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls++;
+        c.enqueue(new TextEncoder().encode('{}'));
+        c.close();
+      },
+    }, { highWaterMark: 0 }); // no eager pull: a pull means the body was read
+    const res = await svc.handle(
+      new Request('http://pepper.test/v1/pepper', { method: 'POST', headers: { 'content-type': 'application/json' }, body }),
+      '198.51.100.9',
+    );
+    expect(res.status).toBe(429);
+    expect(pulls).toBe(0);
+  });
+
+  test('the subject bucket is charged once the token verifies, before the key proof and the key holder', async () => {
+    let derives = 0;
+    const svc = makeService([issuer], {
+      limits: { ipBurst: 1000, ipPerMinute: 1000, subjectBurst: 1, subjectPerHour: 1 },
+      deriver: { version: 1, derive: async () => (derives++, 1n) },
+    });
+    // A genuine token with another device's proof: refused, and it counts for the user it names.
+    const { jwt } = await request();
+    expect((await svc.post({ jwt, ...makeDevice().proof })).body.error).toBe('NONCE_MISMATCH');
+    const limited = await svc.post(await request());
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toBe('RATE_LIMITED');
+    expect(derives).toBe(0);
+  });
+});
+
+describe('replay (nonce memory)', () => {
+  test('the same request is answered maxUses times, then refused with 409 REPLAYED', async () => {
+    const svc = makeService([issuer]); // helpers: maxUses 2, as in production
+    const body = await request();
+    const first = await svc.post(body);
+    const second = await svc.post(body);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(second.body.pepper).toBe(first.body.pepper);
+    const third = await svc.post(body);
+    expect(third.status).toBe(409);
+    expect(third.body).toEqual({ error: 'REPLAYED' });
+    expect(svc.logs[2]).toMatchObject({ outcome: 'REPLAYED', status: 409 });
+    // A new sign-in attempt (new nonce) by the same user is not a replay.
+    expect((await svc.post(await request())).status).toBe(200);
+  });
+
+  test('maxUses 1 refuses the second request', async () => {
+    const svc = makeService([issuer], { replay: { maxUses: 1, maxEntries: 100 } });
+    const body = await request();
+    expect((await svc.post(body)).status).toBe(200);
+    expect((await svc.post(body)).body.error).toBe('REPLAYED');
+  });
+
+  test('a replay counts no matter who sends it, and takes nothing from the key holder', async () => {
+    let derives = 0;
+    const svc = makeService([issuer], { replay: { maxUses: 1, maxEntries: 100 }, deriver: { version: 1, derive: async () => (derives++, 7n) } });
+    const body = await request();
+    expect((await svc.post(body, {}, '203.0.113.1')).status).toBe(200);
+    expect((await svc.post(body, { origin: 'https://keychain.example' }, '198.51.100.200')).status).toBe(409);
+    expect(derives).toBe(1);
+  });
+
+  test('a request that fails before the answer does not burn the nonce', async () => {
+    const svc = makeService([issuer], { replay: { maxUses: 1, maxEntries: 100 } });
+    const body = await request();
+    // Captured token, wrong device: refused, and the real device can still use its own token.
+    expect((await svc.post({ jwt: body.jwt, ...makeDevice().proof })).status).toBe(401);
+    expect((await svc.post({ jwt: body.jwt })).status).toBe(400);
+    expect((await svc.post(body)).status).toBe(200);
+  });
+
+  test('at the cap new nonces are refused with 503 REPLAY_MEMORY_FULL; remembered ones still answer', async () => {
+    const svc = makeService([issuer], { replay: { maxUses: 2, maxEntries: 2 } });
+    const a = await request();
+    const b = await request();
+    expect((await svc.post(a)).status).toBe(200);
+    expect((await svc.post(b)).status).toBe(200);
+    const full = await svc.post(await request());
+    expect(full.status).toBe(503);
+    expect(full.body).toEqual({ error: 'REPLAY_MEMORY_FULL' });
+    expect((await svc.post(a)).status).toBe(200); // second use of a remembered nonce
+    expect((await svc.post(a)).status).toBe(409);
+  });
+
+  test('a nonce is remembered until the token would be refused anyway', async () => {
+    let t = NOW;
+    const svc = makeService([issuer], { now: () => t, replay: { maxUses: 1, maxEntries: 100 }, maxTokenAgeSeconds: 600 });
+    // iat 10 s ago, exp in an hour: forgotten at iat + 600 s, when TOKEN_TOO_OLD takes over.
+    const body = await request();
+    expect((await svc.post(body)).status).toBe(200);
+    t = NOW + 589_000;
+    expect((await svc.post(body)).body.error).toBe('REPLAYED');
+    t = NOW + 591_000;
+    expect((await svc.post(body)).body.error).toBe('TOKEN_TOO_OLD');
+  });
 });
 
 describe('HTTP surface', () => {
@@ -208,6 +309,43 @@ describe('HTTP surface', () => {
     expect((await svc.handle(new Request('http://pepper.test/v1/pepper'), 'ip')).status).toBe(405);
     expect((await svc.post(await request(), { 'content-type': 'text/plain' })).status).toBe(415);
     expect((await svc.post({ jwt: 'x'.repeat(20_000) })).status).toBe(413);
+  });
+
+  test('an oversized body is refused before it is buffered', async () => {
+    const svc = makeService([issuer]);
+    const post = (body: BodyInit, headers: Record<string, string> = {}) =>
+      svc.handle(new Request('http://pepper.test/v1/pepper', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body }), 'ip');
+
+    // Content-Length above the limit: refused without reading a byte.
+    let pulls = 0;
+    const counted = (chunks: number) =>
+      new ReadableStream<Uint8Array>({
+        pull(c) {
+          pulls++;
+          if (pulls > chunks) c.close();
+          else c.enqueue(new Uint8Array(1024).fill(0x20));
+        },
+      }, { highWaterMark: 0 }); // no eager pull: the count below is what was read
+    const declared = await post(counted(1024), { 'content-length': String(1024 * 1024) });
+    expect(declared.status).toBe(413);
+    expect(await declared.json()).toEqual({ error: 'BODY_TOO_LARGE' });
+    expect(pulls).toBe(0);
+
+    // No Content-Length (chunked): the read stops soon after the limit, not at the end.
+    pulls = 0;
+    const streamed = await post(counted(1024));
+    expect(streamed.status).toBe(413);
+    expect(pulls).toBeGreaterThan(15);
+    expect(pulls).toBeLessThan(40);
+
+    // At the limit the body is read and judged on its content.
+    expect((await post(JSON.stringify({ jwt: 'x'.repeat(16 * 1024 - 20) }))).status).toBe(400);
+    // A Content-Length that is not a number is a bad request, not a large one.
+    expect((await post('{}', { 'content-length': 'abc' })).status).toBe(400);
+    // Bytes that are not UTF-8 are not JSON.
+    const bad = await post(new Uint8Array([0xff, 0xfe, 0x7b]));
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: 'BAD_JSON' });
   });
 });
 
@@ -283,7 +421,19 @@ describe('configuration', () => {
     expect(cfg.audiences[GOOGLE]).toEqual([AUD, RECOVERY_AUD]);
     expect(cfg.audiences[APPLE]).toEqual([]);
     expect(cfg.requireKeyProof).toBe(true);
+    expect(cfg.limits).toEqual({ ipBurst: 30, ipPerMinute: 30, subjectBurst: 30, subjectPerHour: 30 });
+    expect(cfg.replay).toEqual({ maxUses: 2, maxEntries: 100_000 });
     expect(() => loadConfig({ PEPPER_KEY_HEX: env.PEPPER_KEY_HEX })).toThrow('AUDIENCES');
+  });
+
+  test('reads the limit and replay settings, and refuses zero or fractional counts', () => {
+    const cfg = loadConfig({ ...env, RATE_SUBJECT_PER_HOUR: '60', RATE_SUBJECT_BURST: '5', NONCE_MAX_USES: '1', REPLAY_MAX_ENTRIES: '500' });
+    expect(cfg.limits.subjectPerHour).toBe(60);
+    expect(cfg.limits.subjectBurst).toBe(5);
+    expect(cfg.replay).toEqual({ maxUses: 1, maxEntries: 500 });
+    expect(() => loadConfig({ ...env, NONCE_MAX_USES: '0' })).toThrow('NONCE_MAX_USES');
+    expect(() => loadConfig({ ...env, NONCE_MAX_USES: '1.5' })).toThrow('NONCE_MAX_USES');
+    expect(() => loadConfig({ ...env, REPLAY_MAX_ENTRIES: 'many' })).toThrow('REPLAY_MAX_ENTRIES');
   });
 
   test('refuses a missing, short or zero key, and a key that does not match its check value', async () => {

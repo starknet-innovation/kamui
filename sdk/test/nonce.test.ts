@@ -4,6 +4,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProviderInterface } from 'starknet';
 import {
+  ANY_CALLER,
+  DEFAULT_SESSION_CALL_VALID_FOR,
   beginConnect,
   beginExtend,
   finishConnect,
@@ -309,5 +311,50 @@ describe('renewing a session', () => {
     // The same happens to a connection object that still remembers the old range.
     connection.session.nonces = { base: '0x1000', next: 5, exhausted: true };
     expect((await sessionCall(connection, calls, providerFor(account)))!.offset).toBe(0);
+  });
+});
+
+describe('session calls carry a short window', () => {
+  /** The caller, execute_after and execute_before of an `execute_from_outside_v2` call. */
+  const windowOf = (call: { calldata?: unknown }) => {
+    const data = call.calldata as string[];
+    return { caller: BigInt(data[0]!), after: Number(BigInt(data[2]!)), before: Number(BigInt(data[3]!)) };
+  };
+
+  test('by default a call is valid for ten minutes, for any caller', async () => {
+    const connection = connect(memoryStore());
+    const before = Math.floor(Date.now() / 1000);
+    const { call } = (await sessionCall(connection, calls, providerFor(fakeAccount())))!;
+    const after = Math.floor(Date.now() / 1000);
+    const window = windowOf(call);
+    expect(window.caller).toBe(BigInt(ANY_CALLER));
+    expect(window.after).toBe(0);
+    expect(window.before).toBeGreaterThanOrEqual(before + DEFAULT_SESSION_CALL_VALID_FOR);
+    expect(window.before).toBeLessThanOrEqual(after + DEFAULT_SESSION_CALL_VALID_FOR);
+    expect(window.before).toBeLessThan(connection.session.validUntil);
+  });
+
+  test('the window never outlives the session', async () => {
+    const soon = Math.floor(Date.now() / 1000) + 60;
+    const connection = connect(memoryStore(), { validUntil: soon });
+    const { call } = (await sessionCall(connection, calls, providerFor(fakeAccount())))!;
+    expect(windowOf(call).before).toBe(soon);
+  });
+
+  test('validFor, executeAfter, executeBefore and caller are passed through', async () => {
+    const connection = connect(memoryStore());
+    const account = fakeAccount();
+    const now = Math.floor(Date.now() / 1000);
+    const short = (await sessionCall(connection, calls, providerFor(account), { validFor: 30 }))!;
+    expect(windowOf(short.call).before).toBeGreaterThanOrEqual(now + 30);
+    expect(windowOf(short.call).before).toBeLessThanOrEqual(now + 31);
+    // The old behaviour: a call that lives as long as the session.
+    const long = (await sessionCall(connection, calls, providerFor(account), { executeBefore: connection.session.validUntil }))!;
+    expect(windowOf(long.call).before).toBe(connection.session.validUntil);
+    const bound = (await sessionCall(connection, calls, providerFor(account), { executeAfter: now + 5, caller: KEY, store: memoryStore() }))!;
+    expect(windowOf(bound.call)).toMatchObject({ caller: BigInt(KEY), after: now + 5 });
+    // Three calls, three nonces: the window options do not disturb the nonce search.
+    expect([short.offset, long.offset, bound.offset]).toEqual([0, 1, 2]);
+    await expect(sessionCall(connection, calls, providerFor(account), { executeAfter: now + 3600 })).rejects.toThrow(/executeBefore must come after executeAfter/);
   });
 });

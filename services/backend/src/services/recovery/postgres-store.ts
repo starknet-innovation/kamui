@@ -2,6 +2,8 @@
 import type { SQL } from 'bun';
 import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
+import { log } from '../../log';
+import { sameBinding } from '../../storage/binding';
 import { metrics } from '../../metrics';
 import { releaseRejectedRecoveryDebit } from '../sponsor/funding';
 import { digest, fingerprintOf, JOB_ID, type JobRequest, type RecoveryJobOptions, type RecoveryJobsService, type RecoveryStatus } from './jobs';
@@ -28,9 +30,8 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
     const store: RecoveryPersistence = {
       row: (key) => this.row(key),
       unfinished: async () => (await sql`SELECT * FROM recovery_jobs WHERE finished_at IS NULL`).map((row: RecoveryRow) => rowValue(row)!),
-      finish: async (key, state, now) => (await sql`UPDATE recovery_jobs SET state = ${JSON.stringify(state)}, finished_at = ${now}, intent = NULL WHERE id = ${key} AND finished_at IS NULL RETURNING id`).length === 1,
       setIntent: async (key, intent) => {
-        if ((await sql`UPDATE recovery_jobs SET intent = ${JSON.stringify(intent)} WHERE id = ${key} AND finished_at IS NULL AND intent IS NULL RETURNING id`).length !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
+        if ((await sql`UPDATE recovery_jobs SET intent = ${JSON.stringify(intent)} WHERE id = ${key} AND finished_at IS NULL AND intent IS NULL RETURNING id`).length !== 1) throw new HttpError(409, 'RECOVERY_INTENT_CHANGED');
       },
       markReconciling: async (row, hash) => (await sql`UPDATE recovery_jobs SET state = ${JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash })} WHERE id = ${row.id} AND finished_at IS NULL AND intent = ${row.intent} RETURNING id`).length === 1,
       recordProofRejection: async (row, intent) => (await sql`UPDATE recovery_jobs SET intent = ${intent}
@@ -46,13 +47,20 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
     this.runner = new RecoveryJobRunner(store, () => this.now());
   }
 
-  /** Caller bootstraps schema; this method verifies immutable network/class binding. */
+  /**
+   * Caller bootstraps schema; this method verifies the network/class binding. A store bound to a
+   * legacy class of the same chain (`legacyBindings`) opens and keeps that binding, so the image
+   * that wrote it still opens it after a rollback; any other binding refuses.
+   */
   static async create(sql: SQL, options: RecoveryJobOptions & { binding: string }): Promise<PostgresRecoveryJobs> {
     if (!options.binding) throw new Error('RECOVERY_DB_BINDING_REQUIRED');
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(1262570837, 2)`;
       await tx`INSERT INTO recovery_meta (key, value) VALUES ('binding', ${options.binding}) ON CONFLICT (key) DO NOTHING`;
-      if ((await tx`SELECT value FROM recovery_meta WHERE key = 'binding'`)[0]?.value !== options.binding) throw new Error('RECOVERY_DB_NETWORK_MISMATCH');
+      const stored = (await tx`SELECT value FROM recovery_meta WHERE key = 'binding'`)[0]?.value as string | undefined;
+      if (stored !== undefined && sameBinding(stored, options.binding)) return;
+      if (stored === undefined || !options.legacyBindings?.some((legacy) => sameBinding(legacy, stored))) throw new Error('RECOVERY_DB_NETWORK_MISMATCH');
+      log('info', 'recovery_db_legacy_binding', { binding: stored, current: options.binding });
     });
     return new PostgresRecoveryJobs(sql, options);
   }

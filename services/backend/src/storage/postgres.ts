@@ -6,6 +6,28 @@ import { REGISTRY_SCHEMA_SQL } from '../services/registry/postgres-store';
 import { RECOVERY_POSTGRES_SCHEMA } from '../services/recovery/postgres-store';
 
 export const POSTGRES_WRITER_LOCK = [1262570837, 1] as const;
+/** Seconds one connection attempt may take. */
+export const POSTGRES_CONNECT_TIMEOUT_S = 10;
+/**
+ * Waits between connection attempts at startup: 5 attempts, about 65 s at most with the timeout
+ * above. A Cloud SQL instance that is up can still miss one connect while a new revision's
+ * network comes up (kamui#153); the platform's startup probe must allow this long.
+ */
+export const POSTGRES_CONNECT_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
+
+/**
+ * Failures to reach the server, which a later attempt can fix. Everything else fails at once:
+ * another writer holding the lease, durability settings, TLS and authentication refusals.
+ */
+const TRANSIENT_CONNECT_CODES = new Set([
+  'ERR_POSTGRES_CONNECTION_TIMEOUT', 'ERR_POSTGRES_CONNECTION_REFUSED', 'ERR_POSTGRES_CONNECTION_CLOSED',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN',
+]);
+
+export function transientPostgresConnectError(error: unknown): string | null {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && TRANSIENT_CONNECT_CODES.has(code) ? code : null;
+}
 
 export function postgresUrl(value: string | undefined): string {
   if (!value) throw new Error('DATABASE_URL_REQUIRED');
@@ -60,7 +82,7 @@ export async function acquirePostgresWriterLock(url: string, onLost: () => void 
   };
   const sql = new SQL(postgresUrl(url), {
     ...postgresTls(env),
-    max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: 5,
+    max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: POSTGRES_CONNECT_TIMEOUT_S,
     connection: { application_name: 'kamui-writer-lease', synchronous_commit: 'on', statement_timeout: '15000', lock_timeout: '5000' },
     onclose: fail,
     onconnect: () => { if (acquired) fail(); },
@@ -81,6 +103,36 @@ export async function acquirePostgresWriterLock(url: string, onLost: () => void 
     closing = true;
     await sql.close({ timeout: 0 });
     throw error;
+  }
+}
+
+/**
+ * acquirePostgresWriterLock, tried again after a transient connection failure
+ * (transientPostgresConnectError) with POSTGRES_CONNECT_RETRY_DELAYS_MS between attempts.
+ * `onRetry` gets the attempt that failed and its error code, never the URL.
+ */
+export async function acquirePostgresWriterLockWithRetry(
+  url: string,
+  onLost: () => void,
+  env: Record<string, string | undefined> = process.env,
+  options: {
+    delaysMs?: readonly number[];
+    onRetry?: (attempt: number, code: string) => void;
+    sleep?: (ms: number) => Promise<void>;
+    acquire?: typeof acquirePostgresWriterLock;
+  } = {},
+): Promise<{ sql: SQL; close(): Promise<void> }> {
+  const { delaysMs = POSTGRES_CONNECT_RETRY_DELAYS_MS, onRetry = () => {}, sleep = (ms) => Bun.sleep(ms), acquire = acquirePostgresWriterLock } = options;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await acquire(url, onLost, env);
+    } catch (error) {
+      const code = transientPostgresConnectError(error);
+      const delay = delaysMs[attempt - 1];
+      if (!code || delay === undefined) throw error;
+      onRetry(attempt, code);
+      await sleep(delay);
+    }
   }
 }
 
