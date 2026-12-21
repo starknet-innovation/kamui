@@ -44,6 +44,7 @@
     "test:unit": "bun test test/unit.test.ts",
     "test:devnet": "bun test test/devnet.test.ts",
     "test:package": "node scripts/check-package.mjs",
+    "test:bundlers": "node scripts/check-bundlers.mjs",
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {

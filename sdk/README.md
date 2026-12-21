@@ -157,9 +157,12 @@ await owned.execute(calls);
 bun install
 bun run build          # dist/: ESM and .d.ts, from src/ only
 bun run test:package   # npm pack, then use the tarball from a scratch project
+bun run test:bundlers <dir>   # build a Vite, Next.js and SvelteKit app with the tarball in <dir>
 ```
 
-`test:package` (`scripts/check-package.mjs`) checks the tarball's file list, imports `@starknetfoundation/kamui-sdk` under plain Node and Bun with only `starknet` installed, and type-checks its declarations under `NodeNext` and `Bundler` resolution. It then installs the optional peers and does the same for `@starknetfoundation/kamui-sdk/starknet-start`. It needs npm and the network.
+`test:package` (`scripts/check-package.mjs`) checks the tarball's file list, imports `@starknetfoundation/kamui-sdk` under plain Node and Bun with only `starknet` installed, and type-checks its declarations under `NodeNext` and `Bundler` resolution. It then installs the optional peers and does the same for `@starknetfoundation/kamui-sdk/starknet-start`. It needs npm and the network. Given a directory (`node scripts/check-package.mjs <dir>`), it leaves the checked tarball there.
+
+`test:bundlers` (`scripts/check-bundlers.mjs <dir>`) takes that tarball and builds three small apps at pinned versions: Vite (a client build imported in Node, and an SSR build with the SDK bundled in), Next.js with the App Router (a server component prerendered at build and a client component) and SvelteKit with the static adapter (a page prerendered at build). Each derives a public key with the SDK, and the check finds it in the output, so the SDK ran and did not only resolve. It needs npm, the network and Node 22.17 or later.
 
 Relative imports in `src/` carry a `.js` extension (`./utils.js`). That is what makes the built files load in plain Node; `tsconfig.build.json` rejects an import without it, and `test:package` looks for one in `dist/` as well.
 

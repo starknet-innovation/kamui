@@ -22,7 +22,7 @@ bun add @starknetfoundation/kamui-sdk starknet@11.12.0
 
 :::
 
-No alias or bundler setting is needed. The package works with Vite, Next.js, SvelteKit, Bun and plain Node.js 22.12 or later (starknet.js 11's minimum). The current release is `0.2.0`; the [changelog](https://github.com/starknet-innovation/kamui/blob/main/sdk/CHANGELOG.md) lists what each version changed.
+No alias or bundler setting is needed. The package works with Vite, Next.js, SvelteKit, Bun and plain Node.js 22.12 or later (starknet.js 11's minimum); CI builds a small app with each before a release. The current release is `0.3.0`; the [changelog](https://github.com/starknet-innovation/kamui/blob/main/sdk/CHANGELOG.md) lists what each version changed.
 
 ## 2. Get sponsorship credentials
 

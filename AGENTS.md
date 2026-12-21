@@ -31,7 +31,8 @@ commands (`.github/workflows/`).
 (cd contracts && scarb fmt --check && scarb build && snforge test)
 
 # SDK
-(cd sdk && bun run typecheck && bun test && bun run test:package)
+(cd sdk && bun run typecheck && bun test && bun run test:package "$TMPDIR/kamui-sdk")
+(cd sdk && bun run test:bundlers "$TMPDIR/kamui-sdk")   # Vite, Next.js, SvelteKit; Node 22.17+
 
 # Keychain (Chrome is the installed one; firefox and webkit need `playwright install`)
 (cd keychain && bun run typecheck && bun test ./server-config.test.ts ./proving.test.ts ./guardian-recovery-state.test.ts)

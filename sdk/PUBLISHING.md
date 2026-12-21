@@ -41,7 +41,7 @@ These are done once, by a person, outside this repository.
    git push origin sdk-v0.2.0
    ```
 
-3. The workflow typechecks, runs the SDK tests, builds and checks the tarball, then waits for a reviewer of the `npm` environment. Once approved, it publishes that tarball with `--provenance --access public`. A version with a prerelease part (`0.3.0-rc.1`) goes to the `next` dist-tag; any other to `latest`.
+3. The workflow typechecks, runs the SDK tests, builds and checks the tarball, builds a Vite, Next.js and SvelteKit app with it (`scripts/check-bundlers.mjs`), then waits for a reviewer of the `npm` environment. Once approved, it publishes that tarball with `--provenance --access public`. A version with a prerelease part (`0.3.0-rc.1`) goes to the `next` dist-tag; any other to `latest`.
 
 The workflow refuses a tag that does not equal `sdk-v` plus the version in `package.json`, a tag on a commit that is not on `main`, and a package marked `"private"`.
 
