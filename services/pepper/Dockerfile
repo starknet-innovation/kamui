@@ -1,7 +1,7 @@
 # Kamui pepper service. Built from repository root as context:
 #   docker build --platform linux/amd64 -f services/pepper/Dockerfile -t kamui-pepper:<tag> .
 #
-# The image holds no key and no configuration: the key stays in AWS KMS or Google Cloud KMS and
+# The image holds no key and no configuration: the key stays in Google Cloud KMS and
 # every setting arrives as an environment variable (see .env.example). The service listens on
 # PORT (8787 here; Cloud Run sets its own). No .env file is copied in, so Bun's
 # automatic .env loading finds nothing.
@@ -20,7 +20,7 @@ COPY services/backend/package.json services/backend/
 COPY services/pepper/package.json services/pepper/
 COPY apps/demo-dapp/package.json apps/demo-dapp/
 COPY contracts/scripts/package.json contracts/scripts/
-COPY infra/aws/registry-admin/package.json infra/aws/registry-admin/
+COPY infra/registry-admin/package.json infra/registry-admin/
 RUN bun install --frozen-lockfile --production --filter kamui-pepper-service
 
 # Stage 2: the runtime image. Same pinned base, source and dependencies, nothing else.

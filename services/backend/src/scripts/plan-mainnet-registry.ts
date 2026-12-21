@@ -38,7 +38,7 @@ const DEFAULT_RPC = 'https://mainnet.nodes.starknet.org/rpc/v0_10';
 
 /**
  * The secp256k1 public key of the mainnet registry-admin Cloud KMS key version 1, read 10 December
- * 2026 with `infra/aws/registry-admin/gcp-admin-key.ts describe` and cross-checked with
+ * 2026 with `infra/registry-admin/gcp-admin-key.ts describe` and cross-checked with
  * `gcloud kms keys versions get-public-key`. Public: it goes on chain in the admin's constructor.
  */
 const MAINNET_ADMIN_PUBLIC_KEY =
@@ -69,7 +69,7 @@ const PROXY_REGISTRY_ADMIN = '0x22f9d7d5a5d1d49c726dc5a9d4605d01901f92f320027fc1
 /**
  * L2 gas added to the admin transactions' bounds for KmsK1Admin.__validate__ (one secp256k1 ECDSA
  * verification), which SKIP_VALIDATE leaves out. An unmeasured allowance, not a measurement. The
- * operator tooling does not estimate fees (infra/aws/registry-admin/OPERATOR.md), so these bounds
+ * operator tooling does not estimate fees (infra/registry-admin/OPERATOR.md), so these bounds
  * are for review only: the bounds in the operator input for C1 and C2 must come from a
  * validation-enabled estimate against the deployed admin, reviewed independently before signing.
  */

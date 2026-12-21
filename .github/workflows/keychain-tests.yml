@@ -4,6 +4,10 @@
 #
 # Only the Chromium project runs here. Firefox and WebKit are configured in playwright.config.ts
 # and can be run locally with `playwright test --project=firefox` / `--project=webkit`.
+#
+# On main these jobs run inside images.yml, which calls this file as a reusable workflow on every
+# push to main (jobs "keychain-tests / <job>" of the images run) and pushes the keychain image
+# only when they pass.
 
 name: keychain-tests
 
@@ -20,34 +24,40 @@ on:
       - 'keychain/prover/THIRD_PARTY_NOTICES.md'
       - '.github/workflows/keychain-tests.yml'
   workflow_dispatch:
+  # Called by images.yml before it pushes images (every push to main, and a manual run that
+  # pushes). The called jobs run on the caller's commit with the caller's github context.
+  workflow_call:
 
 permissions:
   contents: read
 
+# Pull requests: a new commit cancels the previous run. Called from images.yml, or run by hand:
+# one group per run and never cancelled, so a later main commit cannot cancel an earlier
+# commit's gate. A called workflow's group is evaluated with the caller's context and does take
+# effect, which is why the group is not keyed by ref outside pull requests.
 concurrency:
-  group: keychain-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: keychain-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: keychain
-    env:
-      # Playwright's own Chromium instead of the system Chrome the local default uses.
-      KAMUI_TEST_BUNDLED_CHROMIUM: '1'
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Same Bun as keychain/Dockerfile. Older Bun cannot
       # bundle src/main.ts for the browser (node:crypto createHash from a dependency).
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
 
-      - uses: actions/cache@v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -55,19 +65,53 @@ jobs:
 
       - name: Install dependencies
         working-directory: .
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Server config unit tests
-        run: bun test ./server-config.test.ts ./proving.test.ts
+      - name: Keychain unit tests
+        run: bun run test:unit
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: keychain
+    env:
+      # Playwright's own Chromium instead of the system Chrome the local default uses.
+      KAMUI_TEST_BUNDLED_CHROMIUM: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same Bun as keychain/Dockerfile. Older Bun cannot
+      # bundle src/main.ts for the browser (node:crypto createHash from a dependency).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
 
       # The server reports proverReady only when every pinned file matches keychain/prover/
       # manifest.json, and one test checks the executor Wasm is served. The prover itself is
       # faked (tests/prover-fake.ts). The cache only saves the download: prover-assets.ts still
       # checks the size and SHA-256 of every file and refetches anything that does not match.
-      - uses: actions/cache@v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             keychain/prover/auth/browser_virtual_os_bg.wasm
@@ -77,25 +121,41 @@ jobs:
       - name: Fetch pinned prover assets
         run: bun scripts/prover-assets.ts
 
-      # The lockfile pins @playwright/test, which pins the browser build.
-      - uses: actions/cache@v4.3.0
+      # Key the browser cache on the pinned @playwright/test version rather than the full
+      # workspace lockfile so unrelated dependency bumps do not evict Chromium.
+      - name: Read Playwright version
+        id: pw
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
 
-      # --with-deps installs the system libraries even when the browser came from the cache.
+      # Install only system libraries on a cache hit; install both browser and deps on a miss.
+      - name: Install Chromium system dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: bunx playwright install-deps chromium
+
       - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         run: bunx playwright install --with-deps chromium
 
       - name: Browser tests
-        # Most cases live in keychain.spec.ts, so parallelize individual tests
-        # to keep all four runner cores busy.
-        run: bun run test --project=chrome --fully-parallel --workers=4
+        env:
+          SHARD: ${{ matrix.shard }}
+        # Most cases live in keychain.spec.ts, so shard across runners and parallelize
+        # individual tests within each shard to keep all four runner cores busy.
+        run: bun run test --project=chrome --fully-parallel --workers=4 --shard="${SHARD}/4"
 
-      - uses: actions/upload-artifact@v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             keychain/playwright-report/
             keychain/test-results/

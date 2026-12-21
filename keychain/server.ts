@@ -10,7 +10,12 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+// KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
+// set it wherever the public origin is https only. Every response, 404s included, carries the same
+// security headers.
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
+import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -51,12 +56,20 @@ if (production && Object.keys(presets).length === 0) console.warn(`no presets fo
 
 const PORT = Number(process.env.PORT ?? 5173);
 const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, production);
+const hsts = hstsHeader(process.env.KEYCHAIN_HSTS);
 const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
 const chain = chainProfile(process.env, deployments, production);
 if (chain.ignored.length) console.warn(`${chain.chain}: browser proving needs a class marked production in class-registry.ts, which pins its registry and PROVER_EXECUTOR_ADDRESS; ignoring ${chain.ignored.join(', ')}`);
 if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off; Google and Apple sign-in are not offered`);
+const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
+// On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
+// Apple button on a Google-only class would start sign-ins that can never prove.
+if (chain.chain === 'SN_MAIN' && chain.browserProving) {
+  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId });
+  if (setting) throw new Error(`CLASS_ISSUER_UNAVAILABLE ${setting}`);
+}
 // Public values only. The environment wins over the backend's files, which is how the browser
 // tests point the keychain at their own fakes.
 const config = {
@@ -72,7 +85,7 @@ const config = {
     ? need(process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID, 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID')
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
-  appleClientId: process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '',
+  appleClientId,
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
@@ -82,6 +95,10 @@ const config = {
   // Pinned upstream state acquisition deliberately supports only this public endpoint.
   proverRpcUrl: chain.proverRpcUrl,
   classHash: need(chain.classHash, 'KAMUI_ACCOUNT_CLASS_HASH'),
+  // Accounts of these classes still sign in and manage themselves here, and can move their funds
+  // to the current class (src/migration.ts); none is created.
+  legacyClasses: chain.legacyClasses,
+  sweepTokens: chain.sweepTokens,
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,
@@ -141,7 +158,15 @@ else {
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
   script = await build.outputs[0]!.text();
 }
-const page = await Bun.file(`${import.meta.dir}/index.html`).text();
+// The theme (theme/README.md): KAMUI_THEME_DIR is a folder with tokens.css and fonts/*.woff2,
+// by default the one bundled with the keychain; KAMUI_THEME picks one of the names that
+// tokens.css offers (auto, the default, follows the device). The fonts served are exactly the
+// woff2 files in that folder (an allow-list, no listing).
+const themeDir = process.env.KAMUI_THEME_DIR ?? `${import.meta.dir}/theme`;
+const { tokens, themes: themeChoices, fonts } = await loadTheme(themeDir);
+const theme = pickTheme(process.env.KAMUI_THEME, themeChoices);
+if (process.env.KAMUI_THEME && theme !== process.env.KAMUI_THEME) console.warn(`KAMUI_THEME=${process.env.KAMUI_THEME} is not a theme in ${themeDir}/tokens.css (${themeChoices.join(', ')}); using auto`);
+const page = (await Bun.file(`${import.meta.dir}/index.html`).text()).replace('data-theme="auto"', `data-theme="${theme}"`);
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
@@ -151,18 +176,22 @@ const csp = [
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self'",
+  "font-src 'self'",
   `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
 ].join('; ');
-const security = {
+const security: Record<string, string> = {
   'content-security-policy': csp,
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
+  ...(hsts ? { 'strict-transport-security': hsts } : {}),
 };
 const respond = (body: string, type: string) => new Response(body, { headers: { 'content-type': type, ...security } });
+/** Every answer carries the security headers, an unknown path included: a 404 is a page of this origin too. */
+const notFound = () => new Response('not found', { status: 404, headers: security });
 
 /**
  * Headers for a proxied /api request: the client's address in X-Forwarded-For (see
@@ -196,7 +225,7 @@ Bun.serve({
       if (!proverReady) return new Response('Pinned prover assets unavailable', { status: 503, headers: security });
       // Exact manifest allow-list; no path traversal or directory listing.
       const file = proverFiles.get(url.pathname);
-      if (!file || request.method !== 'GET') return new Response('not found', { status: 404 });
+      if (!file || request.method !== 'GET') return notFound();
       // Streamed in 1 MiB chunks without a Content-Length: Cloud Run refuses a fixed-length
       // response over 32 MiB, and the sequencer prover is ~77 MB. The bytes are the hash-checked
       // ones loaded above.
@@ -204,10 +233,13 @@ Bun.serve({
     }
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
+    if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
+    // Theme deployments can replace a font at the same URL, so keep the default no-store.
+    if (fonts.has(url.pathname) && request.method === 'GET') return new Response(fonts.get(url.pathname)!, { headers: { ...security, 'content-type': 'font/woff2' } });
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);
-      if (!apiProxyAllowed(target, request.method)) return new Response('not found', { status: 404, headers: security });
+      if (!apiProxyAllowed(target, request.method)) return notFound();
       try {
         const response = await fetch(`${API}${target}`, {
           method: request.method,
@@ -223,7 +255,7 @@ Bun.serve({
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
       return respond(page, 'text/html; charset=utf-8');
     }
-    return new Response('not found', { status: 404 });
+    return notFound();
   },
 });
 console.log(`keychain on ${origin} (listening on port ${PORT})`);

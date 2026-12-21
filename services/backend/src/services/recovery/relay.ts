@@ -2,12 +2,14 @@
 // per account at a time, the account's class and keys, and that the facts bind exactly the
 // recovery requested (account, identity, new key, owners anchor, override flag). What slips past
 // still reverts at the free fee estimate in relayRecover.
+import { isKnownClass } from '@kamui/shared/account-classes';
 import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
 import { RpcError } from 'starknet';
 import { accountAddress, recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
 import { HOUR } from '../../limiter';
 import { log } from '../../log';
+import { knownClasses } from './account-class';
 import type { RecoveryJournal } from './jobs';
 import { relayRecover, type RecoverContext } from './recover';
 import { shortStringFelt } from '../../short-string';
@@ -59,6 +61,19 @@ export function assertProofProfileAvailable(chain: string, classHash: string, ta
   if (chain === 'SN_MAIN' && !mainnetClassRegistry(classHash, table)?.production) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
 }
 
+/**
+ * Whether any class this API serves may relay proofs: the check a relay makes before it reads
+ * which class the account runs. The account's own class is checked once it is read.
+ */
+export function assertAnyProofProfileAvailable(chain: string, classHashes: readonly string[], table: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): void {
+  let refusal: HttpError | undefined;
+  for (const classHash of classHashes) {
+    try { assertProofProfileAvailable(chain, classHash, table); return; }
+    catch (error) { if (!(error instanceof HttpError)) throw error; refusal = error; }
+  }
+  throw refusal ?? new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
+}
+
 export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };
 
 export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay {
@@ -106,12 +121,12 @@ export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay
 
 export type ChainView = { head: number; classHash: string; identity: string; currentPubkey: string };
 
-export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<RecoverContext, 'classHash' | 'audiences'>): string {
+export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<RecoverContext, 'classHash' | 'knownClassHashes' | 'audiences'>): string {
   if (chain.head - req.baseBlock < MIN_PROOF_AGE_BLOCKS) {
     throw new HttpError(400, 'PROOF_TOO_RECENT');
   }
 
-  if (BigInt(chain.classHash) !== BigInt(ctx.classHash)) {
+  if (!isKnownClass(chain.classHash, knownClasses(ctx))) {
     throw new HttpError(400, 'WRONG_CLASS');
   }
 
@@ -120,7 +135,9 @@ export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<Recover
     throw new HttpError(400, 'PROOF_MISMATCH');
   }
 
-  if (!req.override && !Object.values(ctx.audiences).some((aud) => BigInt(accountAddress(aud, chain.identity, ctx.classHash)) === BigInt(req.account))) {
+  // The address is derived with the class the account runs, not the class new accounts deploy
+  // with: a legacy account's address commits to its own class.
+  if (!req.override && !Object.values(ctx.audiences).some((aud) => BigInt(accountAddress(aud, chain.identity, chain.classHash)) === BigInt(req.account))) {
     throw new HttpError(400, 'WRONG_AUDIENCE');
   }
 
@@ -130,8 +147,9 @@ export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<Recover
 const inFlight = new Set<string>();
 
 export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext, journal: RecoveryJournal): Promise<RelayResult> {
-  // Validate the request
-  assertProofProfileAvailable(ctx.chain, ctx.classHash);
+  // Validate the request. Which class the account runs is read below; here the API must serve
+  // at least one class that may relay proofs on this chain.
+  assertAnyProofProfileAvailable(ctx.chain, knownClasses(ctx));
   const req = parseRelayRequest(body, ctx.chain);
   const head = await ctx.provider.getBlockNumber();
 
@@ -151,6 +169,10 @@ export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverCon
       if (e instanceof RpcError && e.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'ACCOUNT_NOT_DEPLOYED');
       throw e;
     }
+    if (!isKnownClass(classHash, knownClasses(ctx))) throw new HttpError(400, 'WRONG_CLASS');
+    // A legacy class on mainnet relays only if it is production too (a class bound to a test
+    // registry never is), whatever the current class allows.
+    assertProofProfileAvailable(ctx.chain, classHash);
 
     const [[identity], [currentPubkey]] = await Promise.all([
       ctx.provider.callContract({ contractAddress: req.account, entrypoint: 'identity' }),

@@ -55,7 +55,7 @@ bun run main.ts
 1. **Storage.** The store defaults to `.kamui/session.json` in the working directory; set `KAMUI_STORAGE_PATH` to move it. Add `.kamui/` to `.gitignore`. Anyone with the file can act within the session until it ends.
 2. **First run.** The approval must happen in a browser on the same machine (it talks to `localhost`). For a remote server, forward the port (`ssh -L 8765:localhost:8765 host`) and open the link locally.
 3. **Persistence.** Sessions end at `validUntil`, on revocation, and whenever the user adds or removes a device. `connect()` checks that on start; long-running processes should check `isConnectionAlive` periodically and on failures.
-4. **Errors.** `sponsor()` throws `sponsor: CODE` with the codes in [Errors](/reference/errors). A timeout may still have spent the nonce: check the chain before you retry.
+4. **Errors.** The unreleased SDK throws a `KamuiSponsorError` from `sponsor()` whose `code`, `status` and `retryAfterMs` are listed in [Errors](/reference/errors#from-the-sponsor-route); `describeSponsorError(code)` says whether to retry. A timeout may still have spent the nonce: check the chain before you retry.
 5. **Nonces.** `sessionCall` remembers its place on the connection object, so keep that object for the life of the process, and pass `{ store }` to keep the place across restarts. Prepare one call at a time. See [Sessions](/guide/sessions#how-many-calls).
 6. **Secrets.** Keep `KAMUI_SPONSOR_TOKEN` in your secret manager, not in the repository.
 

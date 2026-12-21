@@ -87,6 +87,13 @@ export type TypedDataField = { path: string; type: string; value: string };
 const own = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
 const leaf = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value) ?? String(value));
 
+/** Throws if `value` has a key its type `type` does not declare: it would be shown but not signed. */
+function checkDeclaredKeys(type: string, declared: { name: string }[], value: object, path: string): void {
+  for (const key of Object.keys(value)) {
+    if (!declared.some((field) => field.name === key)) throw new Error(`typed data: '${path ? `${path}.` : ''}${key}' is not declared in ${type}`);
+  }
+}
+
 /**
  * The message of `data` as a flat list, following its types: exactly the values that are hashed,
  * each with its declared type. Throws if the message has a field its type does not declare (it
@@ -100,23 +107,16 @@ export function typedDataFields(data: TypedData, maxFields = Infinity): TypedDat
     fields.push(field);
   };
 
-  const walk = (type: string, value: unknown, path: string) => {
-    if (type.endsWith('*')) {
-      if (!Array.isArray(value)) throw new Error(`typed data: '${path}' is not a list`);
-      if (value.length === 0) push({ path, type, value: '(empty list)' });
-      value.forEach((item, index) => walk(type.slice(0, -1), item, `${path}[${index}]`));
-      return;
-    }
-    if (!own(types, type)) {
-      // A basic or preset type (felt, shortstring, u128, TokenAmount, …): one value.
-      push({ path, type, value: leaf(value) });
-      return;
-    }
+  const walkList = (type: string, value: unknown, path: string) => {
+    if (!Array.isArray(value)) throw new Error(`typed data: '${path}' is not a list`);
+    if (value.length === 0) push({ path, type, value: '(empty list)' });
+    value.forEach((item, index) => walk(type.slice(0, -1), item, `${path}[${index}]`));
+  };
+
+  const walkStruct = (type: string, value: unknown, path: string) => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`typed data: '${path}' is not a ${type}`);
     const declared = types[type]!;
-    for (const key of Object.keys(value)) {
-      if (!declared.some((field) => field.name === key)) throw new Error(`typed data: '${path ? `${path}.` : ''}${key}' is not declared in ${type}`);
-    }
+    checkDeclaredKeys(type, declared, value, path);
     for (const field of declared) {
       const inner = path ? `${path}.${field.name}` : field.name;
       if (!own(value, field.name)) throw new Error(`typed data: '${inner}' is missing`);
@@ -125,6 +125,19 @@ export function typedDataFields(data: TypedData, maxFields = Infinity): TypedDat
       if (field.type === 'enum' || field.type === 'merkletree') push({ path: inner, type: field.type, value: leaf(item) });
       else walk(field.type, item, inner);
     }
+  };
+
+  const walk = (type: string, value: unknown, path: string) => {
+    if (type.endsWith('*')) {
+      walkList(type, value, path);
+      return;
+    }
+    if (!own(types, type)) {
+      // A basic or preset type (felt, shortstring, u128, TokenAmount, …): one value.
+      push({ path, type, value: leaf(value) });
+      return;
+    }
+    walkStruct(type, value, path);
   };
 
   walk(data.primaryType, data.message, '');

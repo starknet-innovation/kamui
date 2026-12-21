@@ -1,0 +1,103 @@
+import type { ScopedCall } from '../sessions.js';
+import { sameFelt } from '../utils.js';
+import { fromFragment, KEYCHAIN_PROTOCOL_VERSION } from './wire.js';
+
+/** Where the app keeps a pending request and its connection. `sessionStorage` fits. */
+export type KeyValueStore = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
+
+export type Connection = {
+  account: string;
+  chainId: string;
+  classHash: string;
+  /** The session key pair. The private key never left this app. */
+  session: {
+    privateKey: string;
+    publicKey: string;
+    validUntil: number;
+    maxCalls: number;
+    /** What the session was asked to cover. Absent on a connection stored by an older SDK. */
+    calls?: ScopedCall[];
+    /**
+     * Where `sessionCall` got to in the session's sponsored nonces, so the next call does not
+     * search again. Only a hint: it is dropped when the account's nonce base no longer matches,
+     * which is what happens when the session is renewed.
+     */
+    nonces?: { base: string; next: number; exhausted?: boolean };
+  };
+};
+
+const CONNECTION = 'kamui.connection';
+
+const pendingKeys = {
+  connect: 'kamui.pending',
+  execute: 'kamui.pending.execute',
+  signMessage: 'kamui.pending.sign',
+};
+
+type Pending = {
+  connect: {
+    id: string;
+    key: { privateKey: string; publicKey: string };
+    validUntil: number;
+    maxCalls: number;
+    calls?: ScopedCall[];
+  };
+  execute: { id: string };
+  signMessage: { id: string };
+};
+
+export function rememberRequest<K extends keyof Pending>(store: KeyValueStore, kind: K, pending: Pending[K]): void {
+  store.setItem(pendingKeys[kind], JSON.stringify(pending));
+}
+
+// A mismatch leaves the request pending. A matching answer consumes it exactly once,
+// even on refusal or if the caller subsequently rejects the result payload.
+export function takeAnswer<K extends keyof Pending>(fragment: string, store: KeyValueStore, kind: K) {
+  const data = fromFragment(fragment) as Record<string, unknown> | null;
+  if (data === null) return null;
+  const key = pendingKeys[kind];
+  const pendingText = store.getItem(key);
+  if (!pendingText) throw new Error('keychain: an answer arrived but nothing was asked');
+  const pending = JSON.parse(pendingText) as Pending[K];
+  if (typeof data !== 'object' || data.v !== KEYCHAIN_PROTOCOL_VERSION || data.id !== pending.id) {
+    throw new Error('keychain: the answer is not for this request');
+  }
+  store.removeItem(key);
+  if (data.ok !== true) throw new Error(`keychain: ${typeof data.error === 'string' ? data.error : 'refused'}`);
+  return { data, pending };
+}
+
+/** Stores `connection` as the app's connection, as `finishConnect` does with the one it reads. */
+export function storeConnection(connection: Connection, store: KeyValueStore): void {
+  store.setItem(CONNECTION, JSON.stringify(connection));
+}
+
+export function loadConnection(store: KeyValueStore): Connection | null {
+  const text = store.getItem(CONNECTION);
+  return text ? (JSON.parse(text) as Connection) : null;
+}
+
+/**
+ * Writes `connection` over the stored one, if the store still holds a connection for the same
+ * session key and deadline. A store that was emptied, or that holds a renewed session, is left
+ * alone. Returns whether it wrote.
+ */
+export function saveConnection(connection: Connection, store: KeyValueStore): boolean {
+  const stored = loadConnection(store);
+  if (!stored || !sameFelt(stored.session.publicKey, connection.session.publicKey) || stored.session.validUntil !== connection.session.validUntil) return false;
+  store.setItem(CONNECTION, JSON.stringify(connection));
+  return true;
+}
+
+export function forgetConnection(store: KeyValueStore): void {
+  store.removeItem(CONNECTION);
+  for (const key of Object.values(pendingKeys)) store.removeItem(key);
+}
+
+/** Which answer the app is waiting for, if any. Tells it which `finish…` to call. */
+export function pendingRequestKind(store: KeyValueStore): 'connect' | 'execute' | 'signMessage' | null {
+  if (store.getItem(pendingKeys.signMessage)) return 'signMessage';
+  if (store.getItem(pendingKeys.execute)) return 'execute';
+  if (store.getItem(pendingKeys.connect)) return 'connect';
+  return null;
+}

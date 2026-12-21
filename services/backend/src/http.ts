@@ -3,7 +3,12 @@
 
 /** Thrown by a handler to answer with `status` and `{ error: message }`. */
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    /** For a 429 or 503: the `retry-after` to send, in seconds. The route wrapper's default is 60. */
+    public retryAfterSeconds?: number,
+  ) {
     super(message);
   }
 }

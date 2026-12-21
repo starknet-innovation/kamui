@@ -20,9 +20,22 @@ export type RecoverContext = {
   relayer: Account;
   /** The configured chain name (SN_SEPOLIA, SN_MAIN). Selects the proof profile a relay accepts. */
   chain: string;
+  /** The class new accounts deploy with. */
   classHash: string;
+  /**
+   * Every class this deployment serves, current first: the current class and the legacy ones
+   * (packages/shared/src/account-classes.ts). Accounts of a legacy class sign in, manage
+   * themselves and move funds, but are never deployed. Unset means the current class alone.
+   */
+  knownClassHashes?: readonly string[];
   /** The `aud` this backend serves per `iss`. A token from an issuer not listed here is refused. */
   audiences: Record<string, string>;
+  /**
+   * The JwkRegistry the class trusts, when it is known in code (SN_MAIN: class-registry.ts). A
+   * first deployment is paid for only if the token's key is in it: otherwise the proof that follows
+   * fails with UNKNOWN_KID, after the account was deployed.
+   */
+  registryAddress?: string;
   /** Cap on relayer-paid deployments through POST /deploy/authenticated. 0 disables the route. */
   deploysPerHour: number;
   /** Kamui: how the pepper in a request is confirmed before anything is paid for. */

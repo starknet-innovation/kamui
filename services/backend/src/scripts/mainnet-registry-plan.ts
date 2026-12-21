@@ -50,7 +50,7 @@ export const GOOGLE_RECOVERY_AUD = '900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3
 /**
  * The Sepolia dress rehearsal's audience: the OAuth client of the hosted Sepolia keychain
  * (kamui-offchain envs/sepolia `google_client_id`). It must equal the operator tooling's pin
- * (infra/aws/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.googleRecoveryAud).
+ * (infra/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.googleRecoveryAud).
  */
 export const SEPOLIA_REHEARSAL_GOOGLE_AUD = '900868881003-qcgm36vr5rc31lcttr60d9nmqeb0f6ps.apps.googleusercontent.com';
 
@@ -66,7 +66,7 @@ const hex = (value: bigint | string | number) => '0x' + BigInt(value).toString(1
 
 /**
  * KmsK1Admin constructor calldata from an uncompressed secp256k1 public key (`0x04` + x + y):
- * [x.low, x.high, y.low, y.high], as KmsK1Signer.constructorCalldata (infra/aws/registry-admin/signer.ts).
+ * [x.low, x.high, y.low, y.high], as KmsK1Signer.constructorCalldata (infra/registry-admin/signer.ts).
  */
 export function kmsAdminConstructorCalldata(publicKey: string): string[] {
   if (!/^0x04[0-9a-f]{128}$/.test(publicKey)) throw new Error('public key must be 0x04 + 64 bytes, lowercase hex');

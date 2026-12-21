@@ -1,6 +1,4 @@
-# Typechecks and runs the SDK and backend test suites on every pull request that touches them.
-# Before this, CI ran only the SDK's preset-registry test (sdk-package.yml) and the keychain's
-# browser suite (keychain-tests.yml); everything else ran by hand.
+# Typecheck and test the SDK, backend, pepper service and registry administrator.
 #
 # The suites reach into each other: SDK tests pin the backend's copies of shared code
 # (backend-parity, presets-parity) and use services/pepper/test/helpers; backend tests import
@@ -10,6 +8,10 @@
 # "a disposable local PostgreSQL instance", with CREATEDB for the migration suite). The TLS
 # suites need certificates this job does not make, and stay skipped. The SDK's devnet suite
 # needs a running starknet-devnet and stays skipped.
+#
+# On main these suites run inside images.yml, which calls this file as a reusable workflow on
+# every push to main (jobs "unit-tests / <job>" of the images run) and pushes the commit's images
+# only when they pass. So this workflow has no push trigger of its own.
 
 name: unit-tests
 
@@ -24,18 +26,24 @@ on:
       - 'services/pepper/**'
       - 'contracts/**'
       - 'presets/**'
-      - 'infra/aws/registry-admin/**'
+      - 'infra/registry-admin/**'
       - '!**/*.md'
+      # The SDK tests read the agent skill, so a change to it runs them.
+      - 'skills/**'
       - '.github/workflows/unit-tests.yml'
-  push:
-    branches:
-      - main
+  # Called by images.yml before it pushes images (every push to main, and a manual run that
+  # pushes). The called jobs run on the caller's commit with the caller's github context.
+  workflow_call:
 
 permissions:
   contents: read
 
+# Pull requests: a new commit cancels the previous run. Called from images.yml: one group per
+# calling run and never cancelled, so a later main commit cannot cancel an earlier commit's
+# gate. A called workflow's group is evaluated with the caller's context and does take effect,
+# which is why the group is not keyed by ref outside pull requests.
 concurrency:
-  group: unit-tests-${{ github.ref }}
+  group: unit-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -44,42 +52,52 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Typecheck
-        working-directory: infra/aws/registry-admin
-        run: bun run typecheck
-
-      - name: Test
-        working-directory: infra/aws/registry-admin
-        run: bun test
-
-  sdk:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4.2.2
-
-      # Same Bun as the images and keychain-tests.yml.
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
-        with:
-          bun-version: 1.4.4
-
-      - uses: actions/cache@v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck
+        working-directory: infra/registry-admin
+        run: bun run typecheck
+
+      - name: Test
+        working-directory: infra/registry-admin
+        run: bun test
+
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same Bun as the images and keychain-tests.yml.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
         working-directory: sdk
@@ -87,6 +105,37 @@ jobs:
 
       - name: Test
         working-directory: sdk
+        run: bun test
+
+  pepper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/pepper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
         run: bun test
 
   backend:
@@ -107,20 +156,22 @@ jobs:
     env:
       KAMUI_TEST_POSTGRES_URL: postgres://postgres:ci-only-throwaway@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
 
-      - uses: actions/cache@v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       # The backend's own pinned TypeScript (package.json devDependencies). `bunx tsc` would
       # fetch the unrelated npm package named `tsc` on a runner that has no compiler installed.

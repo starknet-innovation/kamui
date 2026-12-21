@@ -105,7 +105,7 @@ Checks, in order:
 
 1. `alg` is `RS256`. Anything else, including `none` and HMAC algorithms, is refused before a key is looked up.
 2. `iss` is one of the two issuers the contract accepts, by exact string.
-3. The signature verifies against the issuer's JWKS key with the token's `kid`. Keys are cached (one hour); an unknown `kid` triggers at most one refetch per minute.
+3. The signature verifies against the issuer's JWKS key with the token's `kid`. The key set is fetched from the issuer's https URL only, with redirects refused, the response capped at 64 KiB and a 5 s deadline. Keys are cached (one hour); an unknown `kid` triggers at most one refetch per minute. If the issuer cannot be reached when the cache needs a refresh, the keys it last confirmed are served for at most 24 hours; after that the service answers 503 `JWKS_STALE` until the issuer is reachable again.
 4. `exp` is in the future. No leeway.
 5. `iat` is not in the future (60 s leeway) and not older than a maximum age (default 600 s).
 6. `aud` is in the allow-list for that issuer. Under D3 the list is the keychain client and the override-recovery client. Tokens issued to any other app are refused, so another app cannot use its own users' Google logins to collect their Kamui peppers.
@@ -120,20 +120,23 @@ Effect: a token on its own does not yield a pepper. The caller must also hold th
 
 ### Replay
 
-The service is deterministic and keeps no state, so replaying a request returns the same pepper and changes nothing. The only harm from replay is disclosure of the pepper to someone who should not have it.
+The service is deterministic: replaying a request returns the same pepper and changes nothing on chain. The only harm from replay is disclosure of the pepper to someone who should not have it.
 
 - A captured token alone (from a log, a proxy, browser history): refused, because of the key proof.
 - A captured token plus `public_key` and `blinding`, without the private key: refused.
-- A captured complete request: accepted until the token expires or passes the maximum age. A party in that position (it terminates TLS) can usually read the response as well, so one-time-use tracking would add state without closing anything. Not done.
+- A captured complete request: answered a bounded number of times. The service remembers each `(iss, nonce)` it has answered until the token would be refused anyway (the earlier of `exp` and `iat` plus the maximum age) and refuses the request after `NONCE_MAX_USES` answers with 409 `REPLAYED`. The nonce is `poseidon(new_pubkey, blinding)` with a blinding drawn fresh for every sign-in attempt, so one nonce names one attempt.
+- Why the default is two answers and not one: on a first sign-in the same body is sent twice by design. The keychain asks for the pepper, then the backend confirms it with the same token and key proof before paying for the deployment (`services/backend/src/services/recovery/pepper.ts`, called from `/deploy/authenticated`; retried submissions of that job are deduplicated by job id). A body captured from a log or a sink after the sign-in completed is therefore refused. A party that reads the request in flight (it terminates TLS) can usually read the response as well, and no replay rule helps against it.
+- The memory is bounded: at most `REPLAY_MAX_ENTRIES` nonces (100,000 by default). Expired entries are dropped first; when none can be dropped, new requests are refused with 503 `REPLAY_MEMORY_FULL` rather than answered unremembered. Only a request that passed every other check reaches the memory, so filling it takes that many issuer-signed tokens with valid key proofs.
+- The memory is per instance. It closes the window within one instance; a deployment with several instances needs sticky routing or a shared store, otherwise each instance answers the nonce `NONCE_MAX_USES` times. Neither is part of the reference.
 - The maximum token age bounds all of the above to minutes.
 
 ### Rate limiting
 
-- Per client address, before the token is parsed: bounds the cost of junk requests.
-- Per `(iss, sub)`, after the token verifies: a user needs a pepper a few times a year, not a few times a minute. Invalid tokens do not count against the user they name.
+- Per client address, first, before the body is read: bounds the cost of junk requests. Default a burst of 30 and 30 per minute.
+- Per `(iss, sub)`, once the token has verified and before the key proof and the key holder call: a user needs a pepper a few times a year, not a few times a minute, but a sign-in whose proving fails is retried with a new token each time, so the limit leaves room for an hour of retries. Default a burst of 30 and 30 per hour. Invalid tokens do not count against the user they name.
 - JWKS refetch is throttled so random `kid`s cannot make the service flood the issuer.
 
-The reference keeps these counters in process memory. Production needs a limit at the edge and a shared store if there is more than one instance.
+The reference keeps these counters, and the nonce memory above, in process memory. Production needs a limit at the edge and, with more than one instance, a shared store or sticky routing.
 
 ## 5. Key management
 
@@ -190,7 +193,7 @@ If someone copies the key:
 
 ## 6. Availability
 
-The service is stateless. It needs the key holder (KMS) and, to verify tokens, the issuers' JWKS (cached; known keys keep being served if an issuer is briefly unreachable).
+The service keeps no durable state; in memory it holds the rate-limit buckets, the JWKS cache and the nonce memory (section 4), all lost on a restart. It needs the key holder (KMS) and, to verify tokens, the issuers' JWKS (cached; the keys an issuer last confirmed keep being served for up to 24 hours if it is unreachable, then requests fail with 503 `JWKS_STALE`).
 
 When the service is down:
 
@@ -260,8 +263,9 @@ Errors are `{ "error": "<CODE>" }`:
 | 401 | `WRONG_ISSUER`, `UNKNOWN_KID`, `BAD_SIGNATURE`, `TOKEN_EXPIRED`, `TOKEN_NOT_YET_VALID`, `TOKEN_TOO_OLD`, `NONCE_MISMATCH`, `BAD_KEY_PROOF_SIGNATURE` |
 | 403 | `WRONG_AUDIENCE`, `ORIGIN_NOT_ALLOWED` |
 | 405, 413, 415 | `METHOD_NOT_ALLOWED`, `BODY_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` |
+| 409 | `REPLAYED` |
 | 429 | `RATE_LIMITED` |
-| 500, 503 | `INTERNAL`, `JWKS_UNAVAILABLE` |
+| 500, 503 | `INTERNAL`, `JWKS_UNAVAILABLE`, `JWKS_STALE`, `REPLAY_MEMORY_FULL` |
 
 `GET /health` returns `{ "status": "ok" }`.
 
@@ -290,7 +294,7 @@ An alternative is for the recover API to fetch the pepper itself and return the 
 
 ## 9. What the reference implements
 
-Everything in sections 3, 4 and 8, the log rules in section 7, the startup key check, and an in-memory key for development. KMS derivers were added later (AWS KMS and Google Cloud KMS, see the decisions in section 10). Not implemented: shared rate-limit state, multiple key versions, the internal call for the recover API, metrics. See `README.md`.
+Everything in sections 3, 4 and 8, the log rules in section 7, the startup key check, and an in-memory key for development. A Google Cloud KMS deriver was added later (see the decisions in section 13); an AWS KMS deriver existed from 2026-11-12 to 2026-12-15 and was removed. Not implemented: shared rate-limit and nonce-memory state, multiple key versions, the internal call for the recover API, metrics. See `README.md`.
 
 ## 10. Open questions for the project owner
 
@@ -341,6 +345,8 @@ These override the earlier sections where they differ.
 
 ### 2026-11-12: the key is generated by AWS KMS and never leaves it
 
+Superseded by the decision of 2026-12-08 (Cloud KMS), and the AWS key holder was removed on 2026-12-15 (below). Kept as the record of why the key is generated by a KMS and never backed up; those reasons carry over to Cloud KMS.
+
 The operational key is an HMAC KMS key (`HMAC_256`, used with `HMAC_SHA_256`) whose key material AWS KMS generates. The alternative, importing key material from an offline ceremony, was considered and not taken.
 
 What this changes in section 5:
@@ -349,7 +355,7 @@ What this changes in section 5:
 - **No restore drill.** There is nothing to restore from. Question 11's launch gate becomes: the guardrails below are in place and reviewed, and a failover to a replica Region has been exercised.
 - **The key cannot be moved.** "Move the same key to another provider" is no longer possible. Existing accounts depend on this AWS key for as long as they exist.
 - **The key check value still works.** It is one `GenerateMac` call on the fixed tag, recorded when the key is created, and compared at startup.
-- **The derivation is unchanged.** `GenerateMac` with `HMAC_SHA_256` computes the same function as the reference; the service still applies the 250-bit mask. The KMS-backed key holder is `src/kms.ts`, selected with `PEPPER_KEY_SOURCE=kms`. It is tested against a fake KMS client, and on 2026-11-12 it ran against a real test key (`scripts/kms-live-check.ts`): startup checks, a refused wrong key check value, stable and distinct peppers, and a median of 32 ms per derivation from a laptop to `eu-west-1`. Not shown by that run: that KMS's result is byte-for-byte standard HMAC-SHA-256, since the key's bytes are unknown; a test key with imported material would show it.
+- **The derivation is unchanged.** `GenerateMac` with `HMAC_SHA_256` computes the same function as the reference; the service still applies the 250-bit mask. The KMS-backed key holder was `src/kms.ts`, selected with `PEPPER_KEY_SOURCE=kms` (both removed on 2026-12-15). It was tested against a fake KMS client, and on 2026-11-12 it ran against a real test key (`scripts/kms-live-check.ts`, also removed): startup checks, a refused wrong key check value, stable and distinct peppers, and a median of 32 ms per derivation from a laptop to `eu-west-1`. Not shown by that run: that KMS's result is byte-for-byte standard HMAC-SHA-256, since the key's bytes are unknown; a test key with imported material would show it.
 
 The risk accepted with this choice: if the KMS key is deleted, or SNF permanently loses access to the AWS account that holds it, no pepper can ever be derived again. The effects are those listed under "Key loss" in section 5, and nothing can repair them, because accounts are not upgradeable.
 
@@ -383,9 +389,15 @@ What protects it, to be put in place by the Terraform and organisation policy be
 - the key in its own project with very few administrators; the service account holds only `roles/cloudkms.signerVerifier` and `roles/cloudkms.viewer` on the key;
 - a regional key (`europe-west1` as planned) is lost with that region; a multi-region Cloud KMS location (such as `europe`) would protect against that and should be considered before the key is created, since it cannot be changed afterwards.
 
+### 2026-12-15: the AWS KMS key holder is removed
+
+All hosting is on Google Cloud: the Sepolia and mainnet pepper deployments are both defined with `PEPPER_KEY_SOURCE=gcp-kms` (starknet-innovation/kamui-offchain, `modules/pepper`). The AWS key holder (`src/kms.ts`), its tests, its live-check script and the `@aws-sdk/client-kms` dependency are removed. The provider-neutral part, the `MacClient` interface with the deriver and key check built on it, is kept in `src/mac.ts` and used by the Cloud KMS key holder unchanged.
+
+`PEPPER_KEY_SOURCE=kms` is refused at startup by name: the service exits with `{"event":"pepper_startup_failed","reason":"key_source_kms_removed"}` rather than falling back to another key source, because a fallback would derive different peppers and so give every user a different, empty account. Accepted sources are `env` (development) and `gcp-kms`.
+
 ### 2026-11-12: users can export their pepper
 
-Answers question 6 with yes. The key has no backup outside AWS KMS, so an exported pepper is the one protection a user can hold against its loss.
+Answers question 6 with yes. The key has no backup outside the KMS that holds it (Cloud KMS since 2026-12-08), so an exported pepper is the one protection a user can hold against its loss.
 
 - The export is done by the client, which already holds the pepper after a login. The service does not change and gains no export endpoint.
 - The file format and its checks are in the SDK (`sdk/src/pepper.ts`): the pepper, the key version, and what is needed to recognise the account it belongs to (chain, class hash, `iss`, `aud`, address). It does not contain the user's `sub`, a token or any key.

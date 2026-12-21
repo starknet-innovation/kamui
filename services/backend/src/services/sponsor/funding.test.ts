@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
-import { FUNDING_SCHEMA_SQL, MemoryFunding, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
+import { FUNDING_SCHEMA_SQL, MemoryFunding, capRetryAfterSeconds, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
+import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
 import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
 import { RpcError } from 'starknet';
 import { setLogSink } from '../../log';
+import { HttpError } from '../../http';
 import fixture from '../recovery/fixtures/invoke-v3.json';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
@@ -16,6 +18,8 @@ const credentialHash = createHash('sha256').update(credential).digest('hex');
 const bound = (v: Partial<FundingLimit> = {}): FundingLimit => ({ periodSeconds: 3600, txPerPeriod: 10, perAccountPerPeriod: 10, maxFeePerTx: 100n, maxFeePerPeriod: 1000n, perAccountMaxFeePerPeriod: 1000n, ...v });
 const policy = (): FundingPolicy => ({ global: bound(), operations: { sponsor: bound(), deployment: bound(), recovery: bound() }, apps: { [appKey]: { ...bound(), credentialHash } }, allowExternalPaymaster: false });
 const sponsorDebit = (over: Record<string, unknown> = {}) => ({ kind: 'sponsor' as const, account: '0x1', appKey, credential, maxFee: 10n, ...over });
+/** A session-signed outside execution from account 0x1 under the given SNIP-9 nonce. */
+const sponsorBody = (nonce = '0x1') => ({ account: '0x1', calldata: outsideExecutionCall('0x1', [{ contractAddress: '0x456', entrypoint: 'transfer', calldata: ['0x789', '0x1', '0x0'] }], nonce, { executeBefore: 2_000_000_000 }, ['0x1', '0x2', '0x3', '0x4']).calldata as string[] });
 async function withDatabase(work: (sql: SQL, other: SQL) => Promise<void>, initiallyPaused = false) {
   const schema = `kamui_funding_${randomUUID().replaceAll('-', '')}`;
   const admin = new SQL(url!);
@@ -34,11 +38,28 @@ async function withDatabase(work: (sql: SQL, other: SQL) => Promise<void>, initi
   }
 }
 function sponsorContext(sql: SQL, p: FundingPolicy, execute: () => Promise<{ transaction_hash: string }>): SponsorContext {
-  return { funding: new PostgresFunding(sql, p), classHash: '0x99',
-    provider: { getClassHashAt: async () => '0x99' },
+  return { funding: new PostgresFunding(sql, p), classHash: '0x99', chainId: fixture.chainId,
+    provider: { getClassHashAt: async () => '0x99', callContract: async () => ['0x1'] },
     relayer: { estimateInvokeFee: async () => ({ overall_fee: 10n, resourceBounds: { l1_gas: { max_amount: 0n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 5n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 1n } } }), execute },
   } as unknown as SponsorContext;
 }
+
+test('the wallet route counts as paid for only when the global and wallet bounds are all non-zero', () => {
+  const open: FundingPolicy = { ...policy(), operations: { ...policy().operations, wallet: bound() } };
+  expect(new MemoryFunding(policy()).hasWalletEnabled()).toBe(false);
+  expect(new MemoryFunding(open).hasWalletEnabled()).toBe(true);
+  expect(new PostgresFunding({} as SQL, open).hasWalletEnabled()).toBe(true);
+  // A pause is not a closed budget: it is reported by the refusal itself.
+  expect(new MemoryFunding(open, { paused: true }).hasWalletEnabled()).toBe(true);
+  for (const field of ['txPerPeriod', 'perAccountPerPeriod', 'maxFeePerTx', 'maxFeePerPeriod', 'perAccountMaxFeePerPeriod'] as const) {
+    const zero = typeof open.global[field] === 'bigint' ? 0n : 0;
+    expect(new MemoryFunding({ ...open, operations: { ...open.operations, wallet: { ...open.operations.wallet!, [field]: zero } } }).hasWalletEnabled()).toBe(false);
+    expect(new PostgresFunding({} as SQL, { ...open, global: { ...open.global, [field]: zero } }).hasWalletEnabled()).toBe(false);
+  }
+  const { wallet: _, ...withoutWallet } = open.operations;
+  expect(new MemoryFunding({ ...open, operations: withoutWallet }).hasWalletEnabled()).toBe(false);
+  expect(new MemoryFunding(disabledFundingPolicy()).hasWalletEnabled()).toBe(false);
+});
 
 test('funding policy is explicitly disabled by default and malformed configuration fails closed', () => {
   const off = disabledFundingPolicy();
@@ -59,6 +80,53 @@ test('funding policy is explicitly disabled by default and malformed configurati
   const p = policy(); p.apps[appKey]!.credentialHash = createHash('sha256').update(overlong).digest('hex');
   expect(() => new PostgresFunding({} as SQL, p).authorizeApp(appKey, overlong)).toThrow('APP_AUTH_REQUIRED');
   expect(() => new MemoryFunding(p).authorizeApp(appKey, overlong)).toThrow('APP_AUTH_REQUIRED');
+});
+
+/** The refusal a debit ends in, with its status and retry-after. */
+async function refusal(work: Promise<unknown>): Promise<[string, number, number | undefined]> {
+  const error = await work.then(() => null, (e: unknown) => e);
+  if (!(error instanceof HttpError)) throw new Error(`expected an HttpError, got ${String(error)}`);
+  return [error.message, error.status, error.retryAfterSeconds];
+}
+
+describe('a spent cap says when a retry can pass', () => {
+  test('the seconds until the oldest counted debit leaves the window, rounded up, within the period', () => {
+    expect(capRetryAfterSeconds(1_000_000, 3600, 1_900_000)).toBe(2700);
+    expect(capRetryAfterSeconds(1_000_000, 3600, 1_000_500)).toBe(3600);
+    expect(capRetryAfterSeconds(1_000_000, 3600, 4_599_999)).toBe(1);
+    // A clock that went back never sends more than the period, and a debit at the edge never 0.
+    expect(capRetryAfterSeconds(1_000_000, 3600, 900_000)).toBe(3600);
+    expect(capRetryAfterSeconds(1_000_000, 3600, 4_600_000)).toBe(1);
+    // Nothing counted: one call larger than the whole cap.
+    expect(capRetryAfterSeconds(null, 3600, 1_000_000)).toBe(3600);
+  });
+
+  test('MemoryFunding: FUNDING_CAP counts its own scope, ACCOUNT_FUNDING_CAP the account', async () => {
+    let now = 1_000_000;
+    const p = policy();
+    p.apps[appKey]!.txPerPeriod = 3;
+    p.apps[appKey]!.perAccountPerPeriod = 1;
+    const funding = new MemoryFunding(p, { now: () => now, paused: false });
+    // An older debit outside the app's scope does not count toward the app's cap.
+    await funding.debit({ kind: 'deployment', account: '0x9', maxFee: 1n });
+    now += 300_000;
+    await funding.debit(sponsorDebit({ account: '0x1' }));
+    now += 300_000;
+    await funding.debit(sponsorDebit({ account: '0x2' }));
+    now += 300_000;
+    expect(await refusal(funding.debit(sponsorDebit({ account: '0x2' })))).toEqual(['ACCOUNT_FUNDING_CAP', 429, 3600 - 300]);
+    await funding.debit(sponsorDebit({ account: '0x3' }));
+    expect(await refusal(funding.debit(sponsorDebit({ account: '0x4' })))).toEqual(['FUNDING_CAP', 429, 3600 - 600]);
+    now = 1_000_000 + 300_000 + 3_600_000;
+    await funding.debit(sponsorDebit({ account: '0x4' }));
+  });
+
+  test('a fee cap with nothing counted sends the period', async () => {
+    const p = policy();
+    p.apps[appKey]!.maxFeePerPeriod = 5n;
+    const funding = new MemoryFunding(p, { paused: false });
+    expect(await refusal(funding.debit(sponsorDebit({ maxFee: 6n })))).toEqual(['FUNDING_CAP', 429, 3600]);
+  });
 });
 
 describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
@@ -107,6 +175,28 @@ describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
     )).rejects.toThrow('FUNDING_ALREADY_DEBITED');
   });
 
+  test('release forgets a sponsor attempt or a wallet nonce reservation, and nothing else', async () => {
+    const p = policy();
+    p.global.txPerPeriod = 2; p.operations.wallet = bound();
+    const funding = new MemoryFunding(p);
+    const attempt = '0x' + randomUUID().replaceAll('-', '');
+    await funding.debit(sponsorDebit({ id: attempt }));
+    await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+    await expect(funding.debit(sponsorDebit())).rejects.toThrow('FUNDING_CAP');
+    await funding.release({ kind: 'sponsor', id: attempt });
+    expect(funding.used('sponsor', 3_600_000, appKey)).toBe(0);
+    expect(funding.used('wallet', 3_600_000)).toBe(1);
+    // Released, the attempt no longer counts; a release of something unknown or of another kind changes nothing.
+    await funding.release({ kind: 'sponsor', id: attempt });
+    await funding.release({ kind: 'sponsor', id: '0x77' });
+    expect(funding.used('wallet', 3_600_000)).toBe(1);
+    await expect(funding.release({ kind: 'recovery', id: '0x1' })).rejects.toThrow('FUNDING_RELEASE_INVALID');
+    await expect(funding.release({ kind: 'wallet' })).rejects.toThrow('FUNDING_DEBIT_ID_INVALID');
+    await funding.release({ kind: 'wallet', id: '0x77' });
+    await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+    await expect(funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' })).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+  });
+
   test('SPONSOR_BUDGETS_FILE fails fast at startup', () => {
     expect(() => assertNoLegacySponsorBudgetsEnv({})).not.toThrow();
     expect(() => assertNoLegacySponsorBudgetsEnv({ SPONSOR_BUDGETS_FILE: '/etc/kamui/budgets.json' })).toThrow('SPONSOR_BUDGETS_FILE_REMOVED');
@@ -137,6 +227,40 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       await expect(funding.debit(guardian)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
       await sql.begin(tx => releaseRejectedRecoveryDebit(tx, rejected.account, rejected.id));
       await funding.debit(rejected);
+    });
+  });
+  test('release deletes only the named sponsor attempt or wallet reservation; recovery and guardian debits stay', async () => {
+    await withDatabase(async (sql) => {
+      const p = policy(); p.operations.wallet = bound();
+      const funding = new PostgresFunding(sql, p);
+      const attempt = '0x' + randomUUID().replaceAll('-', '');
+      await funding.debit(sponsorDebit({ id: attempt }));
+      await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+      await funding.debit({ kind: 'recovery', account: '0x1', maxFee: 10n, id: '0x77' });
+      await funding.debitGuardianRelayAttempt({ kind: 'recovery', account: '0x2', maxFee: 10n, id: '0x78', external: false }, { base: '0x9', attempt: 0, transactionHash: '0x78', expiresAt: null });
+      await funding.release({ kind: 'sponsor', id: attempt });
+      await funding.release({ kind: 'wallet', id: '0x78' });
+      expect((await sql`SELECT id FROM funding_debits ORDER BY id`).map((r: { id: string }) => r.id)).toEqual(['tx:77', 'tx:78', 'wallet:77']);
+      await funding.release({ kind: 'wallet', id: '0x77' });
+      expect((await sql`SELECT id FROM funding_debits ORDER BY id`).map((r: { id: string }) => r.id)).toEqual(['tx:77', 'tx:78']);
+      await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+    });
+  });
+
+  test('a spent cap sends the seconds until its oldest counted debit leaves the window', async () => {
+    await withDatabase(async (sql) => {
+      const p = policy(); p.apps[appKey]!.txPerPeriod = 3; p.apps[appKey]!.perAccountPerPeriod = 1;
+      let now = 1_000_000;
+      const funding = new PostgresFunding(sql, p, () => now);
+      await funding.debit({ kind: 'deployment', account: '0x9', maxFee: 1n });
+      now += 300_000;
+      await funding.debit(sponsorDebit({ account: '0x1' }));
+      now += 300_000;
+      await funding.debit(sponsorDebit({ account: '0x2' }));
+      now += 300_000;
+      expect(await refusal(funding.debit(sponsorDebit({ account: '0x2' })))).toEqual(['ACCOUNT_FUNDING_CAP', 429, 3600 - 300]);
+      await funding.debit(sponsorDebit({ account: '0x3' }));
+      expect(await refusal(funding.debit(sponsorDebit({ account: '0x4' })))).toEqual(['FUNDING_CAP', 429, 3600 - 600]);
     });
   });
   test('concurrent cross-connection debits enforce the combined global count atomically', async () => {
@@ -211,10 +335,10 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const ctx = sponsorContext(sql, policy(), async () => { sends++; return { transaction_hash: '0x5' }; });
       ctx.provider.getClassHashAt = async () => { throw Error('AUTH_MUST_PRECEDE_RPC'); };
       for (const [key, token] of [[null, null], [appKey, null], [appKey, 'wrong'], ['other_public_app_123', credential]]) {
-        await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, key!, ctx, token)).rejects.toThrow('APP_AUTH_REQUIRED');
+        await expect(sponsorOutsideExecution(sponsorBody(), key!, ctx, token)).rejects.toThrow('APP_AUTH_REQUIRED');
       }
       ctx.provider.getClassHashAt = async () => '0x99';
-      await sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential);
+      await sponsorOutsideExecution(sponsorBody(), appKey, ctx, credential);
       expect(sends).toBe(1);
       const bytes = JSON.stringify(await sql`SELECT * FROM funding_debits`, (_, v) => typeof v === 'bigint' ? v.toString() : v);
       expect(bytes).not.toContain(credential); expect(bytes).not.toContain(credentialHash); expect(bytes).not.toContain(appKey);
@@ -225,8 +349,10 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const p = policy(); p.global.txPerPeriod = 1;
       let sends = 0;
       const execute = async () => { sends++; throw Error('local socket lost after acceptance'); };
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, sponsorContext(sql, p, execute), credential)).rejects.toThrow('local socket lost');
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, sponsorContext(other, p, execute), credential)).rejects.toThrow('FUNDING_CAP');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, sponsorContext(sql, p, execute), credential)).rejects.toThrow('local socket lost');
+      // The same signed request is its nonce's attempt, already paid; another nonce meets the spent cap.
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, sponsorContext(other, p, execute), credential)).rejects.toThrow('SPONSOR_NONCE_IN_FLIGHT');
+      await expect(sponsorOutsideExecution(sponsorBody('0x2'), appKey, sponsorContext(other, p, execute), credential)).rejects.toThrow('FUNDING_CAP');
       expect(sends).toBe(1);
     });
   });
@@ -236,12 +362,13 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       let sends = 0;
       const ctx = sponsorContext(sql, p, async () => { throw Error('LOCAL_FALLBACK_FORBIDDEN'); });
       ctx.paymaster = { prepare: () => ({} as any), execute: async () => { sends++; throw Error('PAYMASTER_SUBMISSION_UNCERTAIN'); } };
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential)).rejects.toThrow('EXTERNAL_SPENDING_CONTROLS_REQUIRED');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, ctx, credential)).rejects.toThrow('EXTERNAL_SPENDING_CONTROLS_REQUIRED');
       expect(sends).toBe(0);
       p.allowExternalPaymaster = true;
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential)).rejects.toThrow('PAYMASTER_SUBMISSION_UNCERTAIN');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, ctx, credential)).rejects.toThrow('PAYMASTER_SUBMISSION_UNCERTAIN');
       ctx.funding = new PostgresFunding(other, p);
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential)).rejects.toThrow('FUNDING_CAP');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, ctx, credential)).rejects.toThrow('SPONSOR_NONCE_IN_FLIGHT');
+      await expect(sponsorOutsideExecution(sponsorBody('0x2'), appKey, ctx, credential)).rejects.toThrow('FUNDING_CAP');
       expect(sends).toBe(1);
       expect((await sql`SELECT external FROM funding_debits`)[0].external).toBe(true);
     });

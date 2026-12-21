@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_KINDS } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, landHeldInitiation, newWorld, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, signingIn, landHeldInitiation, moreWaysToSignIn, newWorld, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -45,6 +45,7 @@ test.describe('guardian recovery', () => {
 
   test('the guardian in this browser approves, the backend relays, and after the delay the device signs in with its new key', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -52,7 +53,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByText('Guardian 1: Starknet wallet (Fake Wallet (Starknet wallet), in this browser)')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
-    await expect(page.getByText('The guardians approved. The recovery can be completed in 168 hours', { exact: false })).toBeVisible();
+    await expect(page.getByText('The guardians approved. The recovery can be completed in 7 days (', { exact: false })).toBeVisible();
     const started = world.guardianRecoveryRequests[0]!;
     expect(started.action).toBe('initiate');
     expect(BigInt(started.newKind)).toBe(BigInt(OWNER_KINDS.STARK));
@@ -71,19 +72,96 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Complete the recovery' })).toHaveCount(0);
 
-    // Seven days later.
+    // Seven days later. The page that can complete it can also look again first.
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.guardianRecoveryRequests[1]!.action).toBe('finalize');
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
     await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+
+    // The recovery added a key and removed none: the owner from before is pointed at, with its Remove.
+    await expect(page.getByText('Recovery complete: this device\'s key is now an owner of your account', { exact: false })).toBeVisible();
+    const note = page.locator('.warn', { hasText: 'This device got into your account through a guardian recovery' });
+    await expect(note).toContainText('The owner from before is still listed and can still sign for your account: remove the ones you no longer hold.');
+    await expect(note.getByRole('button', { name: 'Remove' })).toHaveCount(1);
+    await note.getByRole('button', { name: 'Remove' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Yes, remove it' }).click();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByText('Owner removed. Every session on your account has ended.', { exact: false })).toBeVisible();
+    expect(world.owners.map(BigInt)).toEqual([BigInt(newKey)]);
+    await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toHaveCount(0);
+  });
+
+  test('the note about the owners from before can be dismissed, and stays dismissed', async ({ page }) => {
+    const world = await setup(page);
+    world.recoveryDelayElapsed = true;
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await page.getByRole('button', { name: 'Complete the recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss, I still hold them' }).click();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toHaveCount(0);
+    // The owners table itself still offers the removal.
+    await expect(page.getByRole('row').filter({ hasText: 'Device key' }).getByRole('button', { name: 'Remove' })).toHaveCount(1);
+  });
+
+  test('when Starknet cannot be read, the recovery page still says when the recovery can be completed, from what this device kept', async ({ page }) => {
+    const world = await setup(page);
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+
+    // The node stops answering.
+    const down = (route: import('@playwright/test').Route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
+    await page.context().route(`${RPC}/**`, down);
+    await page.reload();
+    await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByText('The guardians approved. The recovery can be completed in 7 days (', { exact: false })).toBeVisible();
+    await expect(page.getByText('once Starknet can be read again', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toHaveCount(0);
+
+    // It answers again: checking again reads the account.
+    await page.context().unroute(`${RPC}/**`, down);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText('A remaining owner of the account can still cancel it.', { exact: false })).toBeVisible();
+    expect(world.guardianRecoveryRequests).toHaveLength(1);
+  });
+
+  test('a recovery started less than 12 hours ago is said before the guardians are asked to sign', async ({ page }) => {
+    const world = await setup(page);
+    // The last one was cancelled by an owner an hour ago; the account refuses another for 11 hours.
+    world.lastInitiatedAt = Math.floor(Date.now() / 1000) - 3600;
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await expect(page.getByText('A recovery of this account was started less than 12 hours ago, and the account refuses another until then. Your guardians can approve one in 11 hours (', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve and start the recovery' })).toHaveCount(0);
+    expect(world.guardianRecoveryRequests).toHaveLength(0);
   });
 
   test('once the key made here is an owner, it is never deleted: giving up is refused and then not offered', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -114,6 +192,7 @@ test.describe('guardian recovery', () => {
   test('an account without guardians, or with guardians elsewhere, is told so and nothing is sent', async ({ page }) => {
     const world = await setup(page);
     world.guardians = [{ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 }];
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -128,13 +207,14 @@ test.describe('guardian recovery', () => {
   test('the new key is kept before the initiation is sent, so a lost answer does not lose it', async ({ page }) => {
     const world = await setup(page);
     world.initiationAnswerLost = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
     // The relay's answer never came, but the recovery is on chain: the page reads it back.
     await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
-    await expect(page.getByText('Kamui could not send the recovery (BAD_GATEWAY).')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('The recovery request may still be on its way');
     await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     const newKey = world.guardianRecoveryRequests[0]!.newPubkey[0] as string;
 
@@ -144,7 +224,7 @@ test.describe('guardian recovery', () => {
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
   });
 
@@ -159,6 +239,7 @@ test.describe('guardian recovery', () => {
     await page.reload();
     world.guardians.push({ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 });
     world.guardianThreshold = 2;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -178,11 +259,12 @@ test.describe('guardian recovery', () => {
   test('an initiation whose answer was lost before it landed keeps the key until the chain settles it', async ({ page }) => {
     const world = await setup(page);
     world.initiationHeld = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('Kamui could not send the recovery (BAD_GATEWAY).')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('The recovery request may still be on its way');
     // Nothing on chain yet, but the initiation may still land: no "Start over", only checking again.
     await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
@@ -191,9 +273,23 @@ test.describe('guardian recovery', () => {
     await page.getByRole('button', { name: 'Give up this recovery' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
     await page.reload();
+    // The initiation can land between the pending and nonce reads. The nonce
+    // at a newer tip must not settle an empty pending slot from block 0x1.
+    const blocks: unknown[] = [];
+    await page.route(`${RPC}/**`, async (route) => {
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON();
+        for (const call of Array.isArray(body) ? body : [body]) {
+          if (call.method === 'starknet_call') blocks.push(call.params.block_id ?? call.params[1]);
+        }
+      }
+      await route.fallback();
+    });
     await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
     await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+
+    expect(blocks).toEqual(Array(3).fill({ block_hash: '0x1' }));
 
     // It lands after all: the key kept here completes it.
     const newKey = world.heldInitiation.newPubkey[0] as string;
@@ -203,13 +299,14 @@ test.describe('guardian recovery', () => {
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
-    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
   });
 
   test('an initiation that never landed is let go once its approvals expired on chain', async ({ page }) => {
     const world = await setup(page);
     world.initiationHeld = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -231,11 +328,12 @@ test.describe('guardian recovery', () => {
     world.guardianThreshold = 1;
     // The fake account refuses approvals shorter than two felts: make the backend refuse.
     await page.context().route(`${KEYCHAIN}/api/recovery/guardian`, (route) => route.fulfill({ status: 400, json: { error: 'GUARDIAN_REFUSED' } }));
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('Kamui could not send the recovery (GUARDIAN_REFUSED).')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('The recovery was not sent. Your account refused this recovery step');
     await expect(page.getByRole('heading', { name: 'Recover with a guardian' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Continue the guardian recovery' })).toHaveCount(0);
@@ -244,6 +342,7 @@ test.describe('guardian recovery', () => {
 
   test('a recovery whose finalization window closed is cleared through the backend before a new one starts', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -267,5 +366,50 @@ test.describe('guardian recovery', () => {
     await page.getByRole('button', { name: 'Clear it' }).click();
     await expect(page.getByRole('button', { name: 'Find the guardians' })).toBeVisible();
     expect(world.guardianRecoveryRequests.map((r) => r.action)).toEqual(['initiate', 'clear', 'clear']);
+  });
+
+  test('dismissing the recovery notice in a stale tab preserves sign-out', async ({ page, context }) => {
+    const world = await setup(page);
+    world.recoveryDelayElapsed = true;
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await page.getByRole('button', { name: 'Complete the recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toBeVisible();
+    const other = await context.newPage();
+    await other.goto('/');
+    await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await other.getByRole('button', { name: 'Yes, sign out' }).click();
+    await expect(other.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Dismiss, I still hold them' }).click();
+    await expect(page.getByRole('button', { name: 'Dismiss, I still hold them' })).toHaveCount(0);
+    await other.reload();
+    await expect(other.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 1500 });
+  });
+
+  test('keeps the readiness time observed after a delayed initiation', async ({ page }) => {
+    const world = await setup(page);
+    world.initiationHeld = true;
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByRole('alert')).toContainText('The recovery request may still be on its way');
+    // Nothing on chain yet, but the initiation may still land: no "Start over", only checking again.
+    await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+    landHeldInitiation(world);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+
+    await page.context().route(`${RPC}/**`, route => route.fulfill({ status: 503, json: { error: 'down' } }));
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('once Starknet can be read again', { exact: false })).toBeVisible({ timeout: 1500 });
   });
 });

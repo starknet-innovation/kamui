@@ -1,5 +1,5 @@
 // Shared Google Cloud KMS REST primitives used by services/backend, services/pepper, and
-// infra/aws/registry-admin: key-version validation, CRC32C integrity checks, bounded JSON
+// infra/registry-admin: key-version validation, CRC32C integrity checks, bounded JSON
 // streaming, and GCE/Cloud Run metadata + gcloud CLI bearer-token sources.
 import { execFile } from 'node:child_process';
 

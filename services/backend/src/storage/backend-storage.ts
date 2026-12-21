@@ -4,10 +4,23 @@ import { RegistryStore, DEFAULT_REGISTRY_DB, type RegistryStorage } from '../ser
 import { PostgresRegistryStore } from '../services/registry/postgres-store';
 import { RecoveryJobs, type RecoveryJobsService } from '../services/recovery/jobs';
 import { PostgresRecoveryJobs } from '../services/recovery/postgres-store';
-import { acquirePostgresWriterLock, initializePostgres, storageBackend } from './postgres';
+import { acquirePostgresWriterLockWithRetry, initializePostgres, storageBackend } from './postgres';
 import { log } from '../log';
+export { sameBinding } from './binding';
+import type { AccountClasses } from '@kamui/shared/account-classes';
 
-export async function openBackendStorage(env: Record<string, string | undefined>, binding: string, onLeaseLost: () => void) {
+/**
+ * What the recovery store is bound to: `chainId:classHash` of the current class, and the same
+ * for each legacy class: a store written before a class change opens with its binding unchanged.
+ */
+export type RecoveryBinding = { current: string; legacy: readonly string[] };
+
+export function recoveryBinding(chainId: string, classes: Pick<AccountClasses, 'current' | 'legacy'>): RecoveryBinding {
+  return { current: `${chainId}:${classes.current}`, legacy: classes.legacy.map((classHash) => `${chainId}:${classHash}`) };
+}
+
+export async function openBackendStorage(env: Record<string, string | undefined>, bound: string | RecoveryBinding, onLeaseLost: () => void) {
+  const { current: binding, legacy: legacyBindings } = typeof bound === 'string' ? { current: bound, legacy: [] } : bound;
   const backend = storageBackend(env);
   if (backend === 'sqlite') {
     if (env.REGISTRY_JOURNAL_MODE && env.REGISTRY_JOURNAL_MODE.toUpperCase() !== 'DELETE') {
@@ -15,16 +28,19 @@ export async function openBackendStorage(env: Record<string, string | undefined>
     }
     const store = new RegistryStore(env.REGISTRY_DB || undefined);
     try {
-      const recoveryJobs = new RecoveryJobs({ path: env.RECOVERY_DB || join(dirname(env.REGISTRY_DB || DEFAULT_REGISTRY_DB), 'recovery.sqlite'), binding });
+      const recoveryJobs = new RecoveryJobs({ path: env.RECOVERY_DB || join(dirname(env.REGISTRY_DB || DEFAULT_REGISTRY_DB), 'recovery.sqlite'), binding, legacyBindings });
       return { backend, store: store as RegistryStorage, recoveryJobs: recoveryJobs as RecoveryJobsService, funding: undefined, fundingPolicy: undefined,
         async close() { recoveryJobs.close(); store.close(); } };
     } catch (error) { store.close(); throw error; }
   }
-  const lease = await acquirePostgresWriterLock(env.DATABASE_URL!, onLeaseLost);
+  // A connect that times out or is refused at startup is tried again (kamui#153), logged without the URL.
+  const lease = await acquirePostgresWriterLockWithRetry(env.DATABASE_URL!, onLeaseLost, process.env, {
+    onRetry: (attempt, code) => log('warn', 'postgres_connect_retry', { attempt, code }),
+  });
   const sql = lease.sql;
   try {
     await initializePostgres(sql);
-    const recoveryJobs = await PostgresRecoveryJobs.create(sql, { binding });
+    const recoveryJobs = await PostgresRecoveryJobs.create(sql, { binding, legacyBindings });
     const fundingPolicy = loadFundingPolicy(env.FUNDING_POLICY_FILE);
     const funding = new PostgresFunding(sql, fundingPolicy);
     return { backend, funding, fundingPolicy, store: new PostgresRegistryStore(sql) as RegistryStorage, recoveryJobs: recoveryJobs as RecoveryJobsService,

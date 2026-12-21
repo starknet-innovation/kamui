@@ -4,9 +4,14 @@ import { ec, hash } from 'starknet';
 import {
   ANY_CALLER,
   BLOCKED_ENTRYPOINTS,
+  DEFAULT_SESSION_CALL_VALID_FOR,
   NO_PEPPER,
+  SPENDING_ENTRYPOINTS,
+  UNMETERED_SPENDING_ENTRYPOINTS,
   accountAddress,
   accountAddressFromLogin,
+  deployedAccounts,
+  findDeployedAccount,
   addOwnerCall,
   addSessionCall,
   assertValidSession,
@@ -24,9 +29,11 @@ import {
   serializePepperFile,
   sessionOutsideExecution,
   sessionSignature,
+  sessionWindow,
   setSpendingPolicyCall,
   signNewOwner,
   unlimitedTokenCalls,
+  unmeteredSpendingEntrypoints,
   type SessionParams,
   type SessionScope,
 } from '../src';
@@ -46,6 +53,26 @@ const baseSession = (scope: SessionParams['scope']): SessionParams => ({
 });
 
 describe('address', () => {
+  test('the sign-in lookup skips a class only for "not deployed", and throws for any other failure', async () => {
+    const claims = { iss: 'https://accounts.google.com', aud: 'aud-a', sub: 'sub-a' };
+    const notFound = { isType: (code: string) => code === 'CONTRACT_NOT_FOUND' };
+    const current = accountAddressFromLogin('0x1', claims, NO_PEPPER);
+    const legacy = accountAddressFromLogin('0x2', claims, NO_PEPPER);
+    const onlyLegacy = { getClassHashAt: async (address: string) => { if (BigInt(address) === BigInt(legacy)) return '0x2'; throw notFound; } };
+    expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, onlyLegacy)).toEqual({ classHash: '0x2', account: legacy });
+    const both = { getClassHashAt: async () => '0x1' };
+    expect(await deployedAccounts(['0x1', '0x2'], claims, NO_PEPPER, both)).toEqual([{ classHash: '0x1', account: current }, { classHash: '0x2', account: legacy }]);
+    const none = { getClassHashAt: async () => { throw notFound; } };
+    expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, none)).toBeNull();
+    // A read that fails for another reason is not "not deployed": it stops the sign-in instead of
+    // sending a returning user to a new, empty account.
+    const flaky = { getClassHashAt: async () => { throw Object.assign(new Error('429 Too Many Requests'), { isType: (code: string) => code === 'RATE_LIMITED' }); } };
+    await expect(deployedAccounts(['0x1', '0x2'], claims, NO_PEPPER, flaky)).rejects.toThrow('429');
+    const plain = { getClassHashAt: async () => { throw new TypeError('fetch failed'); } };
+    await expect(findDeployedAccount(['0x1'], claims, NO_PEPPER, plain)).rejects.toThrow('fetch failed');
+  });
+
+
   test('identity matches the Cairo reference value', () => {
     // Printed by the `identity_reference` test in contracts/src/jwt/types.cairo.
     const claims = { iss: 'https://accounts.google.com', aud: '123-abc.apps.googleusercontent.com', sub: '123456789012345678901' };
@@ -124,6 +151,35 @@ describe('sessions', () => {
     expect(unlimitedTokenCalls({ kind: 'any' })).toHaveLength(1);
   });
 
+  test('finds token calls the on-chain limit does not meter, whatever limits are set', () => {
+    const scope: SessionScope = {
+      kind: 'contracts',
+      calls: [
+        { to: TOKEN, entrypoint: 'transfer' },
+        { to: TOKEN, entrypoint: 'transfer_from' },
+        { to: TOKEN, entrypoint: 'permit' },
+        { to: GAME, entrypoint: 'move' },
+        { to: GAME, entrypoint: 'setApprovalForAll' },
+      ],
+    };
+    expect(unmeteredSpendingEntrypoints(scope)).toEqual([
+      { to: TOKEN, entrypoint: 'transfer_from' },
+      { to: TOKEN, entrypoint: 'permit' },
+      { to: GAME, entrypoint: 'setApprovalForAll' },
+    ]);
+    // A limit on the token changes nothing: the account does not count these calls against it.
+    const limit = { token: TOKEN, maxPerCall: 10n, maxPerWindow: 100n, windowSeconds: 3600 };
+    expect(createSessionCalls(ACCOUNT, baseSession(scope), [limit]).map((c) => c.entrypoint)).toEqual(['add_or_update_scoped_session_key', 'set_spending_policy']);
+    expect(unmeteredSpendingEntrypoints({ kind: 'contracts', calls: [{ to: TOKEN, entrypoint: 'transfer' }, { to: GAME, entrypoint: 'move' }] })).toEqual([]);
+    expect(unmeteredSpendingEntrypoints({ kind: 'entrypoints', entrypoints: ['transferFrom', 'move', 'safe_transfer_from'] })).toEqual([
+      { to: '*', entrypoint: 'transferFrom' },
+      { to: '*', entrypoint: 'safe_transfer_from' },
+    ]);
+    expect(unmeteredSpendingEntrypoints({ kind: 'any' })).toEqual([{ to: '*', entrypoint: '*' }]);
+    // The two lists never overlap: an entry point is metered or it is not.
+    for (const entrypoint of UNMETERED_SPENDING_ENTRYPOINTS) expect(SPENDING_ENTRYPOINTS as readonly string[]).not.toContain(entrypoint);
+  });
+
   test('createSessionCalls refuses unlimited token access unless told otherwise', () => {
     const params = baseSession({ kind: 'contracts', calls: [{ to: TOKEN, entrypoint: 'transfer' }] });
     expect(() => createSessionCalls(ACCOUNT, params)).toThrow(/no spending limit/);
@@ -182,8 +238,49 @@ describe('outside execution', () => {
     const data = sessionCall.calldata as string[];
     expect(data.at(-5)).toBe('0x4');
     expect(data.at(-4)).toBe(session.publicKey);
-    // Without an explicit window, a session call expires with the session.
-    expect(BigInt(data[3]!)).toBe(BigInt(FUTURE));
+    // Without an explicit window, a session call is valid for ten minutes from now, for any caller.
+    const now = Math.floor(Date.now() / 1000);
+    expect(Number(BigInt(data[3]!))).toBeGreaterThanOrEqual(now - 1 + DEFAULT_SESSION_CALL_VALID_FOR);
+    expect(Number(BigInt(data[3]!))).toBeLessThanOrEqual(now + 1 + DEFAULT_SESSION_CALL_VALID_FOR);
+    expect(BigInt(data[2]!)).toBe(0n);
+    expect(BigInt(data[0]!)).toBe(BigInt(ANY_CALLER));
+    // The old behaviour, a call that lives as long as the session, is one explicit option away.
+    const long = sessionOutsideExecution({ chainId: SEPOLIA, account: ACCOUNT, calls, session, nonce: '0x7', window: { executeBefore: session.validUntil } });
+    expect(BigInt((long.calldata as string[])[3]!)).toBe(BigInt(FUTURE));
+  });
+});
+
+describe('session call window', () => {
+  const NOW = 1_800_000_000;
+  const session = { validUntil: NOW + 7 * 86_400 };
+
+  test('defaults to ten minutes from now, any caller, no lower bound', () => {
+    expect(DEFAULT_SESSION_CALL_VALID_FOR).toBe(600);
+    expect(sessionWindow(session, {}, NOW)).toEqual({ caller: ANY_CALLER, executeAfter: 0, executeBefore: NOW + 600 });
+    expect(sessionWindow(session, undefined, NOW).executeBefore).toBe(NOW + 600);
+  });
+
+  test('is clamped to the session\'s validUntil', () => {
+    expect(sessionWindow({ validUntil: NOW + 60 }, {}, NOW).executeBefore).toBe(NOW + 60);
+    expect(sessionWindow({ validUntil: NOW + 60 }, { validFor: 3600 }, NOW).executeBefore).toBe(NOW + 60);
+    expect(sessionWindow(session, { validFor: 30 }, NOW).executeBefore).toBe(NOW + 30);
+    expect(sessionWindow(session, { validFor: 0.5 }, NOW).executeBefore).toBe(NOW);
+  });
+
+  test('an explicit executeBefore, executeAfter and caller are taken as given', () => {
+    expect(sessionWindow(session, { executeBefore: session.validUntil }, NOW).executeBefore).toBe(session.validUntil);
+    expect(sessionWindow(session, { executeBefore: NOW + 5, validFor: 3600 }, NOW).executeBefore).toBe(NOW + 5);
+    expect(sessionWindow(session, { executeAfter: NOW + 10, caller: '0xabc' }, NOW)).toEqual({ caller: '0xabc', executeAfter: NOW + 10, executeBefore: NOW + 600 });
+  });
+
+  test('refuses a window that can never pass', () => {
+    expect(() => sessionWindow(session, { executeAfter: NOW + 600 }, NOW)).toThrow(/executeBefore must come after executeAfter/);
+    expect(() => sessionWindow(session, { executeBefore: NOW + 5, executeAfter: NOW + 5 }, NOW)).toThrow(/executeBefore must come after executeAfter/);
+    expect(() => sessionWindow(session, { validFor: 0 }, NOW)).toThrow(/validFor/);
+    expect(() => sessionWindow(session, { validFor: -5 }, NOW)).toThrow(/validFor/);
+    expect(() => sessionWindow(session, { validFor: Number.NaN }, NOW)).toThrow(/validFor/);
+    expect(() => sessionWindow(session, { executeBefore: 1.5 }, NOW)).toThrow(/unix seconds/);
+    expect(() => sessionWindow(session, { executeAfter: -1 }, NOW)).toThrow(/unix seconds/);
   });
 });
 
@@ -229,5 +326,14 @@ describe('contract consistency', () => {
     const body = source.slice(source.indexOf('pub fn is_blocked_selector'));
     const inContract = [...body.matchAll(/selector!\("([^"]+)"\)/g)].map((m) => m[1]!).sort();
     expect([...BLOCKED_ENTRYPOINTS].sort() as string[]).toEqual(inContract);
+  });
+
+  test('the spending limit meters the entry points the contract meters, and none of the unmetered ones', async () => {
+    const source = await Bun.file(`${import.meta.dir}/../../contracts/src/session/spending.cairo`).text();
+    const start = source.indexOf('pub fn is_spending_selector');
+    const body = source.slice(start, source.indexOf('}', start));
+    const inContract = [...body.matchAll(/selector!\("([^"]+)"\)/g)].map((m) => m[1]!).sort();
+    expect([...SPENDING_ENTRYPOINTS].sort() as string[]).toEqual(inContract);
+    for (const entrypoint of UNMETERED_SPENDING_ENTRYPOINTS) expect(inContract).not.toContain(entrypoint);
   });
 });

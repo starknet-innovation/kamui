@@ -1,6 +1,8 @@
-# Formats, builds and tests the Cairo contracts on every pull request that touches them. The
-# scarb and starknet-foundry versions come from contracts/.tool-versions, so CI runs the same
-# toolchain the repo pins.
+# Formats, builds and tests the Cairo contracts on every pull request that touches them, and on
+# every push to main that does, so the class hash pins in src/signer/classes.cairo and the
+# assertions in tests/test_signers.cairo are also checked against main itself (a pull request
+# can be tested against a stale base). The scarb and starknet-foundry versions come from
+# contracts/.tool-versions, so CI runs the same toolchain the repo pins.
 
 name: contracts
 
@@ -10,21 +12,32 @@ on:
       - 'contracts/**'
       - '!**/*.md'
       - '.github/workflows/contracts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/**'
+      - '!**/*.md'
+      - '.github/workflows/contracts.yml'
 
 permissions:
   contents: read
 
+# Pull requests: a new commit cancels the previous run. Main: one group per run and never
+# cancelled, so a later commit cannot leave an earlier one unchecked.
 concurrency:
-  group: contracts-${{ github.ref }}
-  cancel-in-progress: true
+  group: contracts-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fmt:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: software-mansion/setup-scarb@22f50f68eb6ffacfc173786dab19aa7d49b43441 # v1.5.0
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
         with:
           tool-versions: contracts/.tool-versions
 
@@ -34,16 +47,29 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: software-mansion/setup-scarb@22f50f68eb6ffacfc173786dab19aa7d49b43441 # v1.5.0
+      - uses: software-mansion/setup-scarb@2a96b748888e3329ee44ac9ac073d930e692b3cd # v1.6.2
         with:
           tool-versions: contracts/.tool-versions
 
-      - uses: foundry-rs/setup-snfoundry@ee00ea3f026379008ca40a54448d4059233d06cc # v4.0.0
+      - uses: foundry-rs/setup-snfoundry@375610cdd37e7ea1271b527ba7ddcc317f7e0fae # v6.0.1
         with:
           tool-versions: contracts/.tool-versions
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/scarb
+            contracts/target
+          key: scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions') }}-${{ hashFiles('contracts/Scarb.lock') }}-${{ hashFiles('contracts/Scarb.toml') }}
+          restore-keys: |
+            scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions') }}-${{ hashFiles('contracts/Scarb.lock') }}-
+            scarb-${{ runner.os }}-${{ hashFiles('contracts/.tool-versions') }}-
 
       - name: scarb build
         working-directory: contracts

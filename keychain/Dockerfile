@@ -11,7 +11,7 @@ COPY services/backend/package.json services/backend/
 COPY services/pepper/package.json services/pepper/
 COPY apps/demo-dapp/package.json apps/demo-dapp/
 COPY contracts/scripts/package.json contracts/scripts/
-COPY infra/aws/registry-admin/package.json infra/aws/registry-admin/
+COPY infra/registry-admin/package.json infra/registry-admin/
 RUN bun install --frozen-lockfile --filter kamui-keychain --filter @starknetfoundation/kamui-sdk
 COPY packages/shared/src ./packages/shared/src
 COPY sdk/src ./sdk/src
@@ -28,7 +28,8 @@ WORKDIR /app
 COPY --from=build /workspace/keychain/dist ./dist
 COPY --from=build /workspace/keychain/prover ./prover
 COPY packages/shared ./node_modules/@kamui/shared
-COPY keychain/server.ts keychain/server-config.ts keychain/index.html keychain/style.css ./
+COPY keychain/server.ts keychain/server-config.ts keychain/theme-config.ts keychain/index.html keychain/style.css ./
+COPY keychain/theme ./theme
 COPY presets ./presets
 COPY LICENSE ./LICENSE
 # This image contains public code/assets only; private runtime files are separate mounts.

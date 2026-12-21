@@ -15,6 +15,8 @@ const window = { executeAfter: 5, executeBefore: 2000000000 };
 const call = ownerOutsideExecution({ account, chainId, calls, ownerPrivateKey: key.privateKey, nonce: '0x41', window });
 const calldata = call.calldata as string[];
 const request = { account, calldata };
+/** The same owner's outside execution under another SNIP-9 nonce: its own paid attempt. */
+const requestWithNonce = (nonce: string) => ({ account, calldata: ownerOutsideExecution({ account, chainId, calls, ownerPrivateKey: key.privateKey, nonce, window }).calldata as string[] });
 const code = (work: Promise<unknown>) => work.then(() => 'ok', (e) => e.message);
 
 function context() {
@@ -31,7 +33,8 @@ function context() {
   const funding = new MemoryFunding(policy, { requireCredentials: false });
   const ctx: SponsorContext = {
     classHash: '0xabc',
-    provider: { getClassHashAt: async () => state.classHash } as any,
+    chainId,
+    provider: { getClassHashAt: async () => state.classHash, callContract: async () => ['0x1'] } as any,
     relayer: {
       estimateInvokeFee: async () => ({ overall_fee: state.fee }),
       execute: async () => { state.local++; return { transaction_hash: '0xdead' }; },
@@ -138,14 +141,18 @@ describe('paymaster through the sponsorship controls', () => {
     expect(await sponsorOutsideExecution(request, null, ctx)).toEqual({ transaction_hash: '0xbeef' });
     expect(sent).toHaveLength(1);
     expect(state.local).toBe(0);
-    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('FUNDING_CAP');
+    // The same signed payload again is its nonce's attempt, already paid; another nonce meets the spent budget.
+    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('SPONSOR_NONCE_IN_FLIGHT');
+    expect(await code(sponsorOutsideExecution(requestWithNonce('0x42'), null, ctx))).toBe('FUNDING_CAP');
+    expect(sent).toHaveLength(1);
   });
 
   test('uncertain submissions consume budget and never fall back to the local relayer', async () => {
     const { ctx, funding, state, sent } = context(); state.uncertain = true;
     expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('PAYMASTER_SUBMISSION_UNCERTAIN');
     expect(funding.used('sponsor', 3600000, null)).toBe(1);
-    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('FUNDING_CAP');
+    expect(await code(sponsorOutsideExecution(request, null, ctx))).toBe('SPONSOR_NONCE_IN_FLIGHT');
+    expect(await code(sponsorOutsideExecution(requestWithNonce('0x42'), null, ctx))).toBe('FUNDING_CAP');
     expect(state.local).toBe(0); expect(sent).toHaveLength(1);
   });
 });

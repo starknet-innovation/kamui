@@ -108,6 +108,22 @@ describe('reader', () => {
     expect(calls.filter((c) => c.entrypoint === 'get_guardian')).toHaveLength(MAX_GUARDIANS);
   });
 
+  test('a short answer names the entry point instead of failing on an undefined felt', async () => {
+    // A key of 2 felts but only one present, and no weight: an account of another class, or a truncated answer.
+    const { provider } = fakeProvider({ guardians: { 0: [OWNER_KINDS.STARK, '0x2', '0xabc'] } });
+    await expect(new KamuiReader(provider, ACCOUNT).guardians()).rejects.toThrow('reader: unexpected answer from get_guardian: 1 felts, expected at least 3');
+    const empty = { callContract: async () => [] } as unknown as ProviderInterface;
+    await expect(new KamuiReader(empty, ACCOUNT).guardians()).rejects.toThrow('reader: unexpected answer from get_guardian: 0 felts, expected at least 2');
+    await expect(new KamuiReader(empty, ACCOUNT).session('0x1')).rejects.toThrow('reader: unexpected answer from get_session_data: 0 felts, expected at least 4');
+    await expect(new KamuiReader(empty, ACCOUNT).pendingOp('0x1')).rejects.toThrow('reader: unexpected answer from get_pending_op: 0 felts, expected at least 8');
+    await expect(new KamuiReader(empty, ACCOUNT).spendingPolicy('0x1', '0x2')).rejects.toThrow('reader: unexpected answer from get_spending_policy: 0 felts, expected at least 8');
+    await expect(new KamuiReader(empty, ACCOUNT).pendingGuardianRecovery()).rejects.toThrow('reader: unexpected answer from get_pending_guardian_recovery: 0 felts, expected at least 6');
+    await expect(new KamuiReader(empty, ACCOUNT).ownerAt(0)).rejects.toThrow('reader: unexpected answer from get_owner_at: 0 felts, expected at least 2');
+    await expect(new KamuiReader(empty, ACCOUNT).guardianThreshold()).rejects.toThrow('reader: unexpected answer from get_guardian_threshold: 0 felts, expected at least 1');
+    const shortKey = { callContract: async () => [OWNER_KINDS.STARK, '0x2', '0xabc'] } as unknown as ProviderInterface;
+    await expect(new KamuiReader(shortKey, ACCOUNT).ownerAt(0)).rejects.toThrow('reader: unexpected answer from get_owner_at: 1 felts, expected at least 2');
+  });
+
   test('a pending op carries its generation, and one from an older owner set is not live', async () => {
     const { provider } = fakeProvider({ ops: { a1: pending('GUARDIAN_THRESHOLD', 0) }, storage: { [generationKey]: '0x1' } });
     const reader = new KamuiReader(provider, ACCOUNT);

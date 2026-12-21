@@ -1,7 +1,7 @@
 // Session keys (SNIP-41) and their spending policies (Part H).
 // See contracts/src/session/component.cairo and spending.cairo.
 import { hash, type BigNumberish, type Call } from 'starknet';
-import { BLOCKED_ENTRYPOINTS, MAX_SESSION_SCOPE_ENTRIES, SPENDING_ENTRYPOINTS } from './constants.js';
+import { BLOCKED_ENTRYPOINTS, MAX_SESSION_SCOPE_ENTRIES, SPENDING_ENTRYPOINTS, UNMETERED_SPENDING_ENTRYPOINTS } from './constants.js';
 import { sameFelt, signHash, toHex, u256Calldata } from './utils.js';
 
 /** What a session may call. */
@@ -36,6 +36,7 @@ export type SpendingLimit = {
 
 const isBlocked = (entrypoint: string) => (BLOCKED_ENTRYPOINTS as readonly string[]).includes(entrypoint);
 const isSpending = (entrypoint: string) => (SPENDING_ENTRYPOINTS as readonly string[]).includes(entrypoint);
+const isUnmetered = (entrypoint: string) => (UNMETERED_SPENDING_ENTRYPOINTS as readonly string[]).includes(entrypoint);
 
 /**
  * Checks a session before it is sent on chain. Throws with a readable reason. The contracts
@@ -74,6 +75,25 @@ export function unlimitedTokenCalls(scope: SessionScope, limits: SpendingLimit[]
   return scope.calls.filter(
     (call) => isSpending(call.entrypoint) && !limits.some((limit) => sameFelt(limit.token, call.to)),
   );
+}
+
+/**
+ * Scope entries whose entry point moves or releases tokens without counting against any spending
+ * limit: `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`,
+ * `safe_transfer_from`, `safeTransferFrom` (`UNMETERED_SPENDING_ENTRYPOINTS`). The account
+ * meters only `transfer`, `approve`, `increase_allowance` and `increaseAllowance` on the token
+ * itself (`is_spending_selector` in spending.cairo), so a limit set for the token does not
+ * bound these. The limit still caps `approve`, but an allowance the account already holds, or
+ * one granted by `permit`, can be pulled through `transfer_from` in full. Show these to the
+ * user as not covered by the limit. `to: '*'` means "on any contract"; a scope of kind `any`
+ * is reported as `{ to: '*', entrypoint: '*' }`, as `unlimitedTokenCalls` does.
+ */
+export function unmeteredSpendingEntrypoints(scope: SessionScope): ScopedCall[] {
+  if (scope.kind === 'any') return [{ to: '*', entrypoint: '*' }];
+  if (scope.kind === 'entrypoints') {
+    return scope.entrypoints.filter(isUnmetered).map((entrypoint) => ({ to: '*', entrypoint }));
+  }
+  return scope.calls.filter((call) => isUnmetered(call.entrypoint));
 }
 
 /** The call that registers or replaces a session. Must be sent by the account (an owner). */

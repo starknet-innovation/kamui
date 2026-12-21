@@ -4,7 +4,7 @@
 // the fakes do not run.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, finishConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { KEYCHAIN, installApp, installFakes, newWorld, type World } from './fakes';
+import { KEYCHAIN, installApp, installFakes, signingIn, newWorld, type World } from './fakes';
 
 const APP = 'http://localhost:5196';
 const OTHER_SITE = 'http://localhost:5195';
@@ -26,7 +26,7 @@ async function setup(context: BrowserContext): Promise<World> {
 async function signIn(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
 }
 
 /** An app on `from` sends the user to the keychain with a connect request. */
@@ -59,13 +59,13 @@ test.describe('reviewed presets', () => {
 
     await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
-    await expect(page.locator('.reviewed')).toContainText('checked this scope for "Example Game"');
+    await expect(page.locator('.reviewed')).toContainText('checked what "Example Game" may call');
     await expect(page.getByText('Game board')).toBeVisible();
     await expect(page.getByText('Where moves are recorded.')).toBeVisible();
     await expect(page.getByText('0x2f8ce9fc…f43dfc')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Move move', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Moves your piece one square.', exact: true })).toBeVisible();
-    await expect(page.getByText('at most 20 sponsored')).toBeVisible();
+    await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
 
     await page.getByRole('button', { name: 'Approve' }).click();
     const answer = await answerAt(page, APP, store);
@@ -77,7 +77,7 @@ test.describe('reviewed presets', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     const session = page.locator('.session');
-    await expect(session.getByText('Reviewed preset: Example Game.')).toBeVisible();
+    await expect(session.getByText('Reviewed by Kamui: Example Game.')).toBeVisible();
     await expect(session.getByRole('cell', { name: 'Move move', exact: true })).toBeVisible();
   });
 
@@ -90,7 +90,7 @@ test.describe('reviewed presets', () => {
     await expect(page.getByRole('cell', { name: 'Pay an entry fee transfer', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Spending limits' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(page.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(page.getByText('1.5 STRK every hour')).toBeVisible();
 
     await page.getByRole('button', { name: 'Approve' }).click();
     const answer = await answerAt(page, OTHER_SITE, store);
@@ -104,9 +104,9 @@ test.describe('reviewed presets', () => {
     const store = await requestFrom(page, OTHER_SITE, { preset: 'example-game' });
 
     await expect(page.getByText('Kamui will not approve this request:')).toBeVisible();
-    await expect(page.getByText(`the preset "example-game" is not for ${OTHER_SITE}`)).toBeVisible();
+    await expect(page.getByText(`The reviewed description "example-game" the site asked for was not made for ${OTHER_SITE}`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     const answer = await answerAt(page, OTHER_SITE, store);
     expect(answer.ok).toBe(false);
     expect(answer.ok || answer.error).toContain('is not for');
@@ -116,7 +116,7 @@ test.describe('reviewed presets', () => {
     await setup(context);
     await signIn(page);
     await requestFrom(page, APP, { preset: 'nope' });
-    await expect(page.getByText('the keychain has no preset named "nope"')).toBeVisible();
+    await expect(page.getByText('The site asked for a description reviewed by Kamui ("nope") that this site does not have')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
 
@@ -125,7 +125,7 @@ test.describe('reviewed presets', () => {
     await signIn(page);
     const store = await requestFrom(page, APP, { preset: 'mainnet-only', calls: [{ to: GAME, entrypoint: 'move' }] });
 
-    await expect(page.getByText('The preset "mainnet-only" has no reviewed scope for this network.')).toBeVisible();
+    await expect(page.getByText('Kamui\'s review of "mainnet-only" does not cover this Starknet network.')).toBeVisible();
     await expect(page.locator('.reviewed')).toHaveCount(0);
     await expect(page.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -139,7 +139,7 @@ test.describe('reviewed presets', () => {
     await signIn(page);
     const store = await requestFrom(page, APP, { preset: 'example-game', override: true, calls: [{ to: GAME, entrypoint: 'rest' }] });
 
-    await expect(page.getByText('The site asked for its own scope instead of its reviewed preset.')).toBeVisible();
+    await expect(page.getByText('This site asked for more than Kamui reviewed for it.')).toBeVisible();
     await expect(page.locator('.reviewed')).toHaveCount(0);
     await expect(page.getByRole('cell', { name: 'rest', exact: true })).toBeVisible();
     await expect(page.getByText('Game board')).toHaveCount(0);

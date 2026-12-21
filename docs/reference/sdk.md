@@ -91,11 +91,15 @@ Removes the connection and any pending request. Does not revoke the session on c
 
 Which answer the app is waiting for. Call it before `finishConnect`/`finishExecute`/`finishSignMessage` to pick the right one.
 
+### `unmeteredSpendingEntrypoints(scope): ScopedCall[]`
+
+The entries of a session scope whose entry point is one of `UNMETERED_SPENDING_ENTRYPOINTS` (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [Entry points a limit does not meter](/guide/sessions#finding-the-entries-no-limit-meters).
+
 ## Sending
 
 ### `sessionCall(connection, calls, provider, options?): Promise<{ call, offset } | null>`
 
-Signs `calls` with the session key as a sponsored outside execution and returns the `execute_from_outside_v2` call to hand to a relayer. Returns `null` when the session's `maxCalls` sponsored nonces are used.
+Signs `calls` with the session key as a sponsored outside execution and returns the `execute_from_outside_v2` call to hand to a relayer. Returns `null` when the session's `maxCalls` sponsored nonces are used. The call is valid for 600 seconds from signing, or until the session's `validUntil` if sooner, for any caller (see [How long a signed call stays valid](/guide/sessions#how-long-a-signed-call-stays-valid)).
 
 It finds a free session nonce and records its place in `connection.session.nonces`, so later calls on the same object cost two reads. Options:
 
@@ -104,6 +108,14 @@ It finds a free session nonce and records its place in `connection.session.nonce
 | `store` | The store the connection is kept in. The place is saved there as well, so it survives a reload. |
 | `fromOffset` | Never use a nonce below this offset. A number in place of `options` means the same. |
 | `scanGaps` | Default `true`: before answering `null`, read every nonce not read yet, in case one was skipped. `false` answers `null` as soon as the end of the range is found used. |
+| `validFor` | Seconds the call stays valid for, from now (default `DEFAULT_SESSION_CALL_VALID_FOR`, 600). Clamped to the session's `validUntil`. |
+| `executeBefore` | Unix seconds the call is valid strictly before, taken as is; `validFor` is then ignored. `connection.session.validUntil` gives the longest window. |
+| `executeAfter` | Unix seconds the call is valid strictly after (default 0). |
+| `caller` | The only address that may submit the call (default `ANY_CALLER`). |
+
+### `sessionWindow(session, options?, now?): { caller, executeAfter, executeBefore }`
+
+The window `sessionCall` signs for, from the same options: `executeBefore` as given, else `now + validFor` clamped to `session.validUntil`. Throws on a window that can never pass (`executeBefore` not after `executeAfter`) or a `validFor` that is not a positive number. `sessionOutsideExecution` takes the same options as its `window`.
 
 ### `nextSessionNonce(reader, sessionPublicKey, maxCalls, fromOffset = 0, options?): Promise<{ nonce, offset } | null>`
 
@@ -111,7 +123,15 @@ The search `sessionCall` uses, for apps that build outside executions themselves
 
 ### `sponsor(url, call, send?): Promise<string>`
 
-`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. Throws `sponsor: CODE` on an error answer. `send` defaults to `fetch`; pass your own to add headers server-side.
+`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. The unreleased SDK throws a [`KamuiSponsorError`](#kamuisponsorerror) on an error answer, a failed request or an answer without a hash. `send` defaults to `fetch`; pass your own to add headers server-side.
+
+### `KamuiSponsorError`
+
+What `sponsor()` throws. `code` is the backend's code (`REVERTED` for `REVERTED: <reason>`, the reason in `detail`), or `NETWORK` (the request never got an answer, `status` 0), `HTTP_ERROR` (an error answer without a code) or `NO_TRANSACTION_HASH`. `status` is the HTTP status, `retryAfterMs` the `retry-after` header when the answer sent one. `message` is `sponsor: <code>` or `sponsor: <code>: <detail>` (`sponsor: REVERTED: Kamui: invalid session`), so text matching keeps working, or `sponsor: <status>` when the answer had no code or its `error` was not shaped like one. The route is the app's own, so its text is not put into the message as is: the detail there is cleaned of control characters and cut at 120 characters (`safeServiceText`); `code` and `detail` hold what was sent. The codes: [Errors](/reference/errors#from-the-sponsor-route).
+
+### `describeSponsorError(code): { title, hint, retry, spent }`
+
+What a code means and what to do: a sentence for a person, a hint for the developer, `retry` (`now`, `later`, `never`, `check-chain`) and whether the sponsorship budget was spent (`true`, `false`, `'unknown'`). Answers for every backend code and a generic entry for an unknown one. `SPONSOR_ERRORS` is the table; `parseRetryAfter(header)` reads a `retry-after` value as milliseconds.
 
 ### `createSessionAccount({ provider, address, sessionPrivateKey, validUntil }): SessionAccount`
 
@@ -157,7 +177,7 @@ The SNIP-12 message hash the account signs. It commits to the account address.
 
 The helpers above, behind the interface wallet libraries expect. Walkthrough: [Starknet Start](/examples/starknet-start).
 
-### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, store?, page?, mode?, popup? })`
+### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, window?, store?, page?, mode?, popup? })`
 
 A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session.
 
@@ -167,7 +187,7 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 | `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise, in redirect mode, navigates to the keychain and never settles; in popup mode, settles with the keychain's answer. |
 | `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
 | `disconnect(): void` | Forgets the session key and emits `accountsChanged` with `[]`. |
-| `execute(calls): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. |
+| `execute(calls, window?): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. A sponsored call is valid for 600 seconds (capped at the session's `validUntil`) for any caller; `window` takes `sessionCall`'s `validFor`, `executeBefore`, `executeAfter` and `caller`, on top of the wallet's `window` option. |
 | `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
 | `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then fills `lastApproved`. In popup mode it settles with the hash. |
@@ -178,6 +198,8 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 `page` replaces how the wallet reads the URL fragment and navigates (`fragment`, `clearFragment`, `redirectUri`, `navigate`); the default uses `window`. Tests pass their own.
 
 `mode` is `'redirect'` (default) or `'popup'`: how the keychain is shown for `connect`, `renew` and `approveInKeychain`. `popup` carries the [`PopupOptions`](#popupoptions) for it. A blocked popup falls back to the redirect as `connectWithPopup` does.
+
+`window` sets the time window and caller of every sponsored call the wallet signs (`SessionWindowOptions`: `validFor`, `executeBefore`, `executeAfter`, `caller`); each `execute` can override it.
 
 ### `KamuiWalletError`
 
@@ -370,6 +392,8 @@ The WebAuthn and P-256 pieces the signers are built from are exported for tests 
 | `ownersAnchor()` | Changes with every change of owners; new-owner acceptances bind to it |
 | `verifierClass(kind)` | The verifier class for a kind, `0` when the account does not accept it |
 
+An answer with fewer felts than the entry point returns (an account of another class, a node that truncated it) throws `reader: unexpected answer from <entrypoint>: <n> felts, expected at least <m>`.
+
 ## Tokens
 
 ### `readTokenInfo(provider, token)`, `formatTokenAmount(amount, decimals)`, `describeAmount(...)`
@@ -384,7 +408,10 @@ Symbol and exact amounts for display. The symbol and decimals are read from the 
 | `MAX_EXECUTE_CALLS` | `10` |
 | `MAX_EXECUTE_CALLDATA` | `100` |
 | `MAX_SESSION_SCOPE_ENTRIES` | `64` |
-| `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance` |
+| `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance`: what a spending limit counts on chain |
+| `UNMETERED_SPENDING_ENTRYPOINTS` | `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`: token calls no limit counts |
+| `DEFAULT_SESSION_CALL_VALID_FOR` | `600` seconds: how long a session call signed now stays valid, unless `sessionCall` is told otherwise |
+| `MAX_PEPPER` | `2^250 - 1`: the largest pepper the service can return; `fetchPepper` and the recovery file parsers refuse more |
 | `MAX_OWNERS` | `5` |
 | `OWNER_KINDS` | `STARK`, `WEBAUTHN_P256`, `STARK_SNIP12`, `EIP191_SECP256K1` (all pinned in the account class), as short strings |
 | `SECP256K1_ORDER`, `SECP256K1_HALF_ORDER` | the secp256k1 group order and the largest low `s` |

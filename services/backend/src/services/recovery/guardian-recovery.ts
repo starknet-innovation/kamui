@@ -7,12 +7,14 @@
 import { RpcError, hash, type Account, type RpcProvider } from 'starknet';
 import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
-import { requireSignedFeeBounds, type SponsorResult } from './sponsor';
-import { signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
+import { requireSignedFeeBounds } from './fees';
+import { relayerRefusal, type SponsorResult } from './sponsor';
+import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, settleFailedBroadcast, signedMaxFee, signedTransactionHash, withRelayerLock, type PoolProbe } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
+import { readServedClass } from './account-class';
 import { shortStringFelt } from '../../short-string';
 
 export type GuardianRecoveryRequest = {
@@ -59,8 +61,10 @@ export function parseGuardianRecovery(body: GuardianRecoveryRequest, now: number
 }
 
 export type GuardianRecoveryContext = Omit<WalletSponsorContext, 'provider' | 'relayer'> & {
-  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract' | 'getTransactionReceipt' | 'getBlock' | 'invokeSignedTx'>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'>;
+  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract' | 'getTransactionReceipt' | 'getBlock' | 'invokeSignedTx'> & Partial<Pick<RpcProvider, 'getTransactionStatus'>>;
+  /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
+  poolProbe?: PoolProbe;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'> & Partial<Pick<Account, 'getNonce'>>;
 };
 
 /**
@@ -90,6 +94,61 @@ async function attemptFailed(provider: GuardianRecoveryContext['provider'], last
   return typeof block?.timestamp === 'number' && block.timestamp >= last.expiresAt;
 }
 
+/**
+ * What an RPC error from the relayer's estimate or send answers on this route, or the error
+ * itself when it is the node's failure and the wrapper answers RPC_ERROR. A contract refusal is
+ * GUARDIAN_REFUSED for a contract or transaction execution error. The contract's reason is
+ * kept private. Relayer failures, including validation of the sender, use the same codes as
+ * the other sponsor routes.
+ */
+/** A definite refusal at admission, or a broadcast the chain does not know: nothing entered the pool. */
+function sentNothing(error: unknown): boolean {
+  return error instanceof RelayerSendAbsent || relayerSendOutcome(error) !== 'unknown';
+}
+
+function guardianRefusal(error: unknown): unknown {
+  const refusal = error instanceof RpcError ? relayerRefusal(error, 'recovery') : null;
+  if (!refusal) return error;
+  return refusal.decision === 'reverted' ? new HttpError(400, 'GUARDIAN_REFUSED') : refusal.error;
+}
+
+type GuardianFunding = NonNullable<GuardianRecoveryContext['funding']>;
+
+/** The account is deployed on this chain with a class this service serves (account-class.ts). */
+async function assertGuardianAccount(ctx: GuardianRecoveryContext, account: string): Promise<void> {
+  if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503, 'WALLET_CHAIN_MISMATCH');
+  await readServedClass(ctx.provider, account, ctx);
+}
+
+/**
+ * The step's base id, the number of this attempt and its debit id, or GUARDIAN_RELAY_PENDING
+ * while an earlier paid attempt of the same step may still succeed.
+ */
+async function nextGuardianAttempt(ctx: GuardianRecoveryContext, funding: GuardianFunding, parsed: ReturnType<typeof parseGuardianRecovery>): Promise<{ base: string; attempt: number; debitId: string }> {
+  // One paid attempt at a time per account, action and recovery nonce. The nonce moves with
+  // every initiation, cancellation, finalization and clearing, so a step that happened is
+  // refused by the account. A step whose paid transaction failed on chain without moving the
+  // nonce (an initiation included after its approvals expired) gets another attempt, debited
+  // again: no refund, but no step is locked for good by one failed transaction.
+  const [nonce] = await ctx.provider.callContract({ contractAddress: parsed.account, entrypoint: 'get_recovery_nonce', calldata: [] });
+  if (!nonce || !HEX.test(nonce)) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
+  const base = hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
+  const last = await funding.lastGuardianRelayAttempt!(base);
+  if (last && !(await attemptFailed(ctx.provider, last))) throw new HttpError(409, 'GUARDIAN_RELAY_PENDING');
+  const attempt = last ? last.attempt + 1 : 0;
+  // Attempt 0 keeps the id debits had before attempts were numbered, so a step paid before
+  // this change is still refused by the ledger rather than paid twice.
+  const debitId = attempt === 0 ? base : hash.computePoseidonHashOnElements([base, '0x' + attempt.toString(16)]);
+  return { base, attempt, debitId };
+}
+
+/** When nothing entered the pool (sentNothing), forgets the attempt and its debit; a failure is logged only. */
+async function forgetRefusedAttempt(funding: GuardianFunding, error: unknown, attempt: GuardianRelayAttempt, debitId: string): Promise<void> {
+  if (!sentNothing(error)) return;
+  try { await funding.forgetGuardianRelayAttempt?.(attempt, debitId); }
+  catch (forgetError) { log('error', 'guardian_attempt_forget_failed', { code: errorCode(forgetError) }); }
+}
+
 async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
   const now = ctx.now ?? (() => Math.floor(Date.now() / 1000));
   const parsed = parseGuardianRecovery(body, now());
@@ -97,41 +156,39 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
   if (!funding || funding.durable === false || !funding.lastGuardianRelayAttempt || !funding.debitGuardianRelayAttempt) throw new HttpError(503, 'DURABLE_FUNDING_REQUIRED');
   return withRelayerLock(ctx.relayer as Account, async () => {
     await ctx.assertPaidAvailable?.();
-    if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503, 'WALLET_CHAIN_MISMATCH');
-    let classHash: string;
-    try { classHash = await ctx.provider.getClassHashAt(parsed.account); }
-    catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'ACCOUNT_NOT_DEPLOYED'); throw error; }
-    if (BigInt(classHash) !== BigInt(ctx.classHash)) throw new HttpError(400, 'WRONG_CLASS');
-    // One paid attempt at a time per account, action and recovery nonce. The nonce moves with
-    // every initiation, cancellation, finalization and clearing, so a step that happened is
-    // refused by the account. A step whose paid transaction failed on chain without moving the
-    // nonce (an initiation included after its approvals expired) gets another attempt, debited
-    // again: no refund, but no step is locked for good by one failed transaction.
-    const [nonce] = await ctx.provider.callContract({ contractAddress: parsed.account, entrypoint: 'get_recovery_nonce', calldata: [] });
-    if (!nonce || !HEX.test(nonce)) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
-    const base = hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
-    const last = await funding.lastGuardianRelayAttempt!(base);
-    if (last && !(await attemptFailed(ctx.provider, last))) throw new HttpError(409, 'GUARDIAN_RELAY_PENDING');
-    const attempt = last ? last.attempt + 1 : 0;
-    // Attempt 0 keeps the id debits had before attempts were numbered, so a step paid before
-    // this change is still refused by the ledger rather than paid twice.
-    const debitId = attempt === 0 ? base : hash.computePoseidonHashOnElements([base, '0x' + attempt.toString(16)]);
+    await assertGuardianAccount(ctx, parsed.account);
+    const { base, attempt, debitId } = await nextGuardianAttempt(ctx, funding, parsed);
     let estimate;
     try { estimate = await ctx.relayer.estimateInvokeFee(parsed.call, { skipValidate: false, tip: 0n }); }
-    catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(400, 'GUARDIAN_REFUSED'); throw error; }
+    catch (error) { throw guardianRefusal(error); }
     requireSignedFeeBounds(estimate);
     // Sign in memory and record the transaction's hash with the debit, before broadcasting:
     // whatever happens to the answer, the next attempt is judged by this hash's receipt.
-    const signed = await ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n });
+    // The nonce comes from the shared allocator, so a recovery that follows a sponsored send in
+    // the same block does not repeat its nonce; reserved before the debit, handed back if nothing is sent.
+    const relayerNonce = await nextRelayerNonce(ctx.relayer);
+    const signed = await beforeRelayerSend(ctx.relayer, relayerNonce, () => ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n, ...(relayerNonce === undefined ? {} : { nonce: relayerNonce }) }));
     const transaction_hash = signedTransactionHash(signed, ctx.chainId);
-    await ctx.assertPaidAvailable?.();
-    await funding.debitGuardianRelayAttempt!(
-      { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
-      { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },
-    );
-    await ctx.assertPaidAvailable?.();
-    // No refund after this boundary: an error can conceal a paid submission.
-    const response = await ctx.provider.invokeSignedTx(signed);
+    await beforeRelayerSend(ctx.relayer, relayerNonce, async () => {
+      await ctx.assertPaidAvailable?.();
+      await funding.debitGuardianRelayAttempt!(
+        { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
+        { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },
+      );
+      await ctx.assertPaidAvailable?.();
+    });
+    // No refund after this boundary: an error can conceal a paid submission, and the next request
+    // of this step is judged by this hash's receipt or expiry (attemptFailed). The one exception is
+    // the gateway's definite refusal at admission (relayerSendOutcome): nothing entered the pool,
+    // so the attempt and its debit are forgotten and the step can be tried again at once.
+    let response;
+    try { response = await ctx.provider.invokeSignedTx(signed); }
+    catch (thrown) {
+      // A gateway UNEXPECTED_ERROR whose hash the chain does not know sent nothing (issue #143).
+      const error = await settleFailedBroadcast(ctx.relayer, relayerNonce, ctx.provider, transaction_hash, thrown, ctx.poolProbe);
+      await forgetRefusedAttempt(funding, error, { base, attempt, transactionHash: transaction_hash, expiresAt: null }, debitId);
+      throw guardianRefusal(error);
+    }
     if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
     return { transaction_hash };
   });

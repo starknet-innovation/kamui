@@ -50,6 +50,11 @@ export type WatcherDeps = {
   };
   registryAddress: string;
   fromBlock: number;
+  /** WATCHER_HEAD_LAG_BLOCKS: `--once` with a state file checks up to this many blocks behind the head it
+   * reads, never before the stored boundary or the start block. Public RPC endpoints balance requests across
+   * nodes at slightly different heights, so a read at the exact head can land on a node that lacks it
+   * (RPC error 24). Unset: 0. */
+  headLagBlocks?: number;
   /** Independently check every currently published key, even with no KeySet history. */
   publishedIssuers?: string[];
   /** Issuers checked the same way, but only while the registry holds one of their keys in effect. */

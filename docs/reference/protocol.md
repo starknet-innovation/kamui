@@ -56,6 +56,8 @@ The keychain redirects to `redirectUri#kamui=<answer>`:
 
 `calls` is present when a preset's scope replaced the request's: it is what the session covers. Check that `id` matches the request you sent before trusting the answer.
 
+An `error` is one of the [keychain reasons](/reference/errors#from-the-keychain). Two of them (`denied by the user, but the request had already been sent` and `… may still go through`) mean the session or transaction may exist even though the answer is not `ok`.
+
 ### Renewing
 
 A connect request whose `session.publicKey` already has a session on the account is a renewal. There is no separate message: the keychain reads the account, shows the request as a renewal, and on approval the account replaces the session under the same key. The nonce base changes, the call count and the spending periods start again, and anything signed for the previous session is refused. The keychain refuses a renewal whose origin differs from the one it recorded for that key.
@@ -144,9 +146,9 @@ Self-paid session transactions use the same four-felt signature over the transac
 
 ## Chain
 
-| | Sepolia |
-|---|---|
-| Keychain | `https://sepolia.kamui.page` |
-| Sponsor endpoint | `https://sepolia.kamui.page/api/sponsor` |
-| Chain id | `SN_SEPOLIA` (`0x534e5f5345504f4c4941`) |
-| Account class hash | Returned in each connect answer as `classHash` |
+| | Mainnet | Sepolia |
+|---|---|---|
+| Keychain | `https://keychain.kamui.page` | `https://sepolia.kamui.page` |
+| Sponsor endpoint | `https://keychain.kamui.page/api/sponsor` (no app has a budget there yet, see [Sponsorship](/guide/sponsorship#getting-approved)) | `https://sepolia.kamui.page/api/sponsor` |
+| Chain id | `SN_MAIN` (`0x534e5f4d41494e`) | `SN_SEPOLIA` (`0x534e5f5345504f4c4941`) |
+| Account class hash | Returned in each connect answer as `classHash`; each keychain also publishes it at `/config.json` | same |

@@ -1,0 +1,48 @@
+# Account classes
+
+A Kamui account never changes its class. The address is derived from the class hash, the sign-in audience and the user's identity, and the class has no upgrade entry point: that is a deliberate choice (a user's account cannot be swapped under them by whoever holds a key), and the audit of the contracts keeps it. So when Kamui ships a newer account class, every user gets a new address with it, and what the old account holds has to be moved.
+
+This page is for operators who run a keychain and a backend through such a change, and for app developers who want to know what their users will see. Most apps need nothing: an app learns the account address at connect time and the SDK keeps working against either class.
+
+## Two classes side by side
+
+A deployment serves one **current class**, the class new accounts are created with, and any number of **legacy classes**, classes it still serves but no longer creates:
+
+| Setting | Meaning |
+| --- | --- |
+| `KAMUI_ACCOUNT_CLASS_HASH` or `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH` | The current class, as before. |
+| `KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` or `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` | Legacy classes, comma separated. The generic name wins when it is set, even to an empty value, which means none. |
+| `SWEEP_TOKENS` or `<CHAIN>_SWEEP_TOKENS` | Tokens the keychain moves and the backend pays to move, in addition to STRK and ETH. |
+
+Both the backend (`services/backend`) and the keychain server (`keychain/server.ts`) read these, the keychain from `services/backend/deployments.env` outside production. The `declare-account.ts` script, which declares a class and writes its hash into `deployments.env`, moves the class it replaces into the legacy list on its own.
+
+An account of a legacy class keeps every service it had: it signs in (a passkey, a guardian recovery, a recovery file, or a Google or Apple sign-in when the class can still be proved on that network), approves sessions, adds and removes owners and guardians, and relays proofs. What it no longer gets is created: `/deploy/authenticated` deploys the current class only, and refuses a user's address under a legacy class that is not deployed with `LEGACY_CLASS_NOT_DEPLOYABLE`.
+
+A user who signs in with Google or Apple is taken to the account they have: the keychain derives the address under the current class first, then under each legacy class, and signs in to the first one that is deployed. A user with no account under any class gets one on the current class. A user with an account under both signs in to the current one.
+
+On `SN_MAIN` every served class, current or legacy, must be in the shared class table (`packages/shared/src/class-registry.ts`), which names the registry and executor the class was compiled against; the backend refuses to start otherwise. The registry settings (`SN_MAIN_REGISTRY_ADDRESS`, `SN_MAIN_PINNED_REGISTRY_ADDRESS`) describe the current class's registry and are checked against it alone: a legacy class proves against the registry its own table entry pins, so the proof class `0x10af…`, which trusts the test registry, can be listed as legacy next to a current class that trusts the Foundation's. A legacy class the table does not mark `production` is served for passkeys and guardians, but proofs for it are not relayed and the keychain does not offer Google or Apple sign-in to it.
+
+## Moving to the new account
+
+The account page of a legacy-class account shows "Move to your new Kamui account", three steps:
+
+1. **Create your new account.** The user continues with the same Google or Apple sign-in. The keychain pins the sign-in to the current class: the user's new address is derived, deployed if needed, and the key this device already signs with becomes its first owner through the usual login proof (a device signed in with a passkey gets a device key, since a passkey cannot be copied to another account). No session on the old account ends. The old login is kept on the device, so the next step can sign for it. A sign-in interrupted after its submission (the page reloaded while it said "Submitting") is finished on the next visit once the chain lists the key, as any interrupted sign-in is.
+2. **Move your funds.** The keychain reads the old account's balance of each listed token and sends one transaction from the old account: a `transfer` of the full balance of every token that has one, to the new address, signed by the old account's owner as an outside execution through `/wallet/sponsor`. Kamui pays for it, under the same `wallet` operations budget and fee ceiling as any other management call. "Finish moving" then forgets the old login on the device; the old account stays on Starknet with its owners, guardians and sessions.
+3. **Protect the new account.** Passkeys, guardians and sessions do not move; the "Protect this account" list of the new account asks for them again.
+
+On another device, or after the browser's site data was cleared, the old login is not there to sign the move. A Google or Apple sign-in whose account exists on both the current class and a legacy one opens the current-class account and remembers the other: the page shows the previous account's balances and, while it holds any listed token, offers to sign in to it from there with the same sign-in (this device's key is added to the previous account, and the new account stays signed in), after which the move is the same one transaction. When the previous account holds none of the listed tokens, "Finish moving" is all that is left. Signing out of the new account while the previous login is on the device forgets that key too, and the sign-out confirmation says so.
+
+What the backend checks before it pays for a move (`services/backend/src/services/recovery/sweep.ts`): every call is a `transfer` on a token in the list (`SWEEP_TOKEN` otherwise), all to one recipient, one call per token, no zero amount; the sending account's class is a legacy class (`SWEEP_FROM_CURRENT_CLASS`); the recipient is the sender's own address under the current class, derived from the `identity()` the old account reports and one of the audiences the backend serves (`SWEEP_RECIPIENT`); and that address is deployed (`SWEEP_RECIPIENT_NOT_DEPLOYED`). A request that mixes transfers with other calls, or sends a transfer from an account on the current class, is refused as any other call to another contract (`WALLET_CALL_NOT_ALLOWED`). The amount is not checked: the recipient is the user. Moves are counted under their own label, `wallet_sweep`.
+
+Apps see a new account address for a user who moved, as they would for a new user. Sessions granted to the old account stay with it and keep working against it until they expire or are revoked; a user who wants to keep using your app from the new account connects again.
+
+## Operator steps for a class change
+
+1. Declare the new class on the chain (`declare-account.ts`, or by hand) and, on `SN_MAIN`, add it to `class-registry.ts` with its registry, its executor and `production: true`.
+2. In `deployments.env` and the backend's environment, set `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH` to the new class and add the old one to `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES`; list any token besides STRK and ETH your users should be able to move in `<CHAIN>_SWEEP_TOKENS`.
+3. Restart the backend and the keychain. The backend's recovery database is bound to `chainId:classHash`; a binding to a legacy class opens as it is, and is logged as `recovery_db_legacy_binding` with both values. It is not rewritten, so the previous image still opens the database if the deployment is rolled back; keep that class in the legacy list for as long as the database is bound to it. A binding to a class that is neither is still refused (`RECOVERY_DB_NETWORK_MISMATCH`).
+4. Keep the old class in the legacy list for as long as you want its users to be able to sign in and move. Removing it leaves their accounts on the chain, reachable through any SDK, but the keychain and the backend stop serving them.
+
+## What this does not do
+
+Owners, guardians and sessions are not copied: each is bound to the account address and the owner anchor, and copying them would need a contract change. Tokens outside the list, and anything that is not an ERC20 balance, stay where they are; a user moves those with any wallet that can sign for the old account. The user pays nothing; the move is sponsored only toward the user's own new account.

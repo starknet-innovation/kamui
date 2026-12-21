@@ -1,5 +1,5 @@
 import { expect, test, describe } from 'bun:test';
-import { hash, type Call } from 'starknet';
+import { RpcError, hash, type Call } from 'starknet';
 import { randomUUID } from 'node:crypto';
 import { SQL } from 'bun';
 import { outsideExecutionCall, outsideExecutionHash } from '../../../../../sdk/src/outside';
@@ -7,8 +7,14 @@ import { addSessionCall, setSpendingPolicyCall, revokeSessionCall, revokeAllSess
 import { addOwnerCall, addOwnerOfKindCall, removeOwnerCall } from '../../../../../sdk/src/owners';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
-import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
+import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
+import { accountAddress } from '../../social-account';
+import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingDebit, type FundingLimit } from '../sponsor/funding';
+import { metrics, resetMetrics } from '../../metrics';
+import { setLogSink } from '../../log';
 import { shortStringFelt } from '../../short-string';
+import { forgetRelayerNonce, signedTransactionHash } from './transaction';
+import fixture from './fixtures/invoke-v3.json';
 
 const now=1_800_000_000,chainId='0x534e5f5345504f4c4941' as const,account='0x123',classHash='0x456';
 const window={executeBefore:now+600};
@@ -32,6 +38,26 @@ test('wallet signed hash matches SDK and explicit self-management calls use owne
   expect(seen.signatureHash).toBe(parsed.messageHash);expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);expect(seen.appAuth).toBe(0);
   expect(seen.details.skipValidate).toBe(false);expect(seen.details.tip).toBe(0n);
   for(const call of [revokeSessionCall(account,'0x5'),removeOwnerCall(account,'0x5'),addOwnerCall(account,'0x6',['0x7','0x8']),{contractAddress:account,entrypoint:'remove_spending_policy',calldata:['0x5','0x987']}]) expect(parseWalletManagement(signed([call]),chainId,now).request.account).toBe(account);
+});
+
+test('the relayer nonce is read before the debit: a failed read debits nothing and the same signed request is paid once on retry',async()=>{
+  const {ctx,seen}=context();
+  let sentDetails:any;
+  ctx.relayer.execute=async(_call,details)=>{seen.sent++;sentDetails=details;return{transaction_hash:'0xabc'};};
+  (ctx.relayer as any).getNonce=async()=>{throw Error('nonce unavailable');};
+  const body=signed(undefined,'0x9');
+  await expect(sponsorWalletManagement(body,ctx)).rejects.toThrow('nonce unavailable');
+  expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+  (ctx.relayer as any).getNonce=async()=>'0x5';
+  expect(await sponsorWalletManagement(body,ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);expect(sentDetails.nonce).toBe(5n);
+  // A signed window that closes during the nonce read is refused by the recheck after the read, before the debit.
+  let clock=now;
+  const late={...ctx,now:()=>clock};
+  (late.relayer as any).getNonce=async()=>{clock=now+601;return '0x6';};
+  await expect(sponsorWalletManagement(signed(undefined,'0xa'),late)).rejects.toThrow('WALLET_OUTSIDE_WINDOW');
+  expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);
+  forgetRelayerNonce(ctx.relayer);
 });
 
 test('an owner envelope is forwarded with its real length; sessions and untagged or short envelopes are refused before RPC',async()=>{
@@ -67,6 +93,67 @@ test('invalid targets/selectors/batches/Cairo types/windows refuse before RPC or
   expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
 });
 
+test('an account of a legacy class is served like one of the current class; a class outside the list is refused',async()=>{
+  const {ctx,seen}=context();
+  ctx.knownClassHashes=[classHash,'0x999'];
+  ctx.provider.getClassHashAt=async()=>{seen.rpc++;return '0x0999';};
+  expect(await sponsorWalletManagement(signed(undefined,'0x31'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.sent).toBe(1);
+  ctx.provider.getClassHashAt=async()=>{seen.rpc++;return '0x998';};
+  await expect(sponsorWalletManagement(signed(undefined,'0x32'),ctx)).rejects.toThrow('WRONG_CLASS');
+  expect(seen.sent).toBe(1);expect(seen.debits).toBe(1);
+  forgetRelayerNonce(ctx.relayer);
+});
+
+describe('moving funds to the new account (a sweep)',()=>{
+  const legacyClass='0x999', identity='0x77', aud='kamui-test-aud';
+  const recipient=accountAddress(aud,identity,classHash);
+  const transfer=(token:string,to=recipient,amount=['0x5','0x0']):Call=>({contractAddress:token,entrypoint:'transfer',calldata:[to,...amount]});
+  /** A legacy account whose user's new account is deployed with the current class. */
+  function sweepContext(){
+    const {ctx,seen}=context();
+    ctx.knownClassHashes=[classHash,legacyClass];
+    ctx.audiences={'https://accounts.google.com':aud};
+    ctx.sweepTokens=[STRK_TOKEN,ETH_TOKEN,'0x1234'];
+    const classes=new Map<bigint,string>([[BigInt(account),legacyClass],[BigInt(recipient),classHash]]);
+    ctx.provider.getClassHashAt=async(address)=>{seen.rpc++;const found=classes.get(BigInt(address as string));if(!found)throw new RpcError({code:20,message:'Contract not found'} as any,'starknet_getClassHashAt',{});return found;};
+    const inner=ctx.provider.callContract;
+    ctx.provider.callContract=async(call)=>{if(call.entrypoint==='identity'){seen.rpc++;return[identity];}return inner(call);};
+    return {ctx,seen,classes};
+  }
+  test('one transfer per listed token, to this user\'s new account, is paid like a management call and counted apart',async()=>{
+    resetMetrics();
+    const {ctx,seen}=sweepContext();
+    const body=signed([transfer(STRK_TOKEN),transfer(ETH_TOKEN,recipient,['0x0','0x1']),transfer('0x1234')],'0x41');
+    expect(parseWalletManagement(body,chainId,now).sweep).toEqual({recipient:BigInt(recipient),tokens:[BigInt(STRK_TOKEN),BigInt(ETH_TOKEN),0x1234n]});
+    expect(await sponsorWalletManagement(body,ctx)).toEqual({transaction_hash:'0xabc'});
+    expect(seen.sent).toBe(1);expect(seen.debits).toBe(1);
+    expect(metrics.sponsor.get({budget:'wallet_sweep',decision:'sponsored'})).toBe(1);
+    expect(metrics.sponsor.get({budget:'wallet',decision:'sponsored'})).toBe(0);
+    forgetRelayerNonce(ctx.relayer);
+  });
+  test('a token outside the list is refused before any RPC; mixed, repeated, zero or two-recipient transfers are not a sweep',async()=>{
+    const {ctx,seen}=sweepContext();
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN),transfer('0x4321')],'0x42'),ctx)).rejects.toThrow('SWEEP_TOKEN');
+    expect(seen.rpc).toBe(0);
+    for(const calls of [[transfer(STRK_TOKEN),revokeAllSessionsCall(account)],[transfer(STRK_TOKEN),transfer(STRK_TOKEN)],[transfer(STRK_TOKEN,recipient,['0x0','0x0'])],[transfer(STRK_TOKEN),transfer(ETH_TOKEN,'0x5')],[transfer(STRK_TOKEN,account)],[{contractAddress:STRK_TOKEN,entrypoint:'transfer',calldata:[recipient,'0x1']}]]) {
+      expect(()=>parseWalletManagement(signed(calls,'0x43'),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+    }
+    expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);
+  });
+  test('the recipient must be this user\'s deployed account on the current class, and the sender a legacy account',async()=>{
+    const other=sweepContext();
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,accountAddress(aud,'0x78',classHash))],'0x44'),other.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    const absent=sweepContext();absent.classes.delete(BigInt(recipient));
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN)],'0x45'),absent.ctx)).rejects.toThrow('SWEEP_RECIPIENT_NOT_DEPLOYED');
+    const current=sweepContext();current.classes.set(BigInt(account),classHash);
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN)],'0x46'),current.ctx)).rejects.toThrow('SWEEP_FROM_CURRENT_CLASS');
+    const otherAud=sweepContext();otherAud.ctx.audiences={'https://accounts.google.com':'someone-else'};
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN)],'0x47'),otherAud.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    for(const {seen} of [other,absent,current,otherAud]) {expect(seen.estimated).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);}
+  });
+});
+
 test('wrong chain/class, non-owner signature and used nonce never reach fee estimation',async()=>{
   for(const kind of ['chain','class','signature','nonce'] as const){
     const {ctx,seen}=context();
@@ -94,6 +181,89 @@ test('paid nonce identity binds chain/account/nonce despite changed calls/signat
   expect(parseWalletManagement(signed([revokeSessionCall(account,'0x5')],'0x1',['0x7','0x8']),chainId,now).debitId).toBe(first.debitId);
   expect(parseWalletManagement(signed(undefined,'0x2'),chainId,now).debitId).not.toBe(first.debitId);
   expect(parseWalletManagement(signed(),shortStringFelt('SN_MAIN'),now).debitId).not.toBe(first.debitId);
+});
+
+const rpcError=(code:number,data?:unknown)=>new RpcError({code,message:'gateway',...(data===undefined?{}:{data})} as any,'starknet_addInvokeTransaction',{});
+const rejects=(p:Promise<unknown>)=>p.then(()=>'ok',(e:{status?:number;message:string})=>`${e.status ?? ''} ${e.message}`.trim());
+/** A durable-looking controller over MemoryFunding, so release and the paid nonce reservation are real. */
+function durableMemory(){
+  const p=disabledFundingPolicy();p.global={...bound};p.operations.wallet={...bound};
+  const memory=new MemoryFunding(p);const released:Pick<FundingDebit,'kind'|'id'>[]=[];
+  return {released,memory,funding:{durable:true,authorizeApp(){},debit:(r:FundingDebit)=>memory.debit(r),release:async(r:Pick<FundingDebit,'kind'|'id'>)=>{released.push(r);await memory.release(r);}}};
+}
+
+test('the account\'s refusal at the estimate is REVERTED with its reason, and nothing is debited',async()=>{
+  const {ctx,seen}=context();
+  ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(41,"Transaction execution error: 0x1 ('Owners: already an owner')");};
+  expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('400 REVERTED: Owners: already an owner');
+  ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(52);};
+  expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');
+  const previous=setLogSink(()=>{});
+  try {
+    ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(54);};
+    expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_UNFUNDED');
+  } finally {setLogSink(previous);}
+  // The node's own failure is left to the route wrapper (RPC_ERROR).
+  ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(63);};
+  await expect(sponsorWalletManagement(signed(),ctx)).rejects.toBeInstanceOf(RpcError);
+  expect(seen.estimated).toBe(4);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+});
+
+test('after the debit, only a relayer nonce the gateway refused releases the paid nonce reservation',async()=>{
+  resetMetrics();
+  const {ctx,seen}=context();const {funding,memory,released}=durableMemory();ctx.funding=funding;
+  const parsed=parseWalletManagement(signed(),chainId,now);
+  ctx.relayer.execute=async()=>{seen.sent++;throw rpcError(52);};
+  expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');
+  expect(released).toEqual([{kind:'wallet',id:parsed.debitId}]);
+  expect(memory.used('wallet',3_600_000)).toBe(0);
+  expect(metrics.sponsor.get({budget:'wallet',decision:'relayer_busy'})).toBe(1);
+  // The same signed payload can be paid again, and now goes through.
+  ctx.relayer.execute=async()=>{seen.sent++;return{transaction_hash:'0xabc'};};
+  expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(memory.used('wallet',3_600_000)).toBe(1);
+  expect(seen.sent).toBe(2);
+});
+
+test('after the debit, a gateway UNEXPECTED_ERROR the chain does not know releases the debit and the nonce',async()=>{
+  resetMetrics();
+  const {ctx}=context();const {funding,memory,released}=durableMemory();ctx.funding=funding;
+  const parsed=parseWalletManagement(signed(),chainId,now);
+  ctx.poolProbe={attempts:2,intervalMs:0,sleep:async()=>{}};
+  const signedNonces:unknown[]=[];
+  (ctx.relayer as any).getNonce=async()=>7n;
+  (ctx.relayer as any).getSignedTransaction=async(_call:unknown,details:{nonce?:bigint})=>{signedNonces.push(details.nonce);return{...fixture.transaction};};
+  let broadcastError:Error|null=rpcError(63,'upstream_write_rejected');
+  ctx.provider.invokeSignedTx=async(tx:any)=>{if(broadcastError)throw broadcastError;return{transaction_hash:signedTransactionHash(tx,chainId)};};
+  ctx.provider.getTransactionStatus=async()=>{throw rpcError(29);};
+  const previous=setLogSink(()=>{});
+  try {expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');} finally {setLogSink(previous);}
+  expect(released).toEqual([{kind:'wallet',id:parsed.debitId}]);
+  expect(memory.used('wallet',3_600_000)).toBe(0);
+  expect(metrics.sponsor.get({budget:'wallet',decision:'relayer_busy'})).toBe(1);
+  broadcastError=null;
+  expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:fixture.transaction_hash});
+  expect(signedNonces).toEqual([7n,7n]);
+  forgetRelayerNonce(ctx.relayer);
+});
+
+test('after the debit, relayer validation and funding failures and uncertain submissions stay debited',async()=>{
+  resetMetrics();
+  for(const [error,expected,decision] of [
+    [rpcError(55,"Transaction validation error: ('Kamui: invalid signature')"),'503 RELAYER_VALIDATION_FAILED','relayer_validation_failed'],
+    [rpcError(59),'502 WALLET_SUBMISSION_UNCERTAIN','failed'],
+    [rpcError(63),'502 WALLET_SUBMISSION_UNCERTAIN','failed'],
+    [rpcError(54),'503 RELAYER_UNFUNDED','relayer_unfunded'],
+  ] as const){
+    const {ctx}=context();const {funding,memory,released}=durableMemory();ctx.funding=funding;
+    ctx.relayer.execute=async()=>{throw error;};
+    const previous=setLogSink(()=>{});
+    try {expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe(expected);} finally {setLogSink(previous);}
+    expect(released).toEqual([]);
+    expect(memory.used('wallet',3_600_000)).toBe(1);
+    expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('409 FUNDING_ALREADY_DEBITED');
+    expect(metrics.sponsor.get({budget:'wallet',decision})).toBeGreaterThanOrEqual(1);
+  }
 });
 
 const url=process.env.KAMUI_TEST_POSTGRES_URL;
@@ -219,4 +389,53 @@ test('the guardian set and the veto are management calls; recovery initiation an
     ['initiate_guardian_recovery',[kind,'0x1','0x5','0x6a4f','0x0']],['finalize_guardian_recovery',[kind,'0x1','0x5']],['clear_expired_guardian_recovery',[]],
   ];
   for(const [entrypoint,calldata] of badCalldata) expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint,calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+});
+
+test('the relayer signs, checks against the ceiling and debits the wallet margins, not starknet.js\'s 50 percent',async()=>{
+  // The node consumed 100 units at a unit price of 200 for each resource; starknet.js hands back 150 and 300.
+  const {ctx,seen}=context();
+  let sentDetails:any;const debits:bigint[]=[];
+  const node={max_amount:150n,max_price_per_unit:300n};
+  ctx.relayer.estimateInvokeFee=async(_call,details)=>{seen.estimated++;seen.details=details;return{overall_fee:3n*150n*300n,resourceBounds:{l1_gas:node,l2_gas:node,l1_data_gas:node}} as any;};
+  ctx.relayer.execute=async(_call,details)=>{seen.sent++;sentDetails=details;return{transaction_hash:'0xabc'};};
+  ctx.funding={authorizeApp(){throw Error('NOT_APP');},debit:async(request)=>{debits.push(request.maxFee);}};
+  expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:'0xabc'});
+  // 15 percent on amounts (115) and 25 percent on prices (250), for every resource; still a zero tip.
+  const wallet={max_amount:115n,max_price_per_unit:250n};
+  expect(sentDetails.resourceBounds).toEqual({l1_gas:wallet,l2_gas:wallet,l1_data_gas:wallet});
+  expect(sentDetails.tip).toBe(0n);
+  expect(debits).toEqual([3n*115n*250n]);
+  // The operator's margins replace the defaults.
+  ctx.feeMargins={amountPercent:0,pricePercent:50};
+  expect(await sponsorWalletManagement(signed(undefined,'0x2'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(sentDetails.resourceBounds.l2_gas).toEqual({max_amount:100n,max_price_per_unit:300n});
+  expect(debits[1]).toBe(3n*100n*300n);
+  // The per-transaction ceiling sees the re-margined worst case: 86,250 fits under 90,000 where starknet.js's 135,000 would not.
+  ctx.feeMargins=undefined;
+  const p=disabledFundingPolicy();p.global={...bound,maxFeePerTx:90_000n,maxFeePerPeriod:900_000n,perAccountMaxFeePerPeriod:900_000n};p.operations.wallet={...p.global};
+  const memory=new MemoryFunding(p);ctx.funding={durable:true,authorizeApp(){},debit:(r:FundingDebit)=>memory.debit(r)};
+  expect(await sponsorWalletManagement(signed(undefined,'0x3'),ctx)).toEqual({transaction_hash:'0xabc'});
+  p.operations.wallet={...p.global,maxFeePerTx:86_249n};
+  expect(await rejects(sponsorWalletManagement(signed(undefined,'0x4'),ctx))).toBe('402 FUNDING_FEE_CEILING');
+  expect(seen.sent).toBe(3);
+});
+
+test('session grants above the operator ceilings are refused before RPC or debit; the keychain\'s zero-fee grant passes',async()=>{
+  const {ctx,seen}=context();
+  const grant=(validUntil:number,maxCalls:number,maxFeePerTx:bigint)=>[addSessionCall(account,{sessionPublicKey:'0x5',validUntil,maxCalls,maxFeePerTx,scope:{kind:'contracts',calls:[{to:'0x789',entrypoint:'ping'}]}})];
+  const month=30*24*3600,strk=10n**18n;
+  for(const [calls,code] of [
+    [grant(now+month+1,200,0n),'WALLET_SESSION_TOO_LONG'],
+    [grant(now+3600,10_001,0n),'WALLET_SESSION_TOO_MANY_CALLS'],
+    [grant(now+3600,200,5n*strk+1n),'WALLET_SESSION_FEE_TOO_HIGH'],
+  ] as const) expect(await rejects(sponsorWalletManagement(signed(calls),ctx))).toBe(`400 ${code}`);
+  expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+  expect(await sponsorWalletManagement(signed(grant(now+month,10_000,5n*strk)),ctx)).toEqual({transaction_hash:'0xabc'});
+  // The operator's ceilings replace the defaults; a zero fee passes even a zero fee ceiling.
+  ctx.sessionCeilings={maxLifetimeSeconds:3600,maxFeeFri:0n,maxCalls:200};
+  expect(await rejects(sponsorWalletManagement(signed(grant(now+3601,200,0n),'0x2'),ctx))).toBe('400 WALLET_SESSION_TOO_LONG');
+  expect(await rejects(sponsorWalletManagement(signed(grant(now+3600,201,0n),'0x3'),ctx))).toBe('400 WALLET_SESSION_TOO_MANY_CALLS');
+  expect(await rejects(sponsorWalletManagement(signed(grant(now+3600,200,1n),'0x4'),ctx))).toBe('400 WALLET_SESSION_FEE_TOO_HIGH');
+  expect(await sponsorWalletManagement(signed(grant(now+3600,200,0n),'0x5'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.sent).toBe(2);
 });

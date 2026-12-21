@@ -32,6 +32,7 @@ import {
   type KeyValueStore,
 } from './keychain.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
+import type { SessionWindowOptions } from './outside.js';
 import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
 import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
 import { sameFelt } from './utils.js';
@@ -110,6 +111,12 @@ export type KamuiWalletOptions = {
    * and STRK on the account.
    */
   sponsor?: string | ((call: Call) => Promise<string>);
+  /**
+   * How long a sponsored call stays valid once signed, and who may submit it, for every call this
+   * wallet sends (`execute` takes the same options per call). Default: 600 seconds, capped at
+   * the session's `validUntil`, any caller.
+   */
+  window?: SessionWindowOptions;
   /** Where the session key and connection are kept. Defaults to `localStorage`. */
   store?: KeyValueStore;
   /** Defaults to `browserPage()`. */
@@ -137,6 +144,16 @@ export function callsOutsideSession(connection: Connection, calls: Call[]): Call
   return calls.filter((call) => !scope.some((allowed) => allowed.entrypoint === call.entrypoint && sameFelt(allowed.to, call.contractAddress)));
 }
 
+// Only a connected wallet can renew. The old connection stays usable until the
+// answer arrives. A disconnected wallet has already consumed this page's answer.
+type WalletState =
+  | { kind: 'initial' }
+  | { kind: 'resuming'; result: Promise<Connection | null> }
+  | { kind: 'disconnected' }
+  | { kind: 'connecting'; result: Promise<Connection> }
+  | { kind: 'connected'; connection: Connection }
+  | { kind: 'renewing'; connection: Connection; result: Promise<Connection>; popupWrite?: string };
+
 export class KamuiWallet {
   readonly id = KAMUI_WALLET_ID;
   readonly name = 'Kamui';
@@ -144,15 +161,15 @@ export class KamuiWallet {
   readonly icon = ICON;
 
   private readonly options: KamuiWalletOptions;
-  private current: Connection | null = null;
-  private resuming: Promise<Connection | null> | undefined;
+  private state: WalletState = { kind: 'initial' };
+  // Disconnect and session replacement invalidate outstanding work, even if a
+  // new connection is established before an old RPC or popup returns.
+  private generation = 0;
   private resumeError: string | null = null;
   private approved: string | null = null;
   private ended: SessionEnd | null = null;
   /** Each active `watch`: how to move it onto another connection, and how to cancel it. */
   private readonly watches = new Map<(connection: Connection) => void, () => void>();
-  /** A popup renewal in flight (`renew`), until it settles. */
-  private renewal: Promise<Connection> | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -184,7 +201,7 @@ export class KamuiWallet {
 
   /** The live session, once `resume()` or `connect()` has found one. */
   get connection(): Connection | null {
-    return this.current;
+    return this.state.kind === 'connected' || this.state.kind === 'renewing' ? this.state.connection : null;
   }
 
   /** Why the last trip to the keychain did not succeed, e.g. "keychain: denied by the user". */
@@ -209,11 +226,19 @@ export class KamuiWallet {
    * still alive. Never redirects and never throws: a refusal is in `error`.
    */
   resume(): Promise<Connection | null> {
-    this.resuming ??= this.readPage().then((connection) => (this.current = connection));
-    return this.resuming;
+    if (this.state.kind === 'resuming') return this.state.result;
+    if (this.state.kind !== 'initial') return Promise.resolve(this.connection);
+    const generation = this.generation;
+    const result = this.readPage(generation).then((connection) => {
+      if (generation !== this.generation) return null;
+      this.state = connection ? { kind: 'connected', connection } : { kind: 'disconnected' };
+      return connection;
+    });
+    this.state = { kind: 'resuming', result };
+    return result;
   }
 
-  private async readPage(): Promise<Connection | null> {
+  private async readPage(generation: number): Promise<Connection | null> {
     if (!this.available()) return null;
     const { store, page } = this;
     const fragment = page.fragment();
@@ -234,11 +259,11 @@ export class KamuiWallet {
     try {
       // A session ends when it expires, when it is revoked, and when the user adds or removes a device.
       if (await isConnectionAlive(connection, this.options.provider)) return connection;
-      forgetConnection(store);
+      if (generation === this.generation) forgetConnection(store);
       return null;
     } catch (error) {
       // The node could not be asked. Keep the stored session: it may well be alive.
-      this.resumeError = `could not check the session: ${(error as Error).message}`;
+      if (generation === this.generation) this.resumeError = `could not check the session: ${(error as Error).message}`;
       return null;
     }
   }
@@ -249,11 +274,15 @@ export class KamuiWallet {
    * away, and `resume()` finishes the job when the user is back.
    */
   async connect(): Promise<Connection> {
-    const existing = await this.resume();
-    if (existing) return existing;
-    if (this.current) return this.current;
+    if (this.state.kind === 'initial' || this.state.kind === 'resuming') {
+      const generation = this.generation;
+      await this.resume();
+      this.requireCurrent(generation);
+    }
+    if (this.state.kind === 'connecting') return this.state.result;
+    if (this.connection) return this.connection;
     const options = this.connectOptions();
-    if (this.options.mode === 'popup') return this.adopt(() => connectWithPopup(options, this.store, this.options.popup));
+    if (this.options.mode === 'popup') return this.adopt(null, options);
     this.page.navigate(beginConnect(options, this.store));
     return new Promise<never>(() => {});
   }
@@ -264,18 +293,49 @@ export class KamuiWallet {
     return { ...request, keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() };
   }
 
-  /** Runs a popup request for a connection and takes its answer as the live session. */
-  private async adopt(run: () => Promise<Connection>): Promise<Connection> {
-    try {
-      const connection = await run();
-      this.carryOn(connection);
-      this.resumeError = null;
-      this.emit('accountsChanged', [connection.account]);
-      return connection;
-    } catch (error) {
-      this.resumeError = (error as Error).message;
-      throw error;
+  private requireCurrent(generation: number): void {
+    if (generation !== this.generation) throw new KamuiWalletError('NOT_CONNECTED', 'kamui: connection request superseded');
+  }
+
+  private adopt(previous: Connection | null, options: ConnectOptions): Promise<Connection> {
+    const generation = this.generation;
+    // finishConnect writes before the popup promise resolves. Guard that write
+    // too, including when a new session already occupies the same storage slot.
+    const store = this.store;
+    const guarded: KeyValueStore = {
+      getItem: (key) => store.getItem(key),
+      setItem: (key, value) => {
+        this.requireCurrent(generation);
+        if (this.state.kind === 'renewing') this.state.popupWrite = value;
+        store.setItem(key, value);
+      },
+      removeItem: (key) => { this.requireCurrent(generation); store.removeItem(key); },
+    };
+    // Open synchronously for browser activation. A synchronous failure (e.g.
+    // invalid session options) follows the same transition as a refusal.
+    const open = async () => previous
+      ? extendWithPopup(previous, options, guarded, this.options.popup)
+      : connectWithPopup(options, guarded, this.options.popup);
+    const result = open().then(
+      (connection) => {
+        this.requireCurrent(generation);
+        this.carryOn(connection);
+        this.resumeError = null;
+        this.emit('accountsChanged', [connection.account]);
+        return connection;
+      },
+      (error) => {
+        if (generation === this.generation) {
+          this.state = previous ? { kind: 'connected', connection: previous } : { kind: 'disconnected' };
+          this.resumeError = (error as Error).message;
+        }
+        throw error;
+      },
+    );
+    if (generation === this.generation) {
+      this.state = previous ? { kind: 'renewing', connection: previous, result } : { kind: 'connecting', result };
     }
+    return result;
   }
 
   /**
@@ -286,25 +346,12 @@ export class KamuiWallet {
    * session stays as it was.
    */
   async renew(): Promise<Connection> {
+    if (this.state.kind === 'renewing') return this.state.result;
     const connection = this.connected();
     const options = this.connectOptions();
-    if (this.options.mode === 'popup') return this.renewing(this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup)));
+    if (this.options.mode === 'popup') return this.adopt(connection, options);
     this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
-  }
-
-  /**
-   * Marks a popup renewal as in flight until it settles. The keychain registers the
-   * renewal on chain before it answers, so a watch can see it (`replaced`) before the renewed
-   * connection is stored; the watch waits for the renewal instead of ending the session.
-   */
-  private renewing(adopting: Promise<Connection>): Promise<Connection> {
-    this.renewal = adopting;
-    const settled = () => {
-      if (this.renewal === adopting) this.renewal = null;
-    };
-    adopting.then(settled, settled);
-    return adopting;
   }
 
   /** Forgets the session key. The session itself stays on the account until it expires or the user revokes it. */
@@ -318,8 +365,8 @@ export class KamuiWallet {
    * would stop at the renewal's own `replaced` and leave the new session unwatched.
    */
   private carryOn(connection: Connection): void {
-    this.current = connection;
-    this.resuming = Promise.resolve(connection);
+    this.generation++;
+    this.state = { kind: 'connected', connection };
     for (const restart of [...this.watches.keys()]) restart(connection);
   }
 
@@ -327,16 +374,16 @@ export class KamuiWallet {
     // No session to watch any more: the watches end here, and a later connection starts its own.
     for (const cancel of [...this.watches.values()]) cancel();
     this.watches.clear();
-    if (this.available()) forgetConnection(this.store);
-    this.current = null;
-    this.resuming = Promise.resolve(null);
+    this.generation++;
+    this.state = { kind: 'disconnected' };
     this.ended = end;
+    if (this.available()) forgetConnection(this.store);
     this.emit('accountsChanged', []);
   }
 
   private connected(): Connection {
-    if (!this.current) throw new KamuiWalletError('NOT_CONNECTED', 'kamui: not connected');
-    return this.current;
+    if (!this.connection) throw new KamuiWalletError('NOT_CONNECTED', 'kamui: not connected');
+    return this.connection;
   }
 
   /**
@@ -344,8 +391,12 @@ export class KamuiWallet {
    * `KamuiWalletError` before anything is sent when a call is outside the session
    * (`OUT_OF_SCOPE`), when the session has expired (`SESSION_EXPIRED`) or when it has used all
    * its sponsored calls (`SESSION_EXHAUSTED`).
+   *
+   * A sponsored call is valid for 600 seconds from signing (or until the session's `validUntil`,
+   * if sooner) and for any caller; `window` (or the wallet's `window` option) changes that. The
+   * self-paid path signs a regular transaction, which has no such window.
    */
-  async execute(calls: Call | Call[]): Promise<{ transaction_hash: string }> {
+  async execute(calls: Call | Call[], window?: SessionWindowOptions): Promise<{ transaction_hash: string }> {
     const connection = this.connected();
     const list = Array.isArray(calls) ? calls : [calls];
     if (connection.session.validUntil <= Math.floor(Date.now() / 1000)) {
@@ -376,7 +427,7 @@ export class KamuiWallet {
     const send = async () => {
       // `sessionCall` keeps its place on the connection, tied to the session's nonce base: a
       // renewed session has another base, so a place kept from before the renewal is not used.
-      const prepared = await sessionCall(connection, list, provider);
+      const prepared = await sessionCall(connection, list, provider, { ...this.options.window, ...window });
       if (!prepared) {
         saveConnection(connection, this.store);
         throw new KamuiWalletError(
@@ -438,19 +489,23 @@ export class KamuiWallet {
       stop();
       if (stopped) return;
       const ended = (end: SessionEnd): void => {
-        if (stopped || this.current !== connection) return;
+        if (stopped || this.connection !== connection) return;
         const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
-        // Moves this watch, and any other, onto the renewed session.
-        if (renewed) return this.carryOn(renewed);
+        // finishConnect can publish our own renewal before adopt resumes. Let adopt
+        // move the watches and notify listeners once. A different stored renewal
+        // still supersedes the popup, even if it has the same key and deadline.
+        if (renewed && (this.state.kind !== 'renewing' || this.state.popupWrite !== JSON.stringify(renewed))) {
+          return this.carryOn(renewed);
+        }
         // This wallet's own renewal is in flight: seen on chain before the keychain answered
         // (`replaced`), or still waiting for the user when the old deadline passed (`expired`).
         // The watch stays listed: a renewal that is adopted moves it (and `current` changes, so
         // this returns); one that is refused or cancelled leaves the session replaced or expired,
         // and it ends here.
         const renewable = end.reason === 'replaced' || end.reason === 'expired';
-        if (renewable && this.renewal) {
+        if (renewable && this.state.kind === 'renewing') {
           const again = () => ended(end);
-          return void this.renewal.then(again, again);
+          return void this.state.result.then(again, again);
         }
         finish(end);
       };
@@ -516,13 +571,12 @@ export class KamuiWallet {
     const params = (call.params ?? {}) as Record<string, unknown>;
     switch (call.type) {
       case 'wallet_getPermissions':
-        return (await this.resume()) || this.current ? ['accounts'] : [];
-      case 'wallet_requestAccounts': {
-        const connection = (await this.resume()) ?? this.current;
-        if (connection) return [connection.account];
-        if (params.silent_mode === true) return [];
-        return [(await this.connect()).account];
-      }
+        await this.resume();
+        return this.connection ? ['accounts'] : [];
+      case 'wallet_requestAccounts':
+        if (params.silent_mode !== true) return [(await this.connect()).account];
+        await this.resume();
+        return this.connection ? [this.connection.account] : [];
       case 'wallet_requestChainId':
         return this.connected().chainId;
       case 'wallet_switchStarknetChain': {

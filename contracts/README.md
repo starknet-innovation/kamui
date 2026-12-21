@@ -6,7 +6,7 @@ Cairo contracts for the Kamui account. Not audited. Do not deploy with real fund
 
 | File | What it is |
 |---|---|
-| `src/kms_admin.cairo` | Separate immutable secp256k1 registry administrator for manual AWS KMS signing; local implementation, not deployed or audited. See [operator adapter and custody limits](../infra/aws/registry-admin/README.md). |
+| `src/kms_admin.cairo` | Separate immutable secp256k1 registry administrator for manual Cloud KMS signing; local implementation, not deployed or audited. See [operator adapter and custody limits](../infra/registry-admin/README.md). |
 | `src/account.cairo` | `KamuiAccount`: social login and recovery, an owner set, session keys, outside execution. Deployed from `(aud, identity)` with no owner until the first recovery. Immutable: no `replace_class` entry point (plan D1) and no per-account runtime verifier registry (`IVerifierRegistry`) upgrade path; the verifier set is fixed per class, see `docs/security/signers-and-guardians.md` section 4. |
 | `src/owners.cairo` | `OwnersComponent`: up to 5 owners, one per device (plan D4), each `(kind, pubkey)`: a STARK key, a passkey, a Starknet wallet, or an Ethereum wallet. Dispatches non-STARK kinds to the verifier classes pinned in `src/signer/classes.cairo`. |
 | `src/signer/` | The `ISigner` interface and the three pinned verifier classes the account ships with (`WebAuthnP256Verifier`, `StarkSnip12Verifier`, `EIP191Secp256k1Verifier`) with their compile-time class hashes in `classes.cairo` and Kamui's SNIP-12 domain (`STARK` is verified inline by `OwnersComponent`). Ported from haycarlitos/shhh-wallet-cairo (MIT), see `THIRD_PARTY.md`. |
