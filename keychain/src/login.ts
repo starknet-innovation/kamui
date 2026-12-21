@@ -605,7 +605,7 @@ export async function finishLogin(): Promise<'measured' | void> {
 
 async function finishLoginHeld(): Promise<'measured' | void> {
   const taken = await takeStoredAttempt();
-  const { attempt, fromFile, movingFrom, asPrevious, response, device, measure } = taken;
+  const { fromFile, movingFrom, asPrevious, response, device, measure } = taken;
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
   const progress = signInProgress();
