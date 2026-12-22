@@ -145,6 +145,8 @@ The budget column says whether your app's sponsorship budget was debited for the
 |---|---|---|---|---|
 | `FORBIDDEN` | 403 | Your sponsor route refused the request before it reached Kamui. The [route in Sponsorship](/guide/sponsorship#your-sponsor-route) answers it until you write `isAllowed` | Write `isAllowed` (your login, a rate limit, an allow-list); show the user they cannot be paid for, not an outage | no |
 
+A route that pays through [your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster) answers with the codes on this page. The budget it spends is the one you have with your paymaster, not Kamui's.
+
 ### The SDK's own
 
 | Code | Status | Meaning | What to do | Budget |

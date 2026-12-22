@@ -1,16 +1,21 @@
 // SNIP-29 HTTP integration only. AVNU runs unmodified in a separate process; none of its
 // implementation is linked, copied or adapted here. See PAYMASTER.md for operational limits.
-import { OutsideExecutionVersion, outsideExecution, type Call } from 'starknet';
+// The signed payload is decoded by sdk/src/paymaster.ts, which apps with their own paymaster use too.
+import {
+  OutsideExecutionError,
+  decodeOutsideExecution as sdkDecodeOutsideExecution,
+  parseOutsideExecution as sdkParseOutsideExecution,
+  type OutsideExecutionTypedData,
+  type ParseOutsideExecutionOptions,
+  type ParsedOutsideExecution,
+} from '../../../../../sdk/src/paymaster';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { fetchWithTimeout, type Fetch } from '../../net';
-import { isOwnerSignature } from '../owner-signature';
 import { shortStringFelt } from '../../short-string';
 
-const PRIME = (1n << 251n) + 17n * (1n << 192n) + 1n;
-const ANY_CALLER = shortStringFelt('ANY_CALLER');
 export type SignedOutsideExecution = {
-  typedData: ReturnType<typeof outsideExecution.getTypedData>;
+  typedData: OutsideExecutionTypedData;
   signature: string[];
 };
 export interface SponsoredPaymaster {
@@ -20,77 +25,32 @@ export interface SponsoredPaymaster {
   execute(account: string, execution: SignedOutsideExecution): Promise<{ transaction_hash: string }>;
 }
 
-/** The fields of an `execute_from_outside_v2` payload, as the account reads them. */
-export type ParsedOutsideExecution = {
-  caller: string;
-  /** The SNIP-9 nonce: an owner's random felt, or one of a session's reserved nonces. */
-  nonce: string;
-  executeAfter: bigint;
-  executeBefore: bigint;
-  calls: Call[];
-  signature: string[];
-};
+/** The SDK's decoder with this API's errors: every refusal of a signed payload is a 400 with the decoder's code. */
+function decoded<T>(decode: () => T): T {
+  try {
+    return decode();
+  } catch (error) {
+    if (error instanceof OutsideExecutionError) throw new HttpError(400, error.code);
+    throw error;
+  }
+}
 
 /**
- * Read the signed Cairo payload's fields without changing its calls, nonce or signature: the
- * caller, the nonce, the window, the calls (selectors as given) and the signature. Pure and
+ * Read the signed Cairo payload's fields without changing its calls, nonce or signature. Pure and
  * cheap, so it runs before any RPC or debit. `anyCaller` (the default) refuses an explicit
- * caller, which an external paymaster can never honour; a check for the local relayer passes
- * false. The SDK's `outsideExecutionCall` (sdk/src/outside.ts) writes this layout.
+ * caller, which an external paymaster can never honour: the preflight estimator and AVNU have
+ * different relayers. A check for the local relayer passes false.
  */
-export function parseOutsideExecution(calldata: string[], { anyCaller = true }: { anyCaller?: boolean } = {}): ParsedOutsideExecution {
-  if (calldata.length > 600 || calldata.some((v) => !/^0x[0-9a-fA-F]{1,64}$/.test(v) || BigInt(v) >= PRIME)) throw new HttpError(400, 'BAD_CALLDATA');
-  let offset = 0;
-  const take = () => {
-    const value = calldata[offset++];
-    if (value === undefined) throw new HttpError(400, 'BAD_CALLDATA');
-    return value;
-  };
-  const count = () => {
-    const value = BigInt(take());
-    if (value > BigInt(calldata.length - offset)) throw new HttpError(400, 'BAD_CALLDATA');
-    return Number(value);
-  };
-  const caller = take();
-  // The preflight estimator and AVNU have different relayers. An explicit caller would
-  // either fail the preflight or fail later at the paymaster, so require ANY_CALLER.
-  if (anyCaller && BigInt(caller) !== BigInt(ANY_CALLER)) throw new HttpError(400, 'PAYMASTER_CALLER_MUST_BE_ANY');
-  const nonce = take();
-  const executeAfter = BigInt(take());
-  const executeBefore = BigInt(take());
-  if (executeAfter > BigInt(Number.MAX_SAFE_INTEGER) || executeBefore > BigInt(Number.MAX_SAFE_INTEGER) || executeBefore <= executeAfter) throw new HttpError(400, 'BAD_OUTSIDE_WINDOW');
-  const calls: Call[] = [];
-  const n = count();
-  for (let i = 0; i < n; i++) {
-    const contractAddress = take();
-    const entrypoint = take();
-    const size = count();
-    const data = calldata.slice(offset, offset + size);
-    offset += size;
-    calls.push({ contractAddress, entrypoint, calldata: data });
-  }
-  const signature = Array.from({ length: count() }, take);
-  // An owner's `[r, s]`, a session's four felts, or an owner envelope of any kind.
-  if (offset !== calldata.length || (![2, 4].includes(signature.length) && !isOwnerSignature(signature))) throw new HttpError(400, 'BAD_CALLDATA');
-  return { caller, nonce, executeAfter, executeBefore, calls, signature };
+export function parseOutsideExecution(calldata: string[], options?: ParseOutsideExecutionOptions): ParsedOutsideExecution {
+  return decoded(() => sdkParseOutsideExecution(calldata, options));
 }
 
 /**
  * Decode the existing signed Cairo payload into the SNIP-12 typed data the account hashed,
  * without changing its calls, nonce or signature. `anyCaller` as in `parseOutsideExecution`.
  */
-export function decodeOutsideExecution(calldata: string[], chainId: string, options: { anyCaller?: boolean } = {}): SignedOutsideExecution {
-  const { caller, nonce, executeAfter: after, executeBefore: before, calls, signature } = parseOutsideExecution(calldata, options);
-  const typedData = outsideExecution.getTypedData(chainId as Parameters<typeof outsideExecution.getTypedData>[0],
-      { caller, execute_after: Number(after), execute_before: Number(before) }, nonce, calls, OutsideExecutionVersion.V2);
-  // getTypedData hashes entrypoint names. Here the Cairo payload already holds selectors;
-  // retain those values instead of hashing their hexadecimal spelling a second time.
-  (typedData.message as { Calls: { Selector: string }[] }).Calls.forEach((call, index) => { call.Selector = calls[index]!.entrypoint; });
-  // AVNU's felt decoder requires hex strings, including these u128 time bounds.
-  // This changes their JSON representation, not the signed numeric values.
-  const message = typedData.message as Record<string, unknown>;
-  message['Execute After'] = `0x${after.toString(16)}`;
-  message['Execute Before'] = `0x${before.toString(16)}`;
+export function decodeOutsideExecution(calldata: string[], chainId: string, options?: ParseOutsideExecutionOptions): SignedOutsideExecution {
+  const { typedData, signature } = decoded(() => sdkDecodeOutsideExecution(calldata, chainId, options));
   return { typedData, signature };
 }
 

@@ -16,9 +16,17 @@ function* sources(dir: string): Generator<string> {
   }
 }
 
+/** The signed-payload decoder shared with the SDK; sponsor/paymaster.ts answers its codes as 400s. */
+const DECODER = join(SRC, '../../../sdk/src/paymaster.ts');
+function decoderCodes(): string[] {
+  const thrown = readFileSync(DECODER, 'utf8').matchAll(/OutsideExecutionError\(\s*'([A-Z][A-Z0-9_]+)'/g);
+  // NOT_OUTSIDE_EXECUTION is the SDK helper's own: the backend builds the call itself.
+  return [...thrown].map((m) => m[1]!).filter((code) => code !== 'NOT_OUTSIDE_EXECUTION');
+}
+
 /** Every code the backend can put in a `{ error }` body or a job status, from the source text. */
 export function backendErrorCodes(): Map<string, Set<string>> {
-  const codes = new Map<string, Set<string>>();
+  const codes = new Map<string, Set<string>>(decoderCodes().map((code) => [code, new Set(['sdk/src/paymaster.ts'])]));
   const add = (code: string, file: string) => {
     if (!codes.has(code)) codes.set(code, new Set());
     codes.get(code)!.add(file.slice(SRC.length + 1));

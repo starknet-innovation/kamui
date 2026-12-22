@@ -1,5 +1,6 @@
 <script lang="ts">
   import { uint256 } from 'starknet';
+  import { preConfirmed } from '../browser/transaction-result';
   import { GAME, STRK, kamui, provider } from './kamui.svelte';
 
   let log = $state<string[]>([]);
@@ -14,8 +15,9 @@
     try {
       const hash = await kamui.send([{ contractAddress: GAME, entrypoint: 'ping', calldata: [] }]);
       note(`sent ${hash}`);
-      await provider.waitForTransaction(hash);
-      note('confirmed');
+      // Quick feedback; wait for `accepted` instead before anything of value.
+      await preConfirmed(provider, hash);
+      note('pre-confirmed');
     } catch (error) {
       note(`failed: ${(error as Error).message}`);
     }

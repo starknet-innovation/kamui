@@ -53,6 +53,16 @@ await provider.waitForTransaction(transaction);
 
 The session key stays in `localStorage` and is checked against the account at every load, so closing the tab does not ask for a new approval. `sessionCall` returns `null` when the session has used all its calls, so the starter [renews](/guide/sessions#renewing-a-session) before that: when under a tenth of the moves or of the time is left, the page offers Renew, one approval through `beginExtend` that gives the same session key fresh moves and time while play goes on. A session that is spent anyway rests the controls until the player renews; a session that expired, or that the account stopped accepting, says why and offers a new one.
 
+### Faster feedback
+
+`waitForTransaction` settles once the transaction is `ACCEPTED_ON_L2`, and starknet.js waits 5 seconds before its first look and between looks. A game can show a move earlier, when the transaction is `PRE_CONFIRMED`: included in the block being built.
+
+<<< @/snippets/browser/transaction-result.ts
+
+- **A pre-confirmed result can still change.** Use it to move the piece on screen. Wait for `ACCEPTED_ON_L2` (`accepted` above) before anything of value: a prize, a trade, a purchase, a record on your server.
+- **A revert is not an error to `waitForTransaction`.** A reverted transaction has a finality status like any other, pre-confirmed included, so the call returns its receipt without throwing. Check `isReverted()`, as above, and put the piece back.
+- **Read the same state you waited for.** starknet.js reads at the `latest` block by default, which does not hold a pre-confirmed move yet. Pass `'pre_confirmed'` as the block: `provider.callContract(call, 'pre_confirmed')`.
+
 ## The preset
 
 The game's `preset.json` names the actions contract on each network, the one function, and marks it sponsored:
@@ -82,7 +92,7 @@ Submitting it is a pull request to the Kamui repository; the review and what it 
 
 ## Sponsorship
 
-The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. On the hosted mainnet API no app has such an entry yet (its health page reports `sponsor: false`), so a game on mainnet today runs its own backend and relayer, as the run below did, or waits for its app to be approved. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
+The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. On the hosted mainnet API no app has such an entry yet (its health page reports `sponsor: false`), so a game on mainnet today runs its own backend and relayer, as the run below did, pays through [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster), or waits for its app to be approved. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
 
 ## Adding to the game
 

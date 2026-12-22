@@ -42,7 +42,7 @@ A Kamui account is a smart account with up to five owners, and the first of them
 
 - **Approval is manual.** Ask for an app key and token by [opening an issue](https://github.com/starknet-innovation/kamui/issues); see [Getting approved](/guide/sponsorship#getting-approved). There is no dashboard, usage view or self-serve rotation.
 - **A budget without a preset pays for any call the account accepts.** Naming a [preset](/guide/presets) in the app's funding entry limits the budget to the preset's sponsored methods; it is optional today and recommended on mainnet. The on-chain predicate a preset method could name (a contract that says whether a call is worth sponsoring) is not implemented.
-- **Every sponsored call needs your server**, because the credential cannot be in the browser.
+- **Every sponsored call needs your server**, because the credential cannot be in the browser. The same holds for the key of [your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster).
 
 ### Users
 

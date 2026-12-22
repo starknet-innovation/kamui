@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Added:
+
+- `paymasterInvoke(call, chainId)`: what a SNIP-29 paymaster needs to pay for a signed `execute_from_outside_v2` call, so an app can pay through its own paymaster instead of Kamui's `/sponsor`. Its `transaction` goes to starknet.js's `PaymasterRpc.executeTransaction` as it is. See [Paying with your own paymaster](../docs/guide/sponsorship.md#paying-with-your-own-paymaster).
+- `parseOutsideExecution(calldata, options?)` and `decodeOutsideExecution(calldata, chainId, options?)`, the decoder under it, now shared with the backend, and `OutsideExecutionError` with a `code`.
+
 Changed:
 
 - `KamuiWallet.execute` no longer waits for one sponsored call to be answered before it sends the next: only the nonce choice and the signature go one at a time. **Calls started together can now land in another order.** Put calls that depend on each other in one `execute`, or wait for the first to be confirmed; see [Sending several calls at once](../docs/guide/sessions.md#sending-several-calls-at-once).

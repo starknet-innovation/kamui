@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { uint256 } from 'starknet';
+import { preConfirmed } from '../browser/transaction-result';
 import { useKamui } from './KamuiProvider';
 import { GAME, STRK, provider } from './kamui';
 
@@ -20,8 +21,9 @@ export function PlayButtons() {
     try {
       const hash = await send([{ contractAddress: GAME, entrypoint: 'ping', calldata: [] }]);
       note(`sent ${hash}`);
-      await provider.waitForTransaction(hash);
-      note('confirmed');
+      // Quick feedback; wait for `accepted` instead before anything of value.
+      await preConfirmed(provider, hash);
+      note('pre-confirmed');
     } catch (error) {
       note(`failed: ${(error as Error).message}`);
     }

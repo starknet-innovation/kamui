@@ -60,6 +60,8 @@ Calls inside the session are signed in the browser and sent through your [sponso
 
 <<< @/snippets/react/PlayButtons.tsx
 
+The button waits with `preConfirmed`, from [Faster feedback](/guide/games#faster-feedback): copy that file into your app too.
+
 ::: tip One-off approvals
 `execute()` asks with `send: 'app'`: the keychain hands the signed transaction back, and the page sends it through your sponsor route when the user returns. An app tied to a [preset](/guide/presets) is paid only for the calls its preset sponsors. See [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals).
 :::

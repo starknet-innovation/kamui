@@ -40,5 +40,7 @@ const prepared = await sessionCall(connection, [{ contractAddress: GAME, entrypo
 if (!prepared) throw new Error('the session has used all its calls');
 const hash = await sponsor('https://sepolia.kamui.page/api/sponsor', prepared.call, withCredentials);
 console.log(`sent ${hash}`);
-await provider.waitForTransaction(hash);
+// Until the block is accepted on L2. A reverted transaction is returned too, not thrown.
+const receipt = await provider.waitForTransaction(hash);
+if (receipt.isReverted()) throw new Error(`reverted: ${receipt.value.revert_reason}`);
 console.log('confirmed');

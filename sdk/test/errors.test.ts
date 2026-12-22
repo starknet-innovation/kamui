@@ -175,6 +175,11 @@ describe('describeSponsorError', () => {
       const source = readFileSync(join(backend, file), 'utf8');
       for (const match of source.matchAll(/HttpError\(\d{3}, *['`]([A-Z][A-Z0-9_]*)/g)) codes.add(match[1]!);
     }
+    // The decoder the backend shares with the SDK: its codes come back as 400s.
+    const decoder = readFileSync(join(import.meta.dir, '../src/paymaster.ts'), 'utf8');
+    for (const match of decoder.matchAll(/OutsideExecutionError\(\s*'([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1]!);
+    codes.delete('NOT_OUTSIDE_EXECUTION'); // paymasterInvoke's own: /sponsor builds the call itself
+    for (const expected of ['BAD_CALLDATA', 'BAD_OUTSIDE_WINDOW', 'PAYMASTER_CALLER_MUST_BE_ANY']) expect(codes.has(expected)).toBe(true);
     // The route wrapper answers its own codes as `{ error: 'X' }` and through describeError.
     const app = readFileSync(join(backend, 'services/api/app.ts'), 'utf8');
     for (const match of app.matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1]!);

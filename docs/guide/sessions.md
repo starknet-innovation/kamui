@@ -129,7 +129,7 @@ new KamuiWallet({ keychainUrl, provider, session, sponsor, window: { validFor: 6
 | `validFor` | Seconds from now (default 600). Never past the session's `validUntil`. |
 | `executeBefore` | The end of the window, unix seconds, taken as is; `validFor` is then ignored. |
 | `executeAfter` | The start of the window, unix seconds (default 0: none). |
-| `caller` | The only address that may submit the call (default anyone). Kamui's backend refuses a named caller with `PAYMASTER_CALLER_MUST_BE_ANY` when it sends through its external paymaster. |
+| `caller` | The only address that may submit the call (default anyone). Kamui's backend refuses a named caller with `PAYMASTER_CALLER_MUST_BE_ANY` when it sends through its external paymaster, and so does the SDK for [your own](/guide/sponsorship#paying-with-your-own-paymaster). |
 
 What to know:
 

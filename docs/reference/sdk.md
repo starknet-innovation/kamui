@@ -124,6 +124,25 @@ What `sponsor()` throws since SDK 0.3.0, with `code`, `status`, `retryAfterMs`, 
 
 What a code means and what to do, for every backend code and generically for one it does not know. The values of `retry` and `spent` are described in [Errors](/reference/errors#from-the-sponsor-route). `SPONSOR_ERRORS` is the table; `parseRetryAfter(header)` reads a `retry-after` value as milliseconds.
 
+### `paymasterInvoke(call, chainId): PaymasterInvoke`
+
+Turns the signed `execute_from_outside_v2` call that `KamuiWallet` hands to its `sponsor` function (and that `sessionCall` and `finishExecute` return) into what a SNIP-29 paymaster needs. Takes a session's signature, an owner's `[r, s]` or an owner envelope. Meant for a server: see [Paying with your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster).
+
+| Field | |
+|---|---|
+| `transaction` | The first argument of starknet.js's `PaymasterRpc.executeTransaction`: `{ type: 'invoke', invoke: { userAddress, typedData, signature } }` |
+| `account` | The Kamui account the call runs on |
+| `typedData` | The SNIP-12 typed data; it hashes to what was signed when `chainId` is the network it was signed for |
+| `signature` | The signature, unchanged |
+| `calls` | `{ contractAddress, selector, calldata }[]`, unchanged. The signed payload holds selectors, so compare with `hash.getSelectorFromName(name)` |
+| `nonce`, `executeAfter`, `executeBefore` | The SNIP-9 nonce, and the window in unix seconds |
+
+It checks the shape of the call, not its signature. It throws an `OutsideExecutionError`, whose `code` is `NOT_OUTSIDE_EXECUTION` (another entry point), `BAD_ACCOUNT`, `BAD_CALLDATA`, `BAD_OUTSIDE_WINDOW` or `PAYMASTER_CALLER_MUST_BE_ANY` (the call names its caller).
+
+### `parseOutsideExecution(calldata, { anyCaller? }?)`, `decodeOutsideExecution(calldata, chainId, { anyCaller? }?)`
+
+The decoder under `paymasterInvoke`, which Kamui's backend uses too. `parseOutsideExecution` returns the fields (`caller`, `nonce`, `executeAfter`, `executeBefore`, `calls`, `signature`); `decodeOutsideExecution` adds `typedData`. `anyCaller: false` accepts a call that names its caller.
+
 ### `createSessionAccount({ provider, address, sessionPrivateKey, validUntil }): SessionAccount`
 
 A starknet.js `Account` that signs as the session and pays its own fees (needs `maxFeePerTx > 0`). Fee estimates always run validation.
