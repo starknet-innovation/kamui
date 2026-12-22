@@ -149,6 +149,8 @@ export type World = {
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
   /** What /api/health/api answers for `wallet`: false as when the API's wallet budget is zero. */
   walletChangesPaid?: boolean;
+  /** How many receipt reads still answer PRE_CONFIRMED though the status read says accepted: a node behind the one that gave the status. */
+  laggingReceipts?: number;
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -407,6 +409,23 @@ function storageAt(world: World, params: any): string {
   return live;
 }
 
+function receiptOf(world: World, transaction: string) {
+  const lagging = (world.laggingReceipts ?? 0) > 0;
+  if (lagging) world.laggingReceipts!--;
+  return {
+    type: 'INVOKE',
+    transaction_hash: transaction,
+    actual_fee: { amount: '0x0', unit: 'FRI' },
+    finality_status: lagging ? 'PRE_CONFIRMED' : 'ACCEPTED_ON_L2',
+    execution_status: 'SUCCEEDED',
+    ...(lagging ? {} : { block_hash: '0x1' }),
+    block_number: 100,
+    messages_sent: [],
+    events: [],
+    execution_resources: { l1_gas: 0, l1_data_gas: 0, l2_gas: 0 },
+  };
+}
+
 function rpc(world: World, method: string, params: any): unknown {
   switch (method) {
     case 'starknet_chainId':
@@ -433,18 +452,7 @@ function rpc(world: World, method: string, params: any): unknown {
     case 'starknet_getTransactionStatus':
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
     case 'starknet_getTransactionReceipt':
-      return {
-        type: 'INVOKE',
-        transaction_hash: params.transaction_hash ?? params[0],
-        actual_fee: { amount: '0x0', unit: 'FRI' },
-        finality_status: 'ACCEPTED_ON_L2',
-        execution_status: 'SUCCEEDED',
-        block_hash: '0x1',
-        block_number: 100,
-        messages_sent: [],
-        events: [],
-        execution_resources: { l1_gas: 0, l1_data_gas: 0, l2_gas: 0 },
-      };
+      return receiptOf(world, params.transaction_hash ?? params[0]);
     default:
       throw { code: -32601, message: `fake chain: ${method} is not implemented` };
   }

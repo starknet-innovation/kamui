@@ -4,7 +4,7 @@
 // sent twice, then dropped. An unannounced session is kept while its on-chain grant is live.
 import type { Call } from 'starknet';
 import { type KamuiReader, type RegistrySession, sponsor } from '../../sdk/src';
-import { provider } from './context';
+import { config, provider } from './context';
 import { mayHaveBeenSent } from './explain';
 import type { Signing } from './owner';
 import { guardLeaving, status } from './ui';
@@ -67,13 +67,35 @@ async function acceptedBlock() {
   return block;
 }
 
-function succeeded(receipt: Awaited<ReturnType<typeof provider.getTransactionReceipt>>): boolean {
+type Receipt = Awaited<ReturnType<typeof provider.getTransactionReceipt>>;
+
+function accepted(receipt: Receipt): boolean {
   return (
     'finality_status' in receipt &&
-    (receipt.finality_status === 'ACCEPTED_ON_L2' || receipt.finality_status === 'ACCEPTED_ON_L1') &&
-    'execution_status' in receipt &&
-    receipt.execution_status === 'SUCCEEDED'
+    (receipt.finality_status === 'ACCEPTED_ON_L2' || receipt.finality_status === 'ACCEPTED_ON_L1')
   );
+}
+
+function succeeded(receipt: Receipt): boolean {
+  return accepted(receipt) && 'execution_status' in receipt && receipt.execution_status === 'SUCCEEDED';
+}
+
+/** How often a receipt that is behind the transaction's status is read again, `pollMs` apart. */
+const RECEIPT_REREADS = 5;
+
+/**
+ * The receipt once the network accepted the transaction. starknet.js reads the status and the
+ * receipt in two requests, and a public endpoint can answer them from two nodes: the receipt may
+ * still be the one from before acceptance. That one is read again a few times, then returned as it is.
+ */
+async function acceptedReceipt(transaction: string): Promise<Receipt> {
+  let receipt: Receipt = await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
+  for (let left = RECEIPT_REREADS; left > 0 && !accepted(receipt); left--) {
+    await new Promise((resolve) => setTimeout(resolve, config.pollMs));
+    // A failed read tells nothing new: the receipt in hand stays the answer.
+    receipt = await provider.getTransactionReceipt(transaction).catch(() => receipt);
+  }
+  return receipt;
 }
 
 async function verifiedHash(hashes: string[]): Promise<string | null> {
@@ -302,8 +324,8 @@ export async function sendOnce(
     );
     status('Waiting for the network…');
     try {
-      const receipt = await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
-      if (!succeeded(receipt)) throw new Error('The receipt does not yet show a successful accepted transaction.');
+      if (!succeeded(await acceptedReceipt(transaction)))
+        throw new Error('The receipt does not yet show a successful accepted transaction.');
     } catch (error) {
       if (await finishSend(mayHaveBeenSent(error)))
         throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, {

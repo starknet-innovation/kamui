@@ -842,6 +842,35 @@ test.describe('connection requests', () => {
     expect(world.sessions.size).toBe(1);
   });
 
+  test('a receipt from a node that is behind is read again, not reported as unconfirmed', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    // The status says accepted, and the next reads of the receipt still say PRE_CONFIRMED.
+    world.laggingReceipts = 3;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.laggingReceipts).toBe(0);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('a receipt that never shows acceptance is reported as unconfirmed, and approving again sends nothing new', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    world.laggingReceipts = Infinity;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('Starknet has not confirmed the session yet, so it may or may not have gone through');
+    await alert.getByText('Details').click();
+    await expect(alert.locator('code')).toHaveText('The receipt does not yet show a successful accepted transaction.');
+
+    world.laggingReceipts = 0;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
   test('when the uncertain attempt did not land, approving again sends the same signed call, which the account can take only once', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
