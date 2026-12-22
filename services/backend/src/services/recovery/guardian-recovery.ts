@@ -11,7 +11,7 @@ import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { requireSignedFeeBounds } from './fees';
 import { relayerRefusal, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, settleFailedBroadcast, signedMaxFee, signedTransactionHash, withRelayerLock, type PoolProbe } from './transaction';
+import { beforeRelayerSend, estimateRelayerFee, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, settleFailedBroadcast, signedMaxFee, signedTransactionHash, withRelayerLock, type PoolProbe } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
 import { readServedClass } from './account-class';
@@ -64,7 +64,7 @@ export type GuardianRecoveryContext = Omit<WalletSponsorContext, 'provider' | 'r
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract' | 'getTransactionReceipt' | 'getBlock' | 'invokeSignedTx'> & Partial<Pick<RpcProvider, 'getTransactionStatus'>>;
   /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
   poolProbe?: PoolProbe;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'> & Partial<Pick<Account, 'getNonce'>>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'> & Partial<Pick<Account, 'address' | 'getNonce'>>;
 };
 
 /**
@@ -159,7 +159,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     await assertGuardianAccount(ctx, parsed.account);
     const { base, attempt, debitId } = await nextGuardianAttempt(ctx, funding, parsed);
     let estimate;
-    try { estimate = await ctx.relayer.estimateInvokeFee(parsed.call, { skipValidate: false, tip: 0n }); }
+    try { estimate = await estimateRelayerFee(ctx.relayer, parsed.call); }
     catch (error) { throw guardianRefusal(error); }
     requireSignedFeeBounds(estimate);
     // Sign in memory and record the transaction's hash with the debit, before broadcasting:

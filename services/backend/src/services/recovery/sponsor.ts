@@ -34,7 +34,7 @@ import { maxFee, requireSignedFeeBounds, type FeeMargins } from './fees';
 import type { SessionCeilings } from './management/sessions';
 import { readServedClass } from './account-class';
 import { type RecoverContext } from './recover';
-import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
+import { beforeRelayerSend, estimateRelayerFee, nextRelayerNonce, RelayerBusy, RelayerSendAbsent, relayerSendOutcome, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import type { FundingController, FundingDebit } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
@@ -143,6 +143,12 @@ export function relayerRefusal(e: RpcError, kind: 'sponsor' | 'wallet' | 'recove
   return null;
 }
 
+/** relayerRefusal for whatever an estimate or a send threw; an estimate out of attempts and a broadcast the chain does not know are already RELAYER_BUSY. */
+function sponsorRefusal(e: unknown): RelayerRefusal | null {
+  if (e instanceof RelayerBusy) return { error: e, decision: 'relayer_busy' };
+  return e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+}
+
 function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null) {
   try {
     ctx.funding.authorizeApp(appKey, credential);
@@ -196,10 +202,10 @@ async function estimateSponsorship(req: SponsorRequest, ctx: SponsorContext, { r
   const call = { contractAddress: req.account, entrypoint: 'execute_from_outside_v2', calldata: req.calldata };
   let estimate: Awaited<ReturnType<typeof ctx.relayer.estimateInvokeFee>>;
   try {
-    estimate = await ctx.relayer.estimateInvokeFee(call, { skipValidate: false, tip: 0n });
+    estimate = await estimateRelayerFee(ctx.relayer, call);
   } catch (e) {
     // Nothing was debited: a node failure is rethrown and answered as RPC_ERROR.
-    const refusal = e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+    const refusal = sponsorRefusal(e);
     if (!refusal) throw e;
     decide(refusal.decision);
     throw refusal.error;
@@ -274,8 +280,7 @@ async function handleSubmissionFailure(e: unknown, ctx: SponsorContext, attempt:
     try { await ctx.funding.release?.({ kind: 'sponsor', id: attempt }); }
     catch (releaseError) { log('error', 'funding_release_failed', { kind: 'sponsor', code: errorCode(releaseError) }); }
   }
-  // A broadcast the chain does not know is retried like a refused nonce.
-  const refusal = e instanceof RelayerSendAbsent ? { error: e, decision: 'relayer_busy' as const } : e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+  const refusal = sponsorRefusal(e);
   if (!refusal) throw e;
   decide(refusal.decision);
   throw refusal.error;

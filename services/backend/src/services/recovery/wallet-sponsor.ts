@@ -1,6 +1,6 @@
 // Owner-authorized wallet maintenance only. An app's generic calls use /sponsor instead.
 // The account remains authority; this service only limits which signed actions it funds.
-import { RpcError, hash, typedData, type Account, type RpcProvider } from 'starknet';
+import { RpcError, hash, typedData, type Account, type Call, type RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
@@ -14,12 +14,12 @@ import { DEFAULT_SESSION_CEILINGS, type SessionCeilings } from './management/ses
 import { CONTRACT_BOUND, bad } from './management/shapes';
 import { DEFAULT_WALLET_FEE_MARGINS, maxFee, requireSignedFeeBounds, withFeeMargins, type FeeMargins } from './fees';
 import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
+import { beforeRelayerSend, estimateRelayerFee, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'> & Partial<Pick<RpcProvider, 'invokeSignedTx' | 'getTransactionStatus'>>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce' | 'getSignedTransaction'>>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'address' | 'getNonce' | 'getSignedTransaction'>>;
   /** The class new accounts deploy with. */
   classHash: string;
   /** Every class served, current first (account-class.ts). Unset means the current class alone. */
@@ -97,8 +97,8 @@ async function assertOwnerApproval(ctx: WalletSponsorContext, parsed: ParsedWall
   if(nonce.length!==1 || !/^0x[0-9a-fA-F]+$/.test(nonce[0]!) || BigInt(nonce[0]!)!==1n) throw new HttpError(409,'WALLET_NONCE_USED');
 }
 
-async function estimateWalletFee(ctx: WalletSponsorContext, call: Parameters<WalletSponsorContext['relayer']['estimateInvokeFee']>[0]): Promise<WalletFeeEstimate> {
-  try {return await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});}
+async function estimateWalletFee(ctx: WalletSponsorContext, call: Call): Promise<WalletFeeEstimate> {
+  try {return await estimateRelayerFee(ctx.relayer,call);}
   catch(error) {
     // The account's refusal (a key already registered, an owner already gone) keeps its reason,
     // as /sponsor answers it; nothing is debited yet, so a node failure is plain RPC_ERROR.

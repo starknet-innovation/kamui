@@ -139,13 +139,16 @@ export function rpcData(e: RpcError): string | undefined {
   return data === undefined ? undefined : typeof data === 'string' ? data : JSON.stringify(data);
 }
 
+/** The relayer's nonce was out of step and nothing was sent: the caller may send the same request again at once. */
+export class RelayerBusy extends HttpError {
+  constructor(readonly cause: unknown) { super(503, 'RELAYER_BUSY', 1); }
+}
+
 /**
  * A broadcast the gateway did not acknowledge and the chain does not know: nothing was sent, the
  * nonce is back, and the caller may retry at once. Answered like a refused relayer nonce.
  */
-export class RelayerSendAbsent extends HttpError {
-  constructor(readonly cause: unknown) { super(503, 'RELAYER_BUSY', 1); }
-}
+export class RelayerSendAbsent extends RelayerBusy {}
 
 type SigningRelayer = Pick<Account, 'execute'> & Partial<Pick<Account, 'getSignedTransaction'>>;
 type BroadcastProvider = Partial<Pick<RpcProvider, 'invokeSignedTx' | 'getTransactionStatus'>>;
@@ -225,6 +228,55 @@ export function signedMaxFee(tx: Pick<Signed, 'resource_bounds' | 'tip'>): bigin
 
 type InvokeDetails = NonNullable<Parameters<Account['execute']>[1]>;
 
+type EstimatingRelayer = Pick<Account, 'estimateInvokeFee'> & Partial<Pick<Account, 'getNonce' | 'address'>>;
+const INVALID_NONCE = /^Invalid transaction nonce of contract at address (0x[0-9a-f]{1,64})\. Account nonce: 0x[0-9a-f]{1,64}; got: (0x[0-9a-f]{1,64})\.$/;
+
+/**
+ * Whether a fee estimate failed on the relayer's own nonce. The spec has a code for it (52), but
+ * nodes answer TRANSACTION_EXECUTION_ERROR (41), as they do for a revert. The two differ in
+ * `data.execution_error`: a failure inside a call is an object naming each contract on the way
+ * (or, on older nodes, a longer trace), while a nonce refused before any contract ran is one bare
+ * sentence. Only that whole sentence counts, and blockifier's (Pathfinder, Juno) must also name
+ * the relayer and the nonce it was given. A contract's panic text is never the whole value, so an
+ * app cannot pass its own refusal off as the relayer's.
+ */
+export function isRelayerNonceError(error: unknown, relayer: { address?: string }, nonce: bigint | undefined): boolean {
+  if (!(error instanceof RpcError)) return false;
+  if (error.isType('INVALID_TRANSACTION_NONCE')) return true;
+  if (!error.isType('TRANSACTION_EXECUTION_ERROR')) return false;
+  const reason = (error.baseError as { data?: { execution_error?: unknown } }).data?.execution_error;
+  if (typeof reason !== 'string') return false;
+  if (reason === 'Account transaction nonce is invalid.') return true; // starknet-devnet
+  const named = INVALID_NONCE.exec(reason);
+  return named !== null && relayer.address !== undefined && nonce !== undefined && BigInt(named[1]!) === BigInt(relayer.address) && BigInt(named[2]!) === nonce;
+}
+
+/** How often one request estimates before it answers RELAYER_BUSY. */
+export const RELAYER_ESTIMATE_ATTEMPTS = 3;
+
+/**
+ * Every relayer fee estimate, with validation. It reserves no nonce and sends nothing.
+ *
+ * The nonce here is the one in the latest block, not the one the transaction will be sent with:
+ * a validating estimate on Pathfinder and Juno wants exactly the nonce of the block it runs on,
+ * and the reserved nonce is ahead of it whenever an earlier send is still in the pool. The nonce
+ * read and the estimate are two requests, so a block sealed between them with a relayer
+ * transaction in it makes the nonce stale. That failure alone is tried again, with a new read.
+ * Naming one block in both requests would not do instead: a node that has not seen the block, or
+ * keeps no state for it once the next one is sealed, refuses the estimate.
+ */
+export async function estimateRelayerFee(relayer: EstimatingRelayer, call: Call, details: InvokeDetails = {}): ReturnType<Account['estimateInvokeFee']> {
+  for (let attempt = 1; ; attempt++) {
+    // Read here: starknet.js would read the same nonce, but takes 0 when the read fails.
+    const nonce = typeof relayer.getNonce === 'function' ? BigInt(await relayer.getNonce()) : undefined;
+    try { return await relayer.estimateInvokeFee(call, { ...details, skipValidate: false, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }); }
+    catch (error) {
+      if (!isRelayerNonceError(error, relayer, nonce)) throw error;
+      if (nonce === undefined || attempt >= RELAYER_ESTIMATE_ATTEMPTS) throw new RelayerBusy(error);
+    }
+  }
+}
+
 /**
  * Resource bounds for a relayer transaction, estimated WITH validation. starknet.js estimates
  * with skipValidate by default, and the relayer's secp256k1 `__validate__` is most of the gas:
@@ -232,10 +284,10 @@ type InvokeDetails = NonNullable<Parameters<Account['execute']>[1]>;
  * Callers that already pass bounds keep them.
  */
 export async function validatedRelayerDetails<D extends InvokeDetails>(
-  relayer: Pick<Account, 'estimateInvokeFee'>, call: Call, details: D,
+  relayer: EstimatingRelayer, call: Call, details: D,
 ): Promise<D & { resourceBounds: NonNullable<InvokeDetails['resourceBounds']>; tip: bigint }> {
   if (details.resourceBounds) return { ...details, resourceBounds: details.resourceBounds, tip: BigInt(details.tip ?? 0) };
-  const estimate = await relayer.estimateInvokeFee(call, { ...details, skipValidate: false, tip: 0n });
+  const estimate = await estimateRelayerFee(relayer, call, details);
   requireSignedFeeBounds(estimate);
   return { ...details, resourceBounds: estimate.resourceBounds, tip: 0n };
 }

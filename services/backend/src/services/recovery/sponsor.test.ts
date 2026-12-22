@@ -149,7 +149,9 @@ describe('sponsoring', () => {
       events.push('gate');
       if (funding.used('sponsor', 3_600_000, null)) throw new HttpError(503, 'RESTORE_RECONCILIATION_REQUIRED');
     };
-    ctx.relayer.getNonce = async () => {
+    ctx.relayer.getNonce = async (block) => {
+      // The estimate reads the latest block's nonce and reserves nothing; the reservation follows it.
+      if (block !== 'pre_confirmed') return '0x7';
       expect(state.estimates).toBe(1);
       events.push('nonce');
       return '0x7';
