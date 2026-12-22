@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { RpcError, hash } from 'starknet';
 import { accountAddressFromLogin, identity } from '../src/address';
 import { blake2s } from '@noble/hashes/blake2.js';
-import { browserRecoverBackend, clientProofFacts, recoveryMessage, v2ConfigFor, V2_HEADER, V2_MAINNET_CONFIG, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
+import { browserRecoverBackend, clientProofFacts, recoveryMessage, v2ConfigFor, V2_HEADER, V2_HEADER_9EC459A7, V2_MAINNET_CONFIG, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
 import { type RecoverRequest } from '../src/login';
 import { shortStringFelt } from '../src/utils';
 
@@ -123,6 +123,20 @@ describe('browser recovery orchestration', () => {
       expect(r.body).not.toHaveProperty('pepper');
       expect(r.body).not.toHaveProperty('blinding');
       expect(r.body).not.toHaveProperty('keyProof');
+    }
+  });
+
+  test('a proof of either circuit is submitted; a proof of any other circuit never leaves the browser', async () => {
+    const other = V2_HEADER.slice(0, -2) + '00';
+    for (const [header, accepted] of [[V2_HEADER, true], [V2_HEADER_9EC459A7, true], [other, false]] as const) {
+      const f = setup();
+      const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, polling: { pollIntervalMs: 0 }, send: f.send,
+        prove: async (_r, anchor) => ({ ...proof(anchor), proof: Buffer.from(header + '00', 'hex').toString('base64') }) });
+      if (accepted) expect(await backend.recover(request())).toEqual({ transaction_hash: '0xb' });
+      else {
+        await expect(backend.recover(request())).rejects.toThrow('incompatible proof profile');
+        expect(f.requests).toEqual([]);
+      }
     }
   });
 

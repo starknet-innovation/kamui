@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Changed:
+
+- `browserRecoverBackend` also accepts proofs of StarkWare's next proof circuit (`V2_HEADER_9EC459A7`, new export). A network accepts one circuit at a time, so your prover must still match it.
+
 ## 0.4.0 (2026-12-22)
 
 Added:

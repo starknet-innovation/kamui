@@ -38,7 +38,13 @@ export const MIN_PROOF_AGE_BLOCKS = 10;
 const OVERRIDES_PER_IP = 5;
 const FIELD_PRIME = 2n ** 251n + 17n * 2n ** 192n + 1n;
 const felt = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(v) && BigInt(v) < FIELD_PRIME;
-const V2_HEADER = Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc7', 'hex');
+// The version bytes and circuit root a proof starts with. A network accepts one circuit at a time
+// and changes it without a version change, so both are relayed and Starknet decides: a proof of
+// the circuit it does not use is refused at admission (INVALID_PROOF), and the recovery is not paid.
+const V2_HEADERS = [
+  '020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc7', // starkware-libs/proving e0035ffc
+  '0204006052890aece04a870f0e959ad885e4bbe66150fc6fbd45393f37aee6a77caf82', // starkware-libs/proving 9ec459a7
+].map((header) => Buffer.from(header, 'hex'));
 // V4 OS config hashes (Starknet >= 0.14.3). Upstream OsChainInfo hashes only
 // [StarknetOsConfig4, chain_id, STRK fee token] with Blake2s (no public keys for the virtual OS),
 // independent of block number/hash. Both networks use the same STRK token address. The SDK's
@@ -98,7 +104,7 @@ export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay
 
   const bytes = Buffer.from(req.proof, 'base64');
   if (bytes.toString('base64') !== req.proof) throw new HttpError(400, 'BAD_PROOF');
-  if (bytes.length <= V2_HEADER.length || !bytes.subarray(0, V2_HEADER.length).equals(V2_HEADER)) throw new HttpError(400, 'BAD_PROOF_PROFILE');
+  if (!V2_HEADERS.some((header) => bytes.length > header.length && bytes.subarray(0, header.length).equals(header))) throw new HttpError(400, 'BAD_PROOF_PROFILE');
   const proofBytes = bytes.length;
   if (BigInt(req.proofFacts[2]) !== BigInt('0x1c7be3225dfb33359b3ba9ffbe1542b7da27879b6d89f47b967e512463fd324') || BigInt(req.proofFacts[6]) !== config) throw new HttpError(400, 'BAD_PROOF_FACTS');
   if (proofBytes < 1 || proofBytes > MAX_PROOF_BYTES) {

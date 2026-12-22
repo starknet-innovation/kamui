@@ -113,6 +113,20 @@ describe('client proof validation', () => {
     expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) }, 'SN_SEPOLIA')).toThrow('BAD_ACCOUNT');
     expect(() => parseRelayRequest({ ...relay(), override: 'true' as any }, 'SN_SEPOLIA')).toThrow('BAD_OVERRIDE');
   });
+  test('proofs of both circuits a network may use are relayed, on either chain; any other root is refused', () => {
+    const next = '0204006052890aece04a870f0e959ad885e4bbe66150fc6fbd45393f37aee6a77caf82';
+    for (const [chain, config] of [['SN_SEPOLIA', SEPOLIA_CONFIG], ['SN_MAIN', MAINNET_CONFIG]] as const) {
+      for (const header of [HEADER, next]) {
+        const proof = Buffer.from(header + '00', 'hex').toString('base64');
+        expect(parseRelayRequest({ ...relay(config), proof }, chain).proofBytes).toBe(36);
+        const bare = Buffer.from(header, 'hex');
+        expect(() => parseRelayRequest({ ...relay(config), proof: bare.toString('base64') }, chain)).toThrow('BAD_PROOF_PROFILE');
+        const changed = Buffer.from(header + '00', 'hex');
+        changed[34]! ^= 1;
+        expect(() => parseRelayRequest({ ...relay(config), proof: changed.toString('base64') }, chain)).toThrow('BAD_PROOF_PROFILE');
+      }
+    }
+  });
   test('the proof profile is selected by the configured chain: each network takes only its own OS config', () => {
     expect(parseRelayRequest(relay(), 'SN_SEPOLIA').account).toBe(relay().account);
     expect(parseRelayRequest(relay(MAINNET_CONFIG), 'SN_MAIN').account).toBe(relay().account);

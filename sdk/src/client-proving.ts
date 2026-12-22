@@ -21,7 +21,11 @@ const V2_CONFIGS: Record<string, string> = {
 export function v2ConfigFor(chainId: string): string | null {
   try { return V2_CONFIGS[BigInt(chainId).toString()] ?? null; } catch { return null; }
 }
+/** The version bytes and circuit root of a proof made with starkware-libs/proving e0035ffc. */
 export const V2_HEADER = '020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc7';
+/** The same for proving 9ec459a7. A network accepts one circuit at a time; the prover must match it. */
+export const V2_HEADER_9EC459A7 = '0204006052890aece04a870f0e959ad885e4bbe66150fc6fbd45393f37aee6a77caf82';
+const V2_HEADERS = [V2_HEADER, V2_HEADER_9EC459A7].map((header) => Uint8Array.from(header.match(/../g)!, (b) => Number.parseInt(b, 16)));
 export type ClientProof = { proof: string; proofFacts: string[] };
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const felt = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-f]{1,64}$/i.test(v) && BigInt(v) < FIELD;
@@ -54,8 +58,7 @@ function checkedProof(proof: ClientProof, expectedMessage: string, chainId: stri
   let bytes: Uint8Array;
   try { bytes = Uint8Array.from(atob(proof.proof), c => c.charCodeAt(0)); }
   catch { throw new Error('prover: incompatible proof profile'); }
-  const header = Uint8Array.from(V2_HEADER.match(/../g)!, b => Number.parseInt(b, 16));
-  if (bytes.length <= header.length || bytes.length > 480_000 || !header.every((b, i) => bytes[i] === b)) throw new Error('prover: incompatible proof profile');
+  if (bytes.length > 480_000 || !V2_HEADERS.some((header) => bytes.length > header.length && header.every((b, i) => bytes[i] === b))) throw new Error('prover: incompatible proof profile');
   if (!Array.isArray(proof.proofFacts) || proof.proofFacts.length !== 9 || !proof.proofFacts.every(felt) ||
       !sameFelt(proof.proofFacts[0]!, shortStringFelt('PROOF2')) ||
       !sameFelt(proof.proofFacts[1]!, shortStringFelt('VIRTUAL_SNOS'))) throw outputMismatch();
