@@ -823,7 +823,7 @@ async function proveAndSubmit(
         },
         // A legacy class proves against the registry and executor its own entry pins.
         prove: browserProver({
-          chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal,
+          chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal,
           ...(measuring ? { onPhone: true, onMetrics: measuring.onMetrics } : {}),
         }),
       }),

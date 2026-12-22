@@ -1,9 +1,16 @@
 // Network-only test double for expensive browser proving. Never included in app builds.
 import type { BrowserContext } from '@playwright/test';
 import { identity } from '../../sdk/src/address';
-import { recoveryMessage, V2_HEADER, V2_PROGRAM, V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
+import { PROVERS, proverSetting } from '../server-config';
+import { PROVER_PROFILES } from '../src/proving';
+import { recoveryMessage, V2_PROGRAM, V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
 import { APPLE_ACCOUNT, APPLE_CLAIMS, CLAIMS, KEYCHAIN, PEPPER, anchorOf, type World } from './fakes';
 import { shortStringFelt } from '../../sdk/src/utils';
+
+/** The release the server under test serves, its path, and the header of its proofs. */
+export const PROVER = proverSetting(process.env.KEYCHAIN_PROVER);
+export const PROVER_PATH = PROVERS[PROVER].assets;
+export const PROVER_HEADER = PROVER_PROFILES[PROVER].header;
 
 export async function installProverFake(context: BrowserContext, world: World) {
   await context.addInitScript(() => {
@@ -13,7 +20,7 @@ export async function installProverFake(context: BrowserContext, world: World) {
       return bytes.length === 13 && bytes[11] === 4 ? true : validate(b);
     };
   });
-  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `
+  await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `
     export class PublicRunController {
       constructor(hooks) { this.hooks = hooks; }
       cancel() { this.cancelled = true; }
@@ -29,6 +36,6 @@ export async function installProverFake(context: BrowserContext, world: World) {
     const claims = BigInt(account) === BigInt(APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS;
     const message = recoveryMessage(account, identity(claims, PEPPER), key, '0x' + anchorOf(world, account).toString(16));
     const facts = [V2_PROGRAM, shortStringFelt('VIRTUAL_SNOS0'), '0x1', '0x2', V2_SEPOLIA_CONFIG, '0x1', message];
-    return route.fulfill({ json: { kind: 'proof', proof: Array.from(Buffer.from(V2_HEADER + '00', 'hex')), output_preimage: ['0x1', '0x8', ...facts] } });
+    return route.fulfill({ json: { kind: 'proof', proof: Array.from(Buffer.from(PROVER_HEADER + '00', 'hex')), output_preimage: ['0x1', '0x8', ...facts] } });
   });
 }

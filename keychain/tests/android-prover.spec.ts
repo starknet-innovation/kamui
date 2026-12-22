@@ -16,7 +16,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { chromium, expect, test } from '@playwright/test';
-import { V2_HEADER, V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
+import { V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
+import { PROVER, PROVER_HEADER, PROVER_PATH } from './prover-fake';
+import { PROVER_PROFILES } from '../src/proving';
+
+const WASM = PROVER_PROFILES[PROVER].wasm;
 
 const PORT = 5183;
 const CDP_PORT = 9223;
@@ -98,44 +102,52 @@ test('the pinned prover proves a public capture in Chrome on a connected Android
   try {
     if (!browserInfo.memory64)
       throw new Error('this Chrome has no WebAssembly memory64; the pinned prover cannot start');
-    result = await page.evaluate(async () => {
-      const fixture = await (await fetch('/public-runtime-fixture.json')).json();
-      const base = new URL('/prover/v1.1.2/', location.origin);
-      const { PublicRunController } = await import(new URL('public-run-controller.mjs', base).href);
-      const phases: { phase: string; atMs: number }[] = [];
-      const t0 = performance.now();
-      return await new Promise<Record<string, unknown>>((resolve, reject) => {
-        const controller = new PublicRunController({
-          workerFactory: (url: string) => new Worker(new URL(url, base), { type: 'module' }),
-          save: async () => {},
-          onStatus: (s: { kind: string; phase?: string; error?: unknown; message?: unknown }) => {
-            if (s.kind === 'phase') {
-              phases.push({ phase: String(s.phase), atMs: Math.round(performance.now() - t0) });
-              console.log('Runtime phase:', s.phase);
-            }
-            if (s.kind === 'error' || s.kind === 'panic')
-              reject(new Error('Public fixture Worker failed: ' + String(s.error ?? s.message).slice(0, 300)));
-          },
-          onComplete: (r: { proof: number[]; output_preimage: string[]; report: unknown; execution_report: unknown }) =>
-            resolve({
-              wallMs: Math.round(performance.now() - t0),
-              phases,
-              proofHeader: r.proof
-                .slice(0, 35)
-                .map((v) => v.toString(16).padStart(2, '0'))
-                .join(''),
-              proofBytes: r.proof.length,
-              outputPreimage6: r.output_preimage[6],
-              report: r.report,
-              execution: r.execution_report,
-            }),
+    result = await page.evaluate(
+      async ({ path, wasm }) => {
+        const fixture = await (await fetch('/public-runtime-fixture.json')).json();
+        const base = new URL(path, location.origin);
+        const { PublicRunController } = await import(new URL('public-run-controller.mjs', base).href);
+        const phases: { phase: string; atMs: number }[] = [];
+        const t0 = performance.now();
+        return await new Promise<Record<string, unknown>>((resolve, reject) => {
+          const controller = new PublicRunController({
+            workerFactory: (url: string) => new Worker(new URL(url, base), { type: 'module' }),
+            save: async () => {},
+            onStatus: (s: { kind: string; phase?: string; error?: unknown; message?: unknown }) => {
+              if (s.kind === 'phase') {
+                phases.push({ phase: String(s.phase), atMs: Math.round(performance.now() - t0) });
+                console.log('Runtime phase:', s.phase);
+              }
+              if (s.kind === 'error' || s.kind === 'panic')
+                reject(new Error('Public fixture Worker failed: ' + String(s.error ?? s.message).slice(0, 300)));
+            },
+            onComplete: (r: {
+              proof: number[];
+              output_preimage: string[];
+              report: unknown;
+              execution_report: unknown;
+            }) =>
+              resolve({
+                wallMs: Math.round(performance.now() - t0),
+                phases,
+                proofHeader: r.proof
+                  .slice(0, 35)
+                  .map((v) => v.toString(16).padStart(2, '0'))
+                  .join(''),
+                proofBytes: r.proof.length,
+                outputPreimage6: r.output_preimage[6],
+                report: r.report,
+                execution: r.execution_report,
+              }),
+          });
+          controller.start(fixture.request, fixture.source, {
+            build: 'standard',
+            expectedWasm: wasm,
+          });
         });
-        controller.start(fixture.request, fixture.source, {
-          build: 'standard',
-          expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' },
-        });
-      });
-    });
+      },
+      { path: PROVER_PATH, wasm: WASM },
+    );
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
   } finally {
@@ -176,6 +188,6 @@ test('the pinned prover proves a public capture in Chrome on a connected Android
   await browser.close().catch(() => {});
 
   expect(failure, failure).toBeUndefined();
-  expect(result!.proofHeader).toBe(V2_HEADER);
+  expect(result!.proofHeader).toBe(PROVER_HEADER);
   expect(result!.outputPreimage6).toBe(V2_SEPOLIA_CONFIG);
 });

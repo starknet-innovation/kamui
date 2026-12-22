@@ -2,6 +2,7 @@
 // the RPC provider. Evaluated once, at startup, before any page is drawn.
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
+import type { ProverName } from '../server-config';
 import { explain } from './explain';
 
 type Config = {
@@ -11,6 +12,8 @@ type Config = {
   browserProving?: boolean;
   /** Sepolia test setting (issue #44): offer a sign-in that only measures the proof. Absent means false. */
   measureProof?: boolean;
+  /** The pinned prover release the server serves (KEYCHAIN_PROVER). */
+  prover: ProverName;
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;

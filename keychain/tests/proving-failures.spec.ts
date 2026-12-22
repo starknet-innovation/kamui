@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { installFakes, newWorld, KEYCHAIN } from './fakes';
+import { PROVER_PATH } from './prover-fake';
 
 test('a browser that cannot make the proof is offered no Google sign-in, says why, and sends nothing', async ({ page, context }) => {
   const world = newWorld();
@@ -51,7 +52,7 @@ test('the prover still refuses to start in a browser that cannot make the proof,
 test('cancelling a running prover never submits a proof or starts server proving', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
-  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
+  await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.locator('#status')).toHaveText(/Verifying your sign-in in this browser/);
@@ -63,7 +64,7 @@ test('cancelling a running prover never submits a proof or starts server proving
 test('private worker errors are sanitized and cannot reach a relay', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
-  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'error',error:'private-witness-marker JWT pepper calldata'})} cancel(){} }` }));
+  await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'error',error:'private-witness-marker JWT pepper calldata'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('alert')).toContainText('Kamui could not verify your sign-in in this browser');
@@ -72,13 +73,13 @@ test('private worker errors are sanitized and cannot reach a relay', async ({ pa
 });
 
 test('only pinned public prover files are served with Wasm MIME and immutable caching', async ({ request }) => {
-  const profile = await request.get('/prover/v1.1.2/prover-profile.mjs');
+  const profile = await request.get(`${PROVER_PATH}prover-profile.mjs`);
   expect(profile.ok()).toBe(true);
   expect(profile.headers()['cache-control']).toContain('immutable');
   expect(await profile.text()).toContain('0x50524f4f4632');
-  expect((await request.get('/prover/v1.1.2/manifest.json')).status()).toBe(404);
-  expect((await request.get('/prover/v1.1.2/not-present.wasm')).status()).toBe(404);
-  const wasm = await request.get('/prover/v1.1.2/auth/browser_virtual_os_bg.wasm');
+  expect((await request.get(`${PROVER_PATH}manifest.json`)).status()).toBe(404);
+  expect((await request.get(`${PROVER_PATH}not-present.wasm`)).status()).toBe(404);
+  const wasm = await request.get(`${PROVER_PATH}auth/browser_virtual_os_bg.wasm`);
   expect(wasm.headers()['content-type']).toBe('application/wasm');
   expect((await wasm.body()).length).toBe(25711899);
 });
@@ -135,7 +136,7 @@ test('while a sign-in runs, the page says which step is on, for how long, and wh
   const world = newWorld();
   await installFakes(context, world);
   await page.clock.install();
-  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
+  await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('heading', { name: 'Signing in (step 3 of 4)' })).toBeVisible();
@@ -163,7 +164,7 @@ test('a step that was not needed says so: an existing account is not created aga
   world.deployed = true;
   world.owners = ['0x5151'];
   await installFakes(context, world);
-  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
+  await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   const steps = page.getByRole('list', { name: 'Sign-in steps' }).getByRole('listitem');

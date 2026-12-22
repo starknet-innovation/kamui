@@ -42,6 +42,8 @@ export default defineConfig({
       PORT: '5183',
       // The test presets (tests/presets/*.json), in place of the repository's presets/.
       PRESETS_DIR: fileURLToPath(new URL('./tests/presets', import.meta.url)),
+      // KEYCHAIN_PROVER=<release> runs the suite against another pinned prover release.
+      KEYCHAIN_PROVER: process.env.KEYCHAIN_PROVER ?? '',
       PROVER_EXECUTOR_ADDRESS: '0x123',
       JWK_REGISTRY_ADDRESS: '0x456',
       GOOGLE_CLIENT_ID: 'test-client',

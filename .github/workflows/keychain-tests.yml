@@ -21,7 +21,7 @@ on:
       - 'sdk/**'
       - '!**/*.md'
       # The prover asset check validates the checksum of this file.
-      - 'keychain/prover/THIRD_PARTY_NOTICES.md'
+      - 'keychain/prover/**/THIRD_PARTY_NOTICES.md'
       - '.github/workflows/keychain-tests.yml'
   workflow_dispatch:
   # Called by images.yml before it pushes images (every push to main, and a manual run that
@@ -114,9 +114,8 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            keychain/prover/auth/browser_virtual_os_bg.wasm
-            keychain/prover/sequencer-prover.wasm
-          key: prover-wasm-${{ hashFiles('keychain/prover/manifest.json') }}
+            keychain/prover/**/*.wasm
+          key: prover-wasm-${{ hashFiles('keychain/prover/**/manifest.json') }}
 
       - name: Fetch pinned prover assets
         run: bun scripts/prover-assets.ts

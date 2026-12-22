@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
+// KEYCHAIN_PROVER picks the pinned prover release (server-config.ts); unset is v1.1.2.
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked } from './server-config';
 import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
@@ -68,6 +69,9 @@ if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off;
 const measureProof = process.env.KAMUI_MEASURE_PROOF === '1';
 if (measureProof && (chain.chain !== 'SN_SEPOLIA' || !chain.browserProving)) throw new Error('KAMUI_MEASURE_PROOF is for Sepolia with browser proving only');
 if (measureProof) console.warn(`${chain.chain}: measure-only sign-in is offered (KAMUI_MEASURE_PROOF=1)`);
+// The circuit whose proofs this network accepts now; see PROVERS in server-config.ts.
+const prover = proverSetting(process.env.KEYCHAIN_PROVER);
+const PROVER_ASSETS = PROVERS[prover].assets;
 const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
 // On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
 // Apple button on a Google-only class would start sign-ins that can never prove.
@@ -83,6 +87,7 @@ const config = {
   // sign-in, and says why.
   browserProving: chain.browserProving,
   measureProof,
+  prover,
   proverReady: false,
   proverExecutor: chain.proverExecutor,
   jwkRegistry: chain.jwkRegistry,
@@ -144,12 +149,13 @@ const proverFiles = new Map<string, Uint8Array>();
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
 // the assets are never served, so neither the manifest nor any asset is read (no ~98 MiB held,
-// and a missing manifest does not block startup).
+// and a missing manifest does not block startup). Only the chosen release is read and served.
 let proverReady = chain.browserProving;
 if (chain.browserProving) {
-  const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
+  const proverDir = `${import.meta.dir}/${PROVERS[prover].dir}`;
+  const manifest = await Bun.file(`${proverDir}/manifest.json`).json();
   for (const [path, pin] of Object.entries(manifest.files) as [string, { bytes: number; sha256: string }][]) {
-    const file = Bun.file(`${import.meta.dir}/prover/${path}`);
+    const file = Bun.file(`${proverDir}/${path}`);
     const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
     if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
     proverFiles.set(`${PROVER_ASSETS}${path}`, new Uint8Array(data));

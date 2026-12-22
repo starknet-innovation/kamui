@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -59,7 +59,7 @@ test('served callback stays pinned when Host and forwarding headers are spoofed'
     const frameResponse = await fetch(`http://127.0.0.1:${port}/frame`);
     expect(frameResponse.status).toBe(404);
     // An unknown path is answered with the same security headers as a page, and no HSTS unless asked.
-    for (const unknown of [frameResponse, await fetch(`http://127.0.0.1:${port}${PROVER_ASSETS}nope.wasm`)]) {
+    for (const unknown of [frameResponse, await fetch(`http://127.0.0.1:${port}${PROVERS['v1.1.2'].assets}nope.wasm`)]) {
       expect([404, 503]).toContain(unknown.status);
       expect(unknown.headers.get('content-security-policy')).toBe(response.headers.get('content-security-policy'));
       expect(unknown.headers.get('x-content-type-options')).toBe('nosniff');
@@ -100,7 +100,7 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
     }
     if (!ready) throw new Error('Test keychain server did not become ready');
     const hsts = 'max-age=31536000; includeSubDomains';
-    for (const [path, statuses] of [['/', [200]], ['/config.json', [200]], ['/main.js', [200]], ['/live', [200]], ['/nope', [404]], ['/api/metrics', [404]], [`${PROVER_ASSETS}nope.wasm`, [404, 503]]] as const) {
+    for (const [path, statuses] of [['/', [200]], ['/config.json', [200]], ['/main.js', [200]], ['/live', [200]], ['/nope', [404]], ['/api/metrics', [404]], [`${PROVERS['v1.1.2'].assets}nope.wasm`, [404, 503]]] as const) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       expect(statuses).toContain(response.status);
       expect(response.headers.get('strict-transport-security')).toBe(hsts);

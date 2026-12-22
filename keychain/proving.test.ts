@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { assertBrowserProvingSupported, createVirtualTransaction } from './src/proving';
-import { MAINNET_PROVER_RPC, SEPOLIA_PROVER_RPC } from './server-config';
+import { assertBrowserProvingSupported, createVirtualTransaction, PROVER_PROFILES } from './src/proving';
+import { MAINNET_PROVER_RPC, PROVERS, proverSetting, type ProverName, SEPOLIA_PROVER_RPC } from './server-config';
 
 const args = ['0x123', '0x456', ['0x1'], '0x0'] as const;
 
@@ -39,14 +39,24 @@ describe('proving endpoint', () => {
   });
 });
 
-describe('pinned prover release', () => {
-  test('the served path and the prover Wasm the loader expects follow prover/manifest.json', async () => {
-    const { PROVER_ASSETS } = await import('./src/proving');
-    const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();
-    // Assets are served immutable, so each release needs its own path.
-    expect(PROVER_ASSETS).toBe(`/prover/${manifest.release}/`);
-    const pin = manifest.files['sequencer-prover.wasm'];
-    const source = await Bun.file(`${import.meta.dir}/src/proving.ts`).text();
-    expect(source).toContain(`expectedWasm: { bytes: ${pin.bytes}, sha256: '${pin.sha256}' }`);
+describe('pinned prover releases', () => {
+  test('each has its own served path, and the circuit and module of its own files', async () => {
+    expect(Object.keys(PROVER_PROFILES)).toEqual(Object.keys(PROVERS));
+    for (const [name, { dir, assets }] of Object.entries(PROVERS)) {
+      const manifest = await Bun.file(`${import.meta.dir}/${dir}/manifest.json`).json();
+      expect(manifest.release).toBe(name);
+      // Assets are served immutable, so each release needs its own path.
+      expect(assets).toBe(`/prover/${name}/` as typeof assets);
+      const { header, wasm } = PROVER_PROFILES[name as ProverName];
+      expect(manifest.files['sequencer-prover.wasm']).toEqual(wasm);
+      const { PROOF_HEADER } = await import(`./${dir}/prover-profile.mjs`);
+      expect(Buffer.from(PROOF_HEADER).toString('hex')).toBe(header);
+    }
+  });
+  test('KEYCHAIN_PROVER picks a release this build ships; unset is v1.1.2', () => {
+    expect(proverSetting(undefined)).toBe('v1.1.2');
+    expect(proverSetting('')).toBe('v1.1.2');
+    for (const name of Object.keys(PROVERS)) expect(proverSetting(name)).toBe(name as ProverName);
+    for (const bad of ['v9', 'V1.1.2', ' v1.1.2', 'toString', '__proto__']) expect(() => proverSetting(bad)).toThrow('KEYCHAIN_PROVER must be one of');
   });
 });

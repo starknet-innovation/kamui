@@ -83,9 +83,25 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
   return [trust.mode === 'append' ? incoming : undefined, peer].filter(Boolean).join(', ') || undefined;
 }
 
-// Where the server serves the pinned runtime (prover/manifest.json) and the page loads it from.
-// Named after the release: the files are served immutable, so a new release needs a new path.
-export const PROVER_ASSETS = '/prover/v1.1.2/';
+/**
+ * The pinned prover releases this build ships. Starknet accepts the proofs of one circuit at a time
+ * and each network changes circuit on its own day, so the operator picks the release per
+ * deployment (KEYCHAIN_PROVER). `dir` holds the release's files and manifest.json; `assets` is where
+ * the server serves them and the page loads them from. The path is named after the release because
+ * the files are served immutable.
+ */
+export const PROVERS = {
+  'v1.1.2': { dir: 'prover', assets: '/prover/v1.1.2/' },
+} as const;
+export type ProverName = keyof typeof PROVERS;
+export const DEFAULT_PROVER: ProverName = 'v1.1.2';
+
+/** KEYCHAIN_PROVER: the release to prove with. Unset or empty is the default; an unknown name stops the server. */
+export function proverSetting(value: string | undefined): ProverName {
+  if (!value) return DEFAULT_PROVER;
+  if (!Object.hasOwn(PROVERS, value)) throw new Error(`KEYCHAIN_PROVER must be one of ${Object.keys(PROVERS).join(', ')}`);
+  return value as ProverName;
+}
 
 // src/proving.ts re-exports these as PROVING_RPC_ENDPOINT/PROVING_RPC_FALLBACK_ENDPOINT.
 // The pinned transport fails over to the second endpoint itself, so both must be connectable.

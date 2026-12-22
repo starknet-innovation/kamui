@@ -46,7 +46,7 @@ on:
       - 'services/pepper/**'
       - '!**/*.md'
       # The keychain image checks this file against the prover manifest.
-      - 'keychain/prover/THIRD_PARTY_NOTICES.md'
+      - 'keychain/prover/**/THIRD_PARTY_NOTICES.md'
       - '.github/workflows/images.yml'
   workflow_dispatch:
     inputs:
@@ -145,9 +145,8 @@ jobs:
         if: matrix.prover_assets
         with:
           path: |
-            keychain/prover/auth/browser_virtual_os_bg.wasm
-            keychain/prover/sequencer-prover.wasm
-          key: prover-wasm-${{ hashFiles('keychain/prover/manifest.json') }}
+            keychain/prover/**/*.wasm
+          key: prover-wasm-${{ hashFiles('keychain/prover/**/manifest.json') }}
 
       # The two Wasm modules are too large for git. This downloads them from the prover release
       # that keychain/prover/manifest.json pins and refuses anything whose size or SHA-256 does
