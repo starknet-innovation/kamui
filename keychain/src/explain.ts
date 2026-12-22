@@ -100,7 +100,7 @@ const CODES: Record<string, string> = {
   RECOVERY_SUPERSEDED: 'Another sign-in replaced this one. Sign in again.',
   RECOVERY_REVERTED: 'Starknet refused to add this device to your account. Sign in again; if it happens twice, your account may have changed meanwhile.',
   RECOVERY_JOB_NOT_FOUND: 'Kamui lost track of this sign-in. It may still have completed: reload the page, and sign in again only if this device is not signed in.',
-  RECOVERY_INVALID_PROOF: 'Kamui could not verify your sign-in. Sign in again.',
+  RECOVERY_INVALID_PROOF: 'Starknet did not accept Kamui\'s check of your sign-in, so this device was not added. The problem may be on Kamui\'s side: if signing in again fails too, try later.',
   BAD_PROOF: 'Kamui could not verify your sign-in. Sign in again.',
   BAD_PROOF_FACTS: 'Kamui could not verify your sign-in. Sign in again.',
   BAD_PROOF_PROFILE: 'Kamui could not verify your sign-in. Sign in again.',

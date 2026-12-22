@@ -7,6 +7,7 @@ import type { RecoverResult } from './recover';
 import type { FundingController } from '../sponsor/funding';
 import { requireSignedFeeBounds } from './fees';
 import { log } from '../../log';
+import { shortStringText } from '../../short-string';
 
 export class ConfirmedTransactionReverted extends HttpError {
   constructor(readonly transactionHash: string) { super(400, 'RECOVERY_REVERTED'); }
@@ -310,6 +311,8 @@ export async function journaledTransaction(
     // Every read that can fail runs before the reservation or inside beforeRelayerSend, so a
     // failure that sends nothing never leaves a reserved nonce behind.
     const chainId = await ctx.provider.getChainId();
+    // Decoded here, before anything is sent: a throw beside the refusal below would hide its verdict.
+    const network = shortStringText(chainId);
     // Reserved before the debit and the journal entry, so a failed read leaves nothing paid.
     const nonce = await nextRelayerNonce(ctx.relayer);
     const signed = await beforeRelayerSend(ctx.relayer, nonce, () => ctx.relayer.getSignedTransaction(call, { ...validated, ...(nonce === undefined ? {} : { nonce }) }));
@@ -326,6 +329,8 @@ export async function journaledTransaction(
         && error.request.method === 'starknet_addInvokeTransaction') {
         settleRelayerNonce(ctx.relayer, nonce, relayerSendOutcome(error));
         // The only endpoint rejected this proof during admission. This hash never entered the pool.
+        // Alerted on: when the network moves to another proof circuit, every sign-in fails here.
+        log('error', 'recovery_proof_rejected', { network, rpc_code: error.code });
         throw new ConfirmedInvalidProof(transaction_hash);
       }
       // A broadcast the chain does not know hands its nonce back; the journal and the debit stay,

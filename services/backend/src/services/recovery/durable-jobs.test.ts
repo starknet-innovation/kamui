@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecoveryJobs, type JobRequest, type TransactionIntent } from './jobs';
+import { setLogSink } from '../../log';
 import { journaledTransaction, signedTransactionHash, withRelayerLock } from './transaction';
 import fixture from './fixtures/invoke-v3.json';
 
@@ -276,6 +277,8 @@ test.each([
 ])('only a definitive proof admission verdict settles a journaled send ($singleAttempt, $rpcCode)', async ({ singleAttempt, rpcCode, expected }) => {
   const temp = directory();
   const jobs = new RecoveryJobs({ path: temp.path });
+  const logged: Record<string, unknown>[] = [];
+  const previousSink = setLogSink((line) => { logged.push(JSON.parse(line)); });
   try {
     const sends: string[] = [];
     const rejection = () => new RpcError({ code: rpcCode, message: 'Test admission result' } as never, 'starknet_addInvokeTransaction', {});
@@ -303,7 +306,11 @@ test.each([
       : { status: 'running', phase: 'reconciling', transaction_hash: fixture.transaction_hash });
     if (expected === 'failed') jobs.assertAccountAvailable(request.account);
     else expect(() => jobs.assertAccountAvailable(request.account)).toThrow('IN_PROGRESS');
-  } finally { jobs.close(); temp.remove(); }
+    // The alert's event: the network and the node's code, never the account, the hash or the proof.
+    expect(logged.filter(({ event }) => event === 'recovery_proof_rejected').map(({ ts, ...fields }) => fields)).toEqual(expected === 'failed'
+      ? [{ level: 'error', event: 'recovery_proof_rejected', network: 'SN_SEPOLIA', rpc_code: 69 }]
+      : []);
+  } finally { setLogSink(previousSink); jobs.close(); temp.remove(); }
 });
 
 test('shared relayer lock serializes preparation/send and releases on failure', async () => {
