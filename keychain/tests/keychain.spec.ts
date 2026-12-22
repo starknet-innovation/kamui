@@ -731,6 +731,29 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
   });
 
+  test('the token check goes to the fallback node when the first one is down', async ({ page, context }) => {
+    const world = await setup(context);
+    const nft = `0x${'9'.repeat(60)}`;
+    world.tokens.set(BigInt(OTHER_TOKEN), { symbol: 'GOLD', decimals: 6 });
+    world.nfts = new Set([BigInt(nft)]);
+    let first = '';
+    let refused = 0;
+    await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+      const config = await (await route.fetch()).json();
+      first = new URL(config.rpcUrl).href;
+      await route.fulfill({ json: { ...config, rpcFallbackUrl: `${new URL(first).origin}/fallback` } });
+    });
+    await context.route((url) => url.href === first, (route) => (refused++, route.fulfill({ status: 503, body: 'down', headers: { 'access-control-allow-origin': '*' } })));
+    await signIn(page);
+    const limit = { maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 };
+    await requestFrom(page, APP, { calls: [{ to: OTHER_TOKEN, entrypoint: 'approve' }], limits: [{ token: OTHER_TOKEN, ...limit }] });
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+    await requestFrom(page, APP, { calls: [{ to: nft, entrypoint: 'approve' }], limits: [{ token: nft, ...limit }] });
+    await expect(page.getByText('which is not a token Kamui can set a limit for')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    expect(refused).toBeGreaterThan(0);
+  });
+
   test('a request sent by another site in the app\'s name is refused', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
