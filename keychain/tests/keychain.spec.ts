@@ -647,7 +647,9 @@ test.describe('connection requests', () => {
   });
 
   test('a spending limit on a token Kamui cannot identify says so', async ({ page, context }) => {
-    await setup(context);
+    const world = await setup(context);
+    // It counts in decimals, so the limit works on it, but its symbol is not one Kamui shows.
+    world.tokens.set(BigInt(OTHER_TOKEN), { symbol: 'not a symbol', decimals: 6 });
     await signIn(page);
     await requestFrom(page, APP, {
       calls: [{ to: OTHER_TOKEN, entrypoint: 'transfer' }],
@@ -686,6 +688,47 @@ test.describe('connection requests', () => {
     const answer = await answerAt(page, store);
     expect(answer).toEqual({ ok: false, error: 'keychain: refused by the keychain: no spending limit for transfer on 0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d' });
     expect(world.sponsorRequests).toHaveLength(0);
+  });
+
+  test('a token call no spending limit covers cannot be approved in a session', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP, { calls: [{ to: GAME, entrypoint: 'move' }, { to: OTHER_TOKEN, entrypoint: 'set_approval_for_all' }] });
+    await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
+    await expect(page.getByText("The site asked to call 'set_approval_for_all' on 0x01234567…abcdef, without asking you each time.")).toBeVisible();
+    await expect(page.getByText('approve it one transaction at a time instead')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    await page.getByRole('link', { name: /^Back to / }).click();
+    expect(await answerAt(page, store)).toEqual({ ok: false, error: `keychain: refused by the keychain: no spending limit covers set_approval_for_all on ${OTHER_TOKEN}: ask for it as a one-off approval` });
+    expect(world.sponsorRequests).toHaveLength(0);
+  });
+
+  test('approve on an NFT contract cannot be approved in a session, even with a limit', async ({ page, context }) => {
+    const world = await setup(context);
+    world.nfts = new Set([BigInt(OTHER_TOKEN)]);
+    await signIn(page);
+    await requestFrom(page, APP, {
+      calls: [{ to: OTHER_TOKEN, entrypoint: 'approve' }],
+      limits: [{ token: OTHER_TOKEN, maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 }],
+    });
+    await expect(page.getByText('which is not a token Kamui can set a limit for')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  });
+
+  test('a token that cannot be read is refused, and can be approved once it answers', async ({ page, context }) => {
+    const world = await setup(context);
+    world.tokens.set(BigInt(OTHER_TOKEN), { symbol: 'GOLD', decimals: 6 });
+    world.unreadableContracts = new Set([BigInt(OTHER_TOKEN)]);
+    await signIn(page);
+    await requestFrom(page, APP, {
+      calls: [{ to: OTHER_TOKEN, entrypoint: 'transfer' }],
+      limits: [{ token: OTHER_TOKEN, maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 }],
+    });
+    await expect(page.getByText('Reload this page to try again.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    world.unreadableContracts.clear();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
   });
 
   test('a request sent by another site in the app\'s name is refused', async ({ page, context }) => {
@@ -1616,11 +1659,11 @@ test.describe('sessions', () => {
   });
 
   /** A site on `from` asks to renew the session of `publicKey`, as `beginExtend` does. */
-  async function renewalFrom(page: Page, from: string, publicKey: string, store = memoryStore(), privateKey = '0x1') {
+  async function renewalFrom(page: Page, from: string, publicKey: string, store = memoryStore(), privateKey = '0x1', calls = [{ to: GAME, entrypoint: 'move' }]) {
     const connection = { account: ACCOUNT, chainId: CHAIN_ID, classHash: CLASS_HASH, session: { privateKey, publicKey, validUntil: later(), maxCalls: 20 } };
     const url = beginExtend(
       connection,
-      { keychainUrl: KEYCHAIN, redirectUri: `${from}/`, appName: 'Example Game', validUntil: later() + 3600, maxCalls: 500, calls: [{ to: GAME, entrypoint: 'move' }] },
+      { keychainUrl: KEYCHAIN, redirectUri: `${from}/`, appName: 'Example Game', validUntil: later() + 3600, maxCalls: 500, calls },
       store,
     );
     await page.goto(`${from}/`);
@@ -1749,6 +1792,26 @@ test.describe('sessions', () => {
     expect(BigInt(call.data[2]!)).toBe(500n);
     expect(world.registry.size).toBe(1);
     expect(world.registry.get(felt(publicKey))).toMatchObject({ origin: APP, maxCalls: 500 });
+  });
+
+  test('a renewal cannot add a token call no spending limit covers', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+    await renewalFrom(page, APP, SESSION_KEY, memoryStore(), '0x1', [{ to: OTHER_TOKEN, entrypoint: 'transfer_from' }]);
+    await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
+    await expect(page.getByText("The site asked to call 'transfer_from'")).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  });
+
+  test('a live session that holds a token call no spending limit covers is flagged', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY, [{ to: OTHER_TOKEN, entrypoint: 'transfer_from' }]);
+    recorded(world, SESSION_KEY, { calls: [{ to: OTHER_TOKEN, entrypoint: 'transfer_from' }] });
+    await page.goto('/');
+    await expect(page.locator('.session').getByText("This site can move or hand over your tokens or NFTs with 'transfer_from'")).toBeVisible();
   });
 
   test('a site that already has a session is told so, and that approving adds a second one', async ({ page, context }) => {

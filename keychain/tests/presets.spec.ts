@@ -1,6 +1,6 @@
 // Reviewed session presets on the approval screen and the account page (presets/README.md).
 // The server runs with PRESETS_DIR=tests/presets (playwright.config.ts): example-game for the
-// test app, paid-game (with a spending limit) for the other site, mainnet-only for a network
+// test app, paid-game (with a spending limit) for the other site, nft-game (a call no limit covers), mainnet-only for a network
 // the fakes do not run.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, finishConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
@@ -8,6 +8,7 @@ import { KEYCHAIN, installApp, installFakes, signingIn, newWorld, type World } f
 
 const APP = 'http://localhost:5196';
 const OTHER_SITE = 'http://localhost:5195';
+const NFT_SITE = 'http://localhost:5194';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 
 function memoryStore(): KeyValueStore {
@@ -20,6 +21,7 @@ async function setup(context: BrowserContext): Promise<World> {
   await installFakes(context, world);
   await installApp(context, APP);
   await installApp(context, OTHER_SITE);
+  await installApp(context, NFT_SITE);
   return world;
 }
 
@@ -96,6 +98,25 @@ test.describe('reviewed presets', () => {
     const answer = await answerAt(page, OTHER_SITE, store);
     if (!answer.ok) throw new Error(answer.error);
     expect(answer.connection.session.calls).toHaveLength(2);
+  });
+
+  test('a preset with a token call no limit covers can be approved, with a warning', async ({ page, context }) => {
+    await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, NFT_SITE, { preset: 'nft-game' });
+
+    await expect(page.locator('.reviewed')).toContainText('"NFT Game"');
+    await expect(page.locator('.warn', { hasText: "with 'transfer_from' without asking you again, and no spending limit applies to it." })).toBeVisible();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, NFT_SITE, store)).ok).toBe(true);
+  });
+
+  test('a site that overrides its preset cannot add a token call no limit covers', async ({ page, context }) => {
+    await setup(context);
+    await signIn(page);
+    await requestFrom(page, NFT_SITE, { preset: 'nft-game', override: true, calls: [{ to: GAME, entrypoint: 'transfer_from' }] });
+    await expect(page.getByText("The site asked to call 'transfer_from'")).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
 
   test('a preset from an origin it does not list is refused', async ({ page, context }) => {

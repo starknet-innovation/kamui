@@ -64,7 +64,9 @@ export const SPENDING_ENTRYPOINTS = ['transfer', 'approve', 'increase_allowance'
  * Token entry points that move or release value and that no spending policy counts: the
  * contract meters `SPENDING_ENTRYPOINTS` only (`is_spending_selector`), so a session scope that
  * lists one of these on a token can spend without a limit, whatever policy is set for that token.
- * `unmeteredSpendingEntrypoints` finds them in a scope so an app or the keychain can warn.
+ * `unmeteredSpendingEntrypoints` finds them in a scope, and the keychain refuses them in a
+ * session outside a reviewed preset. These are the names of the token standards (ERC-20, 721,
+ * 1155, 677 and 1363) in both spellings; a contract may move tokens under any other name.
  */
 export const UNMETERED_SPENDING_ENTRYPOINTS = [
   'transfer_from',
@@ -74,4 +76,16 @@ export const UNMETERED_SPENDING_ENTRYPOINTS = [
   'setApprovalForAll',
   'safe_transfer_from',
   'safeTransferFrom',
+  'safe_transfer',
+  'safeTransfer',
+  'safe_batch_transfer_from',
+  'safeBatchTransferFrom',
+  'batch_transfer_from',
+  'batchTransferFrom',
+  'transfer_and_call',
+  'transferAndCall',
+  'transfer_from_and_call',
+  'transferFromAndCall',
+  'approve_and_call',
+  'approveAndCall',
 ] as const;

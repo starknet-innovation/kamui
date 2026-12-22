@@ -118,6 +118,10 @@ export type World = {
   ownersUnreadable?: boolean;
   /** Tokens whose `balance_of` fails, as a node that rate-limits the read would. */
   balancesUnreadable?: Set<bigint>;
+  /** NFT contracts: they answer `supports_interface` for ERC-721 and have no `decimals()`. */
+  nfts?: Set<bigint>;
+  /** Contracts no call to which gets an answer, as when the node is down. */
+  unreadableContracts?: Set<bigint>;
   /** The session registry's records, by session key (hex without leading zeros). */
   registry: Map<string, any>;
   /** Every request the registry got, accepted or not. */
@@ -288,8 +292,12 @@ function nonceAvailable(world: World, nonce: string): string {
   return world.usedNonces.has(hex(BigInt(nonce))) ? '0x0' : '0x1';
 }
 
+const ERC721_ID = 0x33eb2f84c309543403fd69f0d0f363781ef06ef6faeb0131ff16ea3175bd943n;
+
 /** A call to a contract other than the account: a wallet's `get_owner`, a token's `symbol`, `decimals` and `balance_of`. */
 function otherContractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
+  if (world.unreadableContracts?.has(BigInt(contract))) throw new Error('fake chain: the node did not answer');
+  if (world.nfts?.has(BigInt(contract)) && entry === selector('supports_interface')) return [BigInt(calldata[0]!) === ERC721_ID ? '0x1' : '0x0'];
   const walletKey = world.walletContracts.get(BigInt(contract));
   if (walletKey && entry === selector('get_owner')) return [walletKey];
   const token = world.tokens.get(BigInt(contract));
@@ -297,7 +305,7 @@ function otherContractCall(world: World, contract: string, entry: bigint, callda
   if (token && entry === selector('decimals')) return [hex(token.decimals)];
   if (token && entry === selector('balance_of') && world.balancesUnreadable?.has(BigInt(contract))) throw new Error('fake chain: the balance cannot be read');
   if (token && entry === selector('balance_of')) return u256(balanceOf(world, BigInt(contract), BigInt(calldata[0]!)));
-  throw new Error(`contract ${contract} has no such entry point`);
+  throw { code: 21, message: 'Requested entry point does not exist in the contract' };
 }
 
 /** Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope. */

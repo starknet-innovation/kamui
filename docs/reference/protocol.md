@@ -43,7 +43,7 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 | `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |
 | `session.publicKey` | The Stark public key (x coordinate) of the session key. You keep the private key. |
 | `session.validUntil`, `session.maxCalls` | Positive integers. `validUntil` is unix seconds. |
-| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. |
+| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. Unless a preset's scope replaces them, the keychain refuses [token calls no spending limit covers](/guide/sessions#token-calls-outside-a-preset). |
 | `session.limits` | Required for each token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is in `calls`. |
 
 The keychain redirects to `redirectUri#kamui=<answer>`:

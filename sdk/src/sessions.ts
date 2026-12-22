@@ -79,8 +79,8 @@ export function unlimitedTokenCalls(scope: SessionScope, limits: SpendingLimit[]
 
 /**
  * Scope entries whose entry point moves or releases tokens without counting against any spending
- * limit: `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`,
- * `safe_transfer_from`, `safeTransferFrom` (`UNMETERED_SPENDING_ENTRYPOINTS`). The account
+ * limit (`UNMETERED_SPENDING_ENTRYPOINTS`: `transfer_from`, `set_approval_for_all`, `permit`,
+ * the safe, batch and "and call" variants, in both spellings). The account
  * meters only `transfer`, `approve`, `increase_allowance` and `increaseAllowance` on the token
  * itself (`is_spending_selector` in spending.cairo), so a limit set for the token does not
  * bound these. The limit still caps `approve`, but an allowance the account already holds, or

@@ -37,23 +37,35 @@ The keychain refuses these requests whatever the user clicks:
 | Rule | Why |
 |---|---|
 | A `transfer`, `approve`, `increase_allowance` or `increaseAllowance` in scope needs a spending limit for that token. | Under SNIP-41, a token with no policy is unrestricted for a session. |
+| Outside a [reviewed preset](/guide/presets), no [token call that no limit covers](#token-calls-outside-a-preset). | A limit on the screen would not bound that call. |
 | No call to the user's account itself, and none of the blocked entry points (`upgrade`, session and owner management). | A site must never be able to change who controls the account. |
 | The scope names at least one contract and at most 64 entries. | No wildcard sessions from apps. |
 | `validUntil` is in the future, `maxCalls` is a positive integer. | |
+
+### Token calls outside a preset
+
+A request is outside a reviewed preset when it names none, sets `override: true`, or names one with no scope for the account's network. The keychain then refuses a scope that lists:
+
+- **a name no limit counts**: any entry point in [`UNMETERED_SPENDING_ENTRYPOINTS`](/reference/sdk#constants), such as `transfer_from`, `permit` or `set_approval_for_all`, on any contract;
+- **`transfer`, `approve`, `increase_allowance` or `increaseAllowance` on a contract that does not show it is a fungible token**, even with a limit. The contract must answer `decimals()` with a number up to 36 and must not report ERC-721 or ERC-1155 through `supports_interface` or `supportsInterface`. STRK is accepted without this check. If the keychain cannot read the contract, it refuses; the user can reload the page to try again.
+
+A renewal follows the same rule. The refusal comes from the keychain, not from the SDK: `beginConnect` does not throw, and your app gets [`refused by the keychain: ...`](/reference/errors#from-the-keychain).
+
+If your app needs one of these calls, ask for it as a [one-off approval](#outside-the-session-one-off-approvals), or [submit a preset](/guide/presets#submitting-a-preset). In a preset the calls are allowed, and the approval screen warns the user that no limit covers them. The keychain's account page shows a warning on a live session that holds one of the names no limit counts.
 
 ## What a spending limit covers
 
 A spending limit is keyed by the session and one token, and the account checks it when the session calls **that token** with one of four functions: `transfer`, `approve`, `increase_allowance` or `increaseAllowance`. The amount in the call's second argument is counted against the per-call and per-window amounts. Nothing else is metered:
 
-- `transfer_from`, `transferFrom` and `permit` on the token are not counted: listed in a scope, they let the session move whatever an allowance permits.
+- Other functions that move or release tokens, such as `transfer_from` and `permit`, are not counted. The keychain refuses the ones it knows by name [outside a preset](#token-calls-outside-a-preset); it does not recognize a function with another name, `burn` included.
 - A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
-- NFT contracts: `approve(to, token_id)` and `transfer_from` on an ERC-721 are not spending calls; a limit set on an NFT contract bounds nothing.
+- NFT contracts: the second argument of `approve(to, token_id)` is not an amount, so a limit set on an NFT contract bounds nothing. The keychain's check relies on what the contract says about itself.
 
 So a limit bounds what the session itself moves out of the account through the token's own transfer and approval functions. Keep contracts that hold an allowance from the account out of a session's scope unless you accept that exposure, and never present a limit to users as a cap on everything the session can cost them.
 
 ### Finding the entries no limit meters
 
-`unmeteredSpendingEntrypoints(scope)` lists the entries of a scope that move or release tokens with no limit (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`), so you can leave them out, or show them for what they are:
+`unmeteredSpendingEntrypoints(scope)` lists the entries of a scope whose name is in [`UNMETERED_SPENDING_ENTRYPOINTS`](/reference/sdk#constants), so you can leave them out before you send a request the keychain would refuse. It checks names only, not whether a contract is a fungible token:
 
 ```ts
 import { unmeteredSpendingEntrypoints } from '@starknetfoundation/kamui-sdk';

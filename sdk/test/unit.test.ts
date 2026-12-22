@@ -176,6 +176,9 @@ describe('sessions', () => {
       { to: '*', entrypoint: 'safe_transfer_from' },
     ]);
     expect(unmeteredSpendingEntrypoints({ kind: 'any' })).toEqual([{ to: '*', entrypoint: '*' }]);
+    for (const entrypoint of ['safe_batch_transfer_from', 'safeBatchTransferFrom', 'transfer_and_call', 'approveAndCall']) {
+      expect(unmeteredSpendingEntrypoints({ kind: 'contracts', calls: [{ to: TOKEN, entrypoint }] })).toHaveLength(1);
+    }
     // The two lists never overlap: an entry point is metered or it is not.
     for (const entrypoint of UNMETERED_SPENDING_ENTRYPOINTS) expect(SPENDING_ENTRYPOINTS as readonly string[]).not.toContain(entrypoint);
   });

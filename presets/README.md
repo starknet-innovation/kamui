@@ -5,14 +5,16 @@ and functions on each network, in words a person can read, and which of those ca
 sponsor pays for. One file per app, `presets/<id>.json`, checked against
 [schema.json](schema.json) and the rules in `sdk/src/presets.ts`.
 
-The user still approves every session. A preset changes what the approval screen can say and
-what `/sponsor` pays for, not whether approval happens.
+The user still approves every session. A preset changes what the approval screen can say, what
+`/sponsor` pays for, and whether a session may include
+[token calls no spending limit covers](../docs/guide/sessions.md#token-calls-outside-a-preset).
+It does not change whether approval happens.
 
 ## What a preset does
 
 | Where | Effect |
 |---|---|
-| Keychain, approval screen | A connect request that names the preset, from an origin it lists, on a network it covers, is shown with the preset's names and descriptions and a "reviewed" mark. The preset's scope and spending limits replace the request's. Addresses and entry points stay visible. |
+| Keychain, approval screen | A connect request that names the preset, from an origin it lists, on a network it covers, is shown with the preset's names and descriptions and a "reviewed" mark. The preset's scope and spending limits replace the request's. Addresses and entry points stay visible. Token calls no spending limit covers are allowed, with a warning. |
 | Keychain, account page | Sessions approved for an origin the preset lists are shown with the same names. |
 | Backend, `POST /sponsor` | When the app's entry in the funding policy (or budgets file) names the preset, the relayer pays only for calls to functions marked `"sponsored": true` on the current network. Anything else is refused with `CALL_NOT_SPONSORED`, whoever holds the app credential. |
 
@@ -54,7 +56,8 @@ Rules, all checked by `sdk/test/presets.test.ts` on every commit:
   only if that exact origin is listed; the reviewer decides whether to accept one.
 - Each network's scope passes the same rules as any request: no blocked entry points (`upgrade`,
   owner, session and spending management), at most 64 entries, and a spending limit for every
-  token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is listed.
+  token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is listed. These
+  checks do not refuse a token call no limit covers: the review decides (below).
 - Names are at most 60 characters, descriptions at most 200. They are shown to users as written.
 - `sponsored` defaults to false. Mark only the calls the app wants its budget to pay for.
 
@@ -82,8 +85,12 @@ maintainer of the keychain who is not the preset's author. The reviewer checks:
 3. Each method's name and description say what the call does for the user, in plain words, and
    do not overstate safety ("free", "cannot lose") or understate effect (a `transfer` called
    "Sync").
-4. Spending limits are present for every token call and sized for the app's use.
-5. `sponsored` is set only where the submitter has a sponsorship agreement (see
+4. Spending limits are present for every token call a limit can cover, and sized for the app's use.
+5. Every [token call no limit covers](../docs/guide/sessions.md#token-calls-outside-a-preset) is
+   called out in the pull request, with why the app needs it in a session and not as a one-off
+   approval. This includes `transfer` and `approve` on a contract that is not a fungible token.
+   The method's description says what the call can move.
+6. `sponsored` is set only where the submitter has a sponsorship agreement (see
    `docs/guide/sponsorship.md`).
 
 To withdraw a preset, delete its file in a pull request; a maintainer may merge that without

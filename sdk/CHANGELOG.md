@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Changed:
+
+- `UNMETERED_SPENDING_ENTRYPOINTS` grows from 7 to 19 names, so `unmeteredSpendingEntrypoints(scope)` reports more entries. Added: the `safe_transfer`, `safe_batch_transfer_from`, `batch_transfer_from`, `transfer_and_call`, `transfer_from_and_call` and `approve_and_call` families, each in snake case and camel case. The SDK does not throw for these names. The keychain refuses them in a session outside a reviewed preset; see [Token calls outside a preset](../docs/guide/sessions.md#token-calls-outside-a-preset).
+
 ## 0.3.0 (2026-12-21)
 
 Added:

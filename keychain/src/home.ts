@@ -21,6 +21,7 @@ import { isSameOwner, type Signing } from './owner';
 import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcceptance, starknetWallets } from './wallets';
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight, type GuardianState } from './guardians';
 import { loadSessions, registryFor } from './sessions';
+import { isUnmetered, uncoveredWarning } from './token-calls';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { movingSection } from './migration';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
@@ -70,6 +71,7 @@ async function sessionsSection(page: HomeAccount, resume: Resume): Promise<Node[
       const reviewed = presetForOrigin(presets, session.origin, record.chainId);
       if (reviewed) box.append(el('p', `Reviewed by Kamui: ${reviewed.preset.name}.`, 'note'));
       box.append(...scopeNodes(session.calls, reviewed?.chain ?? null));
+      for (const call of session.calls.filter(isUnmetered)) box.append(el('p', uncoveredWarning({ call, why: 'unmetered' }), 'warn'));
     }
     if (session.scopeEntries !== session.calls.length) {
       box.append(

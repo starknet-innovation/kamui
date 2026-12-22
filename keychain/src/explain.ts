@@ -492,6 +492,11 @@ export function explainProblem(problem: string): string {
   if ((match = /^session: '(.+)' can never be called by a session$/.exec(problem))) return `The site asked to call '${match[1]}', which a session may never do.`;
   if (/^session: a session can never call the account itself$/.test(problem)) return 'The site asked for a session that acts on your account itself, which a session may never do.';
   if ((match = /^no spending limit for (\S+) on (0x[0-9a-fA-F]+)$/.exec(problem))) return `The site set no spending limit for ${match[1]} on the token ${short(match[2]!)}. Kamui approves a token call only with a limit.`;
+  if ((match = /^no spending limit covers (\S+) on (0x[0-9a-fA-F]+)(, which is not a fungible token)?: /.exec(problem))) {
+    const which = match[3] ? ', which is not a token Kamui can set a limit for' : '';
+    return `The site asked to call '${match[1]}' on ${short(match[2]!)}${which}, without asking you each time. No spending limit protects you there. The site can ask you to approve it one transaction at a time instead.`;
+  }
+  if ((match = /^could not check that (0x[0-9a-fA-F]+) is a fungible token, /.exec(problem))) return `Kamui could not check that ${short(match[1]!)} is a token a spending limit works on. Reload this page to try again.`;
   if ((match = /^the keychain has no preset named "(.+)"$/.exec(problem))) return `The site asked for a description reviewed by Kamui ("${match[1]}") that this site does not have. Nothing was approved; tell the site.`;
   if ((match = /^the preset "(.+)" is not for (.+)$/.exec(problem))) return `The reviewed description "${match[1]}" the site asked for was not made for ${match[2]}. Nothing was approved; tell the site.`;
   if ((match = /^this session key already belongs to a session approved for (.+)$/.exec(problem))) return `This session was first approved for ${match[1]}, so only that site may renew it.`;

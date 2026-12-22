@@ -17,12 +17,14 @@ const connect: ConnectRequest = {
   },
 };
 const lookUpTokens = async () => (address: string) => ({ status: 'unknown' as const, address });
+const tokenKind = async () => 'fungible' as const;
 
 test('a session is recorded only after the account shows the submitted key', async () => {
   const events: string[] = [];
   let visible = false;
   const deps: Parameters<typeof sessionApproval>[3] = {
     lookUpTokens,
+    tokenKind,
     readSession: async (key) => {
       events.push('read ' + key);
       return { exists: visible };
@@ -57,6 +59,7 @@ test('a renewal for a different origin cannot be approved', async () => {
     {},
     {
       lookUpTokens,
+      tokenKind,
       readSession: async () => ({ exists: true }),
       recordedOrigin: async () => 'https://original.example',
       submit: unexpected,

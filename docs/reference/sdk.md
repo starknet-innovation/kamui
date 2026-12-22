@@ -84,7 +84,7 @@ Which answer the app is waiting for. Call it before `finishConnect`/`finishExecu
 
 ### `unmeteredSpendingEntrypoints(scope): ScopedCall[]`
 
-The entries of a session scope whose entry point is one of `UNMETERED_SPENDING_ENTRYPOINTS` (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [Entry points a limit does not meter](/guide/sessions#finding-the-entries-no-limit-meters).
+The entries of a session scope whose entry point is one of [`UNMETERED_SPENDING_ENTRYPOINTS`](#constants): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. The SDK does not throw for them; the keychain refuses them [outside a reviewed preset](/guide/sessions#token-calls-outside-a-preset). For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [Entry points a limit does not meter](/guide/sessions#finding-the-entries-no-limit-meters).
 
 ## Sending
 
@@ -401,7 +401,7 @@ Symbol and exact amounts for display. The symbol and decimals are read from the 
 | `MAX_EXECUTE_CALLDATA` | `100` |
 | `MAX_SESSION_SCOPE_ENTRIES` | `64` |
 | `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance`: what a spending limit counts on chain |
-| `UNMETERED_SPENDING_ENTRYPOINTS` | `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`: token calls no limit counts |
+| `UNMETERED_SPENDING_ENTRYPOINTS` | `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`, `safe_transfer`, `safeTransfer`, `safe_batch_transfer_from`, `safeBatchTransferFrom`, `batch_transfer_from`, `batchTransferFrom`, `transfer_and_call`, `transferAndCall`, `transfer_from_and_call`, `transferFromAndCall`, `approve_and_call`, `approveAndCall`: token calls no limit counts |
 | `DEFAULT_SESSION_CALL_VALID_FOR` | `600` seconds: how long a session call signed now stays valid, unless `sessionCall` is told otherwise |
 | `MAX_PEPPER` | `2^250 - 1`: the largest pepper the service can return; `fetchPepper` and the recovery file parsers refuse more |
 | `MAX_OWNERS` | `5` |

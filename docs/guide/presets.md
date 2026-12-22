@@ -2,11 +2,11 @@
 
 A preset is a reviewed description of what your app asks a session for: your contracts and functions on each network, in words the user can read, and which of those calls your sponsorship pays for. It lives as one JSON file in the Kamui repository, [`presets/<id>.json`](https://github.com/starknet-innovation/kamui/tree/main/presets), and ships with the keychain and the backend.
 
-The user still approves every session. A preset changes what the approval screen can say and what `/sponsor` pays for, not whether approval happens.
+The user still approves every session. A preset changes what the approval screen can say, what `/sponsor` pays for, and whether a session may include [token calls no spending limit covers](/guide/sessions#token-calls-outside-a-preset). It does not change whether approval happens.
 
 ## What the user sees
 
-Without a preset, the approval screen lists shortened contract addresses and raw entry point names. With one, it shows your contracts and functions by their names and descriptions, marked as reviewed, with the addresses and entry points still visible. The account page lists the session the same way afterwards.
+Without a preset, the approval screen lists shortened contract addresses and raw entry point names. With one, it shows your contracts and functions by their names and descriptions, marked as reviewed, with the addresses and entry points still visible. If the preset includes a token call no spending limit covers, the screen warns about it. The account page lists the session the same way afterwards.
 
 ## Naming your preset
 
@@ -25,6 +25,8 @@ The keychain looks the preset up for the origin that sent the request and the ne
 | Names a preset that does not list the origin | Refuses the request: `refused by the keychain: the preset "<id>" is not for <origin>`. |
 | Names no preset | As before. |
 
+Whenever the request's own `calls` and `limits` are used, the keychain refuses [token calls no spending limit covers](/guide/sessions#token-calls-outside-a-preset).
+
 A keychain released before presets ignores the field and uses the request's `calls`, so send them too if you need to work against one. The SDK refuses a request with neither.
 
 ## Sponsorship
@@ -39,6 +41,7 @@ Open a pull request that adds `presets/<id>.json`. The format, the rules it is c
 - `origins` are bare origins your app runs on. A loopback `http://localhost:<port>` origin is accepted for development if the reviewer agrees; the preset never applies to an origin it does not list.
 - Each network lists contracts, each with `address`, `name`, `description` and `methods`; each method has `entrypoint`, `name`, `description` and an optional `sponsored` flag.
 - A token call (`transfer`, `approve`, `increase_allowance`, `increaseAllowance`) needs a spending limit for that token in `limits`, as in any request.
+- A [token call no limit covers](/guide/sessions#token-calls-outside-a-preset) is allowed, but call it out in the pull request and say why the app needs it in a session.
 - Names are at most 60 characters, descriptions at most 200. They are shown to users as written.
 
-A preset is validated in CI with the same rules the keychain applies to a request, and reviewed by a keychain maintainer who is not its author. To withdraw it, delete the file in a pull request. Sessions already approved keep working until they expire or are revoked; only the names and the sponsorship stop.
+A preset is validated in CI with the SDK's session rules, and reviewed by a keychain maintainer who is not its author. To withdraw it, delete the file in a pull request. Sessions already approved keep working until they expire or are revoked; only the names and the sponsorship stop.

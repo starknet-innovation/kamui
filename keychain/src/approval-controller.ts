@@ -20,6 +20,7 @@ import {
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
+import { uncoveredProblem, uncoveredTokenCalls, type TokenKind } from './token-calls';
 import type { lookUpTokens } from './tokens';
 
 /**
@@ -35,6 +36,7 @@ export type SendOnce = (
 
 type SessionDependencies = {
   lookUpTokens: typeof lookUpTokens;
+  tokenKind(address: string): Promise<TokenKind>;
   readSession(key: string): Promise<{ exists: boolean }>;
   recordedOrigin(key: string): Promise<string | null>;
   recordSession(session: RegistrySession): Promise<void>;
@@ -58,6 +60,10 @@ export async function sessionApproval(
   const problems = sessionProblems(record.account, session);
   if (resolution?.status === 'unknown') problems.unshift(`the keychain has no preset named "${request.preset}"`);
   if (resolution?.status === 'origin') problems.unshift(`the preset "${request.preset}" is not for ${origin}`);
+  // Token calls no spending limit protects. Only a reviewed preset may list one, and the screen
+  // then warns about it; `override` and a preset without this network are not reviewed.
+  const uncovered = await uncoveredTokenCalls(session.calls, deps.tokenKind);
+  if (!reviewed) problems.push(...uncovered.map(uncoveredProblem));
   const { params, limits } = sessionFromWire(session);
   const tokenOf = await deps.lookUpTokens(limits.map((limit) => limit.token));
 
@@ -88,7 +94,7 @@ export async function sessionApproval(
       ...(reviewed ? { calls: session.calls } : {}),
     };
   }
-  return { origin, resolution, reviewed, session, problems, limits, tokenOf, renewal, approvedFor, approve };
+  return { origin, resolution, reviewed, session, problems, uncovered, limits, tokenOf, renewal, approvedFor, approve };
 }
 
 /**

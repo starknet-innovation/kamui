@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../presets/schema.json",
+  "id": "nft-game",
+  "name": "NFT Game",
+  "description": "A reviewed preset with a call no spending limit covers.",
+  "origins": [
+    "http://localhost:5194"
+  ],
+  "chains": {
+    "SN_SEPOLIA": {
+      "contracts": [
+        {
+          "address": "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "name": "Game items",
+          "methods": [
+            {
+              "entrypoint": "transfer_from",
+              "name": "Trade an item",
+              "description": "Moves an item between players."
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -29,6 +29,11 @@ file is taken from the docs' type-checked snippets; prefer those files over memo
 - **The account enforces the session on chain.** Scope, expiry, call count and spending limits
   are checked by the account contract, not by Kamui's servers. A call outside the session is
   refused by the account whoever submits it.
+- **Some token calls cannot be in a session.** Without a reviewed preset, the keychain refuses a
+  scope with a token call no spending limit covers (`transfer_from`, `permit`, NFT approvals and
+  transfers, and others), and returns `refused by the keychain: ...`. The SDK does not throw
+  first. Use a one-off approval (step 6) for these calls. The rule is in the Sessions page,
+  "Token calls outside a preset".
 - **Sponsorship needs your server.** The app key is public; the sponsor token is private and
   only your server holds it. Kamui approves apps, not users: your route decides who may spend
   your budget.

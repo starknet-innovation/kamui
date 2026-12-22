@@ -20,6 +20,7 @@ import { scopeNodes } from './presets';
 import { answer, refusalLink } from './request';
 import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
 import { denialFor, reconcileSubmissions, sendOnce, signForSite, type RequestIdentity } from './submissions';
+import { readTokenKind, uncoveredWarning } from './token-calls';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { localTime, localTimeWithZone, plural, relative } from './time';
 import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
@@ -113,9 +114,10 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   status('Reading the request…');
   const reader = new KamuiReader(provider, record.account);
   const submissionRequest = { ...request, kind: 'connect' as const };
-  const { origin, resolution, reviewed, session, problems, limits, tokenOf, renewal, approvedFor, approve: submit } =
+  const { origin, resolution, reviewed, session, problems, uncovered, limits, tokenOf, renewal, approvedFor, approve: submit } =
     await sessionApproval(request, record, presets, {
       lookUpTokens,
+      tokenKind: (address) => readTokenKind(provider, address),
       readSession: (key) => reader.session(key),
       recordedOrigin: (key) => recordedOrigin(signing, record, key),
       recordSession: (session) => recordSession(signing, record, session),
@@ -154,6 +156,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
           ? [el('p', 'This site asked for more than Kamui reviewed for it. What follows is unverified.', 'warn')]
           : []),
     ...scopeNodes(session.calls, reviewed?.chain ?? null),
+    ...(reviewed ? uncovered.map((entry) => el('p', uncoveredWarning(entry), 'warn')) : []),
     el('h2', 'Limits'),
     table([], limitRows(session.validUntil, session.maxCalls, BigInt(session.maxFeePerTx))),
   ];
