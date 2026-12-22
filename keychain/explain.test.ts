@@ -67,3 +67,10 @@ test('a sign-in that timed out says whether to wait or to sign in again', () => 
     "Kamui's account lookup did not answer in time. Nothing was changed. Sign in again. If you have a recovery file, choose it on the sign-in page and sign in again.",
   );
 });
+
+test('a sign-in proof that Starknet refused says the problem may be on our side', () => {
+  const { title } = explain(new KamuiServiceError('recovery', 'RECOVERY_INVALID_PROOF', 400, {}));
+  expect(title).toBe(
+    "Starknet did not accept Kamui's check of your sign-in, so this device was not added. The problem may be on Kamui's side: if signing in again fails too, try later.",
+  );
+});
