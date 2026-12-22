@@ -91,9 +91,24 @@ if (!prepared) {
 }
 ```
 
-Prepare one call at a time per connection: two `sessionCall`s running at once get the same nonce, and the second transaction is refused. A call you prepared and never sent leaves its nonce free; `sessionCall` finds such leftovers once the rest of the range is used, at the cost of one read per nonce, once.
+Prepare one call at a time per connection (you can send them [at once](#sending-several-calls-at-once)): two `sessionCall`s running at once get the same nonce, and the second transaction is refused. A call you prepared and never sent leaves its nonce free; `sessionCall` finds such leftovers once the rest of the range is used, at the cost of one read per nonce, once.
 
 When the range is used up, `sessionCall` returns `null`.
+
+### Sending several calls at once
+
+The account accepts a session's nonces in any order, so calls do not have to wait for each other. `KamuiWallet.execute` picks the nonce and signs one call at a time, in the order you call it, and does not wait for one send to be answered before the next. With `sessionCall`, do the same: `await` each `sessionCall`, then send without waiting.
+
+- **Order is not guaranteed.** Calls in flight together can overtake each other. If one depends on another, put both in one `execute` (a multicall: they run in order, and all or none take effect), or wait until the first transaction is confirmed (`provider.waitForTransaction`) before you send the second. The hash alone is not enough.
+- **Two tabs can still collide.** `KamuiWallet` keeps calls apart within one page. Two tabs that share a session can sign the same nonce; the account accepts one of the two calls, and Kamui's backend refuses the other with `SPONSOR_NONCE_IN_FLIGHT` or `SPONSOR_NONCE_USED`.
+- **Rate limits count each call.** A burst can reach the sponsor route's limit (`RATE_LIMITED`, see [Errors](/reference/errors#the-request)), or your own route's. A multicall is one request.
+
+What `KamuiWallet` does with the nonce of a call that failed:
+
+- **The sponsor refused it**, with a code that means nothing was sent (`RATE_LIMITED`, `FUNDING_CAP`, `REVERTED`, ...): the next call uses the nonce.
+- **The outcome is unknown** (`NETWORK`, `RPC_ERROR`, `PAYMASTER_SUBMISSION_UNCERTAIN`, a code the SDK does not know, or an error from your own `sponsor` function that is not a `KamuiSponsorError`): the nonce stays reserved, because the signed call may still land. It is used again at the end of the range, once the account reports it free and a block is past the call's `executeBefore`.
+
+When the last nonces of the session are all in flight, `execute` waits for those sends. It throws `SESSION_EXHAUSTED` if none of them gives its nonce back. If some of them may still land, the wallet looks again on the next `execute`.
 
 ## How long a signed call stays valid
 

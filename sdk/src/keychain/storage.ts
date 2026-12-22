@@ -20,9 +20,10 @@ export type Connection = {
     /**
      * Where `sessionCall` got to in the session's sponsored nonces, so the next call does not
      * search again. Only a hint: it is dropped when the account's nonce base no longer matches,
-     * which is what happens when the session is renewed.
+     * which is what happens when the session is renewed. `unsettled` is `KamuiWallet`'s: the calls
+     * it signed and has no clear answer for, as `[offset, executeBefore]`.
      */
-    nonces?: { base: string; next: number; exhausted?: boolean };
+    nonces?: { base: string; next: number; exhausted?: boolean; unsettled?: [offset: number, executeBefore: number][] };
   };
 };
 

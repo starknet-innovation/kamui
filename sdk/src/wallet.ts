@@ -24,14 +24,13 @@ import {
   isConnectionAlive,
   loadConnection,
   pendingRequestKind,
-  saveConnection,
-  sessionCall,
   sponsor,
   type ConnectOptions,
   type Connection,
   type ExecuteApproval,
   type KeyValueStore,
 } from './keychain.js';
+import { sessionSends } from './keychain/sends.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
 import type { SessionWindowOptions } from './outside.js';
 import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
@@ -53,7 +52,7 @@ export type KamuiWalletErrorCode =
   | 'NOT_CONNECTED'
   /** A call is not one the session was approved for. `error.calls` lists them. */
   | 'OUT_OF_SCOPE'
-  /** The session has used all its `maxCalls` sponsored calls. Connect again for a new one. */
+  /** The session has no sponsored call left: all `maxCalls` are used, or the last ones may still land. Renew it. */
   | 'SESSION_EXHAUSTED'
   /** The session is past its `validUntil`. Connect again for a new one. */
   | 'SESSION_EXPIRED'
@@ -176,8 +175,6 @@ export class KamuiWallet {
   private ended: SessionEnd | null = null;
   /** Each active `watch`: how to move it onto another connection, and how to cancel it. */
   private readonly watches = new Map<(connection: Connection) => void, () => void>();
-  /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
-  private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
 
   constructor(options: KamuiWalletOptions) {
@@ -449,6 +446,12 @@ export class KamuiWallet {
    * (`OUT_OF_SCOPE`), when the session has expired (`SESSION_EXPIRED`) or when it has used all
    * its sponsored calls (`SESSION_EXHAUSTED`).
    *
+   * Sponsored calls are signed in the order of the calls to `execute` and sent without waiting for
+   * each other, so they can land in another order. A nonce the sponsor refused is used again by
+   * the next call; after a failure that leaves the outcome open (`NETWORK`, `RPC_ERROR`, any error
+   * that is not a known `KamuiSponsorError` refusal) it stays reserved until the signed call has
+   * landed or can no longer land.
+   *
    * A sponsored call is valid for 600 seconds from signing (or until the session's `validUntil`,
    * if sooner) and for any caller; `window` (or the wallet's `window` option) changes that. The
    * self-paid path signs a regular transaction, which has no such window.
@@ -481,33 +484,28 @@ export class KamuiWallet {
       return { transaction_hash };
     }
 
-    const send = async () => {
-      // `sessionCall` keeps its place on the connection, tied to the session's nonce base: a
-      // renewed session has another base, so a place kept from before the renewal is not used.
-      const prepared = await sessionCall(connection, list, provider, { ...this.options.window, ...window });
-      if (!prepared) {
-        saveConnection(connection, this.store);
-        throw new KamuiWalletError(
-          'SESSION_EXHAUSTED',
-          `kamui: this session has used all its ${connection.session.maxCalls} calls: renew it (renew()) or connect again`,
-        );
-      }
-      try {
-        const transaction_hash = typeof route === 'string' ? await sponsor(route, prepared.call) : await route(prepared.call);
-        return { transaction_hash };
-      } catch (error) {
-        // If sending fails the nonce is still free: the next call starts on it again. If it was
-        // spent after all (a lost answer), the account says so and the search moves past it.
-        const nonces = connection.session.nonces;
-        if (nonces && nonces.next === prepared.offset + 1) nonces.next = prepared.offset;
-        throw error;
-      } finally {
-        saveConnection(connection, this.store);
-      }
-    };
-    const result = this.queue.then(send, send);
-    this.queue = result.catch(() => {});
-    return result;
+    // Only choosing the nonce and signing goes one call at a time; the sends overlap.
+    const prepared = await sessionSends(connection, this.store).prepare(connection, list, provider, { ...this.options.window, ...window });
+    if (prepared === 'used-up') {
+      throw new KamuiWalletError(
+        'SESSION_EXHAUSTED',
+        `kamui: this session has used all its ${connection.session.maxCalls} calls: renew it (renew()) or connect again`,
+      );
+    }
+    if (prepared === 'held') {
+      throw new KamuiWalletError(
+        'SESSION_EXHAUSTED',
+        `kamui: the last of this session's ${connection.session.maxCalls} calls were sent and may still land: renew it (renew()), or try again later in case one did not`,
+      );
+    }
+    try {
+      const transaction_hash = typeof route === 'string' ? await sponsor(route, prepared.call) : await route(prepared.call);
+      prepared.settle();
+      return { transaction_hash };
+    } catch (error) {
+      prepared.settle(error ?? new Error('the sponsor failed'));
+      throw error;
+    }
   }
 
   /**

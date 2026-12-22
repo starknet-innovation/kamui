@@ -4,6 +4,10 @@
 
 Changed:
 
+- `KamuiWallet.execute` no longer waits for one sponsored call to be answered before it sends the next: only the nonce choice and the signature go one at a time. **Calls started together can now land in another order.** Put calls that depend on each other in one `execute`, or wait for the first to be confirmed; see [Sending several calls at once](../docs/guide/sessions.md#sending-several-calls-at-once).
+- After a failed send whose outcome is unknown (`NETWORK`, `RPC_ERROR`, any error from a `sponsor` function that is not a `KamuiSponsorError` with a known refusal), `KamuiWallet` keeps the nonce reserved until the signed call has landed or expired. It used to sign the next call with the same nonce. A nonce the sponsor refused is still used by the next call. `connection.session.nonces` has a new optional field, `unsettled`, for the calls without a clear answer.
+- `KamuiWallet` throws `SESSION_EXHAUSTED`, without marking the session as used up, while its last calls may still land.
+- `KamuiWallet` stores the nonce place before it sends a call instead of after, and writes only that place into the stored connection, so a late answer cannot overwrite a renewed session. A store that cannot be written no longer makes `execute` fail.
 - `UNMETERED_SPENDING_ENTRYPOINTS` grows from 7 to 19 names, so `unmeteredSpendingEntrypoints(scope)` reports more entries. Added: the `safe_transfer`, `safe_batch_transfer_from`, `batch_transfer_from`, `transfer_and_call`, `transfer_from_and_call` and `approve_and_call` families, each in snake case and camel case. The SDK does not throw for these names. The keychain refuses them in a session outside a reviewed preset; see [Token calls outside a preset](../docs/guide/sessions.md#token-calls-outside-a-preset).
 
 ## 0.3.0 (2026-12-21)

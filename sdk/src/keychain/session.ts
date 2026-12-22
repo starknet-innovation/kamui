@@ -47,7 +47,7 @@ export async function sessionCall(
   const base = await reader.sessionNonceBase(session.publicKey);
   const known = session.nonces && sameFelt(session.nonces.base, base) ? session.nonces : undefined;
   const remember = (next: number, exhausted?: boolean) => {
-    session.nonces = { base, next, ...(exhausted ? { exhausted } : {}) };
+    session.nonces = { base, next, ...(exhausted ? { exhausted } : {}), ...(known?.unsettled ? { unsettled: known.unsettled } : {}) };
     if (store) saveConnection(connection, store);
   };
 

@@ -90,7 +90,7 @@ A session is not the whole account. The wallet refuses, **before anything is sig
 | `code` | When | What to do |
 |---|---|---|
 | `OUT_OF_SCOPE` | A call is not one of the session's `calls`. `error.calls` lists them. | Ask for it in `session`, or [have it approved in the keychain](#calls-outside-the-session). |
-| `SESSION_EXHAUSTED` | All `maxCalls` sponsored calls are used. | `wallet.wallet.renew()`, or disconnect and connect again. |
+| `SESSION_EXHAUSTED` | All `maxCalls` sponsored calls are used, or [the last ones may still land](/guide/sessions#sending-several-calls-at-once). | `wallet.wallet.renew()`, or disconnect and connect again. |
 | `SESSION_EXPIRED` | The session is past `validUntil`. | Same. |
 | `NOT_CONNECTED` | There is no session. | Connect. |
 | `UNSUPPORTED` | `useSwitchChain` to another chain, a message whose domain names another chain, `useDeclareContract`, `useWatchAsset`, `useAddChain` and the STRK20 hooks. | A session cannot do these. |

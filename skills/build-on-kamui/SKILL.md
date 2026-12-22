@@ -97,6 +97,8 @@ if (!prepared) {
 ```
 
    Several calls may be in flight at once; prepare them in order and send without waiting.
+   `KamuiWallet.execute` does this itself. Calls in flight can overtake each other: put calls
+   that depend on each other in one multicall, or wait for the first to be confirmed.
 
 4. Use `watchSession` to disable session actions and show a reason when the session ends.
    For shared `localStorage`, copy `docs/snippets/browser/watch-session.ts`. Another tab

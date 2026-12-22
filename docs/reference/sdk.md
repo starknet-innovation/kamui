@@ -24,7 +24,7 @@ type Connection = {
     maxCalls: number;
     /** The scope the session covers: what was asked for, or the preset's scope when one applied. Absent on a connection stored by an older SDK. */
     calls?: { to: string; entrypoint: string }[];
-    nonces?: { base: string; next: number; exhausted?: boolean }; // kept by sessionCall
+    nonces?: { base: string; next: number; exhausted?: boolean; unsettled?: [offset: number, executeBefore: number][] }; // kept by sessionCall and KamuiWallet
   };
 };
 ```
@@ -178,7 +178,7 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 | `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise, in redirect mode, navigates to the keychain and never settles; in popup mode, settles with the keychain's answer. |
 | `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
 | `disconnect(): void` | Forgets the session key and emits `accountsChanged` with `[]`. |
-| `execute(calls, window?): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. A sponsored call is valid for 600 seconds (capped at the session's `validUntil`) for any caller; `window` takes `sessionCall`'s `validFor`, `executeBefore`, `executeAfter` and `caller`, on top of the wallet's `window` option. |
+| `execute(calls, window?): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are signed in order and sent without waiting for each other, so they can land in another order: see [Sending several calls at once](/guide/sessions#sending-several-calls-at-once). The place in the session's nonces is kept on the connection and in `store`. A sponsored call is valid for 600 seconds (capped at the session's `validUntil`) for any caller; `window` takes `sessionCall`'s `validFor`, `executeBefore`, `executeAfter` and `caller`, on top of the wallet's `window` option. |
 | `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
 | `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. With a `sponsor`, the keychain hands the signed transaction back and the wallet sends it through `sponsor`; without one, the keychain sends it. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then sends it and fills `lastApproved`. In popup mode it settles with the hash. |

@@ -59,6 +59,8 @@ export function fakeNode(over: { maxCalls?: number } = {}) {
     maxCalls: over.maxCalls ?? 3,
     /** The chain's height, and the account's events by block, for a session watcher. */
     block: 100,
+    /** The latest block's timestamp. */
+    time: Math.floor(Date.now() / 1000),
     events: [] as { keys: string[]; data: string[]; block_number: number }[],
     /** The session's scope as `to:selector` felts (decimal), or null to allow every call. */
     scope: null as Set<string> | null,
@@ -67,6 +69,10 @@ export function fakeNode(over: { maxCalls?: number } = {}) {
     async getBlockNumber() {
       if (state.down) throw new Error('node unreachable');
       return state.block;
+    },
+    async getBlock() {
+      if (state.down) throw new Error('node unreachable');
+      return { timestamp: state.time };
     },
     async getEvents(filter: { from_block: { block_number: number }; to_block: { block_number: number } }) {
       if (state.down) throw new Error('node unreachable');

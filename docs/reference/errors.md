@@ -70,7 +70,7 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 |---|---|---|
 | `NOT_CONNECTED` | There is no session | Call `connect()` |
 | `OUT_OF_SCOPE` | A call is not one the session was approved for; `error.calls` lists them | Ask for it when connecting, or have it approved in the keychain (`approveInKeychain`) |
-| `SESSION_EXHAUSTED` | The session has used all its `maxCalls` sponsored calls | `renew()`, or connect again |
+| `SESSION_EXHAUSTED` | The session has no sponsored call left: all `maxCalls` are used, or [the last ones may still land](/guide/sessions#sending-several-calls-at-once) | `renew()`, or connect again |
 | `SESSION_EXPIRED` | The session is past its `validUntil` | Connect again |
 | `UNSUPPORTED` | A wallet request a session cannot serve: declaring, deploying, another chain, a message for another chain, `wallet_signTypedData` | Open the keychain for an owner signature, or pay for it yourself |
 

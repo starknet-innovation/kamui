@@ -2,7 +2,7 @@
 // load, and what it refuses to send. The page, the keychain and the node are faked in memory.
 import { describe, expect, test } from 'bun:test';
 import { hash, type TypedData } from 'starknet';
-import { KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, parseExecuteRequest, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
+import { KamuiSponsorError, KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, parseExecuteRequest, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
 import { ACCOUNT, APP, FUTURE, GAME, HANDED_BACK_NONCE, KEYCHAIN, SEPOLIA, TOKEN, TX, fakeNode, keychainAnswers, sessionRequest, signInMessage, world } from './wallet-helpers';
 
 const move = { contractAddress: GAME, entrypoint: 'move', calldata: [] };
@@ -224,14 +224,20 @@ describe('sending calls', () => {
     expect(relayed.map((r) => r.nonce)).toEqual([node.nonce(0), node.nonce(1), node.nonce(2)]);
   });
 
-  test('a nonce is not burned when the sponsor fails', async () => {
-    const { wallet, relayed, relayer, node } = await connected();
-    relayer.fail = true;
-    expect(wallet.execute(move)).rejects.toThrow('relayer down');
-    await Bun.sleep(5);
-    relayer.fail = false;
+  test('a nonce the sponsor refused is used by the next call', async () => {
+    let refuse = true;
+    const nonces: bigint[] = [];
+    const { wallet, node } = await connected({
+      sponsor: async (call) => {
+        nonces.push(BigInt((call.calldata as string[])[1]!));
+        if (refuse) throw new KamuiSponsorError('RATE_LIMITED', 429);
+        return TX;
+      },
+    });
+    await expect(wallet.execute(move)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    refuse = false;
     await wallet.execute(move);
-    expect(relayed.map((r) => r.nonce)).toEqual([node.nonce(0)]);
+    expect(nonces).toEqual([node.nonce(0), node.nonce(0)]);
   });
 
   test('a call outside the session is refused before anything is signed or sent', async () => {
