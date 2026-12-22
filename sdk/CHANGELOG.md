@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-22)
 
 Added:
 
-- `paymasterInvoke(call, chainId)`: what a SNIP-29 paymaster needs to pay for a signed `execute_from_outside_v2` call, so an app can pay through its own paymaster instead of Kamui's `/sponsor`. Its `transaction` goes to starknet.js's `PaymasterRpc.executeTransaction` as it is. See [Paying with your own paymaster](../docs/guide/sponsorship.md#paying-with-your-own-paymaster).
+- `paymasterInvoke(call, chainId)`: what a SNIP-29 paymaster needs to pay for a signed `execute_from_outside_v2` call, so an app can pay through its own paymaster instead of Kamui's `/sponsor`. Its `transaction` goes to starknet.js's `PaymasterRpc.executeTransaction` as it is. See [Paying with your own paymaster](../docs/guide/sponsorship.md#paying-with-your-own-paymaster). Tested against a fake paymaster so far, not a real one.
 - `parseOutsideExecution(calldata, options?)` and `decodeOutsideExecution(calldata, chainId, options?)`, the decoder under it, now shared with the backend, and `OutsideExecutionError` with a `code`.
 
 Changed:
@@ -28,7 +28,7 @@ Added:
 - One-off approvals the app sends itself: `beginExecute` and `executeWithPopup` take `send: 'app'`. The keychain then signs the transaction and hands it back unsent, and `finishExecute` returns `{ account, call }`, the owner-signed `execute_from_outside_v2` call for your own sponsor route, valid for ten minutes and accepted once by the account. Without `send` the answer is `{ transactionHash }` as before. `ExecuteApproval` is the type of either answer.
 - `KamuiWallet` asks for `send: 'app'` when it has a `sponsor`, and sends the handed-back call through it (`resume()` in redirect mode, `approveInKeychain` in popup mode). A call it could not send stays in `unsentApproval`, and `sendApproved()` sends the same call again.
 - `KamuiServiceError` (`service`, `code`, `status`, `detail`, `retryAfterMs`), thrown by the pepper service, recovery and registry clients; `KamuiSponsorError` extends it.
-- `deployedAccounts(classHashes, claims, pepper, provider)` and `findDeployedAccount(...)`: the user's deployed accounts across several account classes, current class first; `isContractNotFound(error)`.
+- `deployedAccounts(classHashes, claims, pepper, provider)` and `findDeployedAccount(...)`: the user's deployed accounts across several account classes, current class first.
 - `SPONSOR_ERRORS` describes the new backend codes: `SPONSOR_NONCE_IN_FLIGHT`, `SPONSOR_NONCE_USED`, `SWEEP_TOKEN`, `SWEEP_RECIPIENT`, `SWEEP_RECIPIENT_NOT_DEPLOYED`, `SWEEP_FROM_CURRENT_CLASS`, `WALLET_SESSION_TOO_LONG`, `WALLET_SESSION_TOO_MANY_CALLS`, `WALLET_SESSION_FEE_TOO_HIGH`.
 
 Changed:
