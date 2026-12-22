@@ -140,7 +140,7 @@ jobs:
           bun-version: 1.4.4
 
       # The cache only saves the download: prover-assets.ts still checks the size and SHA-256
-      # of every file against keychain/prover/manifest.json and refetches anything mismatched.
+      # of every file against its release's manifest.json and refetches anything mismatched.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.prover_assets
         with:
@@ -149,7 +149,7 @@ jobs:
           key: prover-wasm-${{ hashFiles('keychain/prover/**/manifest.json') }}
 
       # The two Wasm modules are too large for git. This downloads them from the prover release
-      # that keychain/prover/manifest.json pins and refuses anything whose size or SHA-256 does
+      # that each manifest.json under keychain/prover pins and refuses anything whose size or SHA-256 does
       # not match, which is the same check the image build then repeats with --check.
       - name: Fetch pinned prover assets
         if: matrix.prover_assets

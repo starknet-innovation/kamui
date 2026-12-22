@@ -2,7 +2,7 @@
 import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
-import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, type ClientProver } from '../../sdk/src';
+import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
 
 /**
  * What each pinned release makes: the circuit its proofs start with, and the prover module the
@@ -10,6 +10,7 @@ import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, 
  */
 export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: { bytes: number; sha256: string } }> = {
   'v1.1.2': { header: V2_HEADER, wasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } },
+  'v2.0.0': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69461373, sha256: '06a75c9c7b45fcdaebf46bbb5a2bcf8f99f1e6202d34b061e83657c7d4351116' } },
 };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
@@ -193,7 +194,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the verifier (about 98 MiB on first use)…');
+        args.onStatus('Loading the verifier (about 100 MB on first use)…');
         controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
       });
       check();

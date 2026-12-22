@@ -148,7 +148,7 @@ if (production) void (async () => {
 const proverFiles = new Map<string, Uint8Array>();
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
-// the assets are never served, so neither the manifest nor any asset is read (no ~98 MiB held,
+// the assets are never served, so neither the manifest nor any asset is read (no ~100 MB held,
 // and a missing manifest does not block startup). Only the chosen release is read and served.
 let proverReady = chain.browserProving;
 if (chain.browserProving) {
