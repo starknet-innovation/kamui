@@ -49,6 +49,18 @@ test('the prover still refuses to start in a browser that cannot make the proof,
   expect(sends).toEqual([]);
 });
 
+test('while the prover loads, the page says how much it downloads', async ({ page, context }) => {
+  const world = newWorld();
+  await installFakes(context, world);
+  await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: 'export class PublicRunController { start(){} cancel(){} }' }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page.locator('#status')).toHaveText('Loading the verifier (about 100 MB on first use)…');
+  expect(world.recoverRequests).toHaveLength(0);
+});
+
 test('cancelling a running prover never submits a proof or starts server proving', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
