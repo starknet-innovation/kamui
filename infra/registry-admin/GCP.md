@@ -67,7 +67,7 @@ Every command now takes an explicit `--network sepolia|mainnet`. A `kamui.kms-op
 
 ## 3. Role handoff (manual, out of scope here)
 
-Moving `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` from one admin account to another is a **separate, manual, reviewed on-chain step** performed by operators: deploy the new account, grant both roles to it, prove the new account can act, then renounce the old roles while the old signer still works. Nothing in this tooling performs or automates that handoff. Do not retire the old key until the handoff is confirmed on-chain.
+Moving `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` from one admin account to another is a **separate, manual, reviewed on-chain step** performed by operators: deploy the new account, grant both roles to it (the holder is the governance account since C2, so this is governance's step), prove the new account can act, then renounce the old roles while the old signer still works. Nothing in this tooling performs or automates that handoff. Do not retire the old key until the handoff is confirmed on-chain.
 
 ## Tests
 

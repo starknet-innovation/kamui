@@ -5,14 +5,14 @@ Errors reach your app in five ways.
 1. The keychain answers a request with `{ ok: false, error }`, and `finishConnect`, `finishExecute` and `finishSignMessage` throw it as `Error('keychain: <reason>')`.
 2. Popup mode fails to get an answer at all: a `KeychainPopupError` with a `code`.
 3. A wallet connector refuses before anything is signed: a `KamuiWalletError` with a `code`.
-4. The sponsor route refuses or fails. The unreleased SDK throws a `KamuiSponsorError` with a `code`, a `status` and, when the backend sent one, `retryAfterMs`.
-5. Recovery, pepper lookup and the session registry report service failures through `KamuiServiceError` in the unreleased SDK.
+4. The sponsor route refuses or fails. Since 0.3.0 the SDK throws a `KamuiSponsorError` with a `code`, a `status` and, when the backend sent one, `retryAfterMs`.
+5. Recovery, pepper lookup and the session registry report service failures through `KamuiServiceError`, since SDK 0.3.0.
 
 The backend answers every refusal as `{ "error": "CODE" }` with an HTTP status, and nothing else: no free text, except the contract's own reason after `REVERTED: ` and the pepper service's code after `PEPPER_SERVICE: `. The tables below are checked against the backend source by a test (`services/backend/src/errors-documented.test.ts`): every code the backend can answer is here, and every code here exists.
 
 ## Service errors
 
-In the unreleased SDK, check `error instanceof KamuiServiceError` and branch on `error.service` and `error.code`. Existing message prefixes and recovery advice remain available in `message`. `KamuiSponsorError` extends this class and keeps its existing constructor and name.
+Since SDK 0.3.0, check `error instanceof KamuiServiceError` and branch on `error.service` and `error.code`. Existing message prefixes and recovery advice remain available in `message`. `KamuiSponsorError` extends this class and keeps its existing constructor and name.
 
 - `service` is `sponsor`, `recovery`, `pepper` or `registry`.
 - `code` is the part of the service's error before the first colon. For `PEPPER_SERVICE: BAD_JWT`, the code is `PEPPER_SERVICE` and `detail` is `BAD_JWT`. An HTTP refusal without a code uses `HTTP_ERROR`.
@@ -47,7 +47,7 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 |---|---|
 | `cannot tell which site sent this request` | Your page sent no referrer. Remove `no-referrer` policies; navigate with `location.assign` from your page |
 | `this request was not sent by the site it names` | The page that navigated is on a different origin than `redirectUri` |
-| `the redirect address must be https` | Use HTTPS, or `http://localhost` in development |
+| `the redirect address must be https` | Use HTTPS, or `http:` on a loopback host in development |
 | `the redirect address must not have a fragment` | Remove `#…` from `redirectUri` |
 | `bad app name` | `appName` is longer than 60 characters |
 
@@ -76,7 +76,7 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 
 ## From the sponsor route
 
-The npm SDK at version 0.2.0 throws a plain error with the sponsor refusal in its message. The unreleased SDK adds `KamuiSponsorError` and `describeSponsorError`:
+Since SDK 0.3.0, `sponsor()` throws a `KamuiSponsorError`, and `describeSponsorError` explains its code. SDK 0.2.0 threw a plain error with the code in its message.
 
 | Field | |
 |---|---|
@@ -128,7 +128,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `ACCOUNT_NOT_DEPLOYED` | 400 | No contract at the address on this network | Connect again | no |
 | `WRONG_CLASS` | 400 | Deployed, but not a Kamui class this backend serves (the current class or one of its [legacy classes](/guide/account-classes)): another wallet, or a Kamui account from a deployment this backend does not know | Connect again with a Kamui account | no |
 | `SPONSOR_NONCE_USED` | 409 | The account reports the outside execution's nonce consumed (`is_valid_outside_execution_nonce` is false): an earlier send of it went through, or the session spent the nonce another way. Checked before the fee estimate | Do not send it again; read the account or the transaction instead, and sign a fresh call with the next nonce | no |
-| `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
+| `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true when the reason is `Kamui: invalid session`. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool, or the gateway did not acknowledge the send and the chain has no such transaction; either way nothing was sent and the nonce is free again. `retry-after: 1` | Send the same call again | no, released |
 | `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; released if the send was refused |
 | `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender. The operator should check its signer and account configuration | Retry later | no at the estimate; released if the send was refused |
@@ -181,7 +181,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `FUNDING_ALREADY_DEBITED` | 409 | This account and nonce were paid for before (the debit id is the nonce), and the send's outcome is unknown | yes |
 | `DURABLE_FUNDING_REQUIRED` | 503 | No durable funding ledger | no |
 | `WALLET_CHAIN_MISMATCH` | 503 | The node's chain id is not the configured one | no |
-| `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`; `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` no; others as on `/sponsor` |
+| `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`, except that only `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` and `SIGNED_FEE_BOUNDS_REQUIRED` no; the other two no at the estimate, yes when the send was refused |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds | no |
 | `WALLET_SUBMISSION_UNCERTAIN` | 502 | The relayer or paymaster answered without a valid hash, or the node failed after the debit | yes |
 | `RPC_ERROR` | 502 | A node failure before the debit | no |

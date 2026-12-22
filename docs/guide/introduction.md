@@ -35,7 +35,7 @@ Kamui is an embedded wallet for Starknet apps. Your users sign in with Google on
 
 ## The words Kamui shows your users
 
-The keychain and the reference game use one name per idea. Use the same names in your app, so a user who moves between your screens and the keychain reads one story. The same list, with the rules for a sentence a user reads, is in the [build-on-kamui skill](https://github.com/starknet-innovation/kamui/blob/main/skills/build-on-kamui/references/vocabulary.md) for coding agents.
+The keychain and the reference game use one name per idea. Use the same names in your app, so a user who moves between your screens and the keychain reads one story. The same words, with the rules for a sentence a user reads, is in the [build-on-kamui skill](https://github.com/starknet-innovation/kamui/blob/main/skills/build-on-kamui/references/vocabulary.md) for coding agents.
 
 | Idea | Shown to users as | Not as |
 |---|---|---|

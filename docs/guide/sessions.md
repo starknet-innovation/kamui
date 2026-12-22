@@ -45,7 +45,7 @@ The keychain refuses these requests whatever the user clicks:
 
 A spending limit is keyed by the session and one token, and the account checks it when the session calls **that token** with one of four functions: `transfer`, `approve`, `increase_allowance` or `increaseAllowance`. The amount in the call's second argument is counted against the per-call and per-window amounts. Nothing else is metered:
 
-- `transfer_from` and `transferFrom` on the token, and `permit`, are not counted.
+- `transfer_from`, `transferFrom` and `permit` on the token are not counted: listed in a scope, they let the session move whatever an allowance permits.
 - A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
 - NFT contracts: `approve(to, token_id)` and `transfer_from` on an ERC-721 are not spending calls; a limit set on an NFT contract bounds nothing.
 
@@ -53,7 +53,7 @@ So a limit bounds what the session itself moves out of the account through the t
 
 ### Finding the entries no limit meters
 
-On chain, a limit counts only `transfer`, `approve`, `increase_allowance` and `increaseAllowance` on the token it names (`is_spending_selector` in `contracts/src/session/spending.cairo`). A scope that lists `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from` or `safeTransferFrom` on a token lets the session move whatever an allowance permits with no limit. `unmeteredSpendingEntrypoints(scope)` lists those entries, so you can leave them out of the scope, or show them for what they are:
+`unmeteredSpendingEntrypoints(scope)` lists the entries of a scope that move or release tokens with no limit (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`), so you can leave them out, or show them for what they are:
 
 ```ts
 import { unmeteredSpendingEntrypoints } from '@starknetfoundation/kamui-sdk';
@@ -247,7 +247,7 @@ try {
 
 `checkSessionEnded` is local for an expired session and one read of the account otherwise. It cannot tell a revocation from a change of devices; `watchSession` can, because it sees the event.
 
-In the unreleased SDK, a refusal from the sponsor route is a `KamuiSponsorError`: `error.code` is `REVERTED` for the account's refusal, with the contract's reason in `error.detail` (`isSessionRefusal` is true when that reason is `Kamui: invalid session`), and `describeSponsorError(error.code).retry` says whether to send again, wait, or check the chain first. See [Errors](/reference/errors#from-the-sponsor-route).
+Since SDK 0.3.0, a refusal from the sponsor route is a `KamuiSponsorError`: `error.code` is `REVERTED` for the account's refusal, with the contract's reason in `error.detail` (`isSessionRefusal` is true when that reason is `Kamui: invalid session`), and `describeSponsorError(error.code).retry` says whether to send again, wait, or check the chain first. See [Errors](/reference/errors#from-the-sponsor-route).
 
 ### Watching the events yourself
 

@@ -107,7 +107,7 @@ A session lives on the keychain's chain. If that is not the first of your `chain
 
 ## When the session ends
 
-A session ends when it expires, when the user revokes it, and when they add or remove a device. While connected, the wallet [watches for that](/guide/sessions#when-a-session-ends) and announces it as a `change` event with no accounts: `useAccount` goes to `disconnected`, and `wallet.lastEnd` holds the reason (`expired`, `revoked`, `all-revoked`, `owners-changed`, `gone`).
+A session ends when it expires, when the user revokes it, and when they add or remove a device. While connected, the wallet [watches for that](/guide/sessions#when-a-session-ends) and announces it as a `change` event with no accounts: `useAccount` goes to `disconnected`, and `wallet.lastEnd` holds the reason (`expired`, `revoked`, `all-revoked`, `owners-changed`, `replaced`, `gone`).
 
 By default that is one read of the account's events every 30 seconds. Pass `watchSession` options to change it, or `false` to turn it off:
 
@@ -126,11 +126,11 @@ Both answer `wallet_getPermissions`, `wallet_requestAccounts`, `wallet_requestCh
 
 With another get-starknet 6 app, pass the `KamuiStandardWallet` wherever it takes extra wallets, or use it with starknet.js's `WalletAccountV6`. To have it listed without being passed, `registerKamuiStandardWallet(kamui)` announces it through wallet-standard discovery: it dispatches `wallet-standard:register-wallet` for the apps already listening and answers `wallet-standard:app-ready` from the ones that start later, the protocol of `@wallet-standard/wallet`'s `registerWallet`, without that dependency. Wallet pickers built for extensions expect `connect` to return rather than leave the page: in redirect mode it does not, so give the wallet `mode: 'popup'` for a picker, or test the picker you use.
 
-An app still on `@starknet-react/core` 5 lists Kamui with its `injected({ id: 'kamui' })` connector once `injectKamuiWallet(wallet)` has run: that connector reads `window.starknet_kamui` and speaks the wallet API above. starknet-react 5 asks for `starknet ^8` while the SDK asks for `starknet ^10`, so such an app carries both; the wallet object between them is plain JavaScript. This path is checked against get-starknet 4's own scan in the SDK's tests, not against starknet-react itself.
+An app still on `@starknet-react/core` 5 lists Kamui with its `injected({ id: 'kamui' })` connector once `injectKamuiWallet(wallet)` has run: that connector reads `window.starknet_kamui` and speaks the wallet API above. starknet-react 5 asks for `starknet ^8` while the SDK asks for `starknet ^11`, so such an app carries both; the wallet object between them is plain JavaScript. This path is checked against get-starknet 4's own scan in the SDK's tests, not against starknet-react itself.
 
 ## Coming from the starknet-react connector
 
-`@starknetfoundation/kamui-sdk/starknet-react` (`KamuiConnector`, for `@starknet-react/core` 5) is gone: starknet-react 5 asks for `starknet ^8`, which the SDK's `starknet` 10 does not satisfy. To move:
+`@starknetfoundation/kamui-sdk/starknet-react` (`KamuiConnector`, for `@starknet-react/core` 5) is gone: starknet-react 5 asks for `starknet ^8`, which the SDK's `starknet` 11 does not satisfy. To move:
 
 | Before | Now |
 |---|---|

@@ -69,8 +69,4 @@ Reading: an 8 GB Android phone can make the login proof in the browser, with no 
 
 ## Still required
 
-Run 11 proves the actual Kamui `prove_jwt` workload on the existing account in headed bundled Chromium 153.0.8010.12: 231,792 proof bytes, 117.34 s proving and 3,574,595,584 bytes Wasm linear memory. The recovery succeeded on Sepolia and the new owner survived reload. The earlier public balance artifact itself was not separately submitted or natively verified during this integration task.
-
-Still run first deployment, recovery-file/pepper-outage, expiry/failure and live lost-response/API-restart cases with V2. Broader device measurements, native browser crash investigation and the restored-tab pending-key mismatch also remain open. See the run record for scope and exact evidence.
-
-Installed-Chrome proving remains unresolved on this machine. Mobile, Safari and Firefox proving are unverified; UI tests and a memory64 feature probe are not availability guarantees. Hosting, security/privacy review and natural Safari storage expiry are still pending as described in [CLIENT_PROVING.md](CLIENT_PROVING.md) and the hosting review packet.
+The open items are listed once, in [CLIENT_PROVING.md](CLIENT_PROVING.md#remaining-acceptance-gates). Two come from the runs above and are not in that list: the native browser crash seen in the installed Chrome, and the restored-tab pending-key mismatch.

@@ -16,15 +16,18 @@ Read this before changing anything. It is for coding agents and for people new t
 | `presets/` | Reviewed session presets, one JSON per app | validated in CI |
 | `docs/` | The developer docs (VitePress) and their type-checked snippets | Bun |
 | `apps/demo-dapp/` | A small app that connects through the keychain | Bun |
+| `infra/registry-admin/` | Operator tooling that signs registry administration with Cloud KMS | Bun |
+| `infra/gcp/` | What the hosted services are configured with | |
 | `skills/` | Skills for coding agents that build on Kamui | |
 
-Bun workspaces: `bun install --frozen-lockfile` at the root installs every package. Toolchain
+Bun workspaces: `bun install --frozen-lockfile` at the root installs every package except `docs/`, which has
+its own lockfile (`cd docs && bun install --frozen-lockfile`). Toolchain
 versions are pinned in `.prototools` and `contracts/.tool-versions`; use those, not the newest.
 
 ## Check your change the way CI does
 
-Run the checks for every folder you touched before opening a pull request. CI runs the same
-commands (`.github/workflows/`).
+Run the checks for every folder you touched before opening a pull request. They cover what CI runs
+(`.github/workflows/`).
 
 ```sh
 # Contracts
@@ -35,16 +38,19 @@ commands (`.github/workflows/`).
 (cd sdk && bun run test:bundlers "$TMPDIR/kamui-sdk")   # Vite, Next.js, SvelteKit; Node 22.17+
 
 # Keychain (Chrome is the installed one; firefox and webkit need `playwright install`)
-(cd keychain && bun run typecheck && bun test ./server-config.test.ts ./proving.test.ts ./guardian-recovery-state.test.ts)
+(cd keychain && bun run typecheck && bun run test:unit)
 (cd keychain && bun scripts/prover-assets.ts && bun run test --project=chrome --retries=0)
 
-# Backend, pepper, shared
+# Backend and pepper (they also cover packages/shared), registry administrator
 (cd services/backend && bun run typecheck && bun test)
 (cd services/pepper && bun run typecheck && bun test)
-(cd packages/shared && bun run typecheck && bun test)
+(cd infra/registry-admin && bun run typecheck && bun test)
 
-# Docs: the snippets type-check against sdk/src, then the site builds
-(cd docs && bun run typecheck && bun run build)
+# Docs: the snippets type-check against sdk/src, their tests run, then the site builds
+(cd docs && bun run typecheck && bun test --tsconfig-override snippets/tsconfig.json tests && bun run build)
+
+# Any TypeScript: formatting and complexity of the changed files
+bun run quality
 ```
 
 Playwright: run with `--retries=0` and read the summary line (passed, failed, flaky), not only the

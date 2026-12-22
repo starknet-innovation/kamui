@@ -15,7 +15,7 @@ the user wonder whether they are the same thing.
 | The delay before a change to the guardian set or threshold takes effect | waiting period. Adding a guardian or changing the threshold takes 48 hours. Removing a guardian takes 24 hours. | timelock, delay, cooldown |
 | Getting an account back without its keys | recovery | account recovery flow, social recovery |
 | A trusted account that can approve a recovery | guardian | recoverer, signer |
-| Adding a passkey, a wallet or a guardian | owner | signer, key, authority |
+| A key, passkey or wallet that controls the account | owner | signer, key, authority |
 
 Rules for a sentence a user reads:
 

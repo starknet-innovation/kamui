@@ -4,7 +4,7 @@ Status: **done on 15 December 2026.** Every transaction from A to E2 landed on m
 
 Decided 10 December 2026: production mainnet gets a Foundation-owned `JwkRegistry` and a new `KamuiAccount` class compiled for it. Carlos's registry `0x1c3441b8…f8237` and class `0x10af11fa…52d0` stay proof artifacts (`mainnet-proof.md`, `mainnet-proof-final-class.md`).
 
-The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19293464**, after the registry got its `KEY_WRITER_ROLE`, its delayed upgrade and its delayed key-writer grant (see [Roles](#roles)). The registry class, the registry address and the KamuiAccount class changed again when the registry got its delayed revoker removal. **Everything was read again at block 19298752** (10 December 2026), on main at `e86b0a0` with the class `0x471aadfa…409a`: the addresses, the classes and compiled hashes, Google's kids, the fee table and the C1 hash below. **On 11 December 2026 the registry class changed again**: `set_key` no longer overwrites a kid (decision 7, [Google key rotation on mainnet](#google-key-rotation-on-mainnet)). **Everything was read again at block 19392774** (12 December 2026), on main at `7f8eb9e`, with the dev wallet named in [decision 1](#decisions-adrien-still-has-to-make): the addresses, the classes and compiled hashes, Google's kids, the fee table, the A2 amount and the C1 hash below. The registry class and address were unchanged. The KamuiAccount class was not: #95 (`f57f1e2`, 11 December) removed unused verifier code from the account, so its class moved from `0x21dc6c28…55a` to `0x3d42ef38…edc7`. Before you sign anything, run the planner again: fees, nonces and Google's keys change.
+The numbers below come from `services/backend/src/scripts/plan-mainnet-registry.ts`, which only reads (see [The planner](#the-planner)). They were read at **mainnet block 19279844** (10 December 2026, chain `SN_MAIN`), through `https://mainnet.nodes.starknet.org/rpc/v0_10`. The registry class, the registry address, the KamuiAccount class and the B0, C1, C2 and D figures were read again at **block 19293464**, after the registry got its `KEY_WRITER_ROLE`, its delayed upgrade and its delayed key-writer grant (see [Roles](#roles)). The registry class, the registry address and the KamuiAccount class changed again when the registry got its delayed revoker removal. **Everything was read again at block 19298752** (10 December 2026), on main at `e86b0a0` with the class `0x471aadfa…409a`: the addresses, the classes and compiled hashes, Google's kids, the fee table and the C1 hash below. **On 11 December 2026 the registry class changed again**: `set_key` no longer overwrites a kid (decision 7, [Google key rotation on mainnet](#google-key-rotation-on-mainnet)). **Everything was read again at block 19392774** (12 December 2026), on main at `7f8eb9e`, with the dev wallet named in [decision 1](#decisions): the addresses, the classes and compiled hashes, Google's kids, the fee table, the A2 amount and the C1 hash below. The registry class and address were unchanged. The KamuiAccount class was not: #95 (`f57f1e2`, 11 December) removed unused verifier code from the account, so its class moved from `0x21dc6c28…55a` to `0x3d42ef38…edc7`. Before you sign anything, run the planner again: fees, nonces and Google's keys change.
 
 ## Addresses and classes
 
@@ -197,7 +197,7 @@ So the D3 override-recovery client does not need to be in `initialize`: add it l
 
 ### C2. Hand the registry to governance (KMS admin)
 
-**Blocked on decisions 9 and 2.** This is one multicall from the admin, nonce 1, and it lands before D:
+**Done on 15 December 2026** ([Mainnet run](#mainnet-run-15-december-2026)); decisions 9 and 2 came first. This is one multicall from the admin, nonce 1, and it lands before D:
 
 ```
 grant_role(0x0, <governance account>)
@@ -332,7 +332,7 @@ To take the rotator out of service, governance calls `revoke_role(KEY_WRITER_ROL
 
 ### What the offchain side must provide
 
-This belongs to the `kamui-offchain` repository (the "Kamui offchain" session). Nothing here has been built:
+This belongs to the `kamui-offchain` repository. It is the list of requirements; that repository records what is built:
 - **A dedicated Cloud KMS key** for the rotator, `EC_SIGN_SECP256K1_SHA256`, `HSM` protection, in its own GCP project, separate from the KMS admin's key ring `kamui-registry-admin-mainnet` and from every other Kamui key.
 - **A dedicated service identity** that holds `roles/cloudkms.signerVerifier` (plus `publicKeyViewer`) on that one key version and nothing else in that project. No human holds `signerVerifier`, `admin` or any role that could grant them on that key; break-glass access, if any, alerts and is reviewed.
 - **Attested images only.** The rotator runs from an image built by CI from a reviewed commit, referenced by digest, with Binary Authorization (or an equivalent attestation check) enforced, so that nothing else can run as the service identity.
@@ -523,7 +523,7 @@ After these two the relayer's nonce is 3 and its balance 47.22 STRK. Right after
 
 **While the wallet budget was zero (15 to 16 December):** a mainnet user could not add a passkey, revoke a session or cancel a guardian recovery, because each is an owner change paid through `/wallet/sponsor`. The non-zero wallet budget of 16 December closed this; the health page's `wallet` field is where to look if it is ever paused again.
 
-### The mainnet rotator (16 December 2026)
+### The mainnet rotator (16 to 21 December 2026)
 
 The rotator's account was derived, deployed and funded as in [Onboarding the rotator](#onboarding-the-rotator-after-c2), step 1, each transaction confirmed by Adrien before it was sent from the dev wallet. Its key is Cloud KMS key ring `kamui-rotator-mainnet`, key `rotator`, version 1, with the KmsK1Admin class `0x2c3d6c69…aa0` and salt `kamui_rotator_v1`.
 
@@ -532,9 +532,16 @@ The rotator's account was derived, deployed and funded as in [Onboarding the rot
 | Deploy (UDC, from the dev wallet) | `0x048cdb442767cdf55c2fb30753d3e79e302644607bdebcf64274ab20e8488f27` | 19577178 | 0.066 | class `0x2c3d6c69…aa0`; `get_public_key` equals the KMS key's four limbs; nonce 0 |
 | Fund (20 STRK from the dev wallet) | `0x020f1ede52a4d4b86e79aeb00efe2bdd70b4f204dc78908a5122e6cf329d7822` | 19577207 | 0.037 | balance 20 STRK |
 
-Address: `0x3cff327a434b20136a20932447c21590e2a0ef4cac05e2687459d5d67eb00ba`, the one `infra/registry-admin/gcp-admin-key.ts describe` gives for that key, class and salt. It holds no role on the registry.
+Address: `0x3cff327a434b20136a20932447c21590e2a0ef4cac05e2687459d5d67eb00ba`, the one `infra/registry-admin/gcp-admin-key.ts describe` gives for that key, class and salt.
 
-Next, step 2: governance calls `propose_key_writer(0x3cff327a…00ba)` on the registry, one call from the 2-of-3 multisig, which its signers execute. The call is prepared and handed to them; until it lands, `pending_key_writer` reads `(0, 0)`. `grant_key_writer()` works 48 hours after the proposal's block timestamp.
+Governance then made it a key writer (step 2), read on chain on 22 December 2026:
+
+| Step | Transaction | Block (UTC) |
+|---|---|---|
+| `propose_key_writer(0x3cff327a…00ba)` | `0x24ac7bba10c8ab075c909ab193cda4732a14f15b01a28234d347b04d2aafc4a` | 19605471 (16 December, 17:32:08) |
+| `grant_key_writer()` | `0xd732568993fe54197895a8118bb85bf8e4e7506a3ee23e282ea0acff14b794` | 19843206 (21 December, 08:26:41) |
+
+The account now holds `KEY_WRITER_ROLE` and neither other role, and `pending_key_writer` reads `(0, 0)`. Turning the rotator job on is the operator's step (kamui-offchain); this repository has no record of its first run.
 
 ## Sepolia dress rehearsal (10 December 2026)
 
@@ -592,7 +599,7 @@ After the no-overwrite `set_key` change (decision 7), B0 to D were run once more
 
 The checks after B (only the admin holds roles; `is_initialized`, revocation counters and every `pending_*` at zero), after C1 (initialized, audience whitelisted, both current Google kids stored) and after C2 (the admin holds only `KEY_WRITER_ROLE`) passed, and the planner accepted D only after C2. The signing key is the one in GCP project `kamui-offchain` (location `europe`) that the pins name; the newer key of the same name in `kamui-offchain-sepolia` does not match `SEPOLIA_REHEARSAL_PINS.publicKey` and cannot sign for this admin. On Sepolia, with Adrien's explicit go, the C2 confirmation phrases were typed by a guard script that only answers a `SIGN SN_SEPOLIA …` prompt. Mainnet phrases stay typed by a person.
 
-**Google key rotation on hosted Sepolia changes with this registry.** Hosted Sepolia runs no rotator (`ROTATOR_URL` is empty in kamui-offchain's `modules/kamui/env.tf`), and only the KMS admin holds `KEY_WRITER_ROLE`. A new Google kid therefore needs either a KMS-signed `set_key` from the KMS admin, or a second key writer onboarded as in [Onboarding the rotator](#onboarding-the-rotator-after-c2): the governance stand-in calls `propose_key_writer(<account>)`, then `grant_key_writer()` 48 hours later. The `OWNER_ADDRESS` signer of `jwk-rotator.ts`'s non-`SN_MAIN` path writes keys only once it holds the role. Until one of these is done, recovery works only for the two kids C1 stored, and fails once Google signs with a newer kid. Start the 48-hour onboarding right after the cut-over.
+**Google key rotation on hosted Sepolia changes with this registry.** Hosted Sepolia runs no rotator (`ROTATOR_URL` is empty in kamui-offchain's `modules/kamui/env.tf`), and only the KMS admin holds `KEY_WRITER_ROLE`. A new Google kid therefore needs either a KMS-signed `set_key` from the KMS admin, or a second key writer onboarded as in [Onboarding the rotator](#onboarding-the-rotator-after-c2): the governance stand-in calls `propose_key_writer(<account>)`, then `grant_key_writer()` 48 hours later. The `OWNER_ADDRESS` signer of `jwk-rotator.ts`'s non-`SN_MAIN` path writes keys only once it holds the role. Until one of these is done, recovery works only for the two kids C1 stored, and fails once Google signs with a newer kid. Start the 48-hour onboarding right after the cut-over. (Done since: the rotator's account was granted the role on 15 December 2026, [infra/gcp](../../infra/gcp/README.md#rotator-on-sepolia-cloud-run-job-kamui-rotator-sepolia).)
 
 ### Findings, and what changed
 
@@ -614,15 +621,14 @@ The checks after B (only the admin holds roles; `is_initialized`, revocation cou
 
 The rehearsal also confirmed the C-01 caveat: Sepolia CI can still reach the Sepolia key, which is why the rehearsal key is not the mainnet one.
 
-## After it lands (document only; not done in this PR)
+## Still to do in the code
 
 - `services/backend/src/services/registry/governance.ts`: add `SN_MAIN → 0x42af5e31…d403` to `CODE_PINS`, and remove the `SN_MAIN_PINNED_REGISTRY_ADDRESS` path and its `REGISTRY_GOVERNANCE_PIN_UNSET` case for mainnet. Update the tests.
-- `services/backend/deployments.env`: add `SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH=0x3d42ef38…edc7`, `SN_MAIN_REGISTRY_ADDRESS=0x42af5e31…d403`, `SN_MAIN_REGISTRY_BLOCK=<B's block>` and the mainnet executor. `PROVER_EXECUTOR_ADDRESS` is unprefixed and holds the Sepolia value, so it needs a per-chain name. Drop the placeholder comment.
-- `infra/gcp/README.md` and the top-level `README.md`: replace "not deployed / not decided" with the addresses and blocks.
-- Keychain environment on mainnet: `PROVER_EXECUTOR_ADDRESS=0xd17ddd1b…e67` and `JWK_REGISTRY_ADDRESS=0x42af5e31…d403`, and re-enable browser proving on `SN_MAIN` once both exist.
 - If accounts of the proof class `0x10af…` are to keep signing in to the same keychain, list it in `SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` (API and keychain): they are then served for passkeys and guardians and offered the move to the Foundation class (`docs/guide/account-classes.md`), but never created and never proved, since the class is not production.
 
-## Decisions Adrien still has to make
+## Decisions
+
+Numbered, because the code and the other documents cite them. Those without a decision date are described as they stood on 12 December 2026, before the mainnet run.
 
 1. **The dev wallet** that signs A, A2, B0, B, D, E1 and E2. **Decided 12 December 2026 by Adrien: an OpenZeppelin account he controls (sncast account `kamui-deployer`), deployed on mainnet.** It needs about 118 STRK of estimated fees plus the 8 STRK it sends the admin, or about 360 STRK if it must hold every transaction's maximum fee (block 19392774). Each of its mainnet transactions is confirmed by Adrien.
 2. **Who holds `REVOKER_ROLE`. Decided 12 December 2026 by Adrien: the governance account (decision 9) holds it, with no separate holder.** He accepted the residual risk: a compromised governance account gets 48 hours of on-chain warning and no on-chain veto (see "What this does not stop" in [Roles](#roles)). C2 is run without `--revoker`. The options that were weighed:
@@ -655,17 +661,11 @@ It does not replace the human review below.
 
 ## What was not verified
 
-- On mainnet, the secp256k1 `__validate__` cost of the KMS admin. It was measured on Sepolia (about 18.45M L2 gas), not on mainnet.
-- The mainnet admin-transaction estimates were made on a proxy registry of the earlier class, not the real one. The Sepolia rehearsal ran C1 and C2 on real registries of both the earlier class and the current one.
-- The registry class `0x265e8523…d558` (with the no-overwrite rule) has never been declared or deployed anywhere: not on mainnet, and not on Sepolia either. The rehearsal's re-run used the previous class `0x471aadfa…409a`. C1 runs unchanged on the new class (it writes each kid once); rehearse the rotator's onboarding and a `KEY_EXISTS` refusal on Sepolia before mainnet B. The Sepolia rehearsal pin in `networks.ts` now names the registry the new class would give (`0x7cb870e5…e8a2`), which is not deployed.
-- The rotator in mainnet mode has never run against a chain, and the infrastructure it needs (see [What the offchain side must provide](#what-the-offchain-side-must-provide)) does not exist yet.
-- The independent check below predates `KEY_WRITER_ROLE` and the delayed revoker removal: its addresses and class hashes are the earlier ones.
-- The C1 and C2 mainnet estimates are still proxies on the test registry of an earlier class (no real registry exists on mainnet yet). On Sepolia, the current class's C1 and C2 cost what they did on the earlier class.
-- The dev wallet's own validation cost.
-- E2's fee, which cannot be estimated before E1.
+As of 12 December 2026, before the mainnet run; what the run settled has been removed.
+
+- The independent check above predates `KEY_WRITER_ROLE` and the delayed revoker removal: its addresses and class hashes are the earlier ones.
+- The rotator in mainnet mode: this repository has no record of a run against mainnet.
 - Sepolia's block time (only mainnet's was measured).
-- The hosted watcher job (Cloud Run, GCS state bucket, alert policies, webhook). The state-file and re-baseline flow was rehearsed locally on Sepolia only; the mainnet job is not set up yet.
-- That Google's keys will be the same at signing time.
 
 ---
 A human must review this runbook, and each transaction, before anything is signed. Fee figures are read-only estimates, not quotes.

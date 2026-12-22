@@ -1,5 +1,7 @@
 # Kamui spikes: findings
 
+> **Historical.** Research from November 2026, not updated since. For the current state read the [README](README.md).
+
 Run on 2026-11-11. Covers S1 to S4 from [PLAN.md](PLAN.md) section 5. Everything here is desk research on public repos and one public RPC call; nothing was deployed or proven.
 
 Revisions read:

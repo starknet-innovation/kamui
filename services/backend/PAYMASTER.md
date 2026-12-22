@@ -43,9 +43,9 @@ A submission gets one outbound attempt, bounded to 30 seconds including the resp
 
 ## Fee controls need review
 
-The local relayer estimates the original outside call and refuses it above the configured app's `maxFeePerTx`. That is a **preflight check only** in AVNU mode: the estimate's resource bounds are not forwarded to AVNU. SNIP-29's sponsored execution parameters do not provide a signed relayer resource-bound ceiling. AVNU estimates with its own relayer and may have different overhead, fee settings or forwarder calls. The old development relayer's enforceable signed ceiling therefore does not carry over.
+The local relayer estimates the original outside call and refuses it above the configured app's `maxFeePerTx`. That is a **preflight check only** in AVNU mode: the estimate's resource bounds are not forwarded to AVNU. SNIP-29's sponsored execution parameters do not provide a signed relayer resource-bound ceiling. AVNU estimates with its own relayer and may have different overhead, fee settings or forwarder calls. The Kamui relayer's enforceable signed ceiling therefore does not carry over.
 
-Before enabling production, the paymaster operator and security reviewer must verify its own per-transaction and total spending controls, funding isolation, supported account/interface checks, relayer nonce handling, authentication and monitoring. Kamui's in-process transaction-count budgets alone do not cap fees in the external service. Keep the external service private or authenticated so clients cannot bypass `/sponsor` and its budgets. The Sepolia-only gate stays until this and a live owner/session run are completed.
+Before enabling production, the paymaster operator and security reviewer must verify its own per-transaction and total spending controls, funding isolation, supported account/interface checks, relayer nonce handling, authentication and monitoring. Kamui's in-process transaction-count budgets alone do not cap fees in the external service. Keep the external service private or authenticated so clients cannot bypass `/sponsor` and its budgets. Outside Sepolia the API refuses `PAYMASTER_URL` unless `PAYMASTER_MAINNET=enabled`, an operator decision to take only after this review.
 
 ## Running a separate unmodified service
 

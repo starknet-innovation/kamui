@@ -71,6 +71,6 @@ export default defineConfig({
       text: 'Edit this page on GitHub',
     },
     search: { provider: 'local' },
-    footer: { message: 'Development preview on Starknet Sepolia. Not audited. MIT licensed.' },
+    footer: { message: 'On Starknet mainnet and Sepolia. Not audited. MIT licensed.' },
   },
 });

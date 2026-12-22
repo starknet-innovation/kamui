@@ -1,6 +1,6 @@
 # Pepper service: design note
 
-Status: draft for review, 2026-11-12. Implements plan decision D2. A reference implementation of the recommended design is in `src/` (see `README.md` for its limits).
+Status: written 2026-11-12 as a draft; the design is implemented in `src/` and serves the hosted keychain on Starknet mainnet and Sepolia (see `README.md` for its limits). Implements plan decision D2. Sections 1 to 12 are the original note, and **section 13 (decisions taken) overrides them where they differ**: in particular the key is generated in Cloud KMS and has no backup, so the ceremony and shares of section 5 do not exist. The plan also changed from backend proving (D9) to proving in the browser, so no Kamui server proves a login; the API sees the token and pepper only when a new account is deployed.
 
 This note makes one recommendation per topic and lists the decisions it needs from the project owner in section 10. Statements about third-party products that were not checked are listed in section 12.
 
@@ -262,7 +262,7 @@ Errors are `{ "error": "<CODE>" }`:
 | 400 | `BAD_JSON`, `BAD_REQUEST`, `BAD_JWT`, `UNSUPPORTED_ALG`, `BAD_PAYLOAD`, `BAD_NONCE`, `BAD_KEY_PROOF` |
 | 401 | `WRONG_ISSUER`, `UNKNOWN_KID`, `BAD_SIGNATURE`, `TOKEN_EXPIRED`, `TOKEN_NOT_YET_VALID`, `TOKEN_TOO_OLD`, `NONCE_MISMATCH`, `BAD_KEY_PROOF_SIGNATURE` |
 | 403 | `WRONG_AUDIENCE`, `ORIGIN_NOT_ALLOWED` |
-| 405, 413, 415 | `METHOD_NOT_ALLOWED`, `BODY_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` |
+| 404, 405, 413, 415 | `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `BODY_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` |
 | 409 | `REPLAYED` |
 | 429 | `RATE_LIMITED` |
 | 500, 503 | `INTERNAL`, `JWKS_UNAVAILABLE`, `JWKS_STALE`, `REPLAY_MEMORY_FULL` |
@@ -273,37 +273,37 @@ CORS allows only the keychain origin. CORS is not the access control; the token 
 
 ### Use by the client SDK
 
-Upstream's SDK marks the place: "A pepper service would be asked here, once the token exists" (`client/src/sdk/client.ts`, `NO_PEPPER`). After the redirect, when the ID token is in hand and its nonce has been checked against the stored one:
+Implemented by `fetchPepper` and `completeLogin` in `sdk/`. After the redirect, when the ID token is in hand and its nonce has been checked against the stored one, the SDK:
 
-1. Sign `poseidon("kamui.pepper.v1", nonce)` with the new device key.
-2. `POST /v1/pepper` with the token, public key, blinding and signature.
-3. Use the pepper to compute the identity and address (normal login), and pass it wherever `NO_PEPPER` is passed today: to `prove_jwt` calldata for browser proving, or in the `pepper` field of the recover request for backend proving.
-4. Apply the caching rules in section 6.
+1. Signs `poseidon("kamui.pepper.v1", nonce)` with the new device key.
+2. Sends `POST /v1/pepper` with the token, public key, blinding and signature.
+3. Uses the pepper to compute the identity and address, and as an input of `prove_jwt` in the browser prover.
+4. Applies the caching rules in section 6.
 
 For override recovery the flow is the same. The token is issued to the recovery client; the service returns the same pepper; `prove_jwt` rebuilds the original identity with it.
 
 ### Use by the recover API
 
-The recover request already has a `pepper` field (`backend/src/services/recovery/recover.ts`). Nothing in its shape changes. Recommended additions on SNF's side:
+Implemented in `services/backend/src/services/recovery/pepper.ts` and `authenticated-deploy.ts`:
 
-- Refuse `pepper = 0` on mainnet.
-- Before paying to deploy a new account, confirm that the pepper is the service's for that token, through an internal authenticated call. Otherwise a modified client can have the relayer deploy accounts with peppers of its choosing. That costs gas and creates accounts outside the scheme; it does not endanger other users. (Question 5.)
-- Do not log the pepper. Upstream's recover code logs addresses and transaction hashes only.
+- `pepper = 0` is refused on mainnet.
+- Before paying to deploy a new account, the API confirms with this service that the pepper is the one for that token (`confirmPepper`). Otherwise a modified client could have the relayer deploy accounts with peppers of its choosing.
+- The pepper is never logged.
 
 An alternative is for the recover API to fetch the pepper itself and return the address, so the pepper never reaches the browser in the backend-proving flow. It makes the browser-proving flow different from the backend one and was not chosen here.
 
 ## 9. What the reference implements
 
-Everything in sections 3, 4 and 8, the log rules in section 7, the startup key check, and an in-memory key for development. A Google Cloud KMS deriver was added later (see the decisions in section 13); an AWS KMS deriver existed from 2026-11-12 to 2026-12-15 and was removed. Not implemented: shared rate-limit and nonce-memory state, multiple key versions, the internal call for the recover API, metrics. See `README.md`.
+Everything in sections 3, 4 and 8, the log rules in section 7, the startup key check, and an in-memory key for development. A Google Cloud KMS deriver was added later (see the decisions in section 13); an AWS KMS deriver existed from 2026-11-12 to 2026-12-15 and was removed. Not implemented: shared rate-limit and nonce-memory state, multiple key versions, metrics. See `README.md`.
 
 ## 10. Open questions for the project owner
 
 1. Single key holder (HMAC-SHA-256 in an HSM or KMS, recommended) or a threshold scheme across several independent parties from day one? Peppers are permanent, so this cannot be changed later for existing accounts.
 2. Which HSM or KMS holds the production key, who are the backup share custodians, and what is the quorum (t of n)?
-3. Require the key proof (a device-key signature bound to the token nonce) on every pepper request? Recommended yes; the SDK must then implement it.
+3. (Answered in section 13: yes.) Require the key proof (a device-key signature bound to the token nonce) on every pepper request? Recommended yes; the SDK must then implement it.
 4. Is 600 seconds the right maximum token age, given how long a login and proof take end to end?
-5. Should the recover API confirm the pepper with this service before it pays for a deployment, and refuse `pepper = 0` on mainnet?
-6. Should users be able to export their pepper (a recovery file) as protection against loss of the service key? It helps only users who keep the file, and a leaked file reveals that user's address.
+5. (Answered: yes to both, section 8.) Should the recover API confirm the pepper with this service before it pays for a deployment, and refuse `pepper = 0` on mainnet?
+6. (Answered in section 13: yes.) Should users be able to export their pepper (a recovery file) as protection against loss of the service key? It helps only users who keep the file, and a leaked file reveals that user's address.
 7. For Apple, will the keychain client and the override-recovery client be under the same Apple developer team? If Apple's `sub` is team-scoped and they are not, the `sub` differs between the two and override recovery cannot reproduce the identity, whatever the pepper.
 8. How long are logs kept, and may client addresses be logged for abuse handling?
 9. Does the service run in its own cloud account with its own on-call, apart from the prover and relayer (recommended), and who has administrative access to that account?
@@ -333,7 +333,6 @@ Nothing below is a conclusion. Each item needs review by counsel or a privacy sp
 - Which HSM and KMS products offer HMAC-SHA-256 as a MAC operation **with imported key material**. AWS KMS and Google Cloud KMS are believed to offer HMAC keys; import support for them was not checked for either. This must be confirmed before a product is chosen.
 - Whether the pepper, which is an input to `prove_jwt`, can be recovered from a SNIP-36 proof or its public facts. If it can, a chain observer who also knows the `sub` learns nothing new (they still need the pepper first), but it should be checked.
 - Typical lifetimes of Google and Apple ID tokens, which bound the replay window together with the maximum age.
-- The key proof was tested against `@scure/starknet` signatures only. The SDK under `sdk/` was being written at the same time and was not read; the two must be checked against each other.
 - No load or latency measurement was made.
 - The security argument for the derivation rests on HMAC-SHA-256 being a PRF, the standard assumption. No independent cryptographic review of this note has taken place.
 
@@ -407,4 +406,4 @@ Answers question 6 with yes. The key has no backup outside the KMS that holds it
 
 ### 2026-11-12: the key proof is required
 
-Answers question 3 with yes. Every pepper request must carry the device public key, the blinding value and a signature by the device key bound to the token's nonce (section 4). `REQUIRE_KEY_PROOF` stays on by default; the switch exists for development only. The SDK's login flow has to produce the proof, and its signatures must be checked against this service when that flow is written.
+Answers question 3 with yes. Every pepper request must carry the device public key, the blinding value and a signature by the device key bound to the token's nonce (section 4). `REQUIRE_KEY_PROOF` stays on by default; the switch exists for development only. The SDK's login flow produces the proof, and `sdk/test/login.test.ts` checks its signatures against this service.

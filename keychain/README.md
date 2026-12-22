@@ -1,6 +1,6 @@
 # Kamui keychain
 
-The page a user signs in on, where their device key lives, and where they approve what an app may do. Version 1, development only: not audited, and served by a local dev server.
+The page a user signs in on, where their device key lives, and where they approve what an app may do. Version 1, not audited. The Foundation hosts it on Starknet mainnet (`https://keychain.kamui.page`, since 15 December 2026) and on Sepolia (`https://sepolia.kamui.page`).
 
 ## How an app uses it
 
@@ -119,7 +119,7 @@ and the JSON token source are described in [theme/README.md](theme/README.md).
 
 ## Run
 
-With the prover, the backend api and the pepper service running locally (see `../services/backend/README.md` and `../services/pepper/README.md`):
+With the backend api and the pepper service running locally (see `../services/backend/README.md` and `../services/pepper/README.md`):
 
 ```sh
 bun install
@@ -131,8 +131,8 @@ bun run server.ts      # http://localhost:5173
 
 ## Tested
 
-- **The protocol,** its refusals and the app-side helpers: 23 tests in `../sdk/test/keychain.test.ts`.
-- **The pages and key storage, in three browsers:** 101 UI tests in `tests/`, each run in Chrome (the installed one), Firefox and WebKit (Playwright's builds), 303 runs in all, plus an opt-in real Worker runtime test. They run the real keychain server, page, storage and content security policy, and replace everything outside the keychain (the chain, the backend, the session registry, the pepper service and the issuers) with fakes at the network level. They cover:
+- **The protocol,** its refusals and the app-side helpers: `../sdk/test/keychain.test.ts`.
+- **The pages and key storage, in three browsers:** UI tests in `tests/`, with a Playwright project each for Chrome (the installed one), Firefox and WebKit (Playwright's builds), plus an opt-in real Worker runtime test. CI runs the Chrome project only. They run the real keychain server, page, storage and content security policy, and replace everything outside the keychain (the chain, the backend, the session registry, the pepper service and the issuers) with fakes at the network level. They cover:
   - sign-in with Google and with Apple, polling a slow recovery through a dropped connection, a remembered device, a stale sign-in page, a key removed elsewhere, an error from the issuer, and no Apple button without an Apple client id; a full account naming the owner a sign-in would replace, refused and accepted, and a node that cannot read the owners or the returning-sign-in check answered with a retry, never with a guess;
   - sign-in with a recovery file: the pepper service never contacted, the file a device downloads signing another device in, how the file is stored during the trip, and files refused for another user, network, class, application or issuer, or for not being a recovery file;
   - how the key is stored, and forgetting the device;
@@ -150,7 +150,6 @@ bun run server.ts      # http://localhost:5173
 bun install
 bun scripts/prover-assets.ts # fetch and verify the pinned browser runtime
 ./node_modules/.bin/playwright install firefox webkit   # once; Chrome is the installed one
-bun scripts/prover-assets.ts                          # install pinned binaries first
 bun run test                                            # set BUN to the bun binary if `bun` on PATH is older than 1.2
 ./node_modules/.bin/playwright test --project=firefox   # one browser
 scripts/playwright-linux.sh webkit                      # WebKit inside Playwright's Linux image (Docker), for a macOS whose WebKit build is frozen
@@ -160,30 +159,28 @@ The browser tests found three things, all fixed: a refused request stayed in the
 
 ### Browsers
 
-Before the client-proving migration, all 66 cases passed in Chrome, Firefox and WebKit. The client-proving UI tests use a prover test double; they do not demonstrate that Firefox or WebKit can generate real memory64 proofs. The pre-migration run had one installed-Chrome context close during the slow-recovery test. Client-proving validation and reruns are recorded in [CLIENT_PROVING_VALIDATION.md](CLIENT_PROVING_VALIDATION.md). The points that could have differed did not: a `CryptoKey` that cannot be exported is stored in and read back from IndexedDB in all three, the app's origin arrives in `document.referrer` in all three with default settings, and the recovery file downloads in all three. The one change was in the fakes: WebKit cannot be handed a 302 as a faked answer, so the fake issuers answer with a page that navigates.
+Before the client-proving migration, every case passed in Chrome, Firefox and WebKit; since then CI has covered Chrome only. The client-proving UI tests use a prover test double; they do not demonstrate that Firefox or WebKit can generate real memory64 proofs. The pre-migration run had one installed-Chrome context close during the slow-recovery test. Client-proving validation and reruns are recorded in [CLIENT_PROVING_VALIDATION.md](CLIENT_PROVING_VALIDATION.md). The points that could have differed did not: a `CryptoKey` that cannot be exported is stored in and read back from IndexedDB in all three, the app's origin arrives in `document.referrer` in all three with default settings, and the recovery file downloads in all three. The one change was in the fakes: WebKit cannot be handed a 302 as a faked answer, so the fake issuers answer with a page that navigates.
 
 What this does not show:
 
 - **WebKit is not Safari.** Safari's script-written storage policy counts seven days of Safari use without interaction with the site, not seven calendar days. Native Safari 27.2 vault reload/non-exportable key mechanics passed on an isolated loopback fixture; explicit storage-loss consequences passed against browser fakes. A naturally elapsed purge on a reviewed HTTPS origin is still pending. The sign-in/account pages warn about local key loss and keeping the pepper recovery file outside the browser. See [SAFARI_STORAGE.md](SAFARI_STORAGE.md) for evidence, limits and the follow-up procedure.
 - **Private windows** were not tried in any browser. Storage there is short-lived at best.
 - **Referrer settings.** A browser or an extension set to send no referrer makes every request look like it came from nowhere, and the keychain refuses it. This is by design, but the user is told only that the keychain "cannot tell which site sent this request".
-- **Mobile browsers** were not tried.
+- **Mobile browsers** were tried once, for the proof alone: a Pixel 7a made it in a [measurement run](CLIENT_PROVING_VALIDATION.md). An ordinary sign-in on a phone was not tried.
 
 ## Not done
 
-- **Live client-side V2 JWT recovery.** The browser integration is prepared; prior live runs used the backend prover. First deployment, existing-account recovery, real browser memory/time and the complete hosted CSP/network boundary still need acceptance.
-
 - **Google-only live checks passed** on Sepolia: revoke-all, stale-device removal, and recovery-file sign-in with pepper stopped ([`spikes/s1/results/run-10-device-session-recovery.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/run-10-device-session-recovery.md) (archived)).
-- **A new account on a phone.** A phone, Safari, and any browser without memory64 cannot make the login proof, so a new user cannot create an account there; an existing user signs in there with a synced passkey. Neither a real phone nor a passkey synced through iCloud Keychain or Google Password Manager has been tested: the browser tests fake the phone with the client hint and use one authenticator. Firefox is offered the sign-in when it passes the memory64 test; proving in Firefox has not been tested.
+- **A new account on a phone.** A phone, Safari, and any browser without memory64 is not offered the login proof, so a new user cannot create an account there; an existing user signs in there with a synced passkey. One 8 GB Android phone did make the proof in a [measurement run](CLIENT_PROVING_VALIDATION.md), with about 100 MB of memory to spare, so phones stay excluded. Neither an ordinary sign-in on a real phone nor a passkey synced through iCloud Keychain or Google Password Manager has been tested: the browser tests fake the phone with the client hint and use one authenticator. Firefox is offered the sign-in when it passes the memory64 test; proving in Firefox has not been tested.
 - **Naturally elapsed Safari storage expiry**, private windows and mobile browsers (see Browsers above). Native Safari mechanics alone are not a production browser-support sign-off.
 - **Override recovery.** Apple is outside the current Google-only scope; its existing implementation remains unchanged.
 - **No token list, by design.** Kamui does not vouch for tokens: every token is shown by the symbol and decimals its own contract gives, with its address, and only STRK is built in. Two contracts can give the same name, so the address is what tells them apart.
-- **A single transaction is always sponsored.** There is no path for the account to pay its own fee from the keychain.
+- **A single transaction never pays its own fee.** The keychain has it sponsored, or with `send: 'app'` hands the signed call to the app's server to send. There is no path for the account to pay its own fee from the keychain.
 - **Sessions the registry does not know.** A session approved while the registry was down shows only on the device that approved it until the record gets through, and a session whose record is lost shows nowhere. "Revoke all sessions" still ends them.
 - **The registry trusts the keychain's clock** to within five minutes. A device whose clock is further off cannot list or record sessions; the page then says the list could not be loaded.
-- **Popup mode outside Chrome.** Popup mode has been run in Chromium only, against the fake issuer: not in Firefox or WebKit, not on a phone, and not against Google's real sign-in page.
-- **Reviewed hosting and a production build/domain.** `KEYCHAIN_PUBLIC_ORIGIN` can now pin an HTTPS callback, preserving localhost defaults. `kamui.page` is registered with Cloudflare DNS; the proposed `sepolia.kamui.page` is not deployed. The user kept the AWS-owner review path. See [PUBLIC_ORIGIN.md](PUBLIC_ORIGIN.md) for Google configuration and operator steps. Stored device keys are scoped to the origin; moving it requires a new-device sign-in.
-- **Sponsorship** can use the development relayer or the optional separate AVNU transport. AVNU was tested on Sepolia; external fee/spending controls still need operator review (`../services/backend/PAYMASTER.md`).
+- **Popup mode outside Chrome.** CI runs popup mode in Chrome against the fake issuer, and the same tests passed in Playwright's WebKit on 22 December 2026. It is not verified in Firefox, on a phone, or against Google's real sign-in page.
+- **Moving the origin.** `KEYCHAIN_PUBLIC_ORIGIN` pins the hosted origin and the callback under it (`<origin>/callback`). It must be a bare HTTPS DNS origin, with no credentials, path, query or fragment; without it, local development uses `http://localhost:${PORT}/callback`. Request `Host` and forwarding headers never select the callback. Stored device keys are scoped to the origin, so moving it requires a new-device sign-in for every user. Keep the same Google OAuth client when you move: a different client, pepper or account class derives a different account. The deployed values are in [infra/gcp](../infra/gcp/README.md).
+- **Sponsorship** can use the Kamui relayer or the optional separate AVNU transport. AVNU was tested on Sepolia; external fee/spending controls still need operator review (`../services/backend/PAYMASTER.md`).
 
 ## Lean production image
 

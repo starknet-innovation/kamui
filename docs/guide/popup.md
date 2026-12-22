@@ -35,14 +35,7 @@ While the popup is open, the keychain (and an issuer that does not isolate its p
 
 ## When it does not answer
 
-`connectWithPopup`, `executeWithPopup` and `signMessageWithPopup` reject with the keychain's reason (`keychain: denied by the user`, …) when there is an answer, and with a `KeychainPopupError` when there is none. Its `code` is one of:
-
-| `code` | Meaning |
-|---|---|
-| `closed` | The user closed the popup before answering |
-| `timeout` | No answer within `timeoutMs` (default 10 minutes) |
-| `aborted` | You aborted the `signal` you passed |
-| `blocked` | The browser blocked the popup and you passed `fallback: 'none'` |
+`connectWithPopup`, `executeWithPopup` and `signMessageWithPopup` reject with the keychain's reason (`keychain: denied by the user`, …) when there is an answer, and with a `KeychainPopupError` when there is none: the user closed the popup (`closed`), nothing came within `timeoutMs`, 10 minutes by default (`timeout`), you aborted the `signal` you passed (`aborted`), or the browser blocked the popup and you passed `fallback: 'none'` (`blocked`). [Errors](/reference/errors#from-popup-mode) has the messages.
 
 ## Limits
 
@@ -51,5 +44,5 @@ While the popup is open, the keychain (and an issuer that does not isolate its p
 - **An app inside someone else's iframe** has its `BroadcastChannel` partitioned away from the popup's. The relay also posts to `window.opener`, which covers the case where no sign-in was needed; after a sign-in at an issuer that isolates its pages, the answer cannot reach a framed app, and the promise settles on the timeout.
 - **A keychain older than this feature** does not announce the trip to the issuer, so a sign-in there can be mistaken for a closed popup.
 - **Mobile browsers** open a "popup" as a new tab. The flow is the same, but in-app browsers (webviews) often block new windows altogether, and you get the redirect.
-- **Tested in Chromium only**, against a fake issuer. The browser tests cover Chrome, including an issuer that isolates its pages. Firefox, Safari and the real Google sign-in have not been exercised in popup mode.
+- **Tested in Chrome and WebKit only**, against a fake issuer, including one that isolates its pages. CI runs the Chrome tests; the same tests passed in Playwright's WebKit on 22 December 2026. Firefox, Safari itself, phones and the real Google sign-in are not verified in popup mode.
 - **The wallet interface uses it only when asked.** `KamuiWallet` redirects by default; `mode: 'popup'` makes `connect`, `renew` and `approveInKeychain` settle through a popup. The Starknet Start wallet (`KamuiStandardWallet`) follows the `KamuiWallet` it wraps.

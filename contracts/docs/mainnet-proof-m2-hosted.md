@@ -30,7 +30,7 @@ After step 3 the account lists four owners: two device keys (one from a browser 
 
 ## How it was driven
 
-A Playwright script (`keychain/tests/mainnet-game/m2-hosted.spec.ts`, kept out of the repository's test run) drove two real Chrome profiles against the hosted keychain and a local `kamui-game-starter` client pointed at it:
+A Playwright script (`keychain/tests/mainnet-game/m2-hosted.spec.ts`, not committed to this repository) drove two real Chrome profiles against the hosted keychain and a local `kamui-game-starter` client pointed at it:
 
 - Browser A signed in with Google by hand once; the profile was kept, so the later runs reused the session.
 - The passkey is a software WebAuthn authenticator installed in both browsers through the Chrome DevTools protocol, with user verification on, so "Use a passkey" in browser B finds the credential browser A registered.

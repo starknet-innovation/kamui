@@ -50,22 +50,13 @@ The **account** is the authority over what the call may do: a call outside the s
 
 ## Errors
 
-Errors come back as `{ "error": "CODE" }` with an HTTP status, and SDK 0.2.0 includes the refusal code in the error message. The unreleased SDK adds typed errors and retry guidance. The common ones:
+Errors come back as `{ "error": "CODE" }` with an HTTP status, and `sponsor()` throws them as a `KamuiSponsorError` (since SDK 0.3.0). [Errors](/reference/errors#from-the-sponsor-route) lists every code with its cause, what to do and whether your budget was spent. The ones you meet while setting up:
 
-| Code | Status | Meaning | What to do |
-|---|---|---|---|
-| `APP_AUTH_REQUIRED` | 403 | No credential, or a wrong one | Check your server's headers and secrets |
-| `UNKNOWN_APP_KEY` | 403 | App key not registered | Check `KAMUI_APP_KEY` |
-| `CALL_NOT_SPONSORED` | 403 | A call is not one your preset sponsors | Pay for it yourself, or ask for the method to be marked sponsored in your preset |
-| `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | 429 | Your app's, the global or this account's budget is spent for this period | Wait (`retryAfterMs`), or ask for a larger budget |
-| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | 503, 403, 403 | Sponsorship is paused or off | Retry later, or ask the Kamui team |
-| `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The call costs more than allowed | Split the work into smaller calls |
-| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The address is not a Kamui account | Check the connection |
-| `SPONSOR_NONCE_USED`, `SPONSOR_NONCE_IN_FLIGHT` | 409 | The same signed call was already sent (the account has consumed its nonce), or was already paid for by an earlier request and may be in the pool | Do not resend it; check the chain, then sign a fresh call with the next nonce |
-| `REVERTED: <reason>` | 400 | The account refused the call; `detail` carries the reason | `checkSessionEnded`, see [When a call fails](/guide/sessions#when-a-call-fails) |
-| `RELAYER_BUSY` | 503 | The relayer's nonce was out of step; it is re-read on the next send. Nothing was sent or spent | Send again (`retry-after: 1`) |
-| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender | Retry later |
-| `RATE_LIMITED` | 429 | Too many attempts from one client or overall | Wait `retryAfterMs`; rate-limit your own route |
-| `PAYMASTER_SUBMISSION_UNCERTAIN`, `RPC_ERROR`, `UPSTREAM_UNAVAILABLE` | 502 | The transaction may have been sent | Check the chain before you retry |
+| Code | Status | Check |
+|---|---|---|
+| `APP_AUTH_REQUIRED` | 403 | Your server's headers and secrets: no credential, or a wrong one |
+| `UNKNOWN_APP_KEY` | 403 | `KAMUI_APP_KEY`: the app key is not registered |
+| `CALL_NOT_SPONSORED` | 403 | Your preset: a call is not one it marks as sponsored |
+| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The connection: the address is not a Kamui account of a class served here |
 
-A timeout or a lost answer may still have spent a nonce and budget. Reconcile with the chain before you send the same work again. Full list, with what was spent: [Errors](/reference/errors#from-the-sponsor-route).
+A timeout or a lost answer may still have spent a nonce and budget. Reconcile with the chain before you send the same work again.

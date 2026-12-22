@@ -11,8 +11,8 @@ Not audited, like the contracts. It builds as the npm package `@starknetfoundati
 | Module | What it does |
 |---|---|
 | `keychain` | The keychain protocol and the app side of it: `beginConnect` and `finishConnect` for a session, `beginExtend` to renew one, `beginExecute` and `finishExecute` for one approved transaction, `beginSignMessage` and `finishSignMessage` for one owner-signed message, `sessionCall`, `sponsor`; and for the keychain `parseConnectRequest`, `parseExecuteRequest`, `parseSignMessageRequest`, `sessionProblems`, `executeProblems`, `signMessageProblems`, `describeCall`. |
-| `messages` | SNIP-12 typed data signed as the account: `sessionSignTypedData` (a session, `[session_pubkey, r, s, valid_until]`), `ownerSignTypedData` (`[r, s]`), `verifyMessageSignature` (the account's `is_valid_signature`), `typedDataHash`, `typedDataFields`. |
-| `popup` | The keychain's requests in a popup, so the app's page is not reloaded: `connectWithPopup`, `executeWithPopup`, `signMessageWithPopup` (promises, with a fallback to the redirect when the popup is blocked), `relayPopupResult` for the page the popup ends on, and `KeychainPopupError`. |
+| `messages` | SNIP-12 typed data signed as the account: `sessionSignTypedData` (a session, `[session_pubkey, r, s, valid_until]`), `ownerSignTypedData` (`[r, s]`), `verifyMessageSignature` (the account's `is_valid_signature`), `verifySessionMessageSignature`, `typedDataHash`, `typedDataFields`. |
+| `popup` | The keychain's requests in a popup, so the app's page is not reloaded: `connectWithPopup`, `extendWithPopup`, `executeWithPopup`, `signMessageWithPopup` (promises, with a fallback to the redirect when the popup is blocked), `relayPopupResult` for the page the popup ends on, and `KeychainPopupError`. |
 | `login` | `beginLogin`, `authUrl`, `parseLoginRedirect`, `fetchPepper`, `pepperFromFile`, `completeLogin`: the login flow, with the pepper service's key proof. |
 | `client-proving` | `browserRecoverBackend`, `ClientProver`, V2 facts/profile helpers: local proof orchestration, authenticated first deployment and durable relay polling. |
 | `address` | `identity`, `accountAddress`, `accountAddressFromLogin`, `deployAccountCall`: the account a login maps to. |
@@ -76,14 +76,14 @@ await relayer.execute(sessionOutsideExecution({
 }));
 ```
 
-The HTTP `sponsor` helper still calls Kamui's `/sponsor` gateway. The backend may route it to its development relayer or an optional separate AVNU paymaster; no key or paymaster credential is added to the browser. AVNU mode is Sepolia-only and has not been tested live. Its `PAYMASTER_SUBMISSION_UNCERTAIN` error means a transaction may already have been sent: check the chain before requesting another signed call. Backend configuration and fee-control limitations are in `../services/backend/PAYMASTER.md`.
+The HTTP `sponsor` helper still calls Kamui's `/sponsor` gateway. The backend may route it to its development relayer or an optional AVNU paymaster; no key or paymaster credential is added to the browser. Its `PAYMASTER_SUBMISSION_UNCERTAIN` error means a transaction may already have been sent: check the chain before requesting another signed call. Backend configuration and fee-control limitations are in `../services/backend/PAYMASTER.md`.
 
 A session that pays its own fees uses `createSessionAccount(...)` and then `execute` as with any starknet.js account. It needs `maxFeePerTx` above zero.
 
 ## Logging in
 
 ```ts
-import { beginLogin, authUrl, parseLoginRedirect, fetchPepper, completeLogin, httpRecoverBackend, newKeyPair } from '@starknetfoundation/kamui-sdk';
+import { beginLogin, authUrl, parseLoginRedirect, fetchPepper, completeLogin, browserRecoverBackend, newKeyPair } from '@starknetfoundation/kamui-sdk';
 
 // Before the redirect: keep `device` and `attempt` (the attempt holds no secret key).
 const device = newKeyPair();
@@ -94,14 +94,16 @@ location.assign(authUrl(attempt, googleClientId, redirectUri));
 const answer = parseLoginRedirect(location.hash, attempt);
 const pepper = await fetchPepper({ serviceUrl, idToken: answer.idToken, attempt, device });
 const login = await completeLogin({
-  provider, chainId, classHash, backend: httpRecoverBackend(apiUrl),
+  provider, chainId, classHash,
+  // `prove` is your ClientProver: it makes the proof on this device (keychain/src/proving.ts).
+  backend: browserRecoverBackend({ apiUrl, provider, classHash, chainId, prove }),
   idToken: answer.idToken, attempt, device, pepper,
 });
 // login.status is 'already-owner' (nothing was sent) or 'added' (a proof was made).
 ```
 
 - A device that already owns the account costs two reads and no proof.
-- A new device, or a first login, costs a proof: the backend deploys the account if needed, proves the token and submits `recover`. Expect tens of seconds. `httpRecoverBackend` submits a job and polls its status every two seconds. Each HTTP request has a 15-second deadline, with a 20-minute overall polling deadline. Transient connection failures are retried; a lost submission uses the same random job ID, so it does not start another job. Optional third-argument polling settings are `pollIntervalMs`, `requestTimeoutMs` and `timeoutMs`.
+- A new device, or a first login, costs a proof, made on the device by your `ClientProver`: the backend deploys the account if needed, then relays the finished proof. Expect a few minutes. Each submission is a job, and `browserRecoverBackend` polls its status every two seconds. Each HTTP request has a 15-second deadline, with a 20-minute overall polling deadline. Transient connection failures are retried; a lost submission uses the same random job ID, so it does not start another job. The optional `polling` settings are `pollIntervalMs`, `requestTimeoutMs` and `timeoutMs`.
 - Job IDs stay in client memory and go only in POST bodies. Reloading the page does not resume polling. The backend persists results and transaction intents across an API restart, but interrupted proof work needs a fresh sign-in. An uncertain submission stays locked while the backend checks its exact transaction hash; it is never automatically re-sent. A timeout or expired/missing job may follow an on-chain success; check ownership before signing in again. The SDK never automatically resubmits once polling has started. Deploy this SDK with the job-based backend; it does not use the old synchronous recovery protocol.
 - **Adding a device revokes every session on the account.** Warn the user before a login on a new device.
 - If the account already has five owner keys, the oldest is replaced.
@@ -166,36 +168,24 @@ bun run test:bundlers <dir>   # build a Vite, Next.js and SvelteKit app with the
 
 Relative imports in `src/` carry a `.js` extension (`./utils.js`). That is what makes the built files load in plain Node; `tsconfig.build.json` rejects an import without it, and `test:package` looks for one in `dist/` as well.
 
-The package is public on npm as [`@starknetfoundation/kamui-sdk`](https://www.npmjs.com/package/@starknetfoundation/kamui-sdk), 0.2.0 since 10 December 2026. A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `starknetfoundation-kamui-sdk-<version>.tgz`.
+The package is public on npm as [`@starknetfoundation/kamui-sdk`](https://www.npmjs.com/package/@starknetfoundation/kamui-sdk). A pushed tag `sdk-v<version>` publishes it through the [sdk-package](../.github/workflows/sdk-package.yml) workflow with npm trusted publishing, after a reviewer approves; see [PUBLISHING.md](PUBLISHING.md) for the one-time setup and the release steps. `npm pack` here gives an installable `starknetfoundation-kamui-sdk-<version>.tgz`.
 
 ## Tests
 
 ```sh
 bun install
-bun test test/unit.test.ts            # 19 tests, no network
-bun test test/signers.test.ts         # 25 tests, no network; the contract's WebAuthn and SNIP-12 fixtures, a software passkey
-bun test test/login.test.ts           # 24 tests, no network; runs the pepper service in process
-bun test test/keychain.test.ts        # 33 tests, no network
-bun test test/tokens.test.ts          # 9 tests, no network
-bun test test/registry.test.ts        # 21 tests, no network
-bun test test/nonce.test.ts           # 16 tests, no network
-bun test test/watch.test.ts           # 43 tests, no network
-bun test test/wallet.test.ts          # 35 tests, no network
+bun test                              # everything; no network, the devnet tests skip
 
 # needs Docker and the built contracts
 docker run --rm -p 127.0.0.1:5050:5050 shardlabs/starknet-devnet-rs:latest --seed 0
 (cd ../contracts && scarb build)
-bun test test/devnet.test.ts          # 10 tests against the devnet
+bun test test/devnet.test.ts
 ```
 
-Bun 1.2 or later. The devnet tests deploy `DevAccount` (the production owner, session and spending code with a first key set at deployment) and the real `KamuiAccount` class for the address check. They are skipped when no devnet answers.
+The Bun version is pinned in `.prototools`. The devnet tests deploy `DevAccount` (the production owner, session and spending code with a first key set at deployment) and the real `KamuiAccount` class for the address check. They are skipped when no devnet answers.
 
 `examples/sepolia-smoke.ts` runs the same flow against an existing account on Sepolia. It passed on 2026-11-12 against the account from run 4 in [`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived).
 
 ## Not here yet
 
-- More than one live run. The login ran end to end on Sepolia once, through [`apps/login-demo`](https://github.com/starknet-innovation/kamui/tree/c0c664394f70989050479a94a7456f82116c6bbc/apps/login-demo) (archived) ([`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived), run 5): a first login, a returning device and a new device.
-- Browser proving (the backend proves; plan D9).
-- A wallet-standard connector. Apps connect with the redirect helpers in `keychain`; see `../keychain/README.md` and `../apps/demo-dapp`.
-- Override recovery calls.
-- A release on npm. The package builds and is checked in CI, and the publish workflow is in place; no version has been published yet ([PUBLISHING.md](PUBLISHING.md)).
+- Override recovery (another authorized keychain, with its seven day delay): the login helpers always ask for `override: false`.

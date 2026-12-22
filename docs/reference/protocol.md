@@ -37,7 +37,7 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 
 | Field | Rule |
 |---|---|
-| `redirectUri` | `https:`, or `http:` with host `localhost`. No fragment. Its origin must equal the origin of the page that navigated to the keychain (`document.referrer`). |
+| `redirectUri` | `https:`, or `http:` on a loopback host (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). No fragment. Its origin must equal the origin of the page that navigated to the keychain (`document.referrer`). |
 | `appName` | Optional, at most 60 characters. Shown as text next to the origin. |
 | `preset` | Optional. The id of a [reviewed preset](/guide/presets), `[a-z0-9][a-z0-9-]{0,39}`. When the keychain has it for the request's origin and the account's network, the preset's scope and limits replace `session.calls` and `session.limits`. A preset the keychain does not have, or that does not list the origin, refuses the request. |
 | `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |

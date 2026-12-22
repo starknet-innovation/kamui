@@ -42,7 +42,6 @@ Changed for Kamui (each change is marked `Kamui:` in the code):
 - The api, rotator and watcher Dockerfiles use an exact Bun version and run as the `bun` user.
 - `src/scripts/`: point at `contracts/` and the Kamui class; `declare-social-account.ts` is now
   `declare-account.ts`.
-- `compose.yml`: the prover's memory cap is 20 GB instead of 8 GB.
 - `deployments.env` replaces upstream's committed `.env` (this repository does not allow files named `.env`) and is loaded by `src/env.ts`. It holds the Kamui class hash; `SOCIAL_ACCOUNT_CLASS_HASH` is now `KAMUI_ACCOUNT_CLASS_HASH`.
 
 Upstream states that this code is a proof of concept and not audited for production.

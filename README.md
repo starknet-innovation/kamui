@@ -17,7 +17,7 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 | Path | What it is |
 |---|---|
 | [contracts](contracts/README.md) | Cairo contracts: the `KamuiAccount` (social recovery, owner set, SNIP-41 sessions, SNIP-9 outside execution), the JWK registry, and the registry administrator. |
-| [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Published on npm as `@starknetfoundation/kamui-sdk` (0.2.0). |
+| [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Published on npm as `@starknetfoundation/kamui-sdk`. |
 | [keychain](keychain/README.md) | The sign-in and approval page that holds the device key, with the pinned [browser prover](keychain/prover/README.md). |
 | [services/backend](services/backend/README.md) | API that authenticates deployments, relays browser-made proofs, sponsors transactions, and keeps the session registry. |
 | [services/pepper](services/pepper/README.md) | The pepper service behind the hosted keychain (`https://pepper.kamui.page` on mainnet): turns a Google login into the pepper that fixes an account's address. |
@@ -27,14 +27,14 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 | [docs](docs) | Developer docs for apps that use Kamui (VitePress), published to GitHub Pages. `cd docs && bun install && bun run dev`. |
 | [docs/legal](docs/legal) | Terms of use and privacy notice for the Sepolia beta. |
 
-Each component's README covers how to run and test it.
+Each component's README covers how to run and test it. [AGENTS.md](AGENTS.md) lists the checks to run per folder before a pull request, and the conventions.
 
 ## Toolchains
 
 | Tool | Version | Pinned in |
 |---|---|---|
 | Bun | 1.4.4 | [.prototools](.prototools) |
-| Scarb | 2.20.1 | [contracts/.tool-versions](contracts/.tool-versions) |
+| Scarb | 2.22.0 | [contracts/.tool-versions](contracts/.tool-versions) |
 | Starknet Foundry | 0.64.0 | [contracts/.tool-versions](contracts/.tool-versions) |
 
 ## Local checks
@@ -69,12 +69,12 @@ The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrad
 | Workflow | Runs on | What it checks |
 |---|---|---|
 | [quality](.github/workflows/quality.yml) | PRs touching TypeScript, Biome, the root manifest or lockfile | Checks formatting and cognitive complexity against the PR base |
-| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests; on `main`, called by images before it pushes | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
+| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets, agent skills or workspace manifests; on `main`, called by images before it pushes | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
 | [contracts](.github/workflows/contracts.yml) | PRs and pushes to `main` touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
 | [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests; on `main`, called by images before it pushes | Type checks, unit tests and Chromium browser tests |
-| [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project and publishes to npm on approved release tags |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, runs unit-tests and keychain-tests on the commit and, only if they pass, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
-| [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
+| [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project, builds a Vite, a Next.js and a SvelteKit app with it, and publishes to npm on approved release tags |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package, services, presets or workspace manifests; pushes to `main` | Container builds; on `main`, runs unit-tests and keychain-tests on the commit and, only if they pass, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, runs the docs tests, builds the site, and deploys it to GitHub Pages from `main` |
 
 ## Licence
 

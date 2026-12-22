@@ -21,7 +21,7 @@ The pepper does not depend on `aud`, so override recovery gets the same value.
 
 | File | What it is |
 |---|---|
-| `src/derive.ts` | The derivation, as pure functions, and the `PepperDeriver` interface a KMS-backed deriver would implement. |
+| `src/derive.ts` | The derivation, as pure functions, and the `PepperDeriver` interface the KMS-backed deriver implements. |
 | `src/jwt.ts` | Token parsing and verification, the strict JWKS fetch and its cache. Ported from social-account (MIT), see `THIRD_PARTY.md`. |
 | `src/keyproof.ts` | Nonce binding and the device-key signature check. |
 | `src/ratelimit.ts` | In-memory token buckets. |
@@ -58,7 +58,7 @@ curl -s localhost:8787/v1/pepper -H 'content-type: application/json' \
   -d '{"jwt":"<id token>","public_key":"0x…","blinding":"0x…","signature":["0x…","0x…"]}'
 ```
 
-Set `REQUIRE_KEY_PROOF=false` to send only `jwt` while the SDK side is not written yet.
+For a manual test in development, `REQUIRE_KEY_PROOF=false` accepts a request with only `jwt`.
 
 ## Running against Google Cloud KMS
 

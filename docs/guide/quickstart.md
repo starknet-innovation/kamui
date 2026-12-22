@@ -4,7 +4,7 @@ This page gets a browser app from nothing to a sponsored session call. Framework
 
 ## 1. Add the SDK
 
-`@starknetfoundation/kamui-sdk` is a built ESM package with type declarations. `starknet` is a peer dependency: your app installs it, and the SDK uses your copy. The SDK needs `starknet` 11 and is tested against 11.12.0.
+`@starknetfoundation/kamui-sdk` is a built ESM package with type declarations. `starknet` is a peer dependency: your app installs it, and the SDK uses your copy. The SDK needs `starknet` 11 and is tested against 11.12.0. Its other two required peers, `@noble/curves` and `@noble/hashes`, are installed by the package manager.
 
 ::: code-group
 
@@ -96,7 +96,7 @@ That is the whole loop. Next: [what a session can and cannot do](/guide/sessions
 
 ## Requirements for your page
 
-- **HTTPS**, or `http://localhost` in development. Any other `http:` redirect is refused.
+- **HTTPS**, or `http:` on a loopback host (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`) in development. Any other `http:` redirect is refused.
 - **Send a referrer.** The keychain refuses a request unless `document.referrer` has the same origin as `redirectUri`. Do not serve `Referrer-Policy: no-referrer` (or `same-origin`) on the page that calls `location.assign`, do not add `<meta name="referrer" content="no-referrer">`, and do not open the keychain with `rel="noreferrer"`. The browser default (`strict-origin-when-cross-origin`) is fine.
 - **Navigate from your page.** Open the keychain with `location.assign(url)` from a page on the same origin as `redirectUri`. A server-side `302` to the keychain works only if the original navigation already carries your origin as referrer.
 - **No fragment in `redirectUri`.** The answer goes there.
