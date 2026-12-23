@@ -58,6 +58,12 @@ export type FundingDebit = {
  * initiation (unix seconds), null for the other actions.
  */
 export type GuardianRelayAttempt = { base: string; attempt: number; transactionHash: string; expiresAt: number | null };
+/** The nonce a filler is for (recovery/nonce-filler.ts): one attempt ever per chain, relayer and nonce. */
+export type NonceFillerKey = { chainId: string; relayer: string; nonce: bigint };
+/** One recorded filler: its own hash and the hash of the dropped transaction whose nonce it uses. */
+export type NonceFillerAttempt = NonceFillerKey & { transactionHash: string; droppedHash: string };
+/** Fillers recorded per rolling hour, over all nonces: a run of dropped transactions cannot spend the budget. */
+export const NONCE_FILLERS_PER_HOUR = 3;
 export interface FundingController {
   /** True for durable controllers (PostgreSQL) that require complete signed V3 resource bounds. */
   readonly durable?: boolean;
@@ -86,6 +92,14 @@ export interface FundingController {
    * pool and the step can be tried again. Only that attempt, and only while it is the latest.
    */
   forgetGuardianRelayAttempt?(attempt: GuardianRelayAttempt, debitId: string): Promise<void>;
+  /** The filler recorded for a nonce, or null. */
+  nonceFiller?(key: NonceFillerKey): Promise<{ transactionHash: string } | null>;
+  /**
+   * Debits `request` and records the only filler attempt of its nonce in one transaction, before
+   * the broadcast. A pause, a spent budget, the hourly cap or an earlier attempt records nothing.
+   * Never released: a recorded attempt stays spent whatever became of the transaction.
+   */
+  debitNonceFiller?(request: Pick<FundingDebit, 'kind' | 'account' | 'maxFee'>, attempt: NonceFillerAttempt): Promise<void>;
 }
 export const FUNDING_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS funding_control (
@@ -113,6 +127,15 @@ CREATE TABLE IF NOT EXISTS guardian_relay_attempts (
   expires_at BIGINT,
   created_at BIGINT NOT NULL,
   PRIMARY KEY (base, attempt)
+);
+CREATE TABLE IF NOT EXISTS relayer_nonce_fillers (
+  chain_id TEXT NOT NULL,
+  relayer TEXT NOT NULL,
+  nonce TEXT NOT NULL,
+  transaction_hash TEXT NOT NULL,
+  dropped_hash TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (chain_id, relayer, nonce)
 );
 `;
 /** Run inside the shared versioned schema transaction for pre-wallet databases. */
@@ -199,6 +222,7 @@ export function defaultDevFundingPolicy(chain: string, sponsoredPerHour: string 
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const hex = (value: string | bigint) => '0x' + BigInt(value).toString(16);
 const accountingLock = (sql: SQL) => sql`SELECT pg_advisory_xact_lock(1262570837, 3)`;
 const relayBase = (base: string): string => {
   if (typeof base !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(base)) throw new Error('FUNDING_DEBIT_INVALID');
@@ -343,6 +367,32 @@ export class PostgresFunding implements FundingController {
       const [row] = await tx`DELETE FROM guardian_relay_attempts WHERE base = ${key} AND attempt = ${attempt.attempt} AND transaction_hash = ${hash}
         AND attempt = (SELECT MAX(attempt) FROM guardian_relay_attempts WHERE base = ${key}) RETURNING debit_id`;
       if (row && row.debit_id === 'tx:' + BigInt(debitId).toString(16)) await tx`DELETE FROM funding_debits WHERE id = ${row.debit_id} AND kind = 'recovery'`;
+    });
+  }
+
+  async nonceFiller(key: NonceFillerKey): Promise<{ transactionHash: string } | null> {
+    const [row] = await this.sql`SELECT transaction_hash FROM relayer_nonce_fillers
+      WHERE chain_id = ${hex(key.chainId)} AND relayer = ${hex(key.relayer)} AND nonce = ${hex(key.nonce)}`;
+    return row ? { transactionHash: row.transaction_hash } : null;
+  }
+
+  async debitNonceFiller(request: Pick<FundingDebit, 'kind' | 'account' | 'maxFee'>, attempt: NonceFillerAttempt): Promise<void> {
+    if (request.kind !== 'recovery' && request.kind !== 'deployment') throw new Error('FUNDING_KIND_INVALID');
+    if (request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
+    const account = hex(request.account);
+    const transactionHash = hex(attempt.transactionHash);
+    const now = this.now();
+    if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      const recorded = await tx`INSERT INTO relayer_nonce_fillers (chain_id, relayer, nonce, transaction_hash, dropped_hash, created_at)
+        VALUES (${hex(attempt.chainId)}, ${hex(attempt.relayer)}, ${hex(attempt.nonce)}, ${transactionHash}, ${hex(attempt.droppedHash)}, ${now})
+        ON CONFLICT DO NOTHING RETURNING nonce`;
+      if (recorded.length !== 1) throw new Error('FILLER_ALREADY_ATTEMPTED');
+      // This attempt is counted too; a throw below rolls it back.
+      const [recent] = await tx`SELECT COUNT(*) AS n FROM relayer_nonce_fillers WHERE created_at > ${now - 3_600_000}`;
+      if (Number(recent.n) > NONCE_FILLERS_PER_HOUR) throw new Error('FILLER_HOURLY_CAP');
+      await this.debitWithin(tx, request, 'tx:' + BigInt(transactionHash).toString(16), account, null, now);
     });
   }
 

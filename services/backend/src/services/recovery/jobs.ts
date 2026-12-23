@@ -11,6 +11,7 @@ import { metrics } from '../../metrics';
 import { sameBinding } from '../../storage/binding';
 import { configureSqlite } from '../../storage/sqlite';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
+import type { FillNonce } from './nonce-filler';
 import type { RecoverResult } from './recover';
 
 export type RecoveryStatus =
@@ -42,7 +43,7 @@ export interface RecoveryJobsService {
   submit(id: string, request: JobRequest, work: RecoveryWork, failure: RecoveryFailure): Awaitable<void>;
   status(id: string): Awaitable<RecoveryStatus>;
   assertAccountAvailable(account: string): Awaitable<void>;
-  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void>;
+  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider, fillNonce?: FillNonce): Promise<void>;
   resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void>;
   close(): Awaitable<void>;
 }
@@ -145,8 +146,8 @@ export class RecoveryJobs {
     this.runner.start(key, work, failure);
   }
 
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void> {
-    await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id), dropCheck);
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider, fillNonce?: FillNonce): Promise<void> {
+    await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id), dropCheck, fillNonce);
   }
 
   async resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void> {

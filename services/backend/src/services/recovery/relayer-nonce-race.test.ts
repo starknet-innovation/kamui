@@ -16,6 +16,7 @@ import {
   isRelayerNonceError,
   journaledTransaction,
   RELAYER_ESTIMATE_ATTEMPTS,
+  relayerSendsAt,
   signedTransactionHash,
 } from './transaction';
 import { sponsorWalletManagement } from './wallet-sponsor';
@@ -192,6 +193,21 @@ describe.each(ROUTES)('a block sealed between the nonce read and the estimate: %
     // The next request takes the chain's nonce: no gap before it.
     expect(await outcome(run(n))).toBe('ok');
     expect(n.state.sent).toEqual([10n]);
+  });
+
+  test('the broadcast is remembered by its hash and nonce', async () => {
+    const n = node();
+    const hashes: string[] = [];
+    const broadcast = n.ctx.provider.invokeSignedTx;
+    n.ctx.provider.invokeSignedTx = (async (tx: Parameters<typeof broadcast>[0]) => {
+      // Already remembered when it goes out: the answer may never come.
+      hashes.push(...(relayerSendsAt(n.ctx.relayer, 7n) as string[]));
+      return broadcast(tx);
+    }) as typeof broadcast;
+    expect(await outcome(run(n))).toBe('ok');
+    expect(hashes).toHaveLength(1);
+    expect(hashes[0]).toStartWith('0x');
+    expect(relayerSendsAt(n.ctx.relayer, 7n)).toStrictEqual(hashes);
   });
 
   test('a refusal by the account is answered as one, after a single estimate', async () => {

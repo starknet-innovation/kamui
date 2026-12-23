@@ -8,6 +8,7 @@ import { metrics } from '../../metrics';
 import { releaseRejectedRecoveryDebit } from '../sponsor/funding';
 import { digest, fingerprintOf, JOB_ID, type JobRequest, type RecoveryJobOptions, type RecoveryJobsService, type RecoveryStatus } from './jobs';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
+import type { FillNonce } from './nonce-filler';
 
 export const RECOVERY_POSTGRES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS recovery_jobs (
@@ -121,6 +122,6 @@ export class PostgresRecoveryJobs implements RecoveryJobsService {
     if (!row) throw new HttpError(404, 'RECOVERY_JOB_NOT_FOUND');
     return JSON.parse(row.state);
   }
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void> { await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id), dropCheck); }
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider, fillNonce?: FillNonce): Promise<void> { await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id), dropCheck, fillNonce); }
   async resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void> { await this.runner.resolveSuperseded(originalHash, replacementHash, provider); }
 }

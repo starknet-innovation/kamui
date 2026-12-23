@@ -97,9 +97,51 @@ export async function beforeRelayerSend<T>(relayer: object, nonce: bigint | unde
   try { return await steps(); } catch (error) { settleRelayerNonce(relayer, nonce, 'rejected'); throw error; }
 }
 
+/**
+ * What this process broadcast with each relayer nonce. Unlike relayerNonces it does not expire: a
+ * send still pending after RELAYER_NONCE_MEMORY_MS must not be taken for an unused nonce by the
+ * nonce filler, its only reader. No send looks at it. A definite refusal is forgotten, since nothing
+ * entered the pool. Bounded: what no longer fits is answered as an unknown send, never as none.
+ */
+type RelayerSend = { hash: string | undefined };
+const relayerSends = new WeakMap<object, { byNonce: Map<bigint, RelayerSend[]>; evicted: bigint }>();
+export const REMEMBERED_NONCES = 256;
+export const REMEMBERED_SENDS_PER_NONCE = 16;
+
+/** The hashes broadcast with this nonce since the process started; undefined stands for a send whose hash is not known. */
+export function relayerSendsAt(relayer: object, nonce: bigint): (string | undefined)[] {
+  const sends = relayerSends.get(relayer);
+  if (!sends) return [];
+  return nonce <= sends.evicted ? [undefined] : (sends.byNonce.get(nonce) ?? []).map(({ hash }) => hash);
+}
+
+/** Run a broadcast and remember it. The answer or the error passes through unchanged. */
+export async function rememberedSend<T>(relayer: object, nonce: bigint | undefined, hash: string | undefined, send: () => Promise<T>): Promise<T> {
+  if (nonce === undefined) return send();
+  const sends = relayerSends.get(relayer) ?? { byNonce: new Map<bigint, RelayerSend[]>(), evicted: -1n };
+  relayerSends.set(relayer, sends);
+  const entry: RelayerSend = { hash };
+  const same = sends.byNonce.get(nonce) ?? [];
+  // A full list keeps its size: its last entry becomes an unknown send, which no refusal clears.
+  if (same.length < REMEMBERED_SENDS_PER_NONCE) same.push(entry);
+  else same[same.length - 1] = { hash: undefined };
+  sends.byNonce.set(nonce, same);
+  if (sends.byNonce.size > REMEMBERED_NONCES) {
+    const lowest = [...sends.byNonce.keys()].reduce((a, b) => (a < b ? a : b));
+    sends.byNonce.delete(lowest);
+    if (lowest > sends.evicted) sends.evicted = lowest;
+  }
+  try { return await send(); }
+  catch (error) {
+    if (relayerSendOutcome(error) !== 'unknown' && same.includes(entry)) same.splice(same.indexOf(entry), 1);
+    throw error;
+  }
+}
+
 /** Broadcast with a reserved nonce and settle the reservation by what the gateway answered. Call under the relayer lock. */
 export async function sendWithRelayerNonce<T>(relayer: object, nonce: bigint | undefined, send: () => Promise<T>): Promise<T> {
-  try { return await send(); } catch (error) { settleRelayerNonce(relayer, nonce, relayerSendOutcome(error)); throw error; }
+  // execute() signs and sends in one step, so the hash is not known before the broadcast.
+  try { return await rememberedSend(relayer, nonce, undefined, send); } catch (error) { settleRelayerNonce(relayer, nonce, relayerSendOutcome(error)); throw error; }
 }
 
 /** How often and how long the chain is asked about a transaction whose broadcast answer settled nothing. */
@@ -169,7 +211,7 @@ export async function sendRelayerCall(
   if (!separately || !chainId || nonce === undefined) return sendWithRelayerNonce(relayer, nonce, () => relayer.execute(call, details));
   const signed = await beforeRelayerSend(relayer, nonce, () => relayer.getSignedTransaction!(call, details));
   const transactionHash = signedTransactionHash(signed, chainId);
-  try { return await provider.invokeSignedTx!(signed); }
+  try { return await rememberedSend(relayer, nonce, transactionHash, () => provider.invokeSignedTx!(signed)); }
   catch (error) { throw await settleFailedBroadcast(relayer, nonce, provider, transactionHash, error, probe); }
 }
 
@@ -266,7 +308,7 @@ export const RELAYER_ESTIMATE_ATTEMPTS = 3;
  * Naming one block in both requests would not do instead: a node that has not seen the block, or
  * keeps no state for it once the next one is sealed, refuses the estimate.
  */
-export async function estimateRelayerFee(relayer: EstimatingRelayer, call: Call, details: InvokeDetails = {}): ReturnType<Account['estimateInvokeFee']> {
+export async function estimateRelayerFee(relayer: EstimatingRelayer, call: Call | Call[], details: InvokeDetails = {}): ReturnType<Account['estimateInvokeFee']> {
   for (let attempt = 1; ; attempt++) {
     // Read here: starknet.js would read the same nonce, but takes 0 when the read fails.
     const nonce = typeof relayer.getNonce === 'function' ? BigInt(await relayer.getNonce()) : undefined;
@@ -285,7 +327,7 @@ export async function estimateRelayerFee(relayer: EstimatingRelayer, call: Call,
  * Callers that already pass bounds keep them.
  */
 export async function validatedRelayerDetails<D extends InvokeDetails>(
-  relayer: EstimatingRelayer, call: Call, details: D,
+  relayer: EstimatingRelayer, call: Call | Call[], details: D,
 ): Promise<D & { resourceBounds: NonNullable<InvokeDetails['resourceBounds']>; tip: bigint }> {
   if (details.resourceBounds) return { ...details, resourceBounds: details.resourceBounds, tip: BigInt(details.tip ?? 0) };
   const estimate = await estimateRelayerFee(relayer, call, details);
@@ -324,7 +366,7 @@ export async function journaledTransaction(
       await ctx.assertPaidAvailable?.();
     });
     const proofBroadcast = kind === 'recover' && details?.proof ? ctx.proofBroadcast : undefined;
-    const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch(async (error: unknown) => {
+    const response = await rememberedSend(ctx.relayer, nonce, transaction_hash, () => (proofBroadcast ?? ctx.provider).invokeSignedTx(signed)).catch(async (error: unknown) => {
       if (proofBroadcast && error instanceof RpcError && error.code === INVALID_PROOF_RPC
         && error.request.method === 'starknet_addInvokeTransaction') {
         settleRelayerNonce(ctx.relayer, nonce, relayerSendOutcome(error));

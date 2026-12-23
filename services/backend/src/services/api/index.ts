@@ -34,6 +34,7 @@ import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPo
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
+import { nonceFillerFrom } from '../recovery/nonce-filler';
 import { walletFeeMargins } from '../recovery/fees';
 import { sessionCeilings } from '../recovery/management/sessions';
 import { buildApp, metricsResponse, parseLimits } from './app';
@@ -193,8 +194,10 @@ async function main(): Promise<void> {
   // Deciding that a journaled transaction was dropped reads the nonce and the receipt from one
   // endpoint: the fallback provider could answer them from nodes at different heights.
   const dropCheck = makeProvider({ singleAttempt: true });
-  void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed'));
-  setInterval(() => { void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
+  // RELAYER_NONCE_FILLER=true: one do-nothing transaction may use the nonce of a dropped one. Off by default.
+  const fillNonce = nonceFillerFrom(process.env, () => ({ relayer: ctx.relayer, provider, check: dropCheck, chainId, funding: storage.funding, assertPaidAvailable: ctx.assertPaidAvailable }));
+  void recoveryJobs.reconcile(provider, undefined, dropCheck, fillNonce).catch(() => log('error', 'recovery_reconciliation_failed'));
+  setInterval(() => { void recoveryJobs.reconcile(provider, undefined, dropCheck, fillNonce).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
 
   const fundingPolicy = storage.fundingPolicy
     ?? (process.env.FUNDING_POLICY_FILE ? loadFundingPolicy(process.env.FUNDING_POLICY_FILE) : defaultDevFundingPolicy(chain, process.env.SPONSORED_PER_HOUR));

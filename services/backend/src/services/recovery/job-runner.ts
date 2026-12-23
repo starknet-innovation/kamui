@@ -6,15 +6,18 @@ import { errorCode, log } from '../../log';
 import { ConfirmedInvalidProof, ConfirmedTransactionReverted } from './transaction';
 import type { RecoverResult } from './recover';
 import type { RecoveryJournal, TransactionIntent } from './jobs';
+import { transactionUnknown, type FillNonce } from './nonce-filler';
 import { jobState, transition, type Transition, type TerminalStatus, type NoFeeStatus } from './job-state';
 
 export type Awaitable<T> = T | Promise<T>;
 /** A provider bound to one RPC endpoint, with no per-request fallback. */
-export type DropCheckProvider = Pick<RpcProvider, 'getTransactionReceipt' | 'getNonceForAddress'>;
+export type DropCheckProvider = Pick<RpcProvider, 'getTransactionReceipt' | 'getNonceForAddress' | 'getTransactionStatus'>;
 type Receipt = Awaited<ReturnType<RpcProvider['getTransactionReceipt']>>;
 type DropWatch =
   | { phase: 'unknown'; hash: string; lastChecked: number }
-  | { phase: 'suspected'; hash: string; firstSeen: number; lastChecked: number };
+  | { phase: 'suspected'; hash: string; firstSeen: number; lastChecked: number }
+  /** Unknown to the node while its nonce is still the next one. Its own clock: never counts towards `suspected`. */
+  | { phase: 'unused'; hash: string; firstSeen: number; lastChecked: number };
 export type RecoveryRow = { id: string; fingerprint: string; account: string; state: string; finished_at: number | null; intent: string | null };
 /** How long a transaction must keep looking dropped before its job is finished. */
 export const DROP_CONFIRM_MS = 10 * 60_000;
@@ -116,8 +119,12 @@ export class RecoveryJobRunner {
    * so this must hold on every check for DROP_CONFIRM_MS (checks at most every DROP_CHECK_INTERVAL_MS)
    * before the job is finished and its funding debit released. Without `dropCheck`, on any other
    * answer, or for an intent without a nonce the lock stays (resolveSuperseded is the operator path).
+   *
+   * With `fillNonce` (RELAYER_NONCE_FILLER), a transaction unknown to the node for DROP_CONFIRM_MS
+   * while the sender's nonce still equals its own is handed to it (nonce-filler.ts). That never
+   * finishes the job: once the nonce is used, the check above runs its own full window.
    */
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, key?: string, dropCheck?: DropCheckProvider): Promise<void> {
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, key?: string, dropCheck?: DropCheckProvider, fillNonce?: FillNonce): Promise<void> {
     const single = key === undefined ? null : await this.store.row(key);
     const rows = key === undefined ? await this.store.unfinished() : single && single.finished_at === null ? [single] : [];
     if (key === undefined) {
@@ -125,28 +132,28 @@ export class RecoveryJobRunner {
       for (const id of [...this.dropWatch.keys()]) if (!open.has(id)) this.dropWatch.delete(id);
       for (const id of [...this.waitingReason.keys()]) if (!open.has(id)) this.waitingReason.delete(id);
     }
-    await Promise.all(rows.map((row) => this.reconcileRow(row, provider, dropCheck)));
+    await Promise.all(rows.map((row) => this.reconcileRow(row, provider, dropCheck, fillNonce)));
   }
 
-  private async reconcileRow(row: RecoveryRow, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined): Promise<void> {
+  private async reconcileRow(row: RecoveryRow, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined, fillNonce: FillNonce | undefined): Promise<void> {
     if (this.active.has(row.id) || this.pendingAdmissions.has(row.id) || this.reconciling.has(row.id)) return;
     this.reconciling.add(row.id);
     try {
-      await this.reconcileOrphan(row, provider, dropCheck);
+      await this.reconcileOrphan(row, provider, dropCheck, fillNonce);
     } finally { this.reconciling.delete(row.id); }
   }
 
-  private async reconcileOrphan(row: RecoveryRow, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined): Promise<void> {
+  private async reconcileOrphan(row: RecoveryRow, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined, fillNonce: FillNonce | undefined): Promise<void> {
     const step = transition(jobState(row), { type: 'orphaned' });
     if (!await this.apply(row, step) || step.action !== 'reconcile') return;
     const { intent } = step;
-    const read = await this.readReceipt(row, intent, provider, dropCheck);
+    const read = await this.readReceipt(row, intent, provider, dropCheck, fillNonce);
     if (read === null) return;
     await this.settleReceipt(row, intent, read.receipt);
   }
 
   /** The journaled transaction's receipt, or null when this pass decides nothing more. */
-  private async readReceipt(row: RecoveryRow, intent: TransactionIntent, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined): Promise<{ receipt: Receipt } | null> {
+  private async readReceipt(row: RecoveryRow, intent: TransactionIntent, provider: Pick<RpcProvider, 'getTransactionReceipt'>, dropCheck: DropCheckProvider | undefined, fillNonce: FillNonce | undefined): Promise<{ receipt: Receipt } | null> {
     try {
       const receipt = await provider.getTransactionReceipt(intent.transaction_hash);
       // The transaction is visible again (even pre-confirmed): any drop window starts over.
@@ -154,11 +161,11 @@ export class RecoveryJobRunner {
       return { receipt };
     }
     catch (error) {
-      return this.receiptMissing(row, intent, error, dropCheck);
+      return this.receiptMissing(row, intent, error, dropCheck, fillNonce);
     }
   }
 
-  private async receiptMissing(row: RecoveryRow, intent: TransactionIntent, error: unknown, dropCheck: DropCheckProvider | undefined): Promise<{ receipt: Receipt } | null> {
+  private async receiptMissing(row: RecoveryRow, intent: TransactionIntent, error: unknown, dropCheck: DropCheckProvider | undefined, fillNonce: FillNonce | undefined): Promise<{ receipt: Receipt } | null> {
     const notFound = error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND');
     // Status polls pass no dropCheck: they must not reset or advance the drop window.
     if (!notFound || !dropCheck) {
@@ -170,13 +177,17 @@ export class RecoveryJobRunner {
     const previous = this.dropWatch.get(row.id);
     const watch = previous?.hash === intent.transaction_hash ? previous : undefined;
     if (watch && now - watch.lastChecked < DROP_CHECK_INTERVAL_MS) return null;
-    const dropped = await this.checkDropped(intent, dropCheck);
+    const dropped = await this.checkDropped(intent, dropCheck, fillNonce !== undefined);
     if (dropped.state === 'found') {
       this.dropWatch.delete(row.id);
       return { receipt: dropped.receipt };
     }
     if (dropped.state === 'dropped') {
       await this.droppedSeen(row, intent, watch, now, dropped.senderNonce);
+      return null;
+    }
+    if (dropped.state === 'unused' && fillNonce) {
+      await this.unusedSeen(row, intent, watch, now, dropped.senderNonce, errorCode(error), fillNonce);
       return null;
     }
     this.dropWatch.set(row.id, { phase: 'unknown', hash: intent.transaction_hash, lastChecked: now });
@@ -194,6 +205,17 @@ export class RecoveryJobRunner {
     this.dropWatch.delete(row.id);
     log('warn', 'recovery_transaction_dropped', { tx: intent.transaction_hash });
     await this.apply(row, transition({ phase: 'reconciling', intent } as const, { type: 'dropConfirmed' }));
+  }
+
+  /** The nonce is still free: after a full window, one filler attempt. The window then restarts, which also paces repeats. */
+  private async unusedSeen(row: RecoveryRow, intent: TransactionIntent, watch: DropWatch | undefined, now: number, senderNonce: bigint, reason: string, fillNonce: FillNonce): Promise<void> {
+    const firstSeen = watch?.phase === 'unused' ? watch.firstSeen : now;
+    const due = now - firstSeen >= DROP_CONFIRM_MS;
+    this.dropWatch.set(row.id, { phase: 'unused', hash: intent.transaction_hash, firstSeen: due ? now : firstSeen, lastChecked: now });
+    this.noteWaiting(row.id, intent, senderNonce, reason);
+    if (!due) return;
+    // One failing filler must not stop the other rows of this pass.
+    try { await fillNonce(intent); } catch (error) { log('error', 'relayer_filler_failed', { tx: intent.transaction_hash, error: errorCode(error) }); }
   }
 
   private async settleReceipt(row: RecoveryRow, intent: TransactionIntent, receipt: Receipt): Promise<void> {
@@ -216,14 +238,18 @@ export class RecoveryJobRunner {
    * transaction that lands in between shows up in the receipt read. Without `dropCheck`, or on any
    * other answer, nothing is decided.
    */
-  private async checkDropped(intent: TransactionIntent, dropCheck: DropCheckProvider | undefined):
-    Promise<{ state: 'dropped'; senderNonce: bigint } | { state: 'found'; receipt: Receipt } | { state: 'unknown'; senderNonce?: bigint }> {
+  private async checkDropped(intent: TransactionIntent, dropCheck: DropCheckProvider | undefined, watchUnused: boolean):
+    Promise<{ state: 'dropped' | 'unused'; senderNonce: bigint } | { state: 'found'; receipt: Receipt } | { state: 'unknown'; senderNonce?: bigint }> {
     if (!dropCheck || !intent.sender_address || intent.nonce === undefined) return { state: 'unknown' };
     let senderNonce: bigint;
     try { senderNonce = BigInt(await dropCheck.getNonceForAddress(intent.sender_address, 'latest')); } catch { return { state: 'unknown' }; }
     try { return { state: 'found', receipt: await dropCheck.getTransactionReceipt(intent.transaction_hash) }; }
     catch (error) {
-      if (senderNonce > BigInt(intent.nonce) && error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND')) return { state: 'dropped', senderNonce };
+      const notFound = error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND');
+      if (notFound && senderNonce > BigInt(intent.nonce)) return { state: 'dropped', senderNonce };
+      // A transaction still in the pool has a status but no receipt: only an unknown status counts.
+      if (notFound && watchUnused && senderNonce === BigInt(intent.nonce)
+        && await transactionUnknown(dropCheck, intent.transaction_hash).catch(() => false)) return { state: 'unused', senderNonce };
       return { state: 'unknown', senderNonce };
     }
   }

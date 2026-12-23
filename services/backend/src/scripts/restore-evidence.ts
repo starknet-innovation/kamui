@@ -10,13 +10,15 @@
 //
 // It opens a read-only PostgreSQL session (default_transaction_read_only) and does not take the
 // writer lease, so it cannot change anything. Run it with the API stopped, or the two snapshots
-// differ. It prints counts, timestamps, the funding pause and public transaction hashes only:
+// differ. It prints counts, timestamps, the funding pause, public transaction hashes and the last
+// filler's relayer nonce only:
 // never a request, JWT, pepper, proof, identity, session or account list.
 //
 // What it backs in a `restored` acknowledgement:
 // - uncertainIntentsRetained: `recovery.unfinished` and `recovery.unfinishedIntentHashes` match.
 // - replayAndBudgetsConservative: `funding` (pause, debit count, fee sum, latest debit) matches.
-// - signerHistoryReconciled, in part: `guardianRelay.latest` and the recovery hashes are the
+// - signerHistoryReconciled, in part: `guardianRelay.latest`, `nonceFiller.latest` (hash, relayer
+//   nonce and time of the last do-nothing transaction) and the recovery hashes are the
 //   transactions the database knows of. The relayer's on-chain nonce is not in the database:
 //   check that it has not moved since the API stopped.
 import '../env';
@@ -68,7 +70,12 @@ export async function restoreEvidence(sql: SQL) {
     const [latest] = await sql`SELECT transaction_hash, created_at FROM guardian_relay_attempts ORDER BY created_at DESC, transaction_hash DESC LIMIT 1`;
     guardianRelay = { latest: latest ? { transactionHash: latest.transaction_hash, createdAt: num(latest.created_at) } : null };
   }
-  const evidence = { schemaVersion: meta?.value ?? null, rowCounts, recovery, funding, guardianRelay };
+  let nonceFiller = null;
+  if (has('relayer_nonce_fillers')) {
+    const [latest] = await sql`SELECT transaction_hash, nonce, created_at FROM relayer_nonce_fillers ORDER BY created_at DESC, transaction_hash DESC LIMIT 1`;
+    nonceFiller = { latest: latest ? { transactionHash: latest.transaction_hash, nonce: latest.nonce, createdAt: num(latest.created_at) } : null };
+  }
+  const evidence = { schemaVersion: meta?.value ?? null, rowCounts, recovery, funding, guardianRelay, nonceFiller };
   return { ...evidence, digest: createHash('sha256').update(JSON.stringify(evidence)).digest('hex') };
 }
 

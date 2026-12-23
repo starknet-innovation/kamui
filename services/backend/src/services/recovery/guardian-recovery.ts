@@ -11,7 +11,7 @@ import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { requireSignedFeeBounds } from './fees';
 import { relayerRefusal, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, estimateRelayerFee, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, settleFailedBroadcast, signedMaxFee, signedTransactionHash, withRelayerLock, type PoolProbe } from './transaction';
+import { beforeRelayerSend, estimateRelayerFee, nextRelayerNonce, rememberedSend, RelayerSendAbsent, relayerSendOutcome, settleFailedBroadcast, signedMaxFee, signedTransactionHash, withRelayerLock, type PoolProbe } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
 import { readServedClass } from './account-class';
@@ -182,7 +182,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     // the gateway's definite refusal at admission (relayerSendOutcome): nothing entered the pool,
     // so the attempt and its debit are forgotten and the step can be tried again at once.
     let response;
-    try { response = await ctx.provider.invokeSignedTx(signed); }
+    try { response = await rememberedSend(ctx.relayer, relayerNonce, transaction_hash, () => ctx.provider.invokeSignedTx(signed)); }
     catch (thrown) {
       // A gateway UNEXPECTED_ERROR whose hash the chain does not know sent nothing (issue #143).
       const error = await settleFailedBroadcast(ctx.relayer, relayerNonce, ctx.provider, transaction_hash, thrown, ctx.poolProbe);

@@ -19,6 +19,8 @@ async function seed(sql: SQL) {
   await sql`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES
     ('d1', 'sponsor', '0xabc', 'app', 5, 100, false), ('d2', 'recovery', '0xdef', NULL, 7, 200, false)`;
   await sql`INSERT INTO guardian_relay_attempts (base, attempt, debit_id, transaction_hash, expires_at, created_at) VALUES ('s', 0, 'd2', '0x9', NULL, 200)`;
+  await sql`INSERT INTO relayer_nonce_fillers (chain_id, relayer, nonce, transaction_hash, dropped_hash, created_at) VALUES
+    ('0x1', '0xfeed', '0x7', '0xa1', '0x7', 300), ('0x1', '0xfeed', '0x8', '0xa2', '0x6', 400)`;
 }
 
 beforeAll(async () => {
@@ -43,9 +45,10 @@ integration('the same data gives the same evidence, and nothing private', async 
   expect(a.recovery).toEqual({ unfinished: 1, unfinishedWithIntent: 1, unfinishedIntentHashes: ['0x7'], latestFinishedAt: 1765443077000 });
   expect(a.funding).toEqual({ paused: { global: true }, debits: 2, feeSum: '12', latestDebitAt: 200 });
   expect(a.guardianRelay).toEqual({ latest: { transactionHash: '0x9', createdAt: 200 } });
+  expect(a.nonceFiller).toEqual({ latest: { transactionHash: '0xa2', nonce: '0x8', createdAt: 400 } });
   expect(a.rowCounts).toMatchObject({ recovery_jobs: 2, funding_debits: 2, guardian_relay_attempts: 1 });
   const text = JSON.stringify(a);
-  for (const secret of ['secret-identity', '0xabc', '0xdef']) expect(text).not.toContain(secret);
+  for (const secret of ['secret-identity', '0xabc', '0xdef', '0xfeed']) expect(text).not.toContain(secret);
 });
 
 integration('a missing row changes the digest', async () => {
