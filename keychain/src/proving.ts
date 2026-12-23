@@ -1,5 +1,5 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
-import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
+import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
@@ -132,6 +132,28 @@ function checkedReceipt(receipt: Receipt, header: string): { proof: Uint8Array; 
   return { proof, outputPreimage: receipt.output_preimage };
 }
 
+/** Waits between the tries of a read at a new block: about 8 seconds in all. */
+const NEW_BLOCK_WAITS_MS = [250, 500, 1000, 1500, 2000, 2750];
+/**
+ * A read at a block the node has just reported. The public endpoint is several nodes, and the next
+ * one may not have the newest block for a moment ("Block not found"). Only that answer is tried
+ * again, and the last one is thrown as it is. `check` throws once the sign-in is over.
+ */
+export async function readAtNewBlock<T>(
+  read: () => Promise<T>,
+  check: () => void,
+  sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }),
+): Promise<T> {
+  for (const wait of NEW_BLOCK_WAITS_MS) {
+    try { return await read(); }
+    catch (error) { if (!(error instanceof RpcError && error.isType('BLOCK_NOT_FOUND'))) throw error; }
+    check();
+    await sleep(wait);
+    check();
+  }
+  return read();
+}
+
 export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
@@ -167,12 +189,13 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       const block = await provider.getBlockWithTxHashes('latest');
       check();
       if (!('block_hash' in block)) throw new Error('prover: finalized base block unavailable');
-      const [chain, nonce] = await Promise.all([provider.getChainId(), provider.getNonceForAddress(args.executor, block.block_hash)]);
+      const [chain, nonce] = await Promise.all([provider.getChainId(), readAtNewBlock(() => provider.getNonceForAddress(args.executor, block.block_hash), check)]);
       check();
       const [header, payload, signature] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
       args.onStatus('Preparing the browser proof…');
-      const limbs = await provider.callContract({ contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) }, block.block_hash);
+      const keyCall = { contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) };
+      const limbs = await readAtNewBlock(() => provider.callContract(keyCall, block.block_hash), check);
       check();
       const modulus = registeredModulus(limbs);
       await init();

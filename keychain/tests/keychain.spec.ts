@@ -142,6 +142,16 @@ test.describe('signing in', () => {
     expect(page.url()).toBe(`${KEYCHAIN}/`);
   });
 
+  test('sign-in waits for a node that does not have the newest block yet', async ({ page, context }) => {
+    const world = await setup(context);
+    world.laggingBlocks = { nonce: 2, key: 1 };
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    expect(world.laggingBlocks).toEqual({ nonce: 0, key: 0 });
+    expect(world.recoverRequests).toHaveLength(1);
+  });
+
   test('sign-in polls a slow recovery and survives a dropped status connection', async ({ page, context }) => {
     const world = await setup(context);
     const polls: { jobId: string }[] = [];

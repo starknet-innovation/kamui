@@ -151,6 +151,8 @@ export type World = {
   walletChangesPaid?: boolean;
   /** How many receipt reads still answer PRE_CONFIRMED though the status read says accepted: a node behind the one that gave the status. */
   laggingReceipts?: number;
+  /** How many times each read pinned to the newest block (`getNonce`, `get_key`) still answers "Block not found": a node behind the one that gave the block. */
+  laggingBlocks?: { nonce: number; key: number };
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -426,6 +428,12 @@ function receiptOf(world: World, transaction: string) {
   };
 }
 
+function lagBehind(world: World, read: 'nonce' | 'key') {
+  if (!world.laggingBlocks?.[read]) return;
+  world.laggingBlocks[read]--;
+  throw { code: 24, message: 'Block not found' };
+}
+
 function rpc(world: World, method: string, params: any): unknown {
   switch (method) {
     case 'starknet_chainId':
@@ -433,7 +441,7 @@ function rpc(world: World, method: string, params: any): unknown {
     case 'starknet_specVersion':
       return '0.10.0';
     case 'starknet_getBlockWithTxHashes': return { block_hash: '0x1', block_number: 100, transactions: [], timestamp: Math.floor(Date.now()/1000) + (world.chainTimeOffset ?? 0), status: 'ACCEPTED_ON_L2' };
-    case 'starknet_getNonce': return '0x0';
+    case 'starknet_getNonce': lagBehind(world, 'nonce'); return '0x0';
     case 'starknet_blockNumber':
       return 100;
     case 'starknet_getClassHashAt': {
@@ -444,6 +452,7 @@ function rpc(world: World, method: string, params: any): unknown {
     }
     case 'starknet_call': {
       const request = params.request ?? params[0];
+      if (BigInt(request.entry_point_selector) === selector('get_key')) lagBehind(world, 'key');
       if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
       return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
     }

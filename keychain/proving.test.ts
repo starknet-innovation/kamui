@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { assertBrowserProvingSupported, createVirtualTransaction, PROVER_PROFILES } from './src/proving';
+import { RpcError, RpcProvider } from 'starknet';
+import { assertBrowserProvingSupported, createVirtualTransaction, PROVER_PROFILES, readAtNewBlock } from './src/proving';
 import { MAINNET_PROVER_RPC, PROVERS, proverSetting, type ProverName, SEPOLIA_PROVER_RPC } from './server-config';
 
 const args = ['0x123', '0x456', ['0x1'], '0x0'] as const;
@@ -58,5 +59,48 @@ describe('pinned prover releases', () => {
     expect(proverSetting('')).toBe('v1.1.2');
     for (const name of Object.keys(PROVERS)) expect(proverSetting(name)).toBe(name as ProverName);
     for (const bad of ['v9', 'V1.1.2', ' v1.1.2', 'toString', '__proto__']) expect(() => proverSetting(bad)).toThrow('KEYCHAIN_PROVER must be one of');
+  });
+});
+
+describe('a read at a block the node has just reported', () => {
+  // The real provider over a fake endpoint, so the error is the one starknet.js makes.
+  const nonceFrom = (answers: object[]) => {
+    let calls = 0;
+    const provider = new RpcProvider({
+      nodeUrl: 'https://rpc.example',
+      baseFetch: (async (_url: unknown, init: RequestInit) => {
+        const { id } = JSON.parse(String(init.body));
+        return Response.json({ jsonrpc: '2.0', id, ...answers[Math.min(calls++, answers.length - 1)] });
+      }) as unknown as typeof fetch,
+    });
+    return { read: () => provider.getNonceForAddress('0x1', '0x2'), calls: () => calls };
+  };
+  const missing = { error: { code: 24, message: 'Block not found' } };
+  const waits: number[] = [];
+  const sleep = async (ms: number) => { waits.push(ms); };
+
+  test('is tried again while the block is not found, then answers', async () => {
+    const node = nonceFrom([missing, missing, { result: '0x5' }]);
+    expect(await readAtNewBlock(node.read, () => {}, sleep)).toBe('0x5');
+    expect(node.calls()).toBe(3);
+  });
+  test('gives up after about 8 seconds with the node\'s own error', async () => {
+    waits.length = 0;
+    const node = nonceFrom([missing]);
+    const error = await readAtNewBlock(node.read, () => {}, sleep).catch((e) => e);
+    expect(error).toBeInstanceOf(RpcError);
+    expect(error.message).toContain('Block not found');
+    expect(node.calls()).toBe(7);
+    expect(waits.reduce((a, b) => a + b, 0)).toBe(8000);
+  });
+  test('any other error is thrown at once', async () => {
+    const node = nonceFrom([{ error: { code: 20, message: 'Contract not found' } }]);
+    await expect(readAtNewBlock(node.read, () => {}, sleep)).rejects.toThrow('Contract not found');
+    expect(node.calls()).toBe(1);
+  });
+  test('stops when the sign-in is cancelled', async () => {
+    const node = nonceFrom([missing]);
+    await expect(readAtNewBlock(node.read, () => { throw new Error('cancelled'); }, sleep)).rejects.toThrow('cancelled');
+    expect(node.calls()).toBe(1);
   });
 });
