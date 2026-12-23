@@ -98,7 +98,7 @@ describe('client proof validation', () => {
     const PROOF = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
     const { ctx, seen } = context();
     ctx.provider.getClassHashAt = async () => (seen.reads++, PROOF);
-    await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash: FOUNDATION, knownClassHashes: [FOUNDATION, PROOF] }, { beforeSend() {} })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    await expect(relayProof(relay(MAINNET_CONFIG), { ...ctx, chain: 'SN_MAIN', classHash: FOUNDATION, knownClassHashes: [FOUNDATION, PROOF] }, { beforeSend() {} })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
     expect(seen.reads).toBe(2);
     expect(seen.signed).toBe(0);
   });
@@ -112,6 +112,7 @@ describe('client proof validation', () => {
     expect(() => parseRelayRequest({ ...relay(), signature: [1, 2] as any }, 'SN_SEPOLIA')).toThrow('BAD_SIGNATURE_FORMAT');
     expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) }, 'SN_SEPOLIA')).toThrow('BAD_ACCOUNT');
     expect(() => parseRelayRequest({ ...relay(), override: 'true' as any }, 'SN_SEPOLIA')).toThrow('BAD_OVERRIDE');
+    expect(() => parseRelayRequest({ ...relay(), override: true }, 'SN_SEPOLIA')).toThrow('OVERRIDE_NOT_SUPPORTED');
   });
   test('proofs of both circuits a network may use are relayed, on either chain; any other root is refused', () => {
     const next = '0204006052890aece04a870f0e959ad885e4bbe66150fc6fbd45393f37aee6a77caf82';
@@ -138,7 +139,7 @@ describe('client proof validation', () => {
     const { ctx, seen } = context();
     // The test class is not in the table; Carlos's proof class is, but not as production.
     for (const classHash of [ctx.classHash, '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0']) {
-      await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash }, { beforeSend() {} })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+      await expect(relayProof(relay(MAINNET_CONFIG), { ...ctx, chain: 'SN_MAIN', classHash }, { beforeSend() {} })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
     }
     expect(seen.reads).toBe(0);
     expect(seen.signed).toBe(0);
@@ -174,6 +175,36 @@ test('on SN_MAIN, /relay and /deploy/authenticated refuse a class that is not pr
       expect(seen.reads).toBe(0); expect(seen.signed).toBe(0); expect(seen.broadcasts).toBe(0);
     } finally { jobs.close(); t.cleanup(); }
   }
+});
+
+test('overrides are not accepted for now: refused before any job, chain read, limit or debit; false and absent are relayed', async () => {
+  const t = temp(); const jobs = new RecoveryJobs({ path: t.path });
+  const { ctx, seen } = context();
+  const debits: string[] = []; const limits: string[] = [];
+  ctx.funding = { authorizeApp() {}, debit: async (request) => { debits.push(request.kind); } };
+  const limiter = new MemoryLimiter();
+  ctx.limiter = { take: async (key, max, windowMs) => { limits.push(key); return limiter.take(key, max, windowMs); } };
+  const post = app(ctx, jobs);
+  try {
+    for (const [override, error] of [[true, 'OVERRIDE_NOT_SUPPORTED'], ['true', 'BAD_OVERRIDE'], [1, 'BAD_OVERRIDE'], [null, 'BAD_OVERRIDE']] as const) {
+      const refused = await post('/relay', { ...relay(), jobId: id(1), override });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ error });
+    }
+    await tick();
+    expect((await post('/recover/status', { jobId: id(1) })).status).toBe(404);
+    expect(seen.reads).toBe(0); expect(seen.signed).toBe(0); expect(debits).toEqual([]);
+    // Only the routes' own attempt limits were counted.
+    expect(limits.filter((key) => !key.startsWith('route:'))).toEqual([]);
+    // The same job id is free, and each accepted form is debited and sent once.
+    const { override: _, ...absent } = relay();
+    for (const [n, body] of [[1, relay()], [2, absent]] as const) {
+      expect((await post('/relay', { ...body, jobId: id(n) })).status).toBe(202);
+      await tick();
+      expect(await (await post('/recover/status', { jobId: id(n) })).json()).toMatchObject({ status: 'succeeded', result: { address: ACCOUNT, transaction_hash: seen.lastHash } });
+      expect(debits.length).toBe(n); expect(seen.broadcasts).toBe(n);
+    }
+  } finally { jobs.close(); t.cleanup(); }
 });
 
 test('relay and deployment refuse non-durable jobs before any signing or outbound calls', async () => {

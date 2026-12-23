@@ -34,6 +34,7 @@ const validators: Record<string, Validator> = {
   execute_guardian_threshold: executionOf(guardianThreshold),
   cancel_guardians_op: singleId,
   cancel_guardian_recovery: empty,
+  cancel_override_recovery: empty,
 };
 
 const bySelector = new Map(Object.entries(validators).map(([name, validate]) => [hash.getSelectorFromName(name), validate]));

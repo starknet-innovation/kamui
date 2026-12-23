@@ -124,14 +124,14 @@ export function buildApp(deps: AppDeps) {
       }
       return { jobId: b.jobId };
     } },
-    '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }, client) => {
+    '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }) => {
       // The account's own class is checked in relayProof once it is read.
       assertAnyProofProfileAvailable(deps.chain, knownClasses(ctx));
       parseRelayRequest(b, deps.chain);
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);
       if (!jobs.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
-      await jobs.submit(b.jobId, request, (journal) => relayProof(b, client, ctx, journal), describeJobError);
+      await jobs.submit(b.jobId, request, (journal) => relayProof(b, ctx, journal), describeJobError);
       return { jobId: b.jobId };
     } },
     '/wallet/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest) => sponsorWalletManagement(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },

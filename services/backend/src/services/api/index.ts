@@ -3,7 +3,7 @@
 // POST /deploy/authenticated {jobId, jwt, account, newPubkey, blinding, pepper, signature, keyProof?}
 //   Authenticates/pepper-confirms a first deployment. No execution or proving here.
 // POST /relay {jobId, account, newPubkey, signature, proof, proofFacts, override?}
-//   Accepts a browser-generated pinned V2 proof. Both routes return 202 {jobId}.
+//   Accepts a browser-generated pinned V2 proof; `override: true` is refused for now. Both routes return 202 {jobId}.
 // POST /recover/status {jobId} => running | succeeded (result) | failed (code, httpStatus).
 //   Capability-protected durable status and receipt reconciliation, never re-proving.
 // POST /recover and legacy /deploy are disabled in this process (410).

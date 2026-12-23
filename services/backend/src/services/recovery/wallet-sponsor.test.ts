@@ -391,6 +391,17 @@ test('the guardian set and the veto are management calls; recovery initiation an
   for(const [entrypoint,calldata] of badCalldata) expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint,calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
 });
 
+test('cancelling a pending recovery is paid for the account itself, with no data', async () => {
+  const cancel = (to: string, calldata: string[] = []) => signed([{ contractAddress: to, entrypoint: 'cancel_override_recovery', calldata }]);
+  const { ctx, seen } = context();
+  for (const refused of [cancel(account, ['0x1']), cancel('0x999')]) {
+    await expect(sponsorWalletManagement(refused, ctx)).rejects.toThrow('WALLET_CALL_NOT_ALLOWED');
+  }
+  expect(seen.rpc).toBe(0); expect(seen.debits).toBe(0); expect(seen.sent).toBe(0);
+  expect(await sponsorWalletManagement(cancel(account), ctx)).toEqual({ transaction_hash: '0xabc' });
+  expect(seen.debits).toBe(1); expect(seen.sent).toBe(1);
+});
+
 test('the relayer signs, checks against the ceiling and debits the wallet margins, not starknet.js\'s 50 percent',async()=>{
   // The node consumed 100 units at a unit price of 200 for each resource; starknet.js hands back 150 and 300.
   const {ctx,seen}=context();

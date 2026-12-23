@@ -31,6 +31,7 @@ const cases: [string, bigint[], bigint[]][] = [
   ['execute_guardian_threshold', [1n, 1n], [1n, 256n]],
   ['cancel_guardians_op', [1n], [0n]],
   ['cancel_guardian_recovery', [], [1n]],
+  ['cancel_override_recovery', [], [1n]],
 ];
 
 for (const [name, valid, invalid] of cases) {

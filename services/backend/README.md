@@ -10,7 +10,7 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 |---|---|
 | `POST /recover` | Disabled on the public API: `410 CLIENT_PROVING_REQUIRED`. |
 | `POST /recover/status` | Takes `{ jobId }` and returns a running job, its successful result, or its terminal error. |
-| `POST /relay` | Takes a client-generated `jobId` and completed pinned V2 proof, validates recovery bindings, and returns `202 { jobId }`. A durable job journals the paid recovery before broadcast. No JWT or pepper is sent to this route. |
+| `POST /relay` | Takes a client-generated `jobId` and completed pinned V2 proof, validates recovery bindings, and returns `202 { jobId }`. A durable job journals the paid recovery before broadcast. No JWT or pepper is sent to this route. Overrides are not accepted for now: `override: true` is `400 OVERRIDE_NOT_SUPPORTED`. |
 | `POST /deploy/authenticated` | Authenticates the token and device nonce, derives the account and confirms the pepper before a capped paid deployment; returns a polled durable job. No server proving. |
 | `POST /deploy` | Legacy unauthenticated deployment is disabled: `410 AUTHENTICATED_DEPLOYMENT_REQUIRED`. |
 | `POST /wallet/sponsor` | Funds only exact account-self management calls with a current owner signature, unused nonce and separate durable wallet limits; no app bearer. |
@@ -216,7 +216,7 @@ Backend regression tests use fakes for the chain, the issuers, the prover, the p
 - **Budgets:** PostgreSQL now enforces both counts and worst-case fee totals per period; no per-app usage UI is implemented. AVNU actual fees remain external to signed local bounds. No app has a sponsor budget on mainnet yet.
 - **Keys:** the relayer can sign in a Cloud KMS HSM (above), which is what the mainnet API does. With `RELAYER_SIGNER` unset, its key is read from a private file or the environment and can be extracted by whoever controls the host.
 - **Client-side proving:** what is still to be accepted is listed in [CLIENT_PROVING.md](../../keychain/CLIENT_PROVING.md#remaining-acceptance-gates).
-- **Override recovery with a pepper** has not been exercised.
+- **Override recovery with a pepper** has not been exercised, and `/relay` does not accept overrides for now.
 
 ## Off-server registry administration
 
