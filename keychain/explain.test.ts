@@ -74,3 +74,11 @@ test('a sign-in proof that Starknet refused says the problem may be on our side'
     "Starknet did not accept Kamui's check of your sign-in, so this device was not added. The problem may be on Kamui's side: if signing in again fails too, try later.",
   );
 });
+
+test('an earlier sign-in still being processed does not promise a minute, and a reused job id only asks to sign in again', () => {
+  const title = (code: string) => explain(new KamuiServiceError('recovery', code, 409, {})).title;
+  expect(title('IN_PROGRESS')).toBe(
+    'Kamui is still processing an earlier sign-in to your account. This can take 10 minutes or more. Try signing in again later.',
+  );
+  expect(title('JOB_CONFLICT')).toBe('Kamui could not match this request to your sign-in. Sign in again.');
+});

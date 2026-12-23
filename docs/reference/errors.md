@@ -241,7 +241,8 @@ The keychain's `recover API: <CODE>` errors. `/recover` and `/deploy` are retire
 | `DEPLOY_DISABLED` | 403 | Deployments are off on this backend |
 | `KEY_NOT_IN_REGISTRY` | 409 | The issuer key that signed the token is not in the account class's registry yet, so the proof would fail: nothing is deployed. Try again once the key is written |
 | `RECOVERY_JOB_NOT_FOUND` | 404 | No job with this id |
-| `IN_PROGRESS`, `JOB_CONFLICT` | 409 | A recovery for this account is already running, or the job id was used with another request |
+| `IN_PROGRESS` | 409 | An earlier job for this account has not finished. If the network dropped its transaction, this can last 10 minutes or more. Try again later |
+| `JOB_CONFLICT` | 409 | The job id was already used with another request. Start again with a new job id |
 | `RECOVERY_INTENT_CHANGED` | 409 | Another request for the same job recorded its transaction first; read the job's status |
 | `RATE_LIMITED`, `DEPLOY_CAP` | 429 | The route's attempt limit, or the hourly deployment cap |
 | `JWKS_UNAVAILABLE`, `PEPPER_SERVICE_UNAVAILABLE` | 502 | The issuer's keys or the pepper service could not be fetched |
