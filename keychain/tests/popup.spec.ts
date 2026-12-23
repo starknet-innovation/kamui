@@ -195,7 +195,12 @@ test.describe('popup mode', () => {
     // Let the browser load both pages before advancing the SDK's timeout.
     await page.clock.pauseAt(new Date(now.getTime() + 60_000));
     const popup = await start(page, 'connect', { timeoutMs: 1500 });
-    await expect(popup.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    // The clock is the popup's too, and starknet.js sends a batch of reads from a zero-length
+    // timer: let single milliseconds pass until the page is drawn.
+    await expect(async () => {
+      await page.clock.runFor(1);
+      await expect(popup.getByRole('heading', { name: 'Connection request' })).toBeVisible({ timeout: 200 });
+    }).toPass({ timeout: 15_000 });
     // A page anyone can link to: the app's relay address with a made-up answer. The app's page
     // relays it, and the page that is waiting ignores it, because it names no pending request.
     const forged = btoa(JSON.stringify({ v: 1, id: '0xbad', ok: true, account: '0x1', chainId: '0x1', classHash: '0x1' })).replace(/=+$/, '');

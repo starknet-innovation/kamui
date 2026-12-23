@@ -58,11 +58,14 @@ export function accountActions(
   submit: Submit,
   completed: (message: string, hash: string) => void,
   removeFromRegistry: (key: string) => Promise<unknown>,
+  /** After a confirmed change and what `confirm` stores, before it is announced. */
+  landed: (hash: string) => Promise<void> = async () => {},
 ) {
   // Report success only after any required read-back has confirmed the change.
   async function send(calls: Call[], done: string, confirm?: () => Promise<void>) {
     const hash = await submit(calls, '/wallet/sponsor');
     await confirm?.();
+    await landed(hash);
     completed(done, hash);
   }
 

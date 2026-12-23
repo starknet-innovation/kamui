@@ -36,6 +36,7 @@ import { EVICTION_REFUSED, OWNERS_UNCHECKED, OWNERS_UNREADABLE, evictionQuestion
 import { declined } from './explain';
 import { isKnownClass, provesHere, servedClass, servedClasses } from './account-classes';
 import { showGuardianRecovery } from './recover-guardian';
+import { ownChange } from './recovery-notice';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
@@ -262,6 +263,7 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
   if (listed) {
     await saveLogin(storedStarkOwner(device), account, { consumePending: true });
     await rememberSignIn(account);
+    await ownChange(account, { addedKey: device.publicKey });
     noteDone('An earlier sign-in on this device had finished after all: this device is signed in. Every session on your account ended when it was added.');
     await askToKeepStorage();
     return 'signed-in';
@@ -295,10 +297,12 @@ async function resumeInterruptedMoveHeld(): Promise<boolean> {
     await keepPreviousLogin(account.movingFrom!.account);
     await saveLogin(storedStarkOwner(device), account, { consumePending: true });
     await rememberSignIn(account);
+    await ownChange(account, { addedKey: device.publicKey });
     noteDone('An earlier sign-in on this device had finished after all: your new account exists, and this device is one of its owners. Next: move your funds to it.');
   } else {
     await savePrevious({ owner: storedStarkOwner(device), account });
     await consumePending();
+    await ownChange(account, { addedKey: device.publicKey });
     noteDone('An earlier sign-in on this device had finished after all: this device is signed in to your previous account too, and its funds can be moved from here.');
   }
   return true;
@@ -658,6 +662,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   }
 
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
+  const followed = () => ownChange({ chainId, account: login.account }, transaction ? { transaction: transaction.hash } : { addedKey: device.publicKey });
   if (asPrevious) {
     // The signed-in account stays the login; the one just signed in to is kept next to it.
     const current = await loadLogin();
@@ -666,6 +671,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
     }
     await savePrevious({ owner: storedStarkOwner(device), account: { ...record, account: login.account } });
     await consumePending();
+    await followed();
     noteDone('Signed in to your previous account too; this device is one of its owners. Its funds can now be moved from this page.', transaction);
     status('');
     return;
@@ -673,6 +679,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   if (movingFrom) await keepPreviousLogin(movingFrom.account);
   await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
   await rememberSignIn({ ...record, account: login.account });
+  await followed();
   noteDone(doneMessage(Boolean(movingFrom), login.existed), transaction);
   await askToKeepStorage();
   status('');

@@ -94,3 +94,5 @@ const rpcFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return fetch(config.rpcFallbackUrl, init);
 }) as typeof fetch;
 export const provider = new RpcProvider({ nodeUrl: config.rpcUrl, transactionRetryIntervalFallback: config.pollMs, baseFetch: rpcFetch });
+/** The same node, with reads started together sent as one request: for the pending recovery check. */
+export const batchProvider = new RpcProvider({ nodeUrl: config.rpcUrl, baseFetch: rpcFetch, batch: 0 });

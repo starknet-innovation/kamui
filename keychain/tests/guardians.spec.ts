@@ -138,12 +138,12 @@ test.describe('guardians', () => {
     expect(world.guardians).toEqual([{ kind: OWNER_KINDS.STARK_SNIP12.replace(/^0x0*/, '0x'), pubkey: [WALLET_PUB, WALLET_ADDRESS].map((f) => '0x' + BigInt(f).toString(16)), weight: 1 }]);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toHaveCount(0);
 
-    // A recovery the guardian started shows a banner; the owner cancels it.
+    // A recovery the guardian started is shown above the page; one click cancels it.
     world.pendingRecovery = { readyAt: Math.floor(Date.now() / 1000) + 7 * 86400, newKind: OWNER_KINDS.STARK, newCommitment: ownerCommitment(OWNER_KINDS.STARK, ['0x777']), active: true };
     await page.reload();
-    await expect(page.getByText('Your guardians started a recovery of this account onto a new device key.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Your guardians are recovering this account' })).toBeVisible();
     await page.getByRole('button', { name: 'Cancel this recovery' }).click();
-    await confirm(page);
+    await expect(page.getByText('Recovery cancelled.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel this recovery' })).toHaveCount(0);
     expect(world.sponsorRequests[2]!.calls[0]!.selector).toBe(selectorOf('cancel_guardian_recovery'));
     expect(world.pendingRecovery.active).toBe(false);

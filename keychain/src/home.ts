@@ -17,13 +17,14 @@ import { ownerSubmission } from './owner-submission';
 import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, loadPrevious, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
 import { scopeNodes } from './presets';
-import { isSameOwner, type Signing } from './owner';
+import { isSameOwner, signingFor, type Signing } from './owner';
 import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcceptance, starknetWallets } from './wallets';
-import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight, type GuardianState } from './guardians';
+import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, starknetWalletGuardian, totalWeight, type GuardianState } from './guardians';
 import { loadSessions, registryFor } from './sessions';
 import { isUnmetered, uncoveredWarning } from './token-calls';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { movingSection } from './migration';
+import { checkRecovery, ownChange, ownersChangeShown, recoveryNotice, type RecoveryCheck } from './recovery-notice';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
 import { localTime, plural } from './time';
 
@@ -175,7 +176,6 @@ async function guardiansSection(page: HomeAccount, resume: Resume, proposed: Gua
     await showHome(signing, record, resume);
   };
 
-  nodes.push(...recoveryNodes(state, record.account, send));
   nodes.push(el('p', `Guardians can recover this account together if you lose every owner: when enough of them approve, a new owner is added after ${RECOVERY_DAYS} days, unless you cancel. A guardian never signs for your account. Adding one takes 48 hours.`, 'note'));
   nodes.push(...guardianListNodes(state, record.account, send));
   nodes.push(...pendingGuardianNodes(state, send));
@@ -184,19 +184,6 @@ async function guardiansSection(page: HomeAccount, resume: Resume, proposed: Gua
 }
 
 type SendCalls = (calls: Call[], done: string) => Promise<void>;
-
-/** The warning and the cancel button while guardians recover this account. */
-function recoveryNodes(state: GuardianState, account: string, send: SendCalls): Node[] {
-  if (!state.recovery.active) return [];
-  return [
-    el('p', `Your guardians started a recovery of this account onto a new ${ownerKindName(state.recovery.newKind)}. It ${recoveryWords(state.recovery)}. If this is not you, cancel it: the new owner is then never added and every approval becomes worthless.`, 'warn'),
-    button('Cancel this recovery', async () => {
-      if (!(await ask('Cancel the recovery your guardians started? They can start another one after twelve hours.', 'Yes, cancel it'))) return false;
-      status('Cancelling the recovery…');
-      await send([guardianCalls.veto(account)], 'Recovery cancelled. Your sessions and guardians are unchanged; remove a guardian you no longer trust.');
-    }, true),
-  ];
-}
 
 /** The guardians table, the threshold, and the buttons that change it. */
 function guardianListNodes(state: GuardianState, account: string, send: SendCalls): Node[] {
@@ -363,9 +350,21 @@ async function previousAccountWarning(record: AccountRecord): Promise<string> {
   return ` This device is also signed in to the account this one replaces, ${short(record.movingFrom.account)}; signing out forgets that key here too, and you can sign in to it again from this page.`;
 }
 
-export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
+/** The notice about a pending recovery of the account this one replaced, while this device can still sign for it. */
+async function previousAccountNotice(record: AccountRecord, resume: Resume): Promise<{ node: Node; shown: () => Promise<void> } | null> {
+  const previous = await loadPrevious().catch(() => null);
+  if (!previous || sameFelt(previous.account.account, record.account)) return null;
+  const check = await checkRecovery(previous.account);
+  return {
+    node: recoveryNotice({ signing: signingFor(previous.owner, previous.account), record: previous.account, check, place: 'previous', resume }),
+    shown: () => ownersChangeShown(previous.account, check),
+  };
+}
+
+export async function showHome(signing: Signing, record: AccountRecord, resume: Resume, checking: Promise<RecoveryCheck> = checkRecovery(record)) {
   // The page before this one stays visible while the account is read; the status line says so.
   status('Reading your account…');
+  const readingPrevious = previousAccountNotice(record, resume);
   const reader = new KamuiReader(provider, record.account);
   // Guardians proposed from here, kept with the key they were proposed with so their proposal is
   // still found, and can be finished, after a reload, and so a wallet that is already a guardian
@@ -383,6 +382,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     ownerSubmission(signing, () => status('Waiting for Starknet…')),
     (done, hash) => noteDone(done, { hash, chainId: record.chainId }),
     (key) => registryFor(signing, record).remove(key),
+    (transaction) => ownChange(record, { transaction }),
   );
   const page: HomeAccount = { ...account, signing, record, reader, actions };
   const register = (retire?: string) => addPasskey(page, status, retire);
@@ -428,7 +428,12 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // What the action before this draw achieved, if there was one.
   const done = takeDone();
   const protect = checklist(record, owners, guardianState, canAddPasskey && owners.length < MAX_OWNERS);
+  // A pending recovery comes before everything else, what was just done included.
+  const recoveryCheck = await checking;
+  const previousNotice = await readingPrevious;
   const nodes: Node[] = [
+    recoveryNotice({ signing, record, check: recoveryCheck, place: 'account', resume }),
+    ...(previousNotice ? [previousNotice.node] : []),
     ...(done ? [done] : []),
     ...recovered,
     ...(changesPaid ? [] : [el('p', ACCOUNT_CHANGES_UNPAID, 'warn')]),
@@ -504,4 +509,6 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     }),
   );
   show(...nodes);
+  await ownersChangeShown(record, recoveryCheck);
+  await previousNotice?.shown();
 }

@@ -103,13 +103,22 @@ pre { font: 12px/1.5 var(--k-font-mono); white-space: pre-wrap; word-break: brea
 
 .origin { font: var(--k-weight-display) 20px/1.2 var(--k-font-display); letter-spacing: var(--k-tracking-display); word-break: break-all; }
 .note { color: var(--k-mute); font-size: 14px; }
-.warn, .error, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
+.warn, .error, .recovery, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
 .warn { background: var(--k-warn-bg); border-color: var(--k-warn-line); }
-.error { background: var(--k-danger-bg); border-color: var(--k-danger-line); }
-.error details { margin-top: 6px; font-size: 13px; }
-.error summary { cursor: pointer; color: var(--k-mute); }
+.error, .recovery { background: var(--k-danger-bg); border-color: var(--k-danger-line); }
+.error details, .recovery details { margin-top: 6px; font-size: 13px; }
+.error summary, .recovery summary { cursor: pointer; color: var(--k-mute); }
 .reviewed, .done { background: var(--k-ok-bg); border-color: var(--k-ok-line); }
 .reviewed::before { content: '✓  '; color: var(--k-ok); font-weight: 700; }
+/* A pending recovery (src/recovery-notice.ts): above everything else on the page. */
+.recovery-notice:empty + h2 { margin-top: 0; }
+.recovery-notice > :first-child { margin-top: 0; }
+.recovery-notice > :last-child { margin-bottom: 28px; }
+.recovery-title { margin-top: 0; font-weight: 600; font-size: 17px; line-height: 1.4; }
+.recovery td:first-child { white-space: nowrap; }
+/* Beside a button, so it is drawn like one. */
+.recovery a.back { font: 600 15px/1 var(--k-font-body); padding: 13px 18px; }
+.recovery-notice div.warn > p:first-child { margin-top: 0; }
 .contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
 .contract-name { margin: 0 0 4px; font-weight: 600; }
 #status {

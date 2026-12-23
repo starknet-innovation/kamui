@@ -19,6 +19,8 @@
 //   sessions.ts  the session registry, and what the account says
 //   approval.ts  the connect, execute and sign-message approval pages
 //   home.ts      the account page
+//   recovery-notice.ts      show and cancel a pending recovery, on the account page and above a request
+//   recovery-controller.ts  the rules of that, without the page
 //   main.ts      routing (this file)
 import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn } from './login';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
@@ -27,6 +29,7 @@ import { signingFor } from './owner';
 import { REQUEST, answer, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
 import { showHome } from './home';
+import { checkRecovery, ownersChangedSentence, recoveryNotice } from './recovery-notice';
 import { button, el, errorNode, show, status } from './ui';
 import { explain } from './explain';
 
@@ -49,16 +52,22 @@ async function resume() {
   if (await resumeInterruptedMove()) return resume();
   // The key or passkey may have been removed from another device since the last visit.
   const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
+  // A pending recovery is read beside it. That read has its own time limit and never fails, and
+  // it decides nothing: the owner check and every approval check stay as they are.
+  const checking = checkRecovery(login.account);
   if (!(await signing.isOwner())) {
-    return showSignIn(resume, login.owner.kind === 'STARK'
+    const changed = ownersChangedSentence(await checking);
+    const reason = login.owner.kind === 'STARK'
       ? 'This device no longer has access to your account. Sign in again to add it back.'
-      : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.');
+      : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.';
+    return showSignIn(resume, changed ? `${changed} ${reason}` : reason);
   }
   const pending = pendingRequest();
-  if (pending?.kind === 'connect') return showApproval(pending.request, signing, login.account);
-  if (pending?.kind === 'execute') return showTransaction(pending.request, signing, login.account);
-  if (pending?.kind === 'signMessage') return showMessage(pending.request, signing, login.account);
-  return showHome(signing, login.account, resume);
+  if (!pending) return showHome(signing, login.account, resume, checking);
+  const notice = checking.then((check) => recoveryNotice({ signing, record: login.account, check, place: 'window', resume }));
+  if (pending.kind === 'connect') return showApproval(pending.request, signing, login.account, notice);
+  if (pending.kind === 'execute') return showTransaction(pending.request, signing, login.account, notice);
+  return showMessage(pending.request, signing, login.account, notice);
 }
 
 async function main() {

@@ -219,8 +219,8 @@ export class KamuiReader {
   }
 
   /** Changes whenever the owners change. New-owner signatures and recovery proofs bind to it. */
-  ownersAnchor(): Promise<string> {
-    return this.felt('get_owners_anchor');
+  ownersAnchor(blockHash?: string): Promise<string> {
+    return this.felt('get_owners_anchor', [], blockHash);
   }
 
   identity(): Promise<string> {

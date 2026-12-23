@@ -28,6 +28,7 @@ import { storedStarkOwner } from './owner';
 import { ask, button, code, el, errorNode, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
 import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, observePendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
+import { ownChange } from './recovery-notice';
 import { relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
@@ -285,6 +286,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   const finish = async (transaction?: string) => {
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash, recoveredAt: Math.floor(Date.now() / 1000) });
     await clearPendingGuardianRecovery();
+    await ownChange(record, transaction ? { transaction } : { addedKey: record.device.publicKey });
     noteDone('Recovery complete: this device\'s key is now an owner of your account, and every session on it has ended.', transaction ? { hash: transaction, chainId: record.chainId } : undefined);
     await askToKeepStorage();
     await resume();

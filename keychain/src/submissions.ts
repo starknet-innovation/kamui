@@ -69,7 +69,7 @@ async function acceptedBlock() {
 
 type Receipt = Awaited<ReturnType<typeof provider.getTransactionReceipt>>;
 
-function accepted(receipt: Receipt): boolean {
+export function accepted(receipt: Receipt): boolean {
   return (
     'finality_status' in receipt &&
     (receipt.finality_status === 'ACCEPTED_ON_L2' || receipt.finality_status === 'ACCEPTED_ON_L1')
@@ -88,7 +88,7 @@ const RECEIPT_REREADS = 5;
  * receipt in two requests, and a public endpoint can answer them from two nodes: the receipt may
  * still be the one from before acceptance. That one is read again a few times, then returned as it is.
  */
-async function acceptedReceipt(transaction: string): Promise<Receipt> {
+export async function acceptedReceipt(transaction: string): Promise<Receipt> {
   let receipt: Receipt = await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
   for (let left = RECEIPT_REREADS; left > 0 && !accepted(receipt); left--) {
     await new Promise((resolve) => setTimeout(resolve, config.pollMs));

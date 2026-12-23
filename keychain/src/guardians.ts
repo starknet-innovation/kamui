@@ -7,13 +7,11 @@ import {
   KamuiReader,
   MAX_GUARDIANS,
   OWNER_KINDS,
-  cancelGuardianRecoveryCall,
   evmOwnerSigner,
   executeAddGuardianCall,
   executeGuardianThresholdCall,
   executeRemoveGuardianCall,
   guardianOpPayload,
-  guardianRecoveryExpired,
   ownerKindName,
   proposeAddGuardianCall,
   proposeGuardianThresholdCall,
@@ -28,7 +26,7 @@ import { hash, type Call, type TypedData } from 'starknet';
 import { shortStringFelt } from '../../sdk/src/utils';
 import { provider } from './context';
 import { sameFelt } from './ui';
-import { ethereumProvider, inWords, starknetWallets, type InjectedStarknetWallet } from './wallets';
+import { ethereumProvider, starknetWallets, type InjectedStarknetWallet } from './wallets';
 
 export type GuardianState = {
   guardians: GuardianRecord[];
@@ -138,15 +136,7 @@ export const guardianCalls = {
   proposeAdd: (account: string, c: { kind: string; pubkey: string[] }) => proposeAddGuardianCall(account, c.kind, c.pubkey, 1),
   proposeRemove: (account: string, id: number) => proposeRemoveGuardianCall(account, id),
   proposeThreshold: (account: string, t: number) => proposeGuardianThresholdCall(account, t),
-  veto: (account: string) => cancelGuardianRecoveryCall(account),
 };
-
-export const recoveryWords = (recovery: PendingGuardianRecovery) =>
-  guardianRecoveryExpired(recovery)
-    ? 'was never completed and can no longer be'
-    : recovery.readyAt <= now()
-      ? 'can be completed now'
-      : `can be completed ${inWords(recovery.readyAt)}`;
 
 export const RECOVERY_DAYS = GUARDIAN_RECOVERY_DELAY_SECONDS / 86_400;
 export { MAX_GUARDIANS, starknetWallets };

@@ -342,6 +342,49 @@ export async function saveKnownSignIns(signIns: KnownSignIn[]): Promise<void> {
 }
 
 /**
+ * What this browser remembers after a cancel was sent from here, per account and network: when,
+ * and the owners at that time. Later owners that are not the result of a change made in this
+ * browser were changed from elsewhere (recovery-controller.ts). Kept by `forget`: the sign-in
+ * page needs it once this device is no longer an owner.
+ */
+export type CancelledRecovery = {
+  /** Unix seconds, on the chain's clock. */
+  at: number;
+  /** The owners anchor, and the block it was read at: an earlier block says nothing about a change. Older records have no block. */
+  anchor: string;
+  block?: number;
+  /** Whether a recovery started by a sign-in was cancelled, not only ones by the guardians. Holds once the cancel is confirmed. */
+  override: boolean;
+  /** How it ended, when the account showed it. Without it nothing may say that the user cancelled. */
+  outcome?: 'cancelled' | 'completed';
+  /** The block of a cancel that went through, until the account was read again after it. */
+  landedIn?: number;
+};
+
+type AccountId = Pick<AccountRecord, 'chainId' | 'account'>;
+const cancelledKey = ({ chainId, account }: AccountId) => `cancelled-recovery:${BigInt(chainId)}:${BigInt(account)}`;
+
+/** Null when there is none, or when it cannot be read: it only ever adds a notice to a page. */
+export async function loadCancelledRecovery(id: AccountId): Promise<CancelledRecovery | null> {
+  try {
+    const record = await unseal<CancelledRecovery>(await get<Sealed>(cancelledKey(id)));
+    if (!record || typeof record.at !== 'number' || typeof record.anchor !== 'string') return null;
+    BigInt(record.anchor);
+    return typeof record.block === 'number' ? record : { ...record, block: undefined };
+  } catch {
+    return null;
+  }
+}
+
+/** Null removes it. Storage that refuses must not turn a recovery that was cancelled into an error. */
+export async function saveCancelledRecovery(id: AccountId, record: CancelledRecovery | null): Promise<void> {
+  try {
+    if (!record) await remove(cancelledKey(id));
+    else await put(cancelledKey(id), await seal(record));
+  } catch { /* the next visit then has nothing to compare with */ }
+}
+
+/**
  * A recovery file chosen on the sign-in screen, kept while the user is at the issuer. Passing
  * null removes it. It names the user's account, so it does not stay longer than the sign-in.
  */

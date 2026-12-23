@@ -38,7 +38,7 @@ Apps see a new account address for a user who moved, as they would for a new use
 
 ## Operator steps for a class change
 
-1. Declare the new class on the chain (`declare-account.ts`, or by hand) and, on `SN_MAIN`, add it to `class-registry.ts` with its registry, its executor and `production: true`.
+1. Declare the new class on the chain (`declare-account.ts`, or by hand) and, on `SN_MAIN`, add it to `class-registry.ts` with its registry, its executor and `production: true`. On every network, add it to `PENDING_RECOVERY_CLASSES` in `sdk/src/pending-recovery.ts` with its registry, after checking that its storage names are the ones listed there: for a class that is not in that table, the keychain says it could not check for a pending recovery.
 2. In `deployments.env` and the backend's environment, set `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH` to the new class and add the old one to `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES`; list any token besides STRK and ETH your users should be able to move in `<CHAIN>_SWEEP_TOKENS`.
 3. Restart the backend and the keychain. The backend's recovery database is bound to `chainId:classHash`; a binding to a legacy class opens as it is, and is logged as `recovery_db_legacy_binding` with both values. It is not rewritten, so the previous image still opens the database if the deployment is rolled back; keep that class in the legacy list for as long as the database is bound to it. A binding to a class that is neither is still refused (`RECOVERY_DB_NETWORK_MISMATCH`).
 4. Keep the old class in the legacy list for as long as you want its users to be able to sign in and move. Removing it leaves their accounts on the chain, reachable through any SDK, but the keychain and the backend stop serving them.
