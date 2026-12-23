@@ -279,14 +279,15 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
     });
   });
 
-  test('a transaction dropped for the whole window finishes the job and releases its recovery debit',async()=>{
+  test.each([['recover','recovery'],['prepare','deployment']] as const)('a %s transaction dropped for the whole window finishes the job and releases its %s debit only',async(kind,debit)=>{
     await withDatabase(async(sql,second)=>{
       await sql.unsafe(FUNDING_SCHEMA_SQL);
       let clock=1_000_000;
       const jobs=await PostgresRecoveryJobs.create(sql,{binding:'chain:class',now:()=>clock});
       let ready!:()=>void;const persisted=new Promise<void>(resolve=>{ready=resolve;});
-      await jobs.submit(id(1),request,async journal=>{await journal.beforeSend({...result,kind:'recover',sender_address:'0xa',nonce:'0x4'});ready();return never();},failure);await persisted;
-      await second`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES ('tx:8', 'recovery', '0x1', NULL, 5, 0, false)`;
+      await jobs.submit(id(1),request,async journal=>{await journal.beforeSend({...result,kind,sender_address:'0xa',nonce:'0x4'});ready();return never();},failure);await persisted;
+      await second`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES ('tx:8', ${debit}, '0x1', NULL, 5, 0, false),
+        ('tx:9', ${debit}, '0x1', NULL, 5, 0, false), ('wallet:8', 'wallet', '0x1', NULL, 5, 0, false)`;
       // A fresh store stands in for the restarted API: the original work is no longer active.
       const restarted=await PostgresRecoveryJobs.create(second,{binding:'chain:class',now:()=>clock});
       const notFound=()=>new RpcError({code:29,message:'Transaction hash not found'} as never,'starknet_getTransactionReceipt',{});
@@ -294,12 +295,13 @@ describe.skipIf(!url)('PostgreSQL recovery jobs (explicit disposable database)',
       const single={getNonceForAddress:async()=>'0x5',getTransactionReceipt:async()=>{throw notFound();}} as any;
       await restarted.reconcile(lagging,undefined,single);
       expect((await restarted.status(id(1))).status).toBe('running');
+      expect(await second`SELECT id FROM funding_debits`).toHaveLength(3);
       await expect(restarted.assertAccountAvailable('0x1')).rejects.toThrow('IN_PROGRESS');
       clock+=DROP_CONFIRM_MS;
       await restarted.reconcile(lagging,undefined,single);
       expect(await restarted.status(id(1))).toEqual({status:'failed',error:'RECOVERY_INTERRUPTED',httpStatus:409,transaction_hash:'0x8'});
       await restarted.assertAccountAvailable('0x1');
-      expect([...await second<{ id: string }[]>`SELECT id FROM funding_debits`]).toEqual([]);
+      expect([...await second<{ id: string }[]>`SELECT id FROM funding_debits ORDER BY id`]).toEqual([{id:'tx:9'},{id:'wallet:8'}]);
     });
   });
 

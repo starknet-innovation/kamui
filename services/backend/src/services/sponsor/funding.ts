@@ -250,13 +250,16 @@ function resolveAppRule(policy: FundingPolicy, appKey: string | null | undefined
   return { name: app.name ?? ('app_' + digest(appKey).slice(0, 20)), limit: app, preset: app.preset };
 }
 
-/** Release the debit in the same SQL transaction that settles the recorded refusal. */
+/**
+ * Release the debit of a recovery or deployment in the same SQL transaction that settles its job:
+ * a recorded refusal of the proof, or a transaction confirmed dropped. Guardian debits stay.
+ */
 export async function releaseRejectedRecoveryDebit(tx: TransactionSQL, account: string, transactionHash: string): Promise<void> {
   const normalized = '0x' + BigInt(account).toString(16);
   const id = 'tx:' + BigInt(transactionHash).toString(16);
   await accountingLock(tx);
   await tx`DELETE FROM funding_debits WHERE id = ${id} AND account = ${normalized}
-    AND kind = 'recovery' AND external = false
+    AND kind IN ('recovery', 'deployment') AND external = false
     AND NOT EXISTS (SELECT 1 FROM guardian_relay_attempts WHERE debit_id = ${id})`;
 }
 
