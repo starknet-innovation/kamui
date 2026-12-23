@@ -11,17 +11,21 @@
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
+import { discord } from '@kamui/shared/discord';
+const discordTest = process.env.KAMUI_TEST_DISCORD === '1';
+const port = discordTest ? '5187' : '5183';
 const BUN = process.env.BUN ?? 'bun';
 
 export default defineConfig({
   testDir: './tests',
+  ...(discordTest ? { testMatch: '**/discord.spec.ts' } : {}),
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,
   // CI also writes an HTML report and keeps a trace of each failed test, uploaded on failure.
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
-    baseURL: process.env.KAMUI_TEST_EXTERNAL_ORIGIN ?? 'http://localhost:5183',
+    baseURL: process.env.KAMUI_TEST_EXTERNAL_ORIGIN ?? `http://localhost:${port}`,
     headless: true,
     trace: process.env.CI ? 'retain-on-failure' : 'off',
   },
@@ -36,24 +40,25 @@ export default defineConfig({
   ],
   webServer: process.env.KAMUI_TEST_EXTERNAL_ORIGIN ? undefined : {
     command: `${BUN} run server.ts`,
-    url: 'http://localhost:5183/config.json',
+    url: `http://localhost:${port}/config.json`,
     reuseExistingServer: false,
     env: {
-      PORT: '5183',
+      PORT: port,
+      DISCORD_CLIENT_ID: discordTest ? discord.client : '',
       // The test presets (tests/presets/*.json), in place of the repository's presets/.
       PRESETS_DIR: fileURLToPath(new URL('./tests/presets', import.meta.url)),
       // KEYCHAIN_PROVER=<release> runs the suite against another pinned prover release.
       KEYCHAIN_PROVER: process.env.KEYCHAIN_PROVER ?? '',
       PROVER_EXECUTOR_ADDRESS: '0x123',
-      JWK_REGISTRY_ADDRESS: '0x456',
+      JWK_REGISTRY_ADDRESS: discordTest ? discord.registry : '0x456',
       GOOGLE_CLIENT_ID: 'test-client',
       APPLE_CLIENT_ID: 'test-apple-client',
       RPC_URL: 'http://localhost:5184',
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
-      KAMUI_ACCOUNT_CLASS_HASH: '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
+      KAMUI_ACCOUNT_CLASS_HASH: discordTest ? discord.account : '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
       // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts).
-      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd',
+      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: discordTest ? '' : '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
     },

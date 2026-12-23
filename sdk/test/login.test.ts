@@ -9,6 +9,7 @@ import {
   completeLogin,
   decodeIdToken,
   exportPepper,
+  exchangeDiscordCode,
   fetchPepper,
   type KamuiServiceError,
   keyProof,
@@ -450,4 +451,46 @@ test('HTTP recovery bounds each request even if a transport ignores the abort si
   await expect(backend.recover({} as RecoverRequest)).rejects.toThrow('submission unavailable');
   expect(attempts).toBe(3);
   expect(signals.every((s) => s.aborted)).toBe(true);
+});
+
+describe('Discord login', () => {
+  const iss = 'https://discord.com';
+  const client = '123';
+  const redirect = 'http://localhost:5173/callback';
+  const login = beginLogin('discord', newKeyPair().publicKey);
+  const claims = { ...baseClaims(login.nonce), iss, aud: [client] };
+  const query = new URLSearchParams({ iss, code: 'local', state: login.state }).toString();
+
+  test('only the PKCE challenge leaves the tab before the exchange', async () => {
+    const url = new URL(authUrl(login, client, redirect));
+    expect(url.searchParams.get('response_type')).toBe('code');
+    expect(url.searchParams.has('code_verifier')).toBe(false);
+    expect(url.href).not.toContain(login.verifier!);
+    const idToken = fakeToken(claims);
+    const result = await exchangeDiscordCode(query, login, client, redirect, async (endpoint, init) => {
+      expect(endpoint).toBe(iss + '/api/oauth2/token');
+      expect(init.credentials).toBe('omit');
+      expect(init.redirect).toBe('error');
+      expect((init.body as URLSearchParams).get('code_verifier')).toBe(login.verifier!);
+      return Response.json({ id_token: idToken });
+    });
+    expect(result.idToken).toBe(idToken);
+    expect(result.claims.aud).toBe(client);
+    expect(() => parseLoginRedirect('#id_token=' + idToken, login)).toThrow('code exchange');
+  });
+
+  test('rejects callback mixups before exchange and mismatched tokens afterwards', async () => {
+    let calls = 0;
+    for (const bad of [query + '&code=y', 'code=x', query.replace(login.state, 'wrong'), query.replace('discord', 'other')]) {
+      await expect(exchangeDiscordCode(bad, login, client, redirect, async () => {
+        calls++;
+        return Response.json({});
+      })).rejects.toThrow('callback');
+    }
+    expect(calls).toBe(0);
+    for (const patch of [{ iss: GOOGLE, aud: client }, { aud: ['other'] }, { aud: [client, 'other'] }, { nonce: '0x1' }, { azp: 'other' }]) {
+      const send = async () => Response.json({ id_token: fakeToken({ ...claims, ...patch }) });
+      await expect(exchangeDiscordCode(query, login, client, redirect, send)).rejects.toThrow();
+    }
+  });
 });

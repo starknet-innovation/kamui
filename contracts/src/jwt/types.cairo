@@ -1,6 +1,6 @@
 use core::poseidon::poseidon_hash_span;
 
-/// The only issuers the accounts trust. Serialized as the variant index: Google = 0, Apple = 1.
+/// RSA-2048 issuers by variant index. Discord has a separate RSA-4096 entrypoint.
 #[derive(Copy, Drop, Serde, PartialEq, Debug)]
 pub enum Issuer {
     Google,

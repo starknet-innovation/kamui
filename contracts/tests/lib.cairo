@@ -1,6 +1,9 @@
 pub mod kms_k1_vector;
 pub mod secp256k1_fixture;
 pub mod snip12_fixture;
+
+#[cfg(feature: 'discord')]
+pub mod test_discord;
 pub mod test_guardians;
 pub mod test_kms_admin;
 pub mod test_outside_execution;

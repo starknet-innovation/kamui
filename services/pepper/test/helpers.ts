@@ -20,9 +20,9 @@ const b64 = (v: string | Uint8Array) => Buffer.from(v).toString('base64url');
 
 export type Issuer = { kid: string; jwk: Jwk; sign: (payload: object, header?: object) => Promise<string> };
 
-export async function makeIssuer(kid: string): Promise<Issuer> {
+export async function makeIssuer(kid: string, modulusLength = 2048): Promise<Issuer> {
   const pair = await crypto.subtle.generateKey(
-    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
     true,
     ['sign', 'verify'],
   );

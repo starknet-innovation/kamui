@@ -1,3 +1,5 @@
+import { discord } from '@kamui/shared/discord';
+import { sameClass } from '@kamui/shared/account-classes';
 import type { WatcherDeps } from './types';
 
 export const FELT = /^0x[0-9a-fA-F]{1,64}$/;
@@ -45,7 +47,11 @@ export function watcherConfig(chain: string, vars: Record<string, string | undef
   const audiences = (iss: string, value: string | undefined) => (value ?? '').split(',').map((aud) => aud.trim()).filter(Boolean).map((aud) => ({ iss, aud }));
   return {
     // Google is always checked, on every chain (mainnet included).
-    publishedIssuers: apple === 'on' ? [GOOGLE_ISS, APPLE_ISS] : [GOOGLE_ISS],
+    publishedIssuers: [
+      GOOGLE_ISS,
+      ...(apple === 'on' ? [APPLE_ISS] : []),
+      ...(chain === 'SN_SEPOLIA' && sameClass(vars.SN_SEPOLIA_REGISTRY_ADDRESS, discord.registry) ? [discord.iss] : []),
+    ],
     publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS] : [],
     expectedClassHash: classHash === undefined ? undefined : normalizeFelt(classHash),
     knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID)],

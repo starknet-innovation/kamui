@@ -17,7 +17,17 @@ type Config = {
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;
-  jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  jwkRegistry: string;
+  googleClientId: string;
+  appleClientId?: string;
+  discordClientId?: string;
+  rpcUrl: string;
+  rpcFallbackUrl?: string;
+  classHash: string;
+  pepperUrl: string;
+  apiUrl: string;
+  redirectUri: string;
+  pollMs: number;
   /**
    * Classes of accounts this keychain still serves but no longer creates. Absent in an older
    * server's answer: then none. Each says which registry and executor a Google or Apple sign-in
@@ -68,8 +78,15 @@ async function loadConfig(): Promise<Config> {
 }
 export const config = await loadConfig();
 
-/** The sign-in services this site offers, for sentences that name them: "Google" or "Google or Apple". */
-export const signInServices = () => (config.appleClientId ? 'Google or Apple' : 'Google');
+/** The sign-in services offered by this site. */
+export const signInServices = () =>
+  config.discordClientId
+    ? config.appleClientId
+      ? 'Google, Apple or Discord'
+      : 'Google or Discord'
+    : config.appleClientId
+      ? 'Google or Apple'
+      : 'Google';
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while

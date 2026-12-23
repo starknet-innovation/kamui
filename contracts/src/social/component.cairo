@@ -45,6 +45,11 @@ pub const JWK_REGISTRY_ADDRESS: ContractAddress =
 pub const JWK_REGISTRY_ADDRESS: ContractAddress =
     0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2;
 
+/// Isolated Discord registry on Sepolia. See contracts/scripts/check-discord.ts.
+#[cfg(feature: 'discord')]
+pub const JWK_REGISTRY_ADDRESS: ContractAddress =
+    0x5e36d20ab87f230d3613f7d26e6841c9712a5613f144a56d51dae3743941d57;
+
 #[starknet::interface]
 pub trait ISocialRecoverable<T> {
     fn prove_jwt(

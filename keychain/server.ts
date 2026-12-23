@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
 import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked } from './server-config';
+import { discordClient } from '@kamui/shared/discord';
 import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
@@ -97,6 +98,7 @@ const config = {
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId,
+  discordClientId: discordClient(process.env.DISCORD_CLIENT_ID, chain.chain, chain.classHash, chain.jwkRegistry),
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
@@ -189,7 +191,7 @@ const csp = [
   "worker-src 'self'",
   "style-src 'self'",
   "font-src 'self'",
-  `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
+  `connect-src 'self' data: ${config.discordClientId ? 'https://discord.com/api/oauth2/token ' : ''}${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map((url) => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",

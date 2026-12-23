@@ -1,3 +1,4 @@
+import { discord } from '@kamui/shared/discord';
 import { Account, CallData, RpcError, RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { ISSUERS, extractJwt, type Jwk, type Jwt } from '../../jwk/verification';
@@ -91,7 +92,7 @@ export function precheckRecover(req: RecoverRequest, ctx: Pick<RecoverContext, '
     const code = errorCode(e);
     throw new HttpError(400, ['BAD_JWT', 'UNSUPPORTED_ALG', 'BAD_PAYLOAD'].includes(code) ? code : 'BAD_JWT');
   }
-  if (!ISSUERS.some((i) => i.iss === token.iss)) throw new HttpError(400, 'WRONG_ISSUER');
+  if (token.iss !== discord.iss && !ISSUERS.some((i) => i.iss === token.iss)) throw new HttpError(400, 'WRONG_ISSUER');
   if (token.aud !== ctx.audiences[token.iss]) throw new HttpError(400, 'WRONG_AUDIENCE');
   if (typeof token.exp !== 'number' || token.exp <= now / 1000) throw new HttpError(400, 'TOKEN_EXPIRED');
   if (typeof token.nonce !== 'string' || !/^0x[0-9a-f]{1,64}$/.test(token.nonce)) throw new HttpError(400, 'BAD_NONCE');
