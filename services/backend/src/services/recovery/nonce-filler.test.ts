@@ -188,6 +188,15 @@ describe('one filler', () => {
     ]);
   });
 
+  test('is sent at the highest mainnet price sampled in December 2026', async () => {
+    const s = setup();
+    // 18,995,284 L2 gas, as estimated on Sepolia, at 35.5 gwei. This node's price is 1 gwei.
+    s.state.l2Gas = (18_995_284n * 355n) / 10n;
+    await s.fill(intent);
+    expect(s.hashes).toHaveLength(1);
+    expect(s.records[0]!.request.maxFee).toBeGreaterThan(15n * 10n ** 17n);
+  });
+
   test('a dropped deployment charges the deployment operation', async () => {
     const s = setup();
     await s.fill({ ...intent, kind: 'prepare' });

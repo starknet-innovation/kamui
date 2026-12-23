@@ -33,8 +33,12 @@ import {
  * validating estimate, and then nothing is recorded or sent.
  */
 export const FILLER_CALLS: Call[] = [];
-/** The most a filler may cost, from its signed resource bounds: 0.5 STRK in fri. */
-export const FILLER_MAX_FEE = 5n * 10n ** 17n;
+/**
+ * The most a filler may cost, from its signed resource bounds: 3 STRK in fri. Validating the
+ * relayer's secp256k1 signature is most of the gas, about 19 million L2 gas in all, and starknet.js
+ * signs 2.25 times the estimate: 0.7 to 1.5 STRK at the mainnet prices of December 2026.
+ */
+export const FILLER_MAX_FEE = 3n * 10n ** 18n;
 
 /** Reads that go to one endpoint, with no per-request fallback. */
 export type FillerCheckProvider = Pick<RpcProvider, 'getNonceForAddress' | 'getTransactionStatus'>;
