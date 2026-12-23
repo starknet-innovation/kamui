@@ -10,12 +10,16 @@ on:
   pull_request:
     paths:
       - 'contracts/**'
+      - 'packages/shared/src/discord.ts'
+      - 'scripts/discord*.ts'
       - '!**/*.md'
       - '.github/workflows/contracts.yml'
   push:
     branches: [main]
     paths:
       - 'contracts/**'
+      - 'packages/shared/src/discord.ts'
+      - 'scripts/discord*.ts'
       - '!**/*.md'
       - '.github/workflows/contracts.yml'
 
@@ -79,8 +83,16 @@ jobs:
         working-directory: contracts
         run: snforge test
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun test scripts/discord.test.ts
+
       - name: Discord account and registry
         working-directory: contracts
         run: |
           scarb build --no-default-features --features discord
+          bun scripts/check-discord.ts
           snforge test --no-default-features --features discord

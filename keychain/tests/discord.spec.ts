@@ -1,12 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { parsePepperFile } from '../../sdk/src';
 import { createHash } from 'node:crypto';
 import { DISCORD_ACCOUNT, DISCORD_CLAIMS, KEYCHAIN, installFakes, newWorld, signingIn, token } from './fakes';
 
-test('Discord is offered only on its pinned class and exchanges the code before proving', async ({ page, context }) => {
-  const world = newWorld();
-  await installFakes(context, world);
+async function mockDiscord(context: BrowserContext) {
   let asked: URLSearchParams;
   await context.route('https://discord.com/api/oauth2/authorize**', async (route) => {
     asked = new URL(route.request().url()).searchParams;
@@ -29,6 +27,43 @@ test('Discord is offered only on its pinned class and exchanges the code before 
     const id_token = token(asked.get('nonce')!, { ...DISCORD_CLAIMS, aud: [DISCORD_CLAIMS.aud] });
     await route.fulfill({ headers: { 'access-control-allow-origin': KEYCHAIN }, json: { id_token } });
   });
+}
+
+test('Measure with Discord checks an existing account without relaying or adding an owner', async ({
+  context,
+  page,
+}) => {
+  const world = newWorld();
+  world.deployed = true;
+  world.owners = ['0x123'];
+  await installFakes(context, world);
+  await mockDiscord(context);
+  await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), measureProof: true } });
+  });
+  const writes: string[] = [];
+  page.on('request', (r) => {
+    if (/\/api\/(deploy|relay|sponsor)/.test(r.url())) writes.push(r.url());
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Measure with Google' })).toBeVisible();
+  const button = page.getByRole('button', { name: 'Measure with Discord' });
+  if (process.env.KAMUI_TEST_DISCORD !== '1') {
+    await expect(button).toHaveCount(0);
+    return;
+  }
+  await button.click();
+  await expect(page.getByRole('heading', { name: 'Proof measured' })).toBeVisible(signingIn);
+  expect(writes).toEqual([]);
+  expect(world.owners).toEqual(['0x123']);
+  expect(world.recoverRequests).toEqual([]);
+});
+
+test('Discord is offered only on its pinned class and exchanges the code before proving', async ({ page, context }) => {
+  const world = newWorld();
+  await installFakes(context, world);
+  await mockDiscord(context);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
   const button = page.getByRole('button', { name: 'Continue with Discord' });

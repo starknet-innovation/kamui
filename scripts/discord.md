@@ -43,7 +43,7 @@ The keychain and API require the pinned current account class and registry on SN
 
 ## Isolated Sepolia deployment, 23 December 2026
 
-The relayer controls this registry. Only the Discord key was seeded. Rotation is manual for this test. The registry read matched all 48 limbs of the live signing key.
+The relayer controls this registry. The initial deployment seeded only the Discord key. A later benchmark added one Google signing key. Rotation is manual for this test. The registry read matched all 48 limbs of the live signing key.
 
 - [Declare JwkRegistry](https://sepolia.voyager.online/tx/0x8e3268e75aee54951a958a899e96e38c71a0d6c3f522a396f5307d785cda5f) in block 20063657
 - [Declare KamuiAccount](https://sepolia.voyager.online/tx/0x6172871980290c812d554e3acb056124077b4205b9af09cfbe3682eab052b95) in block 20063686
@@ -61,4 +61,24 @@ A local keychain, API and pepper service used the isolated Sepolia profile above
 
 Each row is one successful run in the macOS in-app Chromium browser. Combined time sums both worker reports including initialization. It excludes OAuth, account deployment, retries and relay confirmation. The prover reported 4.59 GiB of Wasm linear memory and 3.98 GiB peak requested Rust allocations in both runs. The execution worker reported 0.40 GiB and 0.25 GiB respectively. Renderer RSS was sampled about twice a second during browser work and includes page overhead.
 
-The test used a temporary keychain copy with the registered loopback origin, numeric worker metrics and a base block six blocks behind the RPC head. The initial attempt failed in the worker. A retry returned block not found when reading the latest block by hash. Both measured runs used the same older block for all reads within each proof. The shipped keychain still selects the latest block.
+The test used a temporary keychain copy with the registered loopback origin, numeric worker metrics and a base block six blocks behind the RPC head. The initial attempt failed in the worker. A retry returned block not found when reading the latest block by hash. Both measured runs used the same older block for all reads within each proof. The [Sepolia keychain](../keychain/src/proof-block.ts) now selects a buffered block and retries transient lookup failures before starting the Worker.
+
+
+### Same-machine Google comparison
+
+The [benchmark setup transaction](https://sepolia.voyager.online/tx/0x776c0fcf7fb621d030cd4ed0e89aa6a987686263d5eb7ee6bdd1496bf3b4862) added the Google key matching the login and deployed a test account in Sepolia block 20069451. The registry read matched all 24 Google limbs and all 48 Discord limbs. Both accounts used the same class, registry, executor and v2.0.0 prover. The Google account had no owners and the Discord account had two.
+
+To repeat, use a Sepolia keychain with the profile above and `KAMUI_MEASURE_PROOF=1`. Each issuer needs a registered callback, an existing account and its current signing key in the registry. In a signed-out browser, select **Measure with Google** or **Measure with Discord**. Record the numeric results under **Proof measured**. The SDK checks the proof facts locally and stops before relay. Use the same browser build and alternate the order of the two issuers. Measure renderer RSS separately.
+
+On 23 December 2026 the in-app Chromium 159 browser ran four real proofs sequentially on macOS, Apple M3 Max, 36 GiB. The local keychain used an isolated vault, the registered loopback callback for each issuer and a numeric measurement hook. Both pairs used the six-block offset. The second pair also used the final transport timeout and retry handling. The browser displayed **Proof measured** four times. No proof was relayed and neither owner count changed.
+
+| Run in order | Execution (s) | Recursive proving (s) | Wall (s) | Sampled peak renderer RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Discord 1 | 71.608 | 136.663 | 209.015 | 4.880 |
+| Google 1 | 39.828 | 121.048 | 161.581 | 5.146 |
+| Google 2 | 39.610 | 118.638 | 158.954 | 4.826 |
+| Discord 2 | 70.330 | 139.589 | 210.674 | 5.083 |
+
+Wall time starts after authorization, pepper lookup and account setup. It includes proof preparation and local checks up to the submission boundary. The renderer was sampled roughly every half second during browser work. Across two runs per issuer, mean peak requested Rust allocations in the prover were 3.439 GiB for Google and 3.977 GiB for Discord. Prover Wasm linear memory averaged 4.588 and 4.608 GiB respectively. These measurements overlap and should not be added.
+
+Discord took 49.6 s longer on average. Of that difference, 30.6 s came from the combined state acquisition, execution and witness stage, and 18.3 s from recursive proving. Network timing, token contents and account state can all vary. This small sample does not isolate RSA arithmetic.

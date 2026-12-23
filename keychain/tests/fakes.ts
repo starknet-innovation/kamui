@@ -442,7 +442,7 @@ function rpc(world: World, method: string, params: any): unknown {
       return CHAIN_ID;
     case 'starknet_specVersion':
       return '0.10.0';
-    case 'starknet_getBlockWithTxHashes': return { block_hash: '0x1', block_number: 100, transactions: [], timestamp: Math.floor(Date.now()/1000) + (world.chainTimeOffset ?? 0), status: 'ACCEPTED_ON_L2' };
+    case 'starknet_getBlockWithTxHashes': return { block_hash: '0x1', block_number: params.block_id?.block_number ?? 100, transactions: [], timestamp: Math.floor(Date.now()/1000) + (world.chainTimeOffset ?? 0), status: 'ACCEPTED_ON_L2' };
     case 'starknet_getNonce': return '0x0';
     case 'starknet_blockNumber':
       return 100;

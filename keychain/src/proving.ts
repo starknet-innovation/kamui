@@ -1,5 +1,6 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
 import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
+import { proofBlock, proofFetch } from './proof-block';
 import { discordWitness } from './discord-rsa';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
@@ -171,20 +172,19 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       check();
       const claims = decodeIdToken(request.jwt);
       if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
-      const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {
-        ...init, signal: lifetime.signal, credentials: 'omit', redirect: 'error',
-      }) });
-      // Get a key at the SAME base block as the authenticated execution. No private calldata goes to RPC.
-      const block = await provider.getBlockWithTxHashes('latest');
-      check();
-      if (!('block_hash' in block)) throw new Error('prover: finalized base block unavailable');
-      const [chain, nonce] = await Promise.all([provider.getChainId(), provider.getNonceForAddress(args.executor, block.block_hash)]);
-      check();
+      const provider = new RpcProvider({
+        nodeUrl: args.rpcUrl,
+        baseFetch: (input, init) => args.chain === 'SN_SEPOLIA'
+          ? proofFetch(input, init, lifetime.signal)
+          : fetch(input, { ...init, signal: lifetime.signal, credentials: 'omit', redirect: 'error' }),
+      });
       const [header, payload, signature] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
       args.onStatus('Preparing the browser proof…');
       const discord = claims.iss === 'https://discord.com';
-      const limbs = await provider.callContract(registryCall(args.registry, claims.iss, kid), block.block_hash);
+      const { block, nonce, limbs, chainId: chain } = await proofBlock(
+        provider, args.chain, args.executor, request.account, registryCall(args.registry, claims.iss, kid), lifetime.signal,
+      );
       check();
       const modulus = registeredModulus(limbs, discord);
       if (!discord) await init();

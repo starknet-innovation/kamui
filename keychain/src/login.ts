@@ -311,6 +311,20 @@ async function resumeInterruptedMoveHeld(): Promise<boolean> {
   return true;
 }
 
+function measurementOptions(resume: Resume) {
+  const measure = el('div', '', 'signin-measure');
+  measure.id = 'measure-proof';
+  measure.append(
+    el('h3', 'Measure the login proof (Sepolia test)'),
+    el('p', 'For testing on this network only. Sign in with an account that already exists on Sepolia: this browser makes the login proof, shows how long it took, and stops. Nothing is sent to Starknet and this device is not added to the account.', 'note'),
+    button('Measure with Google', () => withSignInLock(() => startLogin('google', null, resume, { measure: true }))),
+  );
+  if (config.discordClientId) {
+    measure.append(button('Measure with Discord', () => withSignInLock(() => startLogin('discord', null, resume, { measure: true }))));
+  }
+  return measure;
+}
+
 export function showSignIn(resume: Resume, reason = '') {
   const pending = pendingRequest();
   const request = pending?.request;
@@ -394,14 +408,7 @@ export function showSignIn(resume: Resume, reason = '') {
     nodes.push(passkey);
   }
   if (measureOffered() && !request) {
-    const measure = el('div', '', 'signin-measure');
-    measure.id = 'measure-proof';
-    measure.append(
-      el('h3', 'Measure the login proof (Sepolia test)'),
-      el('p', 'For testing on this network only. Sign in with an account that already exists on Sepolia: this browser makes the login proof, shows how long it took, and stops. Nothing is sent to Starknet and this device is not added to the account.', 'note'),
-      button('Measure with Google', () => withSignInLock(() => startLogin('google', null, resume, { measure: true }))),
-    );
-    nodes.push(measure);
+    nodes.push(measurementOptions(resume));
   }
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
 
