@@ -37,6 +37,8 @@
 
 import { Account, CallData, byteArray, type Call } from 'starknet';
 import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
+import { discord } from '@kamui/shared/discord';
+import { sameClass } from '@kamui/shared/account-classes';
 import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, strictEligibleKeys } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, fetchJwksStrict, type IssuerJwks } from '../../jwk/verification';
 import { GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup } from './mainnet';
@@ -127,9 +129,12 @@ const hex = (value: bigint) => '0x' + value.toString(16);
 export async function syncOnce(ctx: Ctx, iss: string) {
   const mainnet = ctx.mainnet;
   if (mainnet) assertMainnetPins(ctx, mainnet, iss);
+  if (iss === discord.iss && !sameClass(ctx.registryContractAddress, discord.registry))
+    throw Error('DISCORD_PROFILE_MISMATCH');
   const { keys, headers } = await (ctx.fetchJwks ?? (mainnet ? (i: string) => fetchJwksStrict(i) : fetchJwks))(iss);
-  const upToDateKeys = mainnet ? strictUpToDateKeys(iss, keys) : filterEligibleKeys(keys);
-  const issuer = ISSUERS.find((i) => i.iss === iss)!.variant;
+  const upToDateKeys = mainnet ? strictUpToDateKeys(iss, keys) : filterEligibleKeys(keys, iss);
+  const wide = iss === discord.iss;
+  const prefix = wide ? [] : [ISSUERS.find((i) => i.iss === iss)!.variant];
 
   const history = await latestHistory(ctx, iss);
   const stored = await readStored(ctx, iss, new Set([...upToDateKeys.keys(), ...history.keys()]), history);
@@ -138,13 +143,13 @@ export async function syncOnce(ctx: Ctx, iss: string) {
   const kidCalldata = (kid: string) => byteArray.byteArrayFromString(kid);
   const setKey = (kid: string): Call => ({
     contractAddress: ctx.registryContractAddress,
-    entrypoint: 'set_key',
-    calldata: CallData.compile([issuer, kidCalldata(kid), ...upToDateKeys.get(kid)!]),
+    entrypoint: wide ? 'set_discord_key' : 'set_key',
+    calldata: CallData.compile([...prefix, kidCalldata(kid), ...upToDateKeys.get(kid)!]),
   });
   const removeKey = (kid: string): Call => ({
     contractAddress: ctx.registryContractAddress,
-    entrypoint: 'remove_key',
-    calldata: CallData.compile([issuer, kidCalldata(kid)]),
+    entrypoint: wide ? 'remove_discord_key' : 'remove_key',
+    calldata: CallData.compile([...prefix, kidCalldata(kid)]),
   });
 
   if (mainnet) return mainnetSync(ctx, iss, plan, setKey, stored, upToDateKeys, headers);
@@ -313,6 +318,10 @@ async function main(): Promise<void> {
       registryContractAddress: env(`${chain}_REGISTRY_ADDRESS`),
       fromBlock: Number(env(`${chain}_REGISTRY_BLOCK`)),
     };
+  }
+  if (!pins && chain === 'SN_SEPOLIA' && sameClass(ctx.registryContractAddress, discord.registry)) {
+    await confirmed;
+    issuers = [...issuers, discord.iss];
   }
   const once = process.argv.includes('--once');
 

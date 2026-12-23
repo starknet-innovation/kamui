@@ -1,4 +1,5 @@
 // Authenticate a first deployment, without executing or proving the token on the server.
+import { discord } from '@kamui/shared/discord';
 import { sameClass } from '@kamui/shared/account-classes';
 import { accountAddress, deployCall, extractIdentity } from '../../social-account';
 import { knownClasses } from './account-class';
@@ -12,11 +13,35 @@ import { isDeployed, precheckRecover, type RecoverContext, type RecoverRequest }
 import type { RecoveryJournal } from './jobs';
 import { journaledTransaction, waitForAcceptedTransaction } from './transaction';
 
+async function requireRegisteredKey(ctx: RecoverContext, token: { iss: string; kid: string }, modulus: string) {
+  if (ctx.registryAddress) {
+    const limbs = await storedKey(
+      { provider: ctx.provider, registryContractAddress: ctx.registryAddress },
+      token.iss,
+      token.kid,
+    );
+    if (!limbs) throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
+    if (token.iss === discord.iss) {
+      const n = BigInt('0x' + Buffer.from(modulus, 'base64url').toString('hex'));
+      if (limbs.some((l, i) => l !== ((n >> BigInt(i * 96)) & ((1n << 96n) - 1n))))
+        throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
+    }
+  }
+}
+
 export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: RecoverContext) {
   if (req.override) throw new HttpError(400, 'OVERRIDE_NOT_SUPPORTED');
   const token = precheckRecover(req, ctx);
+  if (
+    token.iss === discord.iss &&
+    (ctx.chain !== 'SN_SEPOLIA' ||
+      !sameClass(ctx.classHash, discord.account) ||
+      !sameClass(ctx.registryAddress, discord.registry))
+  )
+    throw new HttpError(400, 'WRONG_CLASS');
+  let signingKey;
   try {
-    await verifyJwt(token, await ctx.jwks.keys(token.iss, token.kid));
+    signingKey = await verifyJwt(token, await ctx.jwks.keys(token.iss, token.kid));
   } catch (e) {
     // The token's own faults are the client's: 400 with the verifier's name for it. A JWKS
     // fetch failure already carries its 502; anything else is a server failure.
@@ -40,9 +65,7 @@ export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: Re
     if (ctx.deploysPerHour === 0) throw new HttpError(403, 'DEPLOY_DISABLED');
     // A key the issuer signs with but the registry does not hold yet (a rotation not written yet)
     // verifies here and fails the proof: refuse before paying for the deployment.
-    if (ctx.registryAddress && !(await storedKey({ provider: ctx.provider, registryContractAddress: ctx.registryAddress }, token.iss, token.kid))) {
-      throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
-    }
+    await requireRegisteredKey(ctx, token, signingKey.n);
     await confirmPepper(req, ctx.pepper);
     if (!(await ctx.limiter.take(`deploy:${ip}`, 3, HOUR))) throw new HttpError(429, 'RATE_LIMITED');
     if (!(await ctx.limiter.take('deploy', ctx.deploysPerHour, HOUR))) throw new HttpError(429, 'DEPLOY_CAP');

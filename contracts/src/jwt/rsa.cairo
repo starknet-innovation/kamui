@@ -79,7 +79,7 @@ fn reduction_holds(
 /// pop per term and nearly tripled the gas of the whole token check (140M vs 58M). Straight-line
 /// code lets each of the 576 terms be one mul and one add in the trace, which also matters for
 /// the prover's memory.
-fn product(mut a: Span<felt252>, mut b: Span<felt252>) -> Array<felt252> {
+pub(crate) fn product(mut a: Span<felt252>, mut b: Span<felt252>) -> Array<felt252> {
     let [
         a0,
         a1,
@@ -660,7 +660,7 @@ fn product(mut a: Span<felt252>, mut b: Span<felt252>) -> Array<felt252> {
 
 /// Carries each coefficient (plus the matching limb of `add`, while it has any) into a 96-bit
 /// limb; the final carry is appended as the last element.
-fn normalize(coeffs: Span<felt252>, mut add: Span<felt252>) -> Array<felt252> {
+pub(crate) fn normalize(coeffs: Span<felt252>, mut add: Span<felt252>) -> Array<felt252> {
     let mut out: Array<felt252> = array![];
     let mut carry: felt252 = 0;
     for c in coeffs {
@@ -725,7 +725,7 @@ fn top_chunk_well_formed(a: Span<felt252>) -> bool {
 /// PKCS#1 v1.5 SHA-256 encoding, 256 bytes big endian:
 /// `0x00 || 0x01 || 0xFF * 202 || 0x00 || DigestInfo(19) || SHA-256(32)`, as 24 limbs.
 /// Same constants as garaga's `pkcs1_v1_5_sha256_encode`.
-fn pkcs1_sha256_limbs(hash: [u32; 8]) -> Span<felt252> {
+pub(crate) fn pkcs1_sha256_limbs(hash: [u32; 8]) -> Span<felt252> {
     let [h0, h1, h2, h3, h4, h5, h6, h7] = hash;
     let (h0, h1, h2, h3): (felt252, felt252, felt252, felt252) = (
         h0.into(), h1.into(), h2.into(), h3.into(),

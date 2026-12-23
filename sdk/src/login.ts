@@ -1,9 +1,9 @@
-// Login: from a Google or Apple sign-in to a device key that owns the account.
+// Login: from an issuer sign-in to a device key that owns the account.
 //
 // The steps, in order:
 //   1. beginLogin        pick a blinding value; the token's nonce binds the device key to it
 //   2. authUrl           send the user to the issuer with that nonce
-//   3. parseLoginRedirect read the id_token that comes back and check state and nonce
+//   3. parseLoginRedirect or exchangeDiscordCode checks the response and device nonce
 //   4. fetchPepper       ask the pepper service (with a key proof), or use a recovery file
 //   5. completeLogin     find the account; if this device is not an owner yet, use the supplied
 //                        recovery adapter (browser proving with browserRecoverBackend)
@@ -12,6 +12,8 @@
 // owner set instead of one key, a pepper, and no proof at all when the device already owns
 // the account. Storing the attempt across the redirect and doing the redirect itself are left
 // to the caller (the keychain).
+import { sha256 } from '@noble/hashes/sha2.js';
+import { toBase64Url } from './signers/encoding.js';
 import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { signNewOwner } from './owners.js';
@@ -20,16 +22,18 @@ import { KamuiServiceError, serviceRefusal } from './service-error.js';
 import { KamuiReader } from './reader.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
-export type LoginProvider = 'google' | 'apple';
+export type LoginProvider = 'google' | 'apple' | 'discord';
 
 const AUTH_URLS: Record<LoginProvider, string> = {
   google: 'https://accounts.google.com/o/oauth2/v2/auth',
+  discord: 'https://discord.com/api/oauth2/authorize',
   apple: 'https://appleid.apple.com/auth/authorize',
 };
 
-/** What must survive the redirect to the issuer and back. Holds no secret key. */
+/** What must survive the redirect to the issuer and back. Keep the single-use PKCE verifier private. */
 export type LoginAttempt = {
   provider: LoginProvider;
+  verifier?: string;
   /** Random value hidden in the nonce; needed again for the pepper and the proof. */
   blinding: string;
   /** `poseidon(device_public_key, blinding)`, lowercase hex. Sent to the issuer as the nonce. */
@@ -45,12 +49,33 @@ export function loginNonce(devicePublicKey: string, blinding: string): string {
 
 export function beginLogin(provider: LoginProvider, devicePublicKey: string): LoginAttempt {
   const blinding = randomFelt();
-  return { provider, blinding, nonce: loginNonce(devicePublicKey, blinding), state: randomFelt() };
+  const verifier = provider === 'discord' ? toBase64Url(crypto.getRandomValues(new Uint8Array(32))) : undefined;
+  return {
+    provider,
+    ...(verifier ? { verifier } : {}),
+    blinding,
+    nonce: loginNonce(devicePublicKey, blinding),
+    state: randomFelt(),
+  };
 }
 
-/** Where to send the user. The id_token comes back in the URL fragment of `redirectUri`. */
+/** Where to send the user. Discord returns a query code. Google and Apple return a fragment. */
 export function authUrl(attempt: LoginAttempt, clientId: string, redirectUri: string): string {
   const url = new URL(AUTH_URLS[attempt.provider]);
+  if (attempt.provider === 'discord') {
+    if (!attempt.verifier) throw Error('login: missing PKCE verifier');
+    url.search = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      state: attempt.state,
+      nonce: attempt.nonce,
+      scope: 'openid',
+      response_type: 'code',
+      code_challenge_method: 'S256',
+      code_challenge: toBase64Url(sha256(new TextEncoder().encode(attempt.verifier))),
+    }).toString();
+    return url.href;
+  }
   url.search = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -83,6 +108,12 @@ export function decodeIdToken(idToken: string): IdTokenClaims {
   } catch {
     throw new Error('login: the id_token payload cannot be read');
   }
+  if (payload?.iss === 'https://discord.com') {
+    const { aud, azp } = payload;
+    if (!Array.isArray(aud) || aud.length !== 1 || (azp !== undefined && azp !== aud[0]))
+      throw Error('login: invalid Discord audience');
+    payload.aud = aud[0];
+  }
   for (const field of ['iss', 'aud', 'sub', 'nonce'] as const) {
     if (typeof payload[field] !== 'string' || payload[field] === '') throw new Error(`login: the id_token has no ${field}`);
   }
@@ -101,12 +132,14 @@ export function parseLoginRedirect(
   fragment: string,
   attempt: LoginAttempt,
 ): { idToken: string; claims: IdTokenClaims } | null {
+  if (attempt.provider === 'discord') throw Error('login: Discord requires a code exchange');
   const params = new URLSearchParams(fragment.replace(/^#/, ''));
   if (!params.has('id_token') && !params.has('error')) return null;
   if (params.has('error')) throw new Error(`login: ${attempt.provider} answered ${params.get('error')}`);
   if (params.get('state') !== attempt.state) throw new Error('login: state mismatch');
   const idToken = params.get('id_token')!;
   const claims = decodeIdToken(idToken);
+  if (claims.iss === 'https://discord.com') throw Error('login: unexpected Discord token');
   if (claims.nonce !== attempt.nonce) throw new Error('login: the token was issued for another nonce');
   return { idToken, claims };
 }
@@ -444,4 +477,48 @@ export async function completeLogin(args: {
     throw new Error('login: the recovery was sent but this device is not an owner of the account');
   }
   return { ...result, status: 'added', existed, transactionHash: transaction_hash };
+}
+
+/** Redeem a Discord response once, after removing the attempt and query from the tab. */
+export async function exchangeDiscordCode(
+  query: string,
+  attempt: LoginAttempt,
+  client: string,
+  redirect: string,
+  send: (url: string, init: RequestInit) => Promise<Response> = fetch,
+) {
+  const params = new URLSearchParams(query);
+  const code = params.get('code');
+  if (
+    attempt.provider !== 'discord' ||
+    !attempt.verifier ||
+    !code ||
+    params.has('error') ||
+    params.get('iss') !== 'https://discord.com' ||
+    params.get('state') !== attempt.state ||
+    new Set(params.keys()).size !== params.size
+  )
+    throw Error('login: invalid Discord callback');
+  const res = await send('https://discord.com/api/oauth2/token', {
+    method: 'POST',
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(15000),
+    body: new URLSearchParams({
+      client_id: client,
+      redirect_uri: redirect,
+      code,
+      code_verifier: attempt.verifier,
+      grant_type: 'authorization_code',
+    }),
+  });
+  if (!res.ok) throw Error('login: Discord code exchange failed');
+  const body = (await res.json()) as { id_token?: unknown };
+  if (typeof body?.id_token !== 'string') throw Error('login: Discord returned no ID token');
+  const claims = decodeIdToken(body.id_token);
+  if (claims.iss !== 'https://discord.com' || claims.aud !== client || claims.nonce !== attempt.nonce)
+    throw Error('login: invalid Discord token');
+  return { idToken: body.id_token, claims };
 }

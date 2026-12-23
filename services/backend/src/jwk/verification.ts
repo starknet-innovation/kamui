@@ -1,3 +1,4 @@
+import { discord, discordAudience, discordKey } from '@kamui/shared/discord';
 import { HttpError } from '../http';
 import { metrics } from '../metrics';
 import { fetchWithTimeout, type Fetch } from '../net';
@@ -25,6 +26,7 @@ export const JWKS_TIMEOUT_MS = 5_000;
 
 /** One uncached fetch of an issuer's keys, bounded by `timeoutMs`. The rotator and the watcher use this directly. */
 export async function fetchJwks(iss: string, send: Fetch = fetch, timeoutMs = JWKS_TIMEOUT_MS): Promise<IssuerJwks> {
+  if (iss === discord.iss) return fetchPinnedKeys(iss, send, { timeoutMs });
   const issuer = ISSUERS.find((i) => i.iss === iss);
   if (!issuer) throw new Error('WRONG_ISSUER');
   const res = await fetchWithTimeout(issuer.certs, {}, timeoutMs, send);
@@ -50,8 +52,18 @@ export const JWKS_STRICT_MAX_BYTES = 64 * 1024;
  * deadline as `fetchJwks`. Errors are fixed codes (`JWKS_*`) and never quote the response.
  */
 export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeoutMs = JWKS_TIMEOUT_MS, maxBytes = JWKS_STRICT_MAX_BYTES } = {}): Promise<IssuerJwks> {
+  if (iss !== ISSUERS[0].iss) throw new Error('WRONG_ISSUER');
+  return fetchPinnedKeys(iss, send, { timeoutMs, maxBytes });
+}
+
+async function fetchPinnedKeys(
+  iss: string,
+  send: Fetch,
+  { timeoutMs, maxBytes = JWKS_STRICT_MAX_BYTES }: { timeoutMs: number; maxBytes?: number },
+): Promise<IssuerJwks> {
   const google = ISSUERS[0];
-  if (iss !== google.iss) throw new Error('WRONG_ISSUER');
+  const certs = iss === discord.iss ? discord.certs : google.certs;
+  if (iss !== google.iss && iss !== discord.iss) throw new Error('WRONG_ISSUER');
   // One deadline for the request and the whole body: a server that sends headers and then stalls
   // must not hang the rotator. On expiry the request is aborted (which errors a real body stream)
   // and the race rejects even if `send` ignores the signal.
@@ -62,9 +74,9 @@ export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeou
   });
   const work = async (): Promise<IssuerJwks> => {
     let res: Response;
-    try { res = await send(google.certs, { redirect: 'error', headers: { accept: 'application/json' }, signal: controller.signal }); }
+    try { res = await send(certs, { redirect: 'error', headers: { accept: 'application/json' }, signal: controller.signal }); }
     catch { throw new Error('JWKS_FETCH_FAILED'); }
-    if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== google.certs)) throw new Error('JWKS_REDIRECT_REFUSED');
+    if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== certs)) throw new Error('JWKS_REDIRECT_REFUSED');
     if (!res.ok) throw new Error('JWKS_FETCH_FAILED');
     let body: unknown;
     try { body = await readLimitedJson(res, maxBytes); }
@@ -120,7 +132,7 @@ export class JwksCache {
 
   /** The issuer's keys. Pass the token's `kid` so a kid newer than the cache can trigger a refresh. */
   async keys(iss: string, kid?: string): Promise<Jwk[]> {
-    if (!ISSUERS.some((i) => i.iss === iss)) throw new HttpError(400, 'WRONG_ISSUER');
+    if (iss !== discord.iss && !ISSUERS.some((i) => i.iss === iss)) throw new HttpError(400, 'WRONG_ISSUER');
     let entry = this.entries.get(iss);
     if (!entry) this.entries.set(iss, (entry = { fetchedAt: -Infinity, attemptedAt: -Infinity, failedAt: -Infinity }));
     const now = this.now();
@@ -196,7 +208,7 @@ export function extractJwt(jwt: string): Jwt {
   if (h.alg !== 'RS256' || typeof h.kid !== 'string' || !h.kid) throw new Error('UNSUPPORTED_ALG');
   const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
   const int = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-  // `aud` must be one string. The contract hashes it as one ByteArray, and both issuers send one.
+  if (p.iss === discord.iss) p.aud = discordAudience(p);
   if (!str(p.iss) || !str(p.aud) || !str(p.sub) || !str(p.nonce) || !int(p.exp) || !int(p.iat)) throw new Error('BAD_PAYLOAD');
 
   return {
@@ -218,7 +230,7 @@ export function extractJwt(jwt: string): Jwt {
  */
 export async function verifyJwt(token: Jwt, keys: Jwk[]): Promise<Jwk> {
   const jwk = keys.find((k) => k.kid === token.kid);
-  if (!jwk) throw new Error('UNKNOWN_KID');
+  if (!jwk || (token.iss === discord.iss && !discordKey(jwk))) throw new Error('UNKNOWN_KID');
 
   const key = await crypto.subtle.importKey(
     'jwk',
@@ -230,7 +242,7 @@ export async function verifyJwt(token: Jwt, keys: Jwk[]): Promise<Jwk> {
   const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, token.signature, token.messageToSign);
   if (!ok) throw new Error('BAD_SIGNATURE');
 
-  if (!ISSUERS.some((i) => i.iss === token.iss)) throw new Error('WRONG_ISSUER');
+  if (token.iss !== discord.iss && !ISSUERS.some((i) => i.iss === token.iss)) throw new Error('WRONG_ISSUER');
   if (token.exp <= Date.now() / 1000) throw new Error('TOKEN_EXPIRED');
 
   return jwk;

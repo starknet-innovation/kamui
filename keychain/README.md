@@ -61,6 +61,8 @@ From the sign-in page ("Recover with a guardian"), a device that lost every owne
 
 With Google, or with Apple when the server has an Apple client id (`APPLE_CLIENT_ID`, or `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` in the backend's local file). Without one the Apple button is not shown. An Apple sign-in and a Google sign-in are two different users with two different accounts.
 
+Discord sign-in is available in a separate experimental Sepolia build. See the [verification path, configuration and test boundaries](../scripts/discord.md).
+
 **On an account that already has five owners** a Google or Apple sign-in adds this device's key by replacing the oldest owner, whatever its kind (`add_recovered_owner` in `contracts/src/owners.cairo`). Before the recovery that adds the device is submitted, the keychain reads the owners, names the one that would go (a passkey, a wallet or another device's key) and asks; declining leaves the account as it was. If the owners cannot be read it does not guess: it says so and offers to try again, and gives up with nothing changed. The same holds for the check that a returning sign-in is about to create a second account (`returning.ts`): a node that does not answer is "could not check", never "no account".
 
 **Apple has not been tried against Apple.** The browser tests use a fake issuer that answers the way Apple documents for `response_mode=fragment` (a token and a code in the fragment, no scope). Apple does not accept `http://localhost` as a redirect address, so it cannot be tried with this dev server at all; it needs an https domain registered with Apple. Whether the backend and the contracts accept an Apple token is theirs to show.

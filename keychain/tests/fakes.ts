@@ -10,16 +10,22 @@ import { ec, hash } from 'starknet';
 import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 import { identity } from '../../sdk/src/address';
 
-export const KEYCHAIN = 'http://localhost:5183';
+import { discord } from '@kamui/shared/discord';
+const discordTest = process.env.KAMUI_TEST_DISCORD === '1';
+export const KEYCHAIN = discordTest ? 'http://localhost:5187' : 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
 export const PEPPER_SERVICE = 'http://localhost:5185';
-export const CLASS_HASH = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
+export const CLASS_HASH = discordTest
+  ? discord.account
+  : '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
 export const CHAIN_ID = '0x534e5f5345504f4c4941';
 export const PEPPER = '0x1234';
 export const CLAIMS = { iss: 'https://accounts.google.com', aud: 'test-client', sub: 'user-1' };
 export const ACCOUNT = accountAddressFromLogin(CLASS_HASH, CLAIMS, PEPPER);
 /** The same person signing in with Apple is another user, with another account. */
 export const APPLE_CLAIMS = { iss: 'https://appleid.apple.com', aud: 'test-apple-client', sub: 'apple-user-1' };
+export const DISCORD_CLAIMS = { iss: discord.iss, aud: discord.client, sub: 'discord-user-1' };
+export const DISCORD_ACCOUNT = accountAddressFromLogin(CLASS_HASH, DISCORD_CLAIMS, PEPPER);
 export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, PEPPER);
 /** A class the test server still serves but no longer creates (KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts). */
 export const LEGACY_CLASS_HASH = '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd';
@@ -192,11 +198,11 @@ function ownersChanged(world: World) {
   world.sessions.clear();
 }
 
-const fixtureRsa = generateKeyPairSync('rsa', {modulusLength:2048});
+const fixtureRsa = generateKeyPairSync('rsa', {modulusLength:discordTest ? 4096 : 2048});
 const fixtureModulus = BigInt('0x' + Buffer.from(fixtureRsa.publicKey.export({format:'jwk'}).n!, 'base64url').toString('hex'));
 
 /** A test issuer token, signed only to exercise real browser RSA witness construction. */
-function token(nonce: string, claims: { iss: string; aud: string; sub: string } = CLAIMS): string {
+export function token(nonce: string, claims: { iss: string; aud: string | string[]; sub: string } = CLAIMS): string {
   const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const message = `${b64({ alg: 'RS256', kid: 'test' })}.${b64({ ...claims, nonce, iat: now - 5, exp: now + 3600 })}`;
@@ -204,7 +210,11 @@ function token(nonce: string, claims: { iss: string; aud: string; sub: string } 
 }
 
 /** The fake chain has one account's state, reachable at the Google, the Apple and the legacy-class address. */
-const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
+const isAccount = (contract: string) =>
+  same(contract, ACCOUNT) ||
+  same(contract, DISCORD_ACCOUNT) ||
+  same(contract, APPLE_ACCOUNT) ||
+  same(contract, LEGACY_ACCOUNT);
 /** Whether the account at `contract` exists on the fake chain. */
 /**
  * Whether a contract exists: the legacy account by its own flag; the Google and Apple accounts and
@@ -345,7 +355,7 @@ function spendingPolicy(world: World, calldata: string[]): string[] {
 
 /** The account's view entry points, by selector. The third argument is the address called: the Google and Apple accounts share one owner state and differ in identity; the legacy-class account has its own Stark owners and anchor. */
 const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: string) => string[]][] = [
-  ['identity', (_world, _calldata, contract) => [identity(same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
+  ['identity', (_world, _calldata, contract) => [identity(same(contract, DISCORD_ACCOUNT) ? DISCORD_CLAIMS : same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
   ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
   ['get_owners', (world, _calldata, contract) => {
@@ -444,6 +454,7 @@ function rpc(world: World, method: string, params: any): unknown {
     }
     case 'starknet_call': {
       const request = params.request ?? params[0];
+      if (BigInt(request.entry_point_selector) === selector('get_discord_key')) return Array.from({length:48}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
       if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
       return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
     }

@@ -17,11 +17,13 @@ garaga = "1.1.0"
 # The JwkRegistry the account class trusts is pinned per network (src/social/component.cairo), so
 # each network has its own account class hash. `scarb build` is the mainnet class;
 # `scarb build --no-default-features --features sepolia` the Sepolia one. Enabling both fails to
-# compile, which is the point.
+# compile, which is the point. The separate discord feature builds the experimental
+# Sepolia account and registry described in ../scripts/discord.md.
 [features]
 default = ["mainnet"]
 mainnet = []
 sepolia = []
+discord = []
 
 [dev-dependencies]
 snforge_std = "0.64.0"

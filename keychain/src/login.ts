@@ -19,6 +19,7 @@ import {
   findPasskeyOwner,
   newKeyPair,
   parseAuthenticatorData,
+  exchangeDiscordCode,
   parseLoginRedirect,
   parsePepperFile,
   webAuthnAvailable,
@@ -76,10 +77,16 @@ function assertProvingAvailable(measuring = false) {
 
 const ISSUERS: Record<LoginProvider, { name: string; iss: string }> = {
   google: { name: 'Google', iss: 'https://accounts.google.com' },
+  discord: { name: 'Discord', iss: 'https://discord.com' },
   apple: { name: 'Apple', iss: 'https://appleid.apple.com' },
 };
 
-const clientIdOf = (provider: LoginProvider) => (provider === 'google' ? config.googleClientId : config.appleClientId ?? '');
+const clientIdOf = (provider: LoginProvider) =>
+  provider === 'discord'
+    ? (config.discordClientId ?? '')
+    : provider === 'google'
+      ? config.googleClientId
+      : (config.appleClientId ?? '');
 
 /**
  * What the tab keeps while the user is at the issuer. The recovery file itself is in the vault.
@@ -357,6 +364,7 @@ export function showSignIn(resume: Resume, reason = '') {
       el('p', `Continue with ${signInServices()} to create your account, or to add this device to the account you already have.`),
       button('Continue with Google', signIn('google'), true),
     );
+    if (config.discordClientId) primary.append(button('Continue with Discord', signIn('discord'), true));
     if (config.appleClientId) primary.append(button('Continue with Apple', signIn('apple'), true));
     primary.append(
       el('p', 'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.', 'note'),
@@ -683,6 +691,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
  * device and recovery file out of storage, all before anything can fail.
  */
 async function takeStoredAttempt() {
+  const query = location.search;
   const fragment = location.hash;
   history.replaceState(null, '', '/');
   const stored = sessionStorage.getItem(ATTEMPT);
@@ -691,7 +700,10 @@ async function takeStoredAttempt() {
   const file = await takePendingPepperFile();
   if (!stored || !device) throw new Error('This sign-in was not started here. Please start again.');
   const attempt = JSON.parse(stored) as StoredAttempt;
-  const response = parseLoginRedirect(fragment, attempt.attempt);
+  const response =
+    attempt.attempt.provider === 'discord'
+      ? await exchangeDiscordCode(query, attempt.attempt, clientIdOf('discord'), config.redirectUri)
+      : parseLoginRedirect(fragment, attempt.attempt);
   if (!response) throw new Error('No sign-in answer was found.');
   return { ...attempt, device, file, response };
 }

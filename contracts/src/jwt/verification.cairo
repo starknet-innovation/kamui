@@ -1,4 +1,4 @@
-//! RS256 check of a Google ID token, plus the claims `recover` needs.
+//! RS256 check of an issuer ID token, plus the claims `recover` needs.
 //!
 //! Runs inside the prover as a virtual call. The signature is verified by `jwt::rsa` (garaga's
 //! check without circuits) against the JwkRegistry key the caller names by `kid`. The reduction
@@ -10,6 +10,7 @@ use starknet::ContractAddress;
 use crate::jwt::rec_aud_component::{
     IWhitelistedAudienceRecoverableDispatcher, IWhitelistedAudienceRecoverableDispatcherTrait,
 };
+#[cfg(not(feature: 'discord'))]
 use super::parsing::extract_payload;
 use super::registry::{IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait};
 use super::rsa::is_valid_rsa2048_sha256_signature;
@@ -28,6 +29,7 @@ use super::types::JwtPayload;
 /// for the same reason: RS256 is the only algorithm ever run, so nothing dispatches on it.
 ///
 /// `rsa_hint` is what `rsa2048Sha256CalldataBuilder` produced for this token.
+#[cfg(not(feature: 'discord'))]
 pub fn verify_and_extract(
     header_b64: ByteArray,
     payload_b64: ByteArray,
@@ -37,6 +39,34 @@ pub fn verify_and_extract(
 ) -> JwtPayload {
     let signing_input = header_b64 + "." + payload_b64.clone();
     let payload = extract_payload(base64url_decode(@payload_b64));
+    let key = IJwkRegistryDispatcher { contract_address: jwk_registry }
+        .get_key(payload.iss.clone(), kid);
+
+    let mut hint = rsa_hint;
+    let sig = Serde::<RSA2048SignatureWithHint>::deserialize(ref hint).expect('BAD_RSA_HINT');
+    assert(is_valid_rsa2048_sha256_signature(@sig, @key, @signing_input), 'BAD_SIGNATURE');
+
+    payload
+}
+
+#[cfg(feature: 'discord')]
+pub fn verify_and_extract(
+    header_b64: ByteArray,
+    payload_b64: ByteArray,
+    kid: ByteArray,
+    rsa_hint: Span<felt252>,
+    jwk_registry: ContractAddress,
+) -> JwtPayload {
+    let signing_input = header_b64 + "." + payload_b64.clone();
+    let payload = super::parsing::extract_discord_build_payload(base64url_decode(@payload_b64));
+    if payload.iss == "https://discord.com" {
+        super::discord::verify(jwk_registry, kid, rsa_hint, @signing_input);
+        return payload;
+    }
+    assert(
+        payload.iss == "https://accounts.google.com" || payload.iss == "https://appleid.apple.com",
+        'BAD_ISSUER',
+    );
     let key = IJwkRegistryDispatcher { contract_address: jwk_registry }
         .get_key(payload.iss.clone(), kid);
 

@@ -78,3 +78,9 @@ jobs:
       - name: snforge test
         working-directory: contracts
         run: snforge test
+
+      - name: Discord account and registry
+        working-directory: contracts
+        run: |
+          scarb build --no-default-features --features discord
+          snforge test --no-default-features --features discord

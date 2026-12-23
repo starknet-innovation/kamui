@@ -1,5 +1,6 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
 import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
+import { discordWitness } from './discord-rsa';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
@@ -104,9 +105,19 @@ function loginTokenKid(header: string): string {
   } catch { throw new Error('prover: unsupported login token'); }
 }
 
-/** The RSA modulus the registry holds, as 24 limbs of 96 bits. */
-function registeredModulus(limbs: string[]): bigint {
-  if (limbs.length !== 24 || limbs.some(l => BigInt(l) >= 1n << 96n)) throw new Error('prover: invalid registered RSA key');
+/** Discord uses a dedicated registry entrypoint with two 24-limb blocks. */
+function registryCall(registry: string, iss: string, kid: string) {
+  const discord = iss === 'https://discord.com';
+  const params = discord ? [kid] : [iss, kid];
+  return {
+    contractAddress: registry,
+    entrypoint: discord ? 'get_discord_key' : 'get_key',
+    calldata: CallData.compile(params.map((v) => byteArray.byteArrayFromString(v))),
+  };
+}
+
+function registeredModulus(limbs: string[], discord: boolean): bigint {
+  if (limbs.length !== (discord ? 48 : 24) || limbs.some(l => BigInt(l) < 0n || BigInt(l) >= 1n << 96n)) throw new Error('prover: invalid registered RSA key');
   return limbs.reduce((n, l, i) => n | BigInt(l) << (96n * BigInt(i)), 0n);
 }
 
@@ -172,12 +183,15 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       const [header, payload, signature] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
       args.onStatus('Preparing the browser proof…');
-      const limbs = await provider.callContract({ contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) }, block.block_hash);
+      const discord = claims.iss === 'https://discord.com';
+      const limbs = await provider.callContract(registryCall(args.registry, claims.iss, kid), block.block_hash);
       check();
-      const modulus = registeredModulus(limbs);
-      await init();
+      const modulus = registeredModulus(limbs, discord);
+      if (!discord) await init();
       check();
-      const hint = signatureWitness(header!, payload!, signature!, modulus);
+      const hint = discord
+        ? discordWitness(integer(bytes(signature!)), modulus)
+        : signatureWitness(header!, payload!, signature!, modulus);
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);

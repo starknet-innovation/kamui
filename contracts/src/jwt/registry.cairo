@@ -46,6 +46,15 @@ pub trait IJwkRegistry<T> {
     fn last_revocation_block(self: @T) -> u64;
 }
 
+/// Two 24-limb blocks, little endian, written and revoked atomically.
+#[cfg(feature: 'discord')]
+#[starknet::interface]
+pub trait IDiscordKeys<T> {
+    fn get_discord_key(self: @T, kid: ByteArray) -> (RSA2048PublicKey, RSA2048PublicKey);
+    fn set_discord_key(ref self: T, kid: ByteArray, low: RSA2048PublicKey, high: RSA2048PublicKey);
+    fn remove_discord_key(ref self: T, kid: ByteArray);
+}
+
 /// Seconds between `propose_upgrade` and the earliest `upgrade`. Fixed at 48 hours.
 pub const UPGRADE_DELAY: u64 = 172800;
 
@@ -367,6 +376,48 @@ pub mod JwkRegistry {
 
         fn last_revocation_block(self: @ContractState) -> u64 {
             self.recovery_audience.last_revocation_block()
+        }
+    }
+
+    #[cfg(feature: 'discord')]
+    #[abi(embed_v0)]
+    impl DiscordKeys of super::IDiscordKeys<ContractState> {
+        fn get_discord_key(
+            self: @ContractState, kid: ByteArray,
+        ) -> (RSA2048PublicKey, RSA2048PublicKey) {
+            let id = slot(@kid);
+            (
+                self.keys.read((slot(@"https://discord.com"), id)).expect('UNKNOWN_KID'),
+                self.keys.read((slot(@"discord-high"), id)).expect('UNKNOWN_KID'),
+            )
+        }
+
+        fn set_discord_key(
+            ref self: ContractState, kid: ByteArray, low: RSA2048PublicKey, high: RSA2048PublicKey,
+        ) {
+            self.accesscontrol.assert_only_role(KEY_WRITER_ROLE);
+            let iss: ByteArray = "https://discord.com";
+            let id = slot(@kid);
+            assert(self.keys.read((slot(@iss), id)).is_none(), 'KEY_EXISTS');
+            let mut limbs = array![];
+            low.serialize(ref limbs);
+            high.serialize(ref limbs);
+            crate::jwt::discord::check_key(limbs.span());
+            self.keys.write((slot(@iss), id), Some(low));
+            self.keys.write((slot(@"discord-high"), id), Some(high));
+            self.emit(KeySet { iss, kid, modulus_hash: poseidon_hash_span(limbs.span()) });
+        }
+
+        fn remove_discord_key(ref self: ContractState, kid: ByteArray) {
+            self.accesscontrol.assert_only_role(REVOKER_ROLE);
+            let iss: ByteArray = "https://discord.com";
+            let id = slot(@kid);
+            if self.keys.read((slot(@iss), id)).is_some() {
+                self.recovery_audience.bump_revocations();
+            }
+            self.keys.write((slot(@iss), id), None);
+            self.keys.write((slot(@"discord-high"), id), None);
+            self.emit(KeyRemoved { iss, kid });
         }
     }
 

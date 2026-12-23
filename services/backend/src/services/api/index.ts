@@ -28,6 +28,7 @@ import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage, recoveryBinding } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
+import { discord, discordClient } from '@kamui/shared/discord';
 import { sameClass, sweepTokens, type AccountClasses } from '@kamui/shared/account-classes';
 import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
@@ -109,6 +110,23 @@ function servedClassesOrExit(chain: string): AccountClasses {
   }
 }
 
+function recoveryIssuers(chain: string, account: string, discordId: string) {
+  return {
+    audiences: {
+      ...(discordId ? { [discord.iss]: discordId } : {}),
+      'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
+      ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID
+        ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID }
+        : {}),
+    },
+    registryAddress: discordId
+      ? discord.registry
+      : chain === 'SN_MAIN'
+        ? mainnetClassRegistry(account)?.registry
+        : undefined,
+  };
+}
+
 async function main(): Promise<void> {
   try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
   try { await assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
@@ -119,6 +137,12 @@ async function main(): Promise<void> {
   const { chain, chainId, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
   const classes = servedClassesOrExit(chain);
+  const discordId = discordClient(
+    process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID,
+    chain,
+    classes.current,
+    process.env[`${chain}_REGISTRY_ADDRESS`],
+  );
   if (chain === 'SN_MAIN') exitOnMainnetClassRefusal(chain, classes);
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
@@ -155,11 +179,7 @@ async function main(): Promise<void> {
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: classes.current,
     knownClassHashes: classes.known,
-    audiences: {
-      'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
-      ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID } : {}),
-    },
-    registryAddress: chain === 'SN_MAIN' ? mainnetClassRegistry(classes.current)?.registry : undefined,
+    ...recoveryIssuers(chain, classes.current, discordId),
     deploysPerHour: number('DEPLOYS_PER_HOUR', 30),
     pepper: pepperSettings(chain, process.env.PEPPER_SERVICE_URL),
     jwks: new JwksCache(),

@@ -1,6 +1,7 @@
 // Kamui: how an issuer's RSA key maps to what the on-chain registry stores and emits. Shared by
 // the rotator (which writes keys) and the watcher (which checks what was written). They share
 // this arithmetic and nothing else: no state, no cache, no key.
+import { discord, discordKey } from '@kamui/shared/discord';
 import { CallData, byteArray, hash } from 'starknet';
 import type { Jwk } from './verification';
 import { shortStringFelt } from '../short-string';
@@ -19,19 +20,36 @@ export function modulusLimbs(nBase64url: string): bigint[] {
 
 /**
  * `modulus_hash` in contracts/src/jwt/registry.cairo: poseidon_hash_span over the key's Serde
- * output, which is its 24 u96 limbs, low to high. This is the value in a `KeySet` event's keys.
+ * output, 24 u96 limbs for RSA-2048 or 48 for Discord, low to high. This is the value in a `KeySet` event's keys.
  */
 export function modulusHash(limbs: bigint[]): bigint {
-  if (limbs.length !== LIMBS) throw new Error(`a key has ${LIMBS} limbs, got ${limbs.length}`);
+  if (limbs.length !== LIMBS && limbs.length !== 48) throw new Error(`a key has ${LIMBS} limbs, got ${limbs.length}`);
   return BigInt(hash.computePoseidonHashOnElements(limbs));
 }
 
 /** The keys the registry mirrors: RS256 signing keys with e = 65537, by kid, as limbs. */
-export function filterEligibleKeys(keys: Jwk[]): Map<string, bigint[]> {
+export function filterEligibleKeys(keys: Jwk[], iss?: string): Map<string, bigint[]> {
+  if (iss === discord.iss) return discordKeys(keys);
   const out = new Map<string, bigint[]>();
   for (const k of keys) {
     if (k.kty !== 'RSA' || k.alg !== 'RS256' || k.use !== 'sig' || k.e !== 'AQAB') continue;
     out.set(k.kid, modulusLimbs(k.n));
+  }
+  return out;
+}
+
+// Fail the whole refresh on an ambiguous or unsupported set. Never interpret
+// a malformed key as a reason to remove the previous key from the registry.
+function discordKeys(keys: Jwk[]): Map<string, bigint[]> {
+  const out = new Map<string, bigint[]>();
+  if (!keys.length) throw Error('DISCORD_KEYS_EMPTY');
+  for (const k of keys) {
+    if (!discordKey(k) || !/^[\x21-\x7e]{1,256}$/.test(k.kid) || out.has(k.kid)) throw Error('DISCORD_KEY_INVALID');
+    const n = BigInt('0x' + Buffer.from(k.n, 'base64url').toString('hex'));
+    out.set(
+      k.kid,
+      Array.from({ length: 48 }, (_, i) => (n >> BigInt(i * 96)) & ((1n << 96n) - 1n)),
+    );
   }
   return out;
 }
@@ -159,8 +177,7 @@ const UNKNOWN_KID = 'UNKNOWN_KID';
 const UNKNOWN_KID_FELT = shortStringFelt(UNKNOWN_KID).replace(/^0x0*/, '');
 
 /**
- * The key the registry stores for (iss, kid), as 24 limbs, read from
- * storage with `get_key`. null when the registry has no such key. Any other failure throws, so
+ * The key read with `get_key` or `get_discord_key` (48 limbs). null when the registry has no such key. Any other failure throws, so
  * a node error can never be mistaken for "no key". With `blockNumber`, storage is read as of
  * that block (`block_id: {block_number}`) instead of the node's default (latest).
  */
@@ -169,8 +186,10 @@ export async function storedKey(ctx: { provider: { callContract(call: { contract
   try {
     const call = {
       contractAddress: ctx.registryContractAddress,
-      entrypoint: 'get_key',
-      calldata: CallData.compile([byteArray.byteArrayFromString(iss), byteArray.byteArrayFromString(kid)]),
+      entrypoint: iss === discord.iss ? 'get_discord_key' : 'get_key',
+      calldata: CallData.compile(
+        (iss === discord.iss ? [kid] : [iss, kid]).map((v) => byteArray.byteArrayFromString(v)),
+      ),
     };
     felts = await (blockNumber === undefined ? ctx.provider.callContract(call) : ctx.provider.callContract(call, blockNumber));
   } catch (e) {
@@ -178,6 +197,7 @@ export async function storedKey(ctx: { provider: { callContract(call: { contract
     if (text.includes(UNKNOWN_KID) || text.toLowerCase().includes(UNKNOWN_KID_FELT)) return null;
     throw e;
   }
-  if (felts.length !== 24) throw new Error(`get_key returned ${felts.length} felts, expected 24`);
+  const count = iss === discord.iss ? 48 : 24;
+  if (felts.length !== count) throw new Error(`get_key returned ${felts.length} felts, expected ${count}`);
   return felts.map(BigInt);
 }

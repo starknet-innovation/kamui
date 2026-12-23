@@ -2,6 +2,7 @@
 // or gcp-kms (production: a Cloud KMS HMAC key).
 import { inMemoryDeriver, keyCheckValue, KEY_BYTES, type PepperDeriver } from './derive';
 import { assertGcpPepperKey, GCP_KEY_VERSION, type GcpKeyInfo } from './gcp-kms';
+import { discord } from '@kamui/shared/discord';
 import { ISSUERS } from './jwt';
 import { macDeriver, macKeyCheckValue, type MacClient } from './mac';
 
@@ -145,9 +146,11 @@ export function clientAddress(forwardedFor: string | null | undefined, hops: num
 }
 
 export function loadConfig(env: Env) {
+  if (env.DISCORD_AUDIENCES && env.DISCORD_AUDIENCES !== discord.client) throw Error('DISCORD_PROFILE_MISMATCH');
   const audiences: Record<string, string[]> = {
     [ISSUERS[0].iss]: list(env.GOOGLE_AUDIENCES),
     [ISSUERS[1].iss]: list(env.APPLE_AUDIENCES),
+    ...(env.DISCORD_AUDIENCES ? { [discord.iss]: [discord.client] } : {}),
   };
   if (Object.values(audiences).every((a) => a.length === 0)) throw new Error('Set GOOGLE_AUDIENCES or APPLE_AUDIENCES');
   return {

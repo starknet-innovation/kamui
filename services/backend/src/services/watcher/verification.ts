@@ -1,4 +1,6 @@
 import { filterEligibleKeys, modulusHash, parseRegistryEvent, storedKey, type RawEvent, type RegistryEvent } from '../../jwk/modulus';
+import { sameClass } from '@kamui/shared/account-classes';
+import { discord } from '@kamui/shared/discord';
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
 import { checkClassHash, parseGovernanceEvent, type GovernanceAlert } from './governance';
 import { missingKeyId, type Alert, type AlertReason, type CheckResult, type MissingKeys, type PassResult, type PendingMissingKey, type WatcherDeps } from './types';
@@ -6,10 +8,13 @@ import { missingKeyId, type Alert, type AlertReason, type CheckResult, type Miss
 const hex = (value: bigint) => '0x' + value.toString(16);
 
 /** The issuer's published key for `kid`, as limbs, or undefined when none passes the filter. */
-function publishedModulus(keys: Jwk[], kid: string): bigint[] | undefined {
+function publishedModulus(keys: Jwk[], kid: string, iss: string): bigint[] | undefined {
   try {
-    // The same filter the registry's keys must pass: RS256, signing, e = 65537, 2048 bits.
-    return filterEligibleKeys(keys.filter((k) => k.kid === kid)).get(kid);
+    // The expected RSA width depends on the issuer.
+    return filterEligibleKeys(
+      keys.filter((k) => k.kid === kid),
+      iss,
+    ).get(kid);
   } catch {
     return undefined;
   }
@@ -44,13 +49,14 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
     const alert = (reason: AlertReason, extra: Partial<Alert> = {}) =>
       result.alerts.push({ source: 'event', reason, iss: event.iss, kid: event.kid, blockNumber: event.blockNumber, transactionHash: event.transactionHash, inEffect, ...extra });
 
-    if (!ISSUERS.some((issuer) => issuer.iss === event.iss)) return alert('UNKNOWN_ISSUER');
+    if (!(event.iss === discord.iss && jwks.has(discord.iss)) && !ISSUERS.some((issuer) => issuer.iss === event.iss))
+      return alert('UNKNOWN_ISSUER');
     const keys = jwks.get(event.iss);
     if (!keys) {
       if (!result.issuersUnavailable.includes(event.iss)) result.issuersUnavailable.push(event.iss);
       return;
     }
-    const problem = compareWrite(event, publishedModulus(keys, event.kid));
+    const problem = compareWrite(event, publishedModulus(keys, event.kid, event.iss));
     if (!problem) {
       result.verified += 1;
       return;
@@ -64,7 +70,8 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
 async function issuerKeys(deps: WatcherDeps, wanted: Set<string>): Promise<Map<string, Jwk[] | null>> {
   const fetchKeys = deps.fetchKeys ?? (async (iss: string) => (await fetchJwks(iss)).keys);
   const out = new Map<string, Jwk[] | null>();
-  for (const { iss } of ISSUERS) {
+  const issuers = sameClass(deps.registryAddress, discord.registry) ? [...ISSUERS, discord] : ISSUERS;
+  for (const { iss } of issuers) {
     if (!wanted.has(iss)) continue;
     out.set(iss, await fetchKeys(iss).catch(() => null));
   }
@@ -84,6 +91,7 @@ export async function fillMissingHashes(events: RegistryEvent[], deps: Pick<Watc
   for (const event of events) last.set(`${event.iss}\n${event.kid}`, event);
   for (const event of last.values()) {
     if (event.kind !== 'set' || event.modulusHash !== undefined) continue;
+    if (event.iss === discord.iss && !sameClass(deps.registryAddress, discord.registry)) continue;
     const key = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, event.iss, event.kid, toBlock);
     if (key) event.modulusHash = modulusHash(key);
   }
@@ -111,8 +119,9 @@ export async function checkPublishedKeys(deps: WatcherDeps, jwks: Map<string, Jw
     previousMissing,
   };
   for (const iss of new Set(deps.publishedIssuers ?? [])) {
-    if (!ISSUERS.some(issuer => issuer.iss === iss)) throw new Error('WATCHER_ISSUER_UNSUPPORTED');
-    const keys = eligiblePublishedKeys(jwks.get(iss));
+    if (iss !== discord.iss && !ISSUERS.some((issuer) => issuer.iss === iss))
+      throw new Error('WATCHER_ISSUER_UNSUPPORTED');
+    const keys = eligiblePublishedKeys(jwks.get(iss), iss);
     if (!keys) { result.issuersUnavailable.push(iss); continue; }
     for (const [kid, limbs] of keys) await checkStoredKey(deps, pass, iss, kid, limbs);
   }
@@ -135,10 +144,10 @@ type PublishedKeysPass = {
 };
 
 /** An issuer's eligible published keys, or null when there are none to check (fetch failed, filter threw, or none left). */
-function eligiblePublishedKeys(published: Jwk[] | null | undefined): Map<string, bigint[]> | null {
+function eligiblePublishedKeys(published: Jwk[] | null | undefined, iss: string): Map<string, bigint[]> | null {
   if (!published) return null;
   let keys: Map<string, bigint[]>;
-  try { keys = filterEligibleKeys(published); }
+  try { keys = filterEligibleKeys(published, iss); }
   catch { return null; }
   return keys.size ? keys : null;
 }

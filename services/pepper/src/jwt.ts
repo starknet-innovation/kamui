@@ -5,12 +5,14 @@
 // Changes: typed errors, claim type checks, an injectable clock and JWKS fetcher, a strict
 // JWKS fetch (https only, no redirects, size cap, deadline) with a cache bounded in staleness,
 // `iat` and token-age checks, and the audience check moved in here.
+import { discord, discordAudience, discordKey } from '@kamui/shared/discord';
 import { readLimitedJson } from '@kamui/shared/gcp-kms-core';
 import { ApiError } from './errors';
 
 export const ISSUERS = [
   { name: 'google', iss: 'https://accounts.google.com', certs: 'https://www.googleapis.com/oauth2/v3/certs' },
   { name: 'apple', iss: 'https://appleid.apple.com', certs: 'https://appleid.apple.com/auth/oauth2/v2/keys' },
+  { name: 'discord', iss: discord.iss, certs: discord.certs },
 ] as const;
 export type IssuerName = (typeof ISSUERS)[number]['name'];
 
@@ -175,7 +177,7 @@ export function extractJwt(jwt: string): Jwt {
   if (h.alg !== 'RS256' || typeof h.kid !== 'string' || !h.kid) throw new ApiError(400, 'UNSUPPORTED_ALG');
   const str = (v: unknown) => typeof v === 'string' && v.length > 0;
   const int = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-  // `aud` must be one string. The contract hashes it as one ByteArray, and both issuers send one.
+  if (p.iss === discord.iss) p.aud = discordAudience(p);
   if (!str(p.iss) || !str(p.aud) || !str(p.sub) || !str(p.nonce) || !int(p.exp) || !int(p.iat))
     throw new ApiError(400, 'BAD_PAYLOAD');
 
@@ -212,8 +214,10 @@ export type VerifyOptions = {
 export async function verifyJwt(token: Jwt, opts: VerifyOptions): Promise<void> {
   if (!issuerOf(token.iss)) throw new ApiError(401, 'WRONG_ISSUER');
 
+  if (token.iss === discord.iss && !opts.audiences[discord.iss]?.includes(token.aud))
+    throw new ApiError(403, 'WRONG_AUDIENCE');
   const jwk = await opts.lookupKey(token.iss, token.kid);
-  if (!jwk) throw new ApiError(401, 'UNKNOWN_KID');
+  if (!jwk || (token.iss === discord.iss && !discordKey(jwk))) throw new ApiError(401, 'UNKNOWN_KID');
   if (jwk.kty !== 'RSA') throw new ApiError(401, 'UNKNOWN_KID');
 
   const key = await crypto.subtle.importKey(
