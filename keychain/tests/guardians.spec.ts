@@ -228,6 +228,24 @@ test.describe('guardians', () => {
     expect(world.sponsorRequests[1]!.calls.map((c) => c.selector)).toEqual(['execute_guardian_threshold', 'execute_remove_guardian'].map(selectorOf));
   });
 
+  test('with weighted guardians, the lower threshold a removal proposes is found again and finished', async ({ page }) => {
+    const world = await setup(page);
+    const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 10 });
+    world.guardians = [guardian('0x111'), guardian('0x222')];
+    world.guardianThreshold = 20;
+    await page.reload();
+    await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('this also proposes to require a total weight of 10');
+    await confirm(page);
+    await expect(page.getByText('Requiring a total weight of 10 of 20 to recover is proposed', { exact: false })).toBeVisible();
+    for (const op of world.pendingOps.values()) op.validAfter = Math.floor(Date.now() / 1000) - 1;
+    await page.reload();
+    await page.getByRole('button', { name: 'Finish: removing device key (guardian 2) and requiring 10 to recover' }).click();
+    await expect(page.getByText('Both changes completed.', { exact: false })).toBeVisible();
+    expect(world.sponsorRequests[1]!.calls.map((c) => c.selector)).toEqual(['execute_guardian_threshold', 'execute_remove_guardian'].map(selectorOf));
+    expect(BigInt(world.sponsorRequests[1]!.calls[0]!.data[1]!)).toBe(10n);
+  });
+
   test('a guardian who became the last one goes 48 hours after the proposal, not 24', async ({ page }) => {
     const world = await setup(page);
     const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 1 });

@@ -77,10 +77,12 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
     pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, readyAt, ready: readyAt <= now(), needsThreshold: thresholdBeforeRemoval(guardians, threshold, g), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
   }
   // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
-  // summed weight; with every guardian at weight 1 that is the number who must approve.
+  // summed weight; with every guardian at weight 1 that is the number who must approve. A removal
+  // can also propose the weight left without that guardian (`thresholdBeforeRemoval`).
   const total = totalWeight(guardians);
   const counted = everyWeightOne(guardians);
-  for (let t = 1; t <= Math.max(1, guardians.length); t++) {
+  const proposable = new Set([1, ...guardians.map((_, i) => i + 1), ...guardians.map((g) => total - g.weight).filter((left) => left > 0)]);
+  for (const t of [...proposable].sort((a, b) => a - b)) {
     const found = await reader.liveGuardianOp({ threshold: t });
     const label = counted ? `${t} of ${guardians.length} to recover` : `a total weight of ${t} of ${total} to recover`;
     if (found) pending.push({ kind: 'threshold', label, ...found, readyAt: found.op.validAfter, ready: found.op.validAfter <= now(), threshold: t, execute: executeGuardianThresholdCall(account, found.opId, t) });
