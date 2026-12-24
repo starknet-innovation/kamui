@@ -37,7 +37,7 @@ One run each, and other tests ran during the v2.0.0 one, so the times are not a 
 
 The keychain's own prover code made Kamui's `prove_jwt` proof with v2.0.1 in the released Firefox 162.0.2 (headless, a new profile, a Mac with 36 GB), for a deployed Sepolia test account whose tokens a throwaway issuer signs.
 
-- Three proofs finished, in 147 to 161 s, with 3,368,288,256 bytes of Wasm linear memory. In one more run Firefox closed after 134 s of proving, with no crash report and other tests running on the same computer; the cause was not found.
+- Seven proofs finished, in 142 to 161 s, with 3,368,288,256 bytes of Wasm linear memory. In one more run Firefox closed after 134 s of proving, with no crash report and other tests running on the same computer; the cause was not found.
 - For one of them, a simulated `recover` on Sepolia was accepted with its proof facts, and reverted without them and with a changed message. A simulation does not verify the proof itself, and nothing was sent.
 
 Not tested: a real Google sign-in in Firefox, a Firefox proof sent to a network, and a computer with less memory.
