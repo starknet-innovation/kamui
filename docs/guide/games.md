@@ -159,7 +159,7 @@ The run above posted calls from a script. On 24 December 2026 a second one used 
 
 Every call that was sent landed, none reverted, and every player could go on playing afterwards. What to plan for:
 
-- **Too many moves wait, they do not fail.** Up to 2 a second in all, a move took as long as a single one. At 4 a second the queue grew for as long as play went on. The hash comes back only when the relayer has sent the call, so show the move before `execute` resolves, and put it back if it fails.
+- **Too many moves wait, they do not fail.** At 1 and at 2 a second in all, the hash came back in about 1.3 seconds. At 4 a second a queue built up and moves took up to 17. The hash comes back only when the relayer has sent the call, so show the move before `execute` resolves, and put it back if it fails.
 - **A budget in STRK runs out sooner than the fees suggest.** The backend counts the most a transaction may cost, about 2.25 times the fee in this run. A player with 3 STRK an hour got 3 moves of about 0.35 STRK, not 8; the rest were refused with `ACCOUNT_FUNDING_CAP`.
 - **The default rate limit stops a game first.** Of 40 calls at once through one game server, 30 were sent and 10 got `RATE_LIMITED`.
 - **A session that runs out ends cleanly.** Of 8 calls started on a session with 5 left, 5 landed and 3 got `SESSION_EXHAUSTED`. Renew before that.
