@@ -57,7 +57,9 @@ async function resume() {
   const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
   // A pending recovery is read beside it. That read has its own time limit and never fails, and
   // it decides nothing: the owner check and every approval check stay as they are.
-  const checking = checkRecovery(login.account);
+  // It needs the class the account runs now, or a pending recovery could not be read.
+  const refreshed = refreshClass(login.account);
+  const checking = refreshed.then(() => checkRecovery(login.account));
   if (!(await signing.isOwner())) {
     const changed = ownersChangedSentence(await checking);
     const reason = login.owner.kind === 'STARK'
@@ -65,7 +67,7 @@ async function resume() {
       : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.';
     return showSignIn(resume, changed ? `${changed} ${reason}` : reason);
   }
-  await refreshClass(login.account);
+  await refreshed;
   const pending = pendingRequest();
   if (!pending) return showHome(signing, login.account, resume, checking);
   const notice = checking.then((check) => recoveryNotice({ signing, record: login.account, check, place: 'window', resume }));

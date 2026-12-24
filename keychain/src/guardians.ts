@@ -33,7 +33,7 @@ export type GuardianState = {
   threshold: number;
   recovery: PendingGuardianRecovery;
   /** Proposals in flight for this page's actions, with whether their timelock has passed. */
-  pending: { kind: 'add' | 'remove' | 'threshold'; label: string; opId: string; op: PendingOp; readyAt: number; ready: boolean; /** The proposed threshold, for that kind. */ threshold?: number; /** The threshold must be lowered to this first. */ needsThreshold?: number; execute: Call }[];
+  pending: { kind: 'add' | 'remove' | 'threshold'; label: string; opId: string; op: PendingOp; readyAt: number; ready: boolean; /** The proposed threshold, for that kind. */ threshold?: number; /** The guardian who goes, for a removal. */ guardianId?: number; /** The threshold must be lowered to this first. */ needsThreshold?: number; execute: Call }[];
 };
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -74,7 +74,7 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
     if (!found) continue;
     // The last guardian leaves 48 hours after the proposal, also when it became the last one since.
     const readyAt = guardians.length === 1 ? Math.max(found.op.validAfter, found.op.proposedAt + GUARDIAN_ADD_TIMELOCK_SECONDS) : found.op.validAfter;
-    pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, readyAt, ready: readyAt <= now(), needsThreshold: thresholdBeforeRemoval(guardians, threshold, g), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
+    pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, readyAt, ready: readyAt <= now(), guardianId: g.id, needsThreshold: thresholdBeforeRemoval(guardians, threshold, g), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
   }
   // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
   // summed weight; with every guardian at weight 1 that is the number who must approve. A removal

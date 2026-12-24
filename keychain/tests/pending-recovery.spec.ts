@@ -15,7 +15,6 @@ import {
   CHAIN_ID,
   KEYCHAIN,
   LEGACY_ACCOUNT,
-  LEGACY_CLASS_HASH,
   installApp,
   installFakes,
   landPending,
@@ -307,7 +306,7 @@ test.describe('show and cancel a pending recovery: when it cannot be checked', (
 
   test('a class Kamui does not know says so', async ({ page }) => {
     const world = await signedIn(page);
-    world.reportedClass = LEGACY_CLASS_HASH;
+    world.reportedClass = '0xbad';
     await open(page);
     await expect(page.getByText(UNKNOWN)).toBeVisible();
   });

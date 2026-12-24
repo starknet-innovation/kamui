@@ -712,7 +712,7 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     executeOp(world, hex(BigInt(data[0]!)));
     // The slot is emptied, the others stay where they are (execute_remove_guardian).
     world.guardians[Number(BigInt(data[1]!))] = undefined;
-    world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
+    world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.reduce((sum, g) => sum + (g?.weight ?? 0), 0));
   }],
   ['propose_guardian_threshold', (world, data) => {
     const t = Number(BigInt(data[0]!));
@@ -778,6 +778,8 @@ function transferToken(world: World, token: bigint, from: bigint, data: string[]
 function propose(world: World, opId: string, kind: string, payload: string) {
   world.proposalCount++;
   const now = Math.floor(Date.now() / 1000);
+  const same = [...world.pendingOps.values()].some((op) => BigInt(op.kind) === BigInt(shortStringFelt(kind)) && BigInt(op.payload) === BigInt(payload) && !op.executed && !op.cancelled && op.generation === world.generation && op.expiresAt >= now);
+  if (same) throw new Error('Ops: already pending');
   const validAfter = world.timelockElapsed ? now - 1 : now + GUARDIAN_ADD_TIMELOCK_SECONDS;
   world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt(kind))), payload: hex(BigInt(payload)), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false, generation: world.generation });
 }

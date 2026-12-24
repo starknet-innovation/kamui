@@ -171,6 +171,23 @@ test.describe('upgrading an account in place', () => {
     await expect(page.getByText(ACCOUNT)).toHaveCount(0);
   });
 
+  test('after an upgrade from another device, a pending recovery is still shown on the first visit', async ({
+    page,
+    context,
+  }) => {
+    const world = upgradeableWorld();
+    await open(page, context, world);
+    world.legacyUpgraded = true;
+    world.legacyPendingOverride = { readyAt: now() + 6 * 86_400, newKey: '0x777', count: world.revocationCount };
+    await reload(page);
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'Someone is trying to recover this account' }),
+    ).toBeVisible();
+    await expect(page.getByText('Kamui could not check whether someone is recovering', { exact: false })).toHaveCount(
+      0,
+    );
+  });
+
   test('the device that started an upgrade cancels it, and can start again', async ({ page, context }) => {
     const world = upgradeableWorld();
     await open(page, context, world);

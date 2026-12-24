@@ -8,6 +8,7 @@ import {
   webAuthnAvailable,
   presetForOrigin,
   serializePepperFile,
+  type GuardianRecord,
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
@@ -16,6 +17,7 @@ import { addPasskey } from './passkey-registration';
 import { ownerSubmission } from './owner-submission';
 import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, loadPrevious, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
+import { classNow } from './account-classes';
 import { scopeNodes } from './presets';
 import { isSameOwner, signingFor, type Signing } from './owner';
 import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcceptance, starknetWallets } from './wallets';
@@ -195,23 +197,35 @@ function removalEffect(left: number, lower: number | undefined, counted: boolean
   return left ? 'The removal takes 24 hours.' : 'It is your last one, so the removal takes 48 hours. After that no guardian can recover your account.';
 }
 
+/**
+ * Proposes the removal of `g`, with the lower threshold it needs. A change that is already proposed
+ * is not proposed twice, because the account refuses it: when another guardian went first, a
+ * removal that is already waiting can need a lower threshold than the one proposed with it.
+ */
+function removeGuardianButton(state: GuardianState, account: string, g: GuardianRecord, send: SendCalls): Node {
+  const lower = thresholdBeforeRemoval(state.guardians, state.threshold, g);
+  const lowering = lower !== undefined && !state.pending.some((p) => p.kind === 'threshold' && p.threshold === lower);
+  const removing = state.pending.some((p) => p.kind === 'remove' && p.guardianId === g.id);
+  if (removing && !lowering) return el('span', '', 'note');
+  return button('Remove', async () => {
+    const kind = ownerKindName(g.kind);
+    const question = removing ? `The removal of this ${kind} is already proposed.` : `Remove this ${kind} as a guardian?`;
+    const left = state.guardians.length - 1;
+    if (!(await ask(`${question} ${removalEffect(left, lower, everyWeightOne(state.guardians))}`, 'Yes, remove it'))) return false;
+    status('Proposing the removal…');
+    await send(
+      [...(lowering ? [guardianCalls.proposeThreshold(account, lower)] : []), ...(removing ? [] : [guardianCalls.proposeRemove(account, g.id)])],
+      `Removal proposed. Come back in ${lower !== undefined || !left ? 48 : 24} hours to finish it.`,
+    );
+  });
+}
+
 /** The guardians table, the threshold, and the buttons that change it. */
 function guardianListNodes(state: GuardianState, account: string, send: SendCalls): Node[] {
   if (!state.guardians.length) return [el('p', 'Your account has no guardians.', 'note')];
   const counted = everyWeightOne(state.guardians);
   const nodes: Node[] = [
-    table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
-      const last = state.guardians.length === 1;
-      const lower = thresholdBeforeRemoval(state.guardians, state.threshold, g);
-      if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? ${removalEffect(state.guardians.length - 1, lower, counted)}`, 'Yes, remove it'))) return false;
-      status('Proposing the removal…');
-      // A change that is already proposed is not proposed twice: the account would refuse it.
-      const waiting = state.pending.some((p) => p.kind === 'threshold' && p.threshold === lower);
-      await send(
-        [...(lower !== undefined && !waiting ? [guardianCalls.proposeThreshold(account, lower)] : []), guardianCalls.proposeRemove(account, g.id)],
-        `Removal proposed. Come back in ${lower !== undefined || last ? 48 : 24} hours to finish it.`,
-      );
-    })])),
+    table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [String(g.weight)]), removeGuardianButton(state, account, g, send)])),
     counted
       ? el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note')
       : el('p', `Your guardians do not all count the same: a recovery needs approvals whose weights add up to ${state.threshold}, out of ${totalWeight(state.guardians)} for all of them. This page changes the threshold only when every guardian has weight 1.`, 'note'),
@@ -388,10 +402,13 @@ async function previousAccountWarning(record: AccountRecord): Promise<string> {
 async function previousAccountNotice(record: AccountRecord, resume: Resume): Promise<{ node: Node; shown: () => Promise<void> } | null> {
   const previous = await loadPrevious().catch(() => null);
   if (!previous || sameFelt(previous.account.account, record.account)) return null;
-  const check = await checkRecovery(previous.account);
+  // It may have been upgraded since its class was stored.
+  const classHash = await classNow(previous.account.account, previous.account.classHash).catch(() => previous.account.classHash);
+  const running = { ...previous.account, classHash };
+  const check = await checkRecovery(running);
   return {
-    node: recoveryNotice({ signing: signingFor(previous.owner, previous.account), record: previous.account, check, place: 'previous', resume }),
-    shown: () => ownersChangeShown(previous.account, check),
+    node: recoveryNotice({ signing: signingFor(previous.owner, running), record: running, check, place: 'previous', resume }),
+    shown: () => ownersChangeShown(running, check),
   };
 }
 
