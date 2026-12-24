@@ -1,0 +1,8 @@
+{
+  "name": "kamui-expo-workspace",
+  "private": true,
+  "workspaces": [
+    "kamui-expo",
+    "example"
+  ]
+}

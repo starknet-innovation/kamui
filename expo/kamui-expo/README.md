@@ -1,0 +1,97 @@
+# Kamui for Expo
+
+`@starknetfoundation/kamui-expo` lets an Expo or React Native app use a Kamui session: the user approves it once in the keychain, in the phone's own browser, and the app then signs its calls itself.
+
+**Not published to npm, not audited, and not yet tried on a real iPhone or Android phone.** See [What was tested](#what-was-tested).
+
+## What a user can do on a phone today
+
+| | |
+|---|---|
+| Connect an account that has a passkey on this phone | Yes, no login proof is needed |
+| Make calls inside the session, without a prompt | Yes |
+| Renew the session, approve one transaction, sign a message | Yes, each opens the keychain |
+| Create an account | **No.** The first sign-in makes a proof that needs a computer |
+| Add this phone to an account with Google | **No**, for the same reason |
+
+So a new user starts on a computer: they create the account at the keychain and add a passkey there. The passkey reaches the phone if their password manager syncs it (iCloud Keychain, Google Password Manager). An account without a passkey cannot connect from a phone. Say this in your app before the user taps Connect. Creating accounts on phones waits for a prover that phones can run.
+
+## Requirements
+
+- Expo SDK 58 or later (`expo-web-browser` 58.1), and a development build: Expo Go cannot claim your domain.
+- iOS 17.4 or later. On Android, a default browser with Custom Tabs that can verify your app, such as Chrome.
+- An https domain of your own. The keychain shows it to the user as the name of your app.
+
+## Set up
+
+**1. The app.** Install `expo-crypto`, `expo-secure-store`, `expo-web-browser`, `@starknetfoundation/kamui-sdk`, `starknet@11.12.0`, `@noble/curves@~2.4.0` and `@noble/hashes@~2.4.0`, and add the plugin to your app config:
+
+```json
+{ "plugins": ["expo-secure-store", ["@starknetfoundation/kamui-expo", { "domain": "mygame.example" }]] }
+```
+
+**2. Your domain.** `kamuiAppPages` answers four addresses and returns null for the rest. It is a function from a `Request` to a `Response`, for Bun, Deno, Workers or a Next.js route handler:
+
+```ts
+import { kamuiAppPages } from '@starknetfoundation/kamui-expo/server';
+
+const pages = kamuiAppPages({
+  keychainUrl: 'https://sepolia.kamui.page',
+  appName: 'My game',
+  ios: { appId: 'TEAMID.example.mygame' },
+  android: { packageName: 'example.mygame', sha256CertFingerprints: ['AB:CD:…'] },
+});
+```
+
+| Address | What it is |
+|---|---|
+| `/kamui/start/…` | Sends the app's request on to the keychain, which only takes requests from a page |
+| `/kamui/return` | Where the keychain sends the answer. The app takes it over |
+| `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` | Tie the app to the domain. If you already serve these, serve yours first and merge in `appleAppSiteAssociation()` and `assetLinks()` |
+
+These must be served by code, not as static files: the start page checks a request header. Do not let a CDN cache them or drop `x-kamui-app`.
+
+**3. The wallet.** One per app, outside any component:
+
+```ts
+import { KamuiExpoWallet } from '@starknetfoundation/kamui-expo';
+
+export const wallet = new KamuiExpoWallet({
+  domain: 'mygame.example',
+  provider,
+  sponsor: 'https://mygame.example/api/kamui/sponsor',
+  session: () => ({ validUntil: Math.floor(Date.now() / 1000) + 86_400, maxCalls: 200, calls: [{ to: GAME, entrypoint: 'ping' }] }),
+});
+
+await wallet.resume();  // at startup: the stored session, if it is still alive
+await wallet.connect(); // from a button: opens the keychain, resolves when the user is back
+await wallet.execute({ contractAddress: GAME, entrypoint: 'ping', calldata: [] });
+```
+
+It is the SDK's `KamuiWallet`, so `renew`, `approveInKeychain`, `signTypedData`, `watch`, `disconnect` and their errors are the same. `signMessage` is added. Failures of the trip itself are a `KamuiExpoError` with a `code`: `CLOSED`, `TIMEOUT`, `ABORTED`, `UNSUPPORTED_OS`, `BROWSER_FAILED`, `BAD_OPTIONS`.
+
+The sponsor credential stays on your server. Anything in an app can be read by its users. [`expo/example`](../example) is a complete app and server.
+
+## Security
+
+**The way in.** The start page lends your domain's name to a request. If it did so for anyone, a link could ask your users, in your name, to approve a session key that somebody else holds. So it only serves requests that carry a header, which a link on a web page or in a message cannot do:
+
+- On Android the browser sends the header only after it has checked, through `assetlinks.json`, that the app belongs to the domain.
+- On iOS any installed app can add a header. iOS names the app that opens the browser and asks the user first, but a malicious app on the same iPhone is not ruled out.
+
+**The way back.** The answer holds the account's address, or for the other requests a transaction hash, a signature or a signed transaction. It never holds a key. It returns through https only, not a custom scheme, which any app could register. On iOS only the browser session your app opened can deliver it. On Android a verified App Link does, and the fallback button on the return page names your package. The app accepts one answer, at the exact address, carrying the random id of the request it is waiting for: any other link is ignored and does not use up the request.
+
+**The session key** is made on the phone and written to secure storage only once the user has approved. That is the iOS Keychain, or a file encrypted by the Android Keystore. On iOS it is readable only while the phone is unlocked. It is not moved to another phone by a backup; on Android that is the work of the `expo-secure-store` plugin, or of your own backup rules if you have some. It is not protected by hardware against code running in your app, so keep sessions short and narrow. iOS can keep it after the app is deleted; it stops working when the session ends. `disconnect()` overwrites it, but the session stays on the account until it expires or the user revokes it.
+
+## Limits
+
+- If Android stops your app while the browser is open, the answer is lost and the user connects again. The session they approved has no key any more, and expires.
+- On Android, Chrome may show the return page with a "Back to" button instead of switching to the app: it opens apps only after a recent tap.
+- A browser that strips the header or the referrer makes every request fail. There is no fallback that skips the check.
+
+## What was tested
+
+- In the tests: the wallet, storage, pages and plugin, with the real SDK and stand-ins for the phone's own modules.
+- In Chromium, set to look like a phone: start page, the real keychain page, a passkey sign-in with no proof, approval and return, against a fake chain (`keychain/tests/expo-app.spec.ts`).
+- By hand: the example bundles for iOS and Android with Metro, `expo prebuild` writes the expected native settings, and connecting and signing give the same bytes in Hermes 0.13 as in Node.
+- **Not tested:** any phone, simulator or native build; whether each system browser passes the header on; synced passkeys inside the browser session; the hosted keychain; signing speed on a phone.

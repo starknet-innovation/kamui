@@ -19,6 +19,8 @@ on:
       - 'packages/shared/**'
       - 'keychain/**'
       - 'sdk/**'
+      # tests/expo-app.spec.ts serves the phone app's pages.
+      - 'expo/kamui-expo/src/**'
       - '!**/*.md'
       # The prover asset check validates the checksum of this file.
       - 'keychain/prover/**/THIRD_PARTY_NOTICES.md'

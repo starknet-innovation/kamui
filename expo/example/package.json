@@ -1,0 +1,31 @@
+{
+  "name": "kamui-expo-example",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "server": "bun run server/index.ts",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "bundle": "expo export --platform ios --platform android --output-dir dist"
+  },
+  "dependencies": {
+    "@noble/curves": "~2.4.0",
+    "@noble/hashes": "~2.4.0",
+    "@starknetfoundation/kamui-expo": "workspace:*",
+    "@starknetfoundation/kamui-sdk": "0.4.0",
+    "expo": "~58.1.5",
+    "expo-crypto": "~58.0.9",
+    "expo-secure-store": "~58.0.4",
+    "expo-web-browser": "~58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "starknet": "11.12.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "@types/react": "~19.3.0",
+    "typescript": "^5.6.0"
+  }
+}

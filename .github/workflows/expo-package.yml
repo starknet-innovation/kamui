@@ -1,0 +1,67 @@
+# Typechecks, tests and builds the Expo package (expo/kamui-expo), then bundles the example app
+# for iOS and Android with Metro and generates its native projects. Nothing is run on a phone, and
+# nothing is published. The trip through the real keychain page is in keychain-tests.yml.
+
+name: expo-package
+
+on:
+  pull_request:
+    paths:
+      - 'expo/**'
+      - '!**/*.md'
+      - '.github/workflows/expo-package.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expo-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        working-directory: expo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # Expo SDK 58 needs Node 24.3 or later on the 24 line.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-expo-${{ runner.os }}-${{ hashFiles('expo/bun.lock') }}
+          restore-keys: bun-expo-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck, test and build the package
+        working-directory: expo/kamui-expo
+        run: bun run typecheck && bun test && bun run build
+
+      - name: Typecheck and bundle the example
+        working-directory: expo/example
+        run: bun run typecheck && bun run bundle
+
+      - name: Generate the native projects and check the return address
+        working-directory: expo/example
+        run: |
+          set -euo pipefail
+          bunx expo prebuild --no-install
+          grep -q 'android:host="mygame.example" android:path="/kamui/return"' android/app/src/main/AndroidManifest.xml
+          grep -rq 'webcredentials:mygame.example' ios --include='*.entitlements'

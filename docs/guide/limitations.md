@@ -36,7 +36,7 @@ A Kamui account is a smart account with up to five owners, and the first of them
 - **A Starknet wallet can own an account only as a single signer.** A wallet with a guardian or a second signer returns two signatures, and the verifier needs exactly one from the registered key; see [Owners](/guide/owners#starknet-wallets-as-owners).
 - **An Ethereum wallet owns an account through `personal_sign`.** The wallet shows a hex hash, not what it means; see [Owners](/guide/owners#ethereum-wallets-as-owners).
 - **Guardian approvals are not combined across devices.** The keychain's recovery works when the guardians present in one browser reach the threshold on their own; a threshold that needs guardians on several devices has no flow yet. The device that starts a recovery must keep its browser storage for the seven days, since the new key lives only there. See [Guardians](/guide/guardians).
-- **No native SDKs** and no mobile support. See [Native](/native/overview).
+- **No supported native SDK.** An [Expo package](https://github.com/starknet-innovation/kamui/tree/main/expo/kamui-expo) for accounts that already have a passkey is in the repository, not on npm and not tried on a real phone. See [Native](/native/overview).
 
 ### Sponsorship
 

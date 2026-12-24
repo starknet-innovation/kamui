@@ -1,0 +1,3 @@
+# Metro and Expo's autolinking expect one flat node_modules.
+[install]
+linker = "hoisted"

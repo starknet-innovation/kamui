@@ -9,6 +9,7 @@ Read this before changing anything. It is for coding agents and for people new t
 |---|---|---|
 | `contracts/` | Account, verifier classes, registry (Cairo) | Scarb 2.22.0, Starknet Foundry 0.64.0 |
 | `sdk/` | `@starknetfoundation/kamui-sdk`, the app side | Bun 1.4.4, TypeScript |
+| `expo/` | `@starknetfoundation/kamui-expo` for React Native apps, and an example app. Own lockfile | Bun, Expo SDK 58 |
 | `keychain/` | The hosted sign-in and approval pages | Bun, Playwright |
 | `packages/shared/` | Code shared by the keychain and the services | Bun |
 | `services/backend/` | API: sponsor, recovery, session registry | Bun, PostgreSQL, Docker |
@@ -20,8 +21,8 @@ Read this before changing anything. It is for coding agents and for people new t
 | `infra/gcp/` | What the hosted services are configured with | |
 | `skills/` | Skills for coding agents that build on Kamui | |
 
-Bun workspaces: `bun install --frozen-lockfile` at the root installs every package except `docs/`, which has
-its own lockfile (`cd docs && bun install --frozen-lockfile`). Toolchain
+Bun workspaces: `bun install --frozen-lockfile` at the root installs every package except `docs/` and
+`expo/`, which have their own lockfiles (`cd docs && bun install --frozen-lockfile`, and the same in `expo`). Toolchain
 versions are pinned in `.prototools` and `contracts/.tool-versions`; use those, not the newest.
 
 ## Check your change the way CI does
@@ -36,6 +37,10 @@ Run the checks for every folder you touched before opening a pull request. They 
 # SDK
 (cd sdk && bun run typecheck && bun test && bun run test:package "$TMPDIR/kamui-sdk")
 (cd sdk && bun run test:bundlers "$TMPDIR/kamui-sdk")   # Vite, Next.js, SvelteKit; Node 22.17+
+
+# Expo package and example app (bundle runs Metro for iOS and Android; the example needs the build)
+(cd expo/kamui-expo && bun run typecheck && bun test && bun run build)
+(cd expo/example && bun run typecheck && bun run bundle)
 
 # Keychain (Chrome is the installed one; firefox and webkit need `playwright install`)
 (cd keychain && bun run typecheck && bun run test:unit)

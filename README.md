@@ -18,6 +18,7 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 |---|---|
 | [contracts](contracts/README.md) | Cairo contracts: the `KamuiAccount` (social recovery, owner set, SNIP-41 sessions, SNIP-9 outside execution), the JWK registry, and the registry administrator. |
 | [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Published on npm as `@starknetfoundation/kamui-sdk`. |
+| [expo](expo/kamui-expo/README.md) | `@starknetfoundation/kamui-expo`: Kamui sessions in Expo and React Native apps, with an [example](expo/example/README.md). Not on npm yet, and not tried on a phone. |
 | [keychain](keychain/README.md) | The sign-in and approval page that holds the device key, with the pinned [browser prover](keychain/prover/README.md). |
 | [services/backend](services/backend/README.md) | API that authenticates deployments, relays browser-made proofs, sponsors transactions, and keeps the session registry. |
 | [services/pepper](services/pepper/README.md) | The pepper service behind the hosted keychain (`https://pepper.kamui.page` on mainnet): turns a Google login into the pepper that fixes an account's address. |
@@ -74,6 +75,7 @@ The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrad
 | [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests; on `main`, called by images before it pushes | Type checks, unit tests and Chromium browser tests |
 | [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project, builds a Vite, a Next.js and a SvelteKit app with it, and publishes to npm on approved release tags |
 | [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package, services, presets or workspace manifests; pushes to `main` | Container builds; on `main`, runs unit-tests and keychain-tests on the commit and, only if they pass, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [expo-package](.github/workflows/expo-package.yml) | PRs touching `expo/` | Typechecks, tests and builds the Expo package, bundles the example app for iOS and Android, and generates its native projects |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, runs the docs tests, builds the site, and deploys it to GitHub Pages from `main` |
 
 ## Licence

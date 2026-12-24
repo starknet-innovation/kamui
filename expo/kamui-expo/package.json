@@ -1,0 +1,66 @@
+{
+  "name": "@starknetfoundation/kamui-expo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kamui sessions in Expo and React Native apps.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starknet-innovation/kamui.git",
+    "directory": "expo/kamui-expo"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./dist/crypto.js"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./app.plugin.js": "./app.plugin.cjs",
+    "./app.plugin.cjs": "./app.plugin.cjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "app.plugin.cjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "rm -rf dist && tsc -p tsconfig.build.json",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@starknetfoundation/kamui-sdk": "^0.4.0",
+    "expo": ">=58.0.0",
+    "expo-crypto": ">=58.0.0",
+    "expo-secure-store": ">=58.0.0",
+    "expo-web-browser": ">=58.1.0",
+    "react-native": ">=0.88.0",
+    "starknet": "^11.0.0"
+  },
+  "devDependencies": {
+    "@noble/curves": "~2.4.0",
+    "@noble/hashes": "~2.4.0",
+    "@starknetfoundation/kamui-sdk": "0.4.0",
+    "@types/bun": "1.4.4",
+    "expo": "~58.1.5",
+    "expo-crypto": "~58.0.9",
+    "expo-secure-store": "~58.0.4",
+    "expo-web-browser": "~58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "starknet": "11.12.0",
+    "typescript": "^5.6.0"
+  }
+}

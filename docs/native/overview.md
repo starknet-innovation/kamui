@@ -26,7 +26,7 @@ Status and gaps:
 | Custom URL schemes (`mygame://kamui`) as `redirectUri` | **Refused**. Only `https:` (or `http:` on a loopback host) |
 | Opening the keychain URL directly from the app | **Refused**: no referrer. Needs a bounce page on your domain |
 | Native session signing (Swift, Kotlin, Rust, C#) | **No SDK**. You implement Stark ECDSA, the SNIP-12 outside-execution hash and Kamui's session signature yourself (see [Protocol](/reference/protocol#signing-session-calls)) |
-| React Native | The TypeScript SDK may work with `starknet` polyfills (`crypto.getRandomValues`); **untested** |
+| React Native | [`kamui-expo`](https://github.com/starknet-innovation/kamui/tree/main/expo/kamui-expo) does this flow for Expo apps: the pages on your domain, the return link, and the session in secure storage. In the repository, not on npm, and **not tried on a real phone** |
 
 ### Web wrapper (Capacitor)
 
