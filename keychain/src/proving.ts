@@ -137,6 +137,13 @@ type WorkerStatus = { kind: string; phase?: string; code?: string; error?: unkno
 const outOfMemory = (s: WorkerStatus) =>
   s.code === 'out_of_memory' || /memory allocation of \d+ bytes failed/.test(String(s.message ?? s.error ?? ''));
 
+/**
+ * Whether the account refused the login token because it was issued before the account's last
+ * sign-in or recovery (`STALE_IAT`, contracts/src/social/component.cairo). The proof is of that
+ * check, so it fails in the execution step, with the contract's reason as a felt and in quotes.
+ */
+const staleSignIn = (s: WorkerStatus) => /0x5354414c455f494154\b|'STALE_IAT'/i.test(String(s.error ?? ''));
+
 /** The pinned Worker for the execution step, and Kamui's in its place (src/execution-worker.ts). */
 const PINNED_EXECUTION_WORKER = './public-execution-worker.mjs';
 const EXECUTION_WORKER_PATH = '/execution-worker.js';
@@ -201,6 +208,7 @@ async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
 /** Shows a worker status. No raw worker errors, panics, captures or request data in UI/logs/telemetry. */
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
   if ((s.kind === 'error' || s.kind === 'panic') && outOfMemory(s)) fail('Browser proving ran out of memory. Close other tabs and apps and start a fresh sign-in, or use a computer.');
+  else if (s.kind === 'error' && staleSignIn(s)) fail('Browser proving refused an old sign-in. Start a fresh sign-in to continue.');
   else if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
   else if (s.kind === 'cancelled') fail(cancelled());
   else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);

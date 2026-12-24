@@ -216,6 +216,8 @@ export const es: Strings = {
     'Verificar tu inicio de sesión en este navegador tardó demasiado y se detuvo. Inicia sesión otra vez; funciona mejor en Chrome de escritorio con memoria libre.',
   provingOutOfMemory:
     'Este dispositivo se quedó sin memoria mientras verificaba tu inicio de sesión, y la verificación se detuvo. Este dispositivo no se agregó a tu cuenta. Cierra otras pestañas y aplicaciones e inicia sesión otra vez, o inicia sesión en una computadora.',
+  provingSignInStale:
+    'Tu cuenta cambió después de que empezaste este inicio de sesión, así que ya no se puede usar. Este dispositivo no se agregó a tu cuenta. Inicia sesión otra vez.',
   provingFailed:
     'Kamui no pudo verificar tu inicio de sesión en este navegador. Inicia sesión otra vez; funciona mejor en Chrome de escritorio con memoria libre.',
   provingTokenTooShort: 'Tu inicio de sesión vencería antes de que Kamui pudiera verificarlo. Inicia sesión otra vez.',

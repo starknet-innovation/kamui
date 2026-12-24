@@ -143,7 +143,7 @@ reviewer. Every sentence a page shows comes from a string table in [`src/i18n/`]
 `en.ts`, `es.ts` and `ar.ts`, all typed by `strings.ts`, so a table with a missing key, an extra
 key or the wrong parameters does not compile. The Spanish was reviewed by a native speaker on the
 team and is served everywhere. The six sentences added with prover v2.1.0 (running out of
-memory, and proving on a phone) still await that review in Spanish. The Arabic (Modern Standard Arabic) is the first right-to-left
+memory, and proving on a phone) and `provingSignInStale` still await that review in Spanish. The Arabic (Modern Standard Arabic) is the first right-to-left
 table: with it the page is `lang="ar"` and `dir="rtl"`, the layout mirrors, and addresses, hashes
 and origins stay left to right in their `<bdi dir="ltr">`. Until a native speaker has reviewed
 it, it is in `UNREVIEWED` in `src/i18n/index.ts` and served only where the operator sets

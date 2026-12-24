@@ -177,6 +177,7 @@ export type Strings = {
   provingCancelled: string;
   provingTimedOut: string;
   provingOutOfMemory: string;
+  provingSignInStale: string;
   provingFailed: string;
   provingTokenTooShort: string;
   provingNeedsDesktop: string;

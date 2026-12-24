@@ -214,6 +214,8 @@ export const en: Strings = {
     'Verifying your sign-in in this browser took too long and was stopped. Sign in again; it works best in desktop Chrome with free memory.',
   provingOutOfMemory:
     'This device ran out of memory while verifying your sign-in, so it stopped. This device was not added to your account. Close other tabs and apps and sign in again, or sign in on a computer.',
+  provingSignInStale:
+    'Your account changed after you started this sign-in, so this sign-in can no longer be used. This device was not added to your account. Sign in again.',
   provingFailed:
     'Kamui could not verify your sign-in in this browser. Sign in again; it works best in desktop Chrome with free memory.',
   provingTokenTooShort: 'Your sign-in would expire before Kamui could verify it. Sign in again.',
