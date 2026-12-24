@@ -1,7 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { RpcError, RpcProvider } from 'starknet';
-import { assertBrowserProvingSupported, createVirtualTransaction, PROVER_PROFILES, readAtNewBlock } from './src/proving';
-import { MAINNET_PROVER_RPC, PROVERS, proverSetting, type ProverName, SEPOLIA_PROVER_RPC } from './server-config';
+import { assertBrowserProvingSupported, createVirtualTransaction, pinnedBuild, PROVER_PROFILES, provingSupported, readAtNewBlock } from './src/proving';
+import { hasThreads, isolationHeaders, MAINNET_PROVER_RPC, PROVERS, proverSetting, type ProverName, SEPOLIA_PROVER_RPC } from './server-config';
 
 const args = ['0x123', '0x456', ['0x1'], '0x0'] as const;
 
@@ -48,8 +48,10 @@ describe('pinned prover releases', () => {
       expect(manifest.release).toBe(name);
       // Assets are served immutable, so each release needs its own path.
       expect(assets).toBe(`/prover/${name}/` as typeof assets);
-      const { header, wasm } = PROVER_PROFILES[name as ProverName];
+      const { header, wasm, threads } = PROVER_PROFILES[name as ProverName];
       expect(manifest.files['sequencer-prover.wasm']).toEqual(wasm);
+      expect(manifest.files['threaded-prover.wasm']).toEqual(threads);
+      expect(hasThreads(name as ProverName)).toBe(threads !== undefined);
       const { PROOF_HEADER } = await import(`./${dir}/prover-profile.mjs`);
       expect(Buffer.from(PROOF_HEADER).toString('hex')).toBe(header);
     }
@@ -102,5 +104,68 @@ describe('a read at a block the node has just reported', () => {
     const node = nonceFrom([missing]);
     await expect(readAtNewBlock(node.read, () => { throw new Error('cancelled'); }, sleep)).rejects.toThrow('cancelled');
     expect(node.calls()).toBe(1);
+  });
+});
+
+describe('which module a browser proves with', () => {
+  const names = ['Worker', 'navigator', 'crossOriginIsolated'] as const;
+  const before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  const validate = WebAssembly.validate;
+  afterEach(() => {
+    for (const [name, descriptor] of before) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+    WebAssembly.validate = validate;
+  });
+  const browser = (navigator: object, { isolated = true, memory64 = true } = {}) => {
+    const set = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    set('Worker', class {});
+    set('navigator', navigator);
+    set('crossOriginIsolated', isolated);
+    WebAssembly.validate = () => memory64;
+  };
+  const desktop = { userAgentData: { mobile: false, platform: 'Linux' }, deviceMemory: 8 };
+  const phone = { userAgentData: { mobile: true, platform: 'Android' }, deviceMemory: 8 };
+
+  test('threads need a release that has them, an isolated page and Chromium', () => {
+    const { wasm, threads } = PROVER_PROFILES['v2.1.0'];
+    browser(desktop);
+    expect(pinnedBuild('v2.1.0')).toEqual({ build: 'threads', expectedWasm: threads! });
+    for (const name of ['v1.1.2', 'v2.0.0', 'v2.0.1'] as const) {
+      expect(pinnedBuild(name)).toEqual({ build: 'standard', expectedWasm: PROVER_PROFILES[name].wasm });
+    }
+    browser(desktop, { isolated: false });
+    expect(pinnedBuild('v2.1.0')).toEqual({ build: 'standard', expectedWasm: wasm });
+    browser({});
+    expect(pinnedBuild('v2.1.0')).toEqual({ build: 'standard', expectedWasm: wasm });
+  });
+
+  test('a phone needs threads and 8 GB; without threads the rules are the ones of every release', () => {
+    browser(phone, { memory64: false });
+    expect(provingSupported('v2.1.0')).toBe(true);
+    expect(provingSupported('v2.0.1')).toBe(false);
+    browser(phone);
+    expect(provingSupported('v2.0.1')).toBe(false);
+    for (const deviceMemory of [4, undefined]) {
+      browser({ ...phone, deviceMemory });
+      expect(provingSupported('v2.1.0')).toBe(false);
+      browser({ userAgentData: { mobile: false, platform: 'Android' }, deviceMemory });
+      expect(provingSupported('v2.1.0')).toBe(false);
+    }
+    browser(phone, { isolated: false });
+    expect(provingSupported('v2.1.0')).toBe(false);
+    // Safari, on a phone or a computer: no client hints, no memory64.
+    browser({}, { memory64: false });
+    expect(provingSupported('v2.1.0')).toBe(false);
+    browser(desktop, { isolated: false });
+    expect(provingSupported('v2.1.0')).toBe(true);
+    browser(desktop, { isolated: false, memory64: false });
+    expect(provingSupported('v2.1.0')).toBe(false);
+  });
+
+  test('only a release with threads isolates the page', () => {
+    for (const name of ['v1.1.2', 'v2.0.0', 'v2.0.1'] as const) expect(isolationHeaders(name)).toEqual({});
+    expect(isolationHeaders('v2.1.0')).toEqual({ 'document-isolation-policy': 'isolate-and-require-corp' });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, proverSetting, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -104,6 +104,38 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       expect(statuses).toContain(response.status);
       expect(response.headers.get('strict-transport-security')).toBe(hsts);
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    }
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+}, 10_000);
+
+// The page, its Workers and everything a Worker loads: one response without the header and threads fail.
+test.each([['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: Document-Isolation-Policy on every response is %s', async (prover, policy) => {
+  const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
+  const port = reservation.port!;
+  reservation.stop(true);
+  const child = Bun.spawn([process.execPath, 'server.ts'], {
+    cwd: import.meta.dir,
+    env: { ...process.env, PORT: String(port), KEYCHAIN_PUBLIC_ORIGIN: 'https://sepolia.kamui.page', KEYCHAIN_PROVER: prover,
+      GOOGLE_CLIENT_ID: 'test-google-client', RPC_URL: 'https://rpc.example.test', PEPPER_URL: 'https://pepper.example.test',
+      KAMUI_ACCOUNT_CLASS_HASH: '0x1', API_URL: 'http://127.0.0.1:5195' },
+    stdout: 'ignore', stderr: 'ignore',
+  });
+  try {
+    let ready = false;
+    for (let i = 0; i < 400 && !ready; i++) {
+      try { ready = (await fetch(`http://127.0.0.1:${port}/live`)).ok; } catch { await Bun.sleep(20); }
+    }
+    if (!ready) throw new Error('Test keychain server did not become ready');
+    const assets = PROVERS[proverSetting(prover)].assets;
+    for (const path of ['/', '/connect', '/callback', '/config.json', '/main.js', '/execution-worker.js', '/style.css', '/live', '/nope', '/api/metrics', '/api/live', `${assets}public-prover-worker.mjs`, `${assets}prover-thread-worker.mjs`, `${assets}sequencer-prover.wasm`, `${assets}nope.wasm`]) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`);
+      await response.body?.cancel();
+      expect(response.headers.get('document-isolation-policy')).toBe(policy);
+      expect(response.headers.get('cross-origin-opener-policy')).toBeNull();
       expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     }
   } finally {

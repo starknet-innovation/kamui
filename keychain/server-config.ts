@@ -110,8 +110,20 @@ export const PROVERS = {
   'v1.1.2': { dir: 'prover', assets: '/prover/v1.1.2/' },
   'v2.0.0': { dir: 'prover/v2.0.0', assets: '/prover/v2.0.0/' },
   'v2.0.1': { dir: 'prover/v2.0.1', assets: '/prover/v2.0.1/' },
+  'v2.1.0': { dir: 'prover/v2.1.0', assets: '/prover/v2.1.0/', threads: true },
 } as const;
 export type ProverName = keyof typeof PROVERS;
+
+/** Whether the release also has a prover module that uses several threads (src/proving.ts). */
+export const hasThreads = (prover: ProverName): boolean => 'threads' in PROVERS[prover];
+/**
+ * What a release with threads adds to every response. WebAssembly threads need a cross-origin
+ * isolated page. Document-Isolation-Policy isolates this page alone and keeps `window.opener`,
+ * which popup mode uses; Cross-Origin-Opener-Policy would cut it. Workers and their scripts need
+ * it too. A browser that does not know the header ignores it, and proves with the other module.
+ */
+export const isolationHeaders = (prover: ProverName): Record<string, string> =>
+  hasThreads(prover) ? { 'document-isolation-policy': 'isolate-and-require-corp' } : {};
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';
 
 /** KEYCHAIN_PROVER: the release to prove with. Unset or empty is the default; an unknown name stops the server. */

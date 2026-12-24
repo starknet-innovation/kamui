@@ -20,7 +20,9 @@ import { V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
 import { PROVER, PROVER_HEADER, PROVER_PATH } from './prover-fake';
 import { PROVER_PROFILES } from '../src/proving';
 
-const WASM = PROVER_PROFILES[PROVER].wasm;
+/** Proves with the threaded module where the release has one. */
+const { wasm, threads } = PROVER_PROFILES[PROVER];
+const BUILD = threads ? { build: 'threads', expectedWasm: threads } : { build: 'standard', expectedWasm: wasm };
 
 const PORT = 5183;
 const CDP_PORT = 9223;
@@ -100,10 +102,10 @@ test('the pinned prover proves a public capture in Chrome on a connected Android
   let result: Record<string, unknown> | undefined;
   let failure: string | undefined;
   try {
-    if (!browserInfo.memory64)
+    if (!threads && !browserInfo.memory64)
       throw new Error('this Chrome has no WebAssembly memory64; the pinned prover cannot start');
     result = await page.evaluate(
-      async ({ path, wasm }) => {
+      async ({ path, build }) => {
         const fixture = await (await fetch('/public-runtime-fixture.json')).json();
         const base = new URL(path, location.origin);
         const { PublicRunController } = await import(new URL('public-run-controller.mjs', base).href);
@@ -140,13 +142,10 @@ test('the pinned prover proves a public capture in Chrome on a connected Android
                 execution: r.execution_report,
               }),
           });
-          controller.start(fixture.request, fixture.source, {
-            build: 'standard',
-            expectedWasm: wasm,
-          });
+          controller.start(fixture.request, fixture.source, build);
         });
       },
-      { path: PROVER_PATH, wasm: WASM },
+      { path: PROVER_PATH, build: BUILD },
     );
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

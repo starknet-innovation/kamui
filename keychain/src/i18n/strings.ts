@@ -176,6 +176,7 @@ export type Strings = {
   revertSession: string;
   provingCancelled: string;
   provingTimedOut: string;
+  provingOutOfMemory: string;
   provingFailed: string;
   provingTokenTooShort: string;
   provingNeedsDesktop: string;
@@ -292,6 +293,8 @@ export type Strings = {
   signedInWithPasskey: string;
   earlierSignInFinished: string;
   signInInterrupted: (services: string) => string;
+  closedWhileProving: string;
+  closedWhileProvingNotAdded: string;
   earlierMoveFinished: string;
   earlierPreviousFinished: string;
   signIn: string;
@@ -305,6 +308,7 @@ export type Strings = {
   continueWithApple: string;
   continueWithDiscord: string;
   firstSignInNote: string;
+  firstSignInNotePhone: string;
   storageCanDisappear: string;
   alreadyHaveAccount: string;
   passkeyFastPath: string;
@@ -327,6 +331,7 @@ export type Strings = {
   stepCreatingNormal: string;
   stepVerifying: string;
   stepVerifyingNormal: string;
+  stepVerifyingNormalPhone: string;
   stepAdding: string;
   stepAddingNormal: string;
   statusLookingUp: string;
@@ -341,6 +346,7 @@ export type Strings = {
   signingInStep: (step: string, of: string) => string;
   signingInTitle: (step: string, of: string) => string;
   keepPageOpen: string;
+  keepPageOpenPhone: string;
   runningElsewhere: string;
   tryAgain: string;
   newAccountQuestion: (service: string | undefined, previous: string, next: string) => string;

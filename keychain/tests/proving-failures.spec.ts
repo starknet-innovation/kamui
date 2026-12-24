@@ -5,7 +5,7 @@ import { PROVER_PATH } from './prover-fake';
 test('a browser that cannot make the proof is offered no Google sign-in, says why, and sends nothing', async ({ page, context }) => {
   const world = newWorld();
   await installFakes(context, world);
-  await context.addInitScript(() => { WebAssembly.validate = () => false; });
+  await context.addInitScript(() => { WebAssembly.validate = () => false; Object.defineProperty(window, 'crossOriginIsolated', { value: false, configurable: true }); });
   const sends: string[] = [];
   page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.goto('/');
@@ -25,6 +25,8 @@ test('Chrome on a phone, which passes the memory64 test, is ruled out by its mob
   const world = newWorld();
   await installFakes(context, world);
   await context.addInitScript(() => {
+    // Too little for the release that proves on phones.
+    Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true });
     Object.defineProperty(navigator, 'userAgentData', { value: { mobile: true, brands: [], platform: 'Android' }, configurable: true });
   });
   await page.goto('/');
@@ -39,7 +41,7 @@ test('the prover still refuses to start in a browser that cannot make the proof,
   await page.goto('/');
   // The page offered the button; the browser then turns out not to support memory64.
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await page.evaluate(() => { WebAssembly.validate = () => false; });
+  await page.evaluate(() => { WebAssembly.validate = () => false; Object.defineProperty(window, 'crossOriginIsolated', { value: false, configurable: true }); });
   const sends: string[] = [];
   page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.getByRole('button', { name: 'Continue with Google' }).click();

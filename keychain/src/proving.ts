@@ -2,19 +2,26 @@
 import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet';
 import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness } from '@kamui/shared/discord';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
-import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
+import { DEFAULT_PROVER, hasThreads, MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
 import { t } from './i18n';
 import { proveJwtReads } from './proving-reads';
 
+type WasmPin = { bytes: number; sha256: string };
 /**
  * What each pinned release makes: the circuit its proofs start with, and the prover module the
- * loader must get. proving.test.ts checks both against the release's own files.
+ * loader must get (`threads`: its second module, for the same proofs with several threads).
+ * proving.test.ts checks them against the release's own files.
  */
-export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: { bytes: number; sha256: string } }> = {
+export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: WasmPin; threads?: WasmPin }> = {
   'v1.1.2': { header: V2_HEADER, wasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } },
   'v2.0.0': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69461373, sha256: '06a75c9c7b45fcdaebf46bbb5a2bcf8f99f1e6202d34b061e83657c7d4351116' } },
   'v2.0.1': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' } },
+  'v2.1.0': {
+    header: V2_HEADER_9EC459A7,
+    wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' },
+    threads: { bytes: 65270888, sha256: '3898072c1e8adc1c53cb7be7758dff8f018737b1de8c9d775f4bd3f776eb67cb' },
+  },
 };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
@@ -23,28 +30,52 @@ export const PROVING_RPC_ENDPOINT = SEPOLIA_PROVER_RPC;
 export const PROVING_RPC_FALLBACK_ENDPOINT = SEPOLIA_PROVER_RPC_FALLBACK;
 const PROVING_TIMEOUT_MS = 20 * 60_000;
 const MEMORY64 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+/** Chromium's client hints and memory size. Other browsers have neither. */
+type Device = { userAgentData?: { mobile?: unknown; platform?: unknown }; deviceMemory?: unknown };
+const device = () => globalThis.navigator as Device | undefined;
+/** The memory a phone must report for the threaded module. A phone sold with 8 GB reports 8. */
+const PHONE_MEMORY_GB = 8;
+
 /**
- * Whether this browser can make the login proof: a Worker, WebAssembly memory64, and not a phone or
- * tablet. The pinned prover is measured on desktop Chromium with about 8 GB of memory
- * (CLIENT_PROVING.md). Safari fails the memory64 test. Chrome on Android passes it, so the
- * `mobile` client hint (Chromium only) rules it out; this is a feature test and a client hint, not
- * a reading of the user agent string.
+ * The module of `prover` this page proves with. Threads need a release that has them, a page that
+ * got the server's isolation header (server-config.ts) and Chromium, the only engine measured:
+ * the client hints are how it is told. Anything else gets the module every release has.
  */
-export function provingSupported(): boolean {
-  if (!provingRuntimeAvailable()) return false;
-  const hints = (globalThis.navigator as { userAgentData?: { mobile?: unknown } } | undefined)?.userAgentData;
-  return hints?.mobile !== true;
+export function proverBuild(prover: ProverName): 'threads' | 'standard' {
+  return hasThreads(prover) && globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function' && device()?.userAgentData !== undefined
+    ? 'threads' : 'standard';
 }
-/** A Worker and WebAssembly memory64: what the prover needs to start at all, phone or not. */
-export function provingRuntimeAvailable(): boolean {
-  return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && WebAssembly.validate(MEMORY64);
+/** A phone or tablet, by the client hints. */
+export function onPhone(): boolean {
+  const hints = device()?.userAgentData;
+  return hints?.mobile === true || hints?.platform === 'Android';
+}
+/**
+ * Whether this browser can make the login proof with `prover`.
+ *
+ * The standard module needs a Worker, WebAssembly memory64, and not a phone. It is measured on
+ * desktop Chromium with about 8 GB of memory (CLIENT_PROVING.md). Safari fails the memory64 test.
+ * Chrome on Android passes it, so the `mobile` client hint (Chromium only) rules it out; this is a
+ * feature test and a client hint, not a reading of the user agent string.
+ *
+ * The threaded module needs no memory64 and is offered on a phone too, if it has the memory.
+ */
+export function provingSupported(prover: ProverName): boolean {
+  if (!provingRuntimeAvailable(prover)) return false;
+  if (proverBuild(prover) === 'threads') return !onPhone() || Number(device()?.deviceMemory) >= PHONE_MEMORY_GB;
+  return device()?.userAgentData?.mobile !== true;
+}
+/** What the prover needs to start at all, phone or not: a Worker, and WebAssembly threads or memory64. */
+export function provingRuntimeAvailable(prover: ProverName): boolean {
+  if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return false;
+  return proverBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64);
 }
 // The primary endpoint per network; the transport itself checks the chain id and falls back.
 const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };
 /** Accepts only the pinned endpoint of the keychain's own network. */
-export function assertBrowserProvingSupported(endpoint: string, chain: string, onPhone = false) {
+export function assertBrowserProvingSupported(endpoint: string, chain: string, anyDevice = false, prover: ProverName = DEFAULT_PROVER) {
   if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
-  if (!(onPhone ? provingRuntimeAvailable() : provingSupported())) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
+  if (!(anyDevice ? provingRuntimeAvailable(prover) : provingSupported(prover))) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
 const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -97,7 +128,14 @@ function receiptMetrics(receipt: Receipt): ProofMetrics {
   return { ...pick(receipt.report, METRICS, 'prover_'), ...pick(receipt.execution_report, EXECUTION_METRICS, 'execution_') };
 }
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
-type WorkerStatus = { kind: string; phase?: string };
+type WorkerStatus = { kind: string; phase?: string; code?: string; error?: unknown; message?: unknown };
+
+/**
+ * Whether a failed Worker ran out of memory: the release says so with a code, and the panic that
+ * can come before that error with Rust's own words. Nothing else of the text is used.
+ */
+const outOfMemory = (s: WorkerStatus) =>
+  s.code === 'out_of_memory' || /memory allocation of \d+ bytes failed/.test(String(s.message ?? s.error ?? ''));
 
 /** The pinned Worker for the execution step, and Kamui's in its place (src/execution-worker.ts). */
 const PINNED_EXECUTION_WORKER = './public-execution-worker.mjs';
@@ -162,7 +200,8 @@ async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
 
 /** Shows a worker status. No raw worker errors, panics, captures or request data in UI/logs/telemetry. */
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
-  if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
+  if ((s.kind === 'error' || s.kind === 'panic') && outOfMemory(s)) fail('Browser proving ran out of memory. Close other tabs and apps and start a fresh sign-in, or use a computer.');
+  else if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
   else if (s.kind === 'cancelled') fail(cancelled());
   else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);
 }
@@ -198,9 +237,15 @@ export async function readAtNewBlock<T>(
   return read();
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+/** The module to prove with, and the only bytes the release's loader may run for it. */
+export function pinnedBuild(prover: ProverName): { build: 'threads' | 'standard'; expectedWasm: WasmPin } {
+  const { wasm, threads } = PROVER_PROFILES[prover];
+  return threads && proverBuild(prover) === 'threads' ? { build: 'threads', expectedWasm: threads } : { build: 'standard', expectedWasm: wasm };
+}
+
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
   return async (request, anchor) => {
-    assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
+    assertBrowserProvingSupported(args.rpcUrl, args.chain, args.anyDevice, args.prover);
     const lifetime = new AbortController();
     const deadline = Date.now() + PROVING_TIMEOUT_MS;
     let controller: Controller | undefined;
@@ -264,7 +309,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
         });
         check();
         args.onStatus(t.statusLoadingVerifier);
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, pinnedBuild(args.prover));
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);

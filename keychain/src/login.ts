@@ -1,6 +1,7 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, provingRuntimeAvailable, provingSupported, type ProofMetrics } from './proving';
-import { chainIdFelt } from '../server-config';
+import { browserProver, assertBrowserProvingSupported, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, type ProofMetrics } from './proving';
+import { beginProving, diedWhileProving } from './proving-session';
+import { chainIdFelt, hasThreads } from '../server-config';
 import {
   KamuiReader,
   OWNER_KINDS,
@@ -59,17 +60,19 @@ const browserProving = () => config.browserProving !== false;
  * This site offers Google or Apple sign-in and this browser can make the proof it needs. Checked
  * before the sign-in starts, so a phone is never sent to Google only to fail after it.
  */
-const offersSignIn = () => browserProving() && provingSupported();
+const offersSignIn = () => browserProving() && provingSupported(config.prover);
+/** This page is on a phone that can make the proof itself, with the release's threads. */
+const provesOnPhone = () => onPhone() && proverBuild(config.prover) === 'threads';
 
 /**
  * The Sepolia test setting of issue #44: a sign-in that makes the login proof and stops before
  * anything is sent, offered also on a phone whose browser has memory64, to measure it there.
  */
-const measureOffered = () => config.measureProof === true && browserProving() && provingRuntimeAvailable();
+const measureOffered = () => config.measureProof === true && browserProving() && provingRuntimeAvailable(config.prover);
 
 function assertProvingAvailable(measuring = false) {
   if (!browserProving()) throw new Error(t.noBrowserProving);
-  assertBrowserProvingSupported(config.proverRpcUrl, config.chain ?? 'SN_SEPOLIA', measuring);
+  assertBrowserProvingSupported(config.proverRpcUrl, config.chain ?? 'SN_SEPOLIA', measuring, config.prover);
   if (!config.proverReady) throw new Error('Browser prover assets are unavailable. The wallet operator must install the pinned release before recovery.');
   if (![config.proverExecutor, config.jwkRegistry].every(v => /^0x[0-9a-f]+$/i.test(v) && BigInt(v) !== 0n)) throw new Error('Browser proving is not configured for this network.');
 }
@@ -250,16 +253,22 @@ async function storePasskey(
  * 'signed-in', the sentence for the sign-in page, or null when nothing was interrupted.
  */
 export async function resumeInterruptedLogin(): Promise<'signed-in' | string | null> {
-  return withSignInLock(resumeInterruptedLoginHeld, () => t.runningElsewhere);
+  return withSignInLock(resumeInterruptedLoginHeld, () => {
+    diedWhileProving(); // A copy: the tab that proves is alive, and holds the lock.
+    return t.runningElsewhere;
+  });
 }
 
 async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null> {
+  const died = diedWhileProving();
   if (await loadLogin()) return 'signed-in';
   const [device, account] = await Promise.all([loadPendingDevice(), loadPendingAccount()]);
-  if (!device || !account) return null;
+  if (!device || !account) return died ? t.closedWhileProving : null;
   let listed = false;
+  let checked = false;
   try {
     listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey);
+    checked = true;
   } catch { /* the chain could not be read: the sign-in page says the sign-in was interrupted */ }
   if (listed) {
     await saveLogin(storedStarkOwner(device), account, { consumePending: true });
@@ -269,6 +278,7 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
     askToKeepStorage();
     return 'signed-in';
   }
+  if (died) return checked ? t.closedWhileProvingNotAdded : t.closedWhileProving;
   return t.signInInterrupted(signInServices());
 }
 
@@ -374,7 +384,7 @@ export function showSignIn(resume: Resume, reason = '') {
       ...offeredProviders().map((via) => button(CONTINUE_WITH[via](), signIn(via), true)),
     );
     primary.append(
-      el('p', t.firstSignInNote, 'note'),
+      el('p', provesOnPhone() ? t.firstSignInNotePhone : t.firstSignInNote, 'note'),
     );
   } else if (!browserProving()) {
     const note = el('p', t.noBrowserProving, 'note');
@@ -456,7 +466,7 @@ export function showSignIn(resume: Resume, reason = '') {
 const signInSteps = () => [
   { name: t.stepFinding, normal: t.stepFindingNormal },
   { name: t.stepCreating, normal: t.stepCreatingNormal },
-  { name: t.stepVerifying, normal: t.stepVerifyingNormal },
+  { name: t.stepVerifying, normal: provesOnPhone() ? t.stepVerifyingNormalPhone : t.stepVerifyingNormal },
   { name: t.stepAdding, normal: t.stepAddingNormal },
 ];
 
@@ -517,7 +527,7 @@ function signInProgress(): { nodes: Node[]; note: (text: string) => void; stop: 
   };
   const timer = setInterval(render, 1000);
   return {
-    nodes: [heading, el('p', t.keepPageOpen, 'note'), list],
+    nodes: [heading, el('p', provesOnPhone() ? t.keepPageOpenPhone : t.keepPageOpen, 'note'), list],
     note(text) {
       const step = stepOf(text);
       if (step === undefined || step === current) return;
@@ -863,6 +873,11 @@ async function proveAndSubmit(
   view.append(cancel);
   // Leaving the page now would lose minutes of proving, or a submission in flight.
   const unguard = guardLeaving();
+  const prove = browserProver({
+    // A legacy class proves against the registry and executor its own entry pins.
+    chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, classHash: served.classHash, onStatus: tell, signal: proving.signal,
+    ...(measuring ? { anyDevice: true, onMetrics: measuring.onMetrics } : {}),
+  });
   try {
     return await completeLogin({
       provider,
@@ -875,11 +890,14 @@ async function proveAndSubmit(
           // Measuring stops here: the proof is made and checked, and /relay is never called.
           if (measuring) throw new ProofMeasured();
         },
-        // A legacy class proves against the registry and executor its own entry pins.
-        prove: browserProver({
-          chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, classHash: served.classHash, onStatus: tell, signal: proving.signal,
-          ...(measuring ? { onPhone: true, onMetrics: measuring.onMetrics } : {}),
-        }),
+        prove: async (request, anchor) => {
+          const endProving = hasThreads(config.prover) ? beginProving() : () => {};
+          try {
+            return await prove(request, anchor);
+          } finally {
+            endProving();
+          }
+        },
       }),
       chainId: record.chainId,
       classHash: record.classHash,

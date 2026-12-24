@@ -153,6 +153,13 @@ jobs:
         # individual tests within each shard to keep all four runner cores busy.
         run: bun run test --project=chrome --fully-parallel --workers=4 --shard="${SHARD}/4"
 
+      # On its own server, with the release that isolates the page and proves with threads.
+      - name: Browser tests for the prover with threads
+        if: matrix.shard == 1
+        env:
+          KEYCHAIN_PROVER: v2.1.0
+        run: bun run test --project=chrome threads.spec.ts popup.spec.ts measure.spec.ts
+
       # On its own server: the others do not offer Discord.
       - name: Browser tests for Discord sign-in
         if: matrix.shard == 1

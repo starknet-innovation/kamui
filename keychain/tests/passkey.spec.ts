@@ -76,6 +76,8 @@ test.describe('passkeys', () => {
 
     // The same passkey, now in Chrome on a phone: the mobile client hint rules the prover out.
     await page.context().addInitScript(() => {
+      // Too little for the release that proves on phones.
+      Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true });
       Object.defineProperty(navigator, 'userAgentData', { value: { mobile: true, brands: [], platform: 'Android' }, configurable: true });
     });
     await page.reload();

@@ -212,6 +212,8 @@ export const en: Strings = {
   provingCancelled: 'You stopped the sign-in before it finished. Nothing was changed; sign in again whenever you like.',
   provingTimedOut:
     'Verifying your sign-in in this browser took too long and was stopped. Sign in again; it works best in desktop Chrome with free memory.',
+  provingOutOfMemory:
+    'This device ran out of memory while verifying your sign-in, so it stopped. This device was not added to your account. Close other tabs and apps and sign in again, or sign in on a computer.',
   provingFailed:
     'Kamui could not verify your sign-in in this browser. Sign in again; it works best in desktop Chrome with free memory.',
   provingTokenTooShort: 'Your sign-in would expire before Kamui could verify it. Sign in again.',
@@ -380,6 +382,10 @@ export const en: Strings = {
     'An earlier sign-in on this device had finished after all: this device is signed in. Every session on your account ended when it was added.',
   signInInterrupted: (services: string) =>
     `A sign-in on this device was interrupted before it finished. Nothing was added to your account; continue with ${services} to finish it.`,
+  closedWhileProving:
+    'This page was closed while it was verifying your sign-in, most likely because the device ran out of memory. Close other tabs and apps and sign in again, or sign in on a computer.',
+  closedWhileProvingNotAdded:
+    'This page was closed while it was verifying your sign-in, most likely because the device ran out of memory. This device was not added to your account. Close other tabs and apps and sign in again, or sign in on a computer.',
   earlierMoveFinished:
     'An earlier sign-in on this device had finished after all: your new account exists, and this device is one of its owners. Next: move your funds to it.',
   earlierPreviousFinished:
@@ -398,6 +404,8 @@ export const en: Strings = {
   continueWithDiscord: 'Continue with Discord',
   firstSignInNote:
     'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.',
+  firstSignInNotePhone:
+    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. Your phone does work that uses much of its memory for about two to three minutes: close other tabs and apps first.',
   storageCanDisappear:
     "Browser storage can disappear. If this browser loses this device's key (Safari after inactivity, a private window, clearing website data), you sign in again; a recovery file does not bring the key back.",
   alreadyHaveAccount: 'Already have an account?',
@@ -426,6 +434,7 @@ export const en: Strings = {
   stepCreatingNormal: 'usually a minute or two, never more than 20',
   stepVerifying: 'Verifying your sign-in in this browser',
   stepVerifyingNormal: 'usually a few minutes on a desktop computer, never more than 20',
+  stepVerifyingNormalPhone: 'usually about two to three minutes on a phone, never more than 20',
   stepAdding: 'Adding this device to your account',
   stepAddingNormal: 'usually a minute or two, never more than 20',
   statusLookingUp: 'Looking up your account…',
@@ -440,6 +449,8 @@ export const en: Strings = {
   signingInStep: (step: string, of: string) => `Signing in (step ${step} of ${of})`,
   signingInTitle: (step: string, of: string) => `Kamui: signing in, step ${step} of ${of}`,
   keepPageOpen: 'Keep this page open. Signing in on a new device takes a few minutes the first time.',
+  keepPageOpenPhone:
+    'Keep this page open and the screen on, and do not switch to another app. Verifying your sign-in takes about two to three minutes on a phone.',
   runningElsewhere: 'A sign-in is running in another tab of this browser. Let it finish there, then reload this page.',
   tryAgain: 'Try again',
   newAccountQuestion: (service: string | undefined, previous: string, next: string) =>

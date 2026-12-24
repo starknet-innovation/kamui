@@ -16,6 +16,7 @@
 //   request.ts   the pending request from a site, and the answer sent back
 //   tokens.ts    tokens and limits as the pages show them
 //   login.ts     sign-in
+//   proving-session.ts  screen lock and mark while the proof is made
 //   sessions.ts  the session registry, and what the account says
 //   approval.ts  the connect, execute and sign-message approval pages
 //   home.ts      the account page
@@ -23,6 +24,7 @@
 //   recovery-controller.ts  the rules of that, without the page
 //   main.ts      routing (this file)
 import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn } from './login';
+import { diedWhileProving } from './proving-session';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
 import { loadLogin, noteAccountClass, saveSignCount, type AccountRecord } from './vault';
 import { isKnownClass } from './account-classes';
@@ -51,6 +53,7 @@ async function resume() {
     if (interrupted === 'signed-in') return resume();
     return showSignIn(resume, interrupted ?? '');
   }
+  diedWhileProving(); // Signed in: nothing to say about an earlier attempt, now or after signing out.
   // A move step interrupted during its submission may have landed since: then the login, or the
   // previous account kept next to it, changed (src/migration.ts).
   if (await resumeInterruptedMove()) return resume();

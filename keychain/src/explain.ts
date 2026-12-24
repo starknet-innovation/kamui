@@ -179,6 +179,7 @@ const REVERTS: [RegExp, () => string][] = [
 const PROVING: [RegExp, () => Explained][] = [
   [/^Browser proving cancelled/, () => ({ title: t.provingCancelled, raw: '', cancelled: true })],
   [/^Browser proving timed out/, () => ({ title: t.provingTimedOut, raw: '' })],
+  [/^Browser proving ran out of memory/, () => ({ title: t.provingOutOfMemory, raw: '' })],
   [/^Browser proving failed/, () => ({ title: t.provingFailed, raw: '' })],
   [/^Sign in again: this token expires too soon/, () => ({ title: t.provingTokenTooShort, raw: '' })],
   [/^Recovery proving requires a recent desktop/, () => ({ title: t.provingNeedsDesktop, raw: '' })],

@@ -11,6 +11,8 @@ async function measuring(context: BrowserContext, world: World, { phone = true, 
   });
   if (phone) {
     await context.addInitScript(() => {
+      // Too little for the release that proves on phones.
+      Object.defineProperty(navigator, 'deviceMemory', { value: 4, configurable: true });
       Object.defineProperty(navigator, 'userAgentData', {
         value: { mobile: true, brands: [], platform: 'Android' },
         configurable: true,

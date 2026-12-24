@@ -16,7 +16,11 @@ const matches = (data: Uint8Array, identity: Identity) =>
 
 /** One Wasm module from the release, never reading more than the pinned size. */
 async function download(manifest: Manifest, path: string, limit: number): Promise<Uint8Array> {
-  const name = path.includes('browser_virtual_os') ? 'executor.wasm' : 'prover.wasm';
+  const name = path.includes('browser_virtual_os')
+    ? 'executor.wasm'
+    : path === 'threaded-prover.wasm'
+      ? path
+      : 'prover.wasm';
   const response = await fetch(`${manifest.repository}/releases/download/${manifest.release}/${name}`, {
     credentials: 'omit',
     signal: AbortSignal.timeout(300_000),
