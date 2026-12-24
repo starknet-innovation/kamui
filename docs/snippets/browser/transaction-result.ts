@@ -1,10 +1,14 @@
 // How a transaction ended: quickly for the screen, or finally for anything of value.
 import { TransactionFinalityStatus, type ProviderInterface, type waitForTransactionOptions } from 'starknet';
 
+/** The transaction ran and was undone. Any other error from this file means its outcome is not known yet. */
+export class TransactionReverted extends Error {}
+
 async function result(provider: ProviderInterface, hash: string, options?: waitForTransactionOptions) {
   const receipt = await provider.waitForTransaction(hash, options);
   // waitForTransaction returns a reverted transaction like any other: ask the receipt.
-  if (receipt.isReverted()) throw new Error(`the transaction was reverted: ${receipt.value.revert_reason}`);
+  if (receipt.isReverted())
+    throw new TransactionReverted(`the transaction was reverted: ${receipt.value.revert_reason}`);
   return receipt;
 }
 

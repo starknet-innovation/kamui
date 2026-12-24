@@ -65,6 +65,8 @@ The limits decide who may spend your money:
 | The move is in a block being built | | Your move counted. |
 | More calls in a minute than `callsPerMinute` | `RATE_LIMITED` | That was a lot of moves at once. Wait a minute, then play on. |
 | The paymaster did not answer cleanly | `PAYMASTER_SUBMISSION_UNCERTAIN` | We do not know yet if that move counted. Look at the board before you repeat it. |
+| Sent, but the node did not give a result | | The same sentence. The next press looks again instead of sending a second move. |
+| The move was undone on chain | | That move did not count. Try again. |
 | Not signed in, or not their account | `FORBIDDEN` | This app is not paying for your calls right now. |
 | The session has used all its calls | `SESSION_EXHAUSTED` | The keychain opens and asks for more |
 
@@ -81,4 +83,4 @@ A paymaster that has run out of credit also shows up as `PAYMASTER_SUBMISSION_UN
 
 On 24 December 2026 the server files ran end to end on a local devnet, with `KamuiWallet`, the real account contract and a stand-in paymaster that submits what it is given: calls landed, a call posted twice was paid for once, a visitor who was not signed in was refused, and of eight calls started together the six within the limit landed and two got `RATE_LIMITED`. The test is [`docs/tests/paymaster-devnet.test.ts`](https://github.com/starknet-innovation/kamui/blob/main/docs/tests/paymaster-devnet.test.ts).
 
-**Not tested:** these files against a real paymaster service, and `play.ts` in a browser. Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
+**Not tested:** these files against a real paymaster service, and `play.ts` in a browser (its handling of results was checked with fakes). Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
