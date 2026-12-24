@@ -1,7 +1,7 @@
 // Small DOM helpers. Everything a site or a token supplies is written with textContent, never as HTML.
 import { statusLine, view } from './context';
 import { explain, short } from './explain';
-import { bdi, ltr, setText, textNodes } from './bidi';
+import { bdi, ltr, plainText, setText, textNodes } from './bidi';
 import { t } from './i18n';
 import { OWNER_KINDS } from '../../sdk/src';
 
@@ -125,7 +125,7 @@ export function errorNode(error: unknown): HTMLElement {
   if (explained.detail) box.append(el('p', explained.detail, 'note'));
   if (explained.raw && explained.raw !== explained.title) {
     const details = el('details');
-    details.append(el('summary', t.details), code(explained.raw));
+    details.append(el('summary', t.details), code(plainText(explained.raw)));
     box.append(details);
   }
   return box;
@@ -240,9 +240,11 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
 /**
  * A machine value (a felt, an address, a hash, a selector, calldata): monospace, and always left
  * to right, isolated from the sentence around it (style.css gives code `unicode-bidi: isolate`).
+ * Drawn as it is, never read for the marks of src/bidi.ts: what a site asks to sign is shown whole.
  */
 export function code(text: string): HTMLElement {
-  const node = el('code', text);
+  const node = el('code');
+  node.textContent = text;
   node.dir = 'ltr';
   return node;
 }

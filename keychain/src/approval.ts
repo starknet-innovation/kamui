@@ -21,7 +21,7 @@ import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSe
 import { denialFor, reconcileSubmissions, sendOnce, signForSite, type RequestIdentity } from './submissions';
 import { readTokenKind, uncoveredWarning } from './token-calls';
 import { amountText, limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
-import { isolate, ltr } from './bidi';
+import { bdi, isolate, ltr } from './bidi';
 import { count, formatNumber, localTime, localTimeWithZone, relative } from './time';
 import { t } from './i18n';
 import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
@@ -297,9 +297,9 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     el('p', t.signMessageWarning, 'warn'),
     el('h2', t.whoMessageIsFor),
     el('p', t.siteWrittenValues, 'note'),
-    table([], Object.keys(domain).map((key) => [key, code(domainText(domain[key]))])),
+    table([], Object.keys(domain).map((key) => [bdi(key), code(domainText(domain[key]))])),
     el('h2', t.messageHeading(ltr(String(data.primaryType)))),
-    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), field.type, code(field.value)])),
+    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), bdi(field.type), code(field.value)])),
     el('h2', t.messageHash),
     el('p', t.messageHashNote, 'note'),
     table([], [[t.rowHash, code(typedDataHash(data, record.account))]]),
@@ -307,7 +307,9 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
 
   // Everything that goes into the hash, as the site wrote it, for anyone who wants to check.
   const raw = el('details');
-  raw.append(el('summary', t.fullTypedData), el('pre', JSON.stringify(data, null, 2)));
+  const json = el('pre');
+  json.textContent = JSON.stringify(data, null, 2);
+  raw.append(el('summary', t.fullTypedData), json);
   nodes.push(raw);
 
   if (problems.length) return showRefused(await notice, nodes, t.willNotSign, reasons, request, problems);

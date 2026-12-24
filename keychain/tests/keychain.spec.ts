@@ -2412,6 +2412,21 @@ test.describe('message requests', () => {
     expect(await page.title()).not.toBe('pwned');
   });
 
+  test('the characters the keychain marks its own values with are shown when the site wrote them', async ({ page, context }) => {
+    await setup(context);
+    await signIn(page);
+    // U+E000 to U+E002 (src/bidi.ts): signed as they are, so they must not vanish from the page.
+    const marked = 'order\ue002 42 \ue000x\ue001';
+    await messageFrom(page, APP, signInMessage((data) => {
+      data.message.statement = marked;
+      data.domain.name = marked;
+    }));
+    const values = page.locator('td code').filter({ hasText: 'order' });
+    await expect(values).toHaveCount(2);
+    expect(await values.evaluateAll((nodes) => nodes.map((node) => node.textContent))).toEqual([marked, marked]);
+    expect(await page.locator('pre').textContent()).toContain(`"statement": "${marked}"`);
+  });
+
   test('a transaction written as a message is refused', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
