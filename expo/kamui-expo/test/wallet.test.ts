@@ -69,6 +69,7 @@ test('connects through the start page and keeps the session in secure storage', 
   expect(opening!.url.startsWith(`${ORIGIN}/kamui/start/connect#kamui=`)).toBe(true);
   expect(opening!.redirectUrl).toBe(`${ORIGIN}/kamui/return`);
   expect(opening!.options.preferUniversalLinks).toBe(true);
+  expect(opening!.options.createTask).toBe(false);
   expect(opening!.options.preferEphemeralSession).toBeUndefined();
   expect(opening!.url).not.toContain(connection.session.privateKey);
 

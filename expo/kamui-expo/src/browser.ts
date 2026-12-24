@@ -64,6 +64,9 @@ export function nativeBrowser(origin: string): NativeBrowser {
         const result = await WebBrowser.openAuthSessionAsync(url, `${origin}${RETURN_PATH}`, {
           additionalHeaderFields: { [APP_HEADER]: '1' },
           preferUniversalLinks: true,
+          // Android: the browser goes on top of the app, not beside it. Beside it, the app could come
+          // to the front, which Expo reads as "closed", with the approval still open to the user.
+          createTask: false,
         });
         if (result.type === 'success') deliver(result.url);
       };
