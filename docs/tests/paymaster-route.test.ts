@@ -93,6 +93,7 @@ test('refuses what the app does not mean to pay for, before the paymaster hears 
     ['BAD_CALLDATA', { ...signed([ping]), calldata: (signed([ping]).calldata as string[]).slice(0, -1) }],
     ['FORBIDDEN', signed([ping]), { isAllowed: async () => false }],
     ['SPONSOR_NONCE_IN_FLIGHT', signed([ping]), { isAllowed: async () => 'in-flight' }],
+    ['RATE_LIMITED', signed([ping]), { isAllowed: async () => 'rate-limited' }],
     ['WRONG_CLASS', signed([ping]), { accountClasses: ['0x1'] }],
     ['ACCOUNT_NOT_DEPLOYED', signed([ping]), { provider: failing(notFound) }],
     ['RPC_ERROR', signed([ping]), { provider: failing(new Error('node down')) }],

@@ -50,25 +50,16 @@ The **account** is the authority over what the call may do: a call outside the s
 
 ## Paying with your own paymaster
 
-If you have an account with a paymaster that speaks [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md), it can pay for your users' calls in place of Kamui's `/sponsor`. You need no app key, sponsor token or Kamui budget. The wallet is the same; `sponsor` names another route:
+If you have an account with a paymaster that speaks [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md), it can pay for your users' calls in place of Kamui's `/sponsor`. You need no app key, sponsor token or Kamui budget. The wallet is the same; its `sponsor` option names another route.
 
-<<< @/snippets/paymaster/wallet.ts
-
-The route turns the signed call into the paymaster's request with [`paymasterInvoke`](/reference/sdk#paymasterinvoke-call-chainid-paymasterinvoke), and starknet.js's `PaymasterRpc.executeTransaction` sends it. Put the handler on your server:
-
-<<< @/snippets/paymaster/handler.ts
-
-and give it your settings:
-
-<<< @/snippets/paymaster/route.ts
+**[Your own paymaster](/examples/paymaster) is the complete example**, with the browser and the server to copy. Its route turns the signed call into the paymaster's request with [`paymasterInvoke`](/reference/sdk#paymasterinvoke-call-chainid-paymasterinvoke), and starknet.js's `PaymasterRpc.executeTransaction` sends it.
 
 **What stays with Kamui.** Your paymaster pays for session calls and for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals). Approving, renewing or revoking the session itself still goes through Kamui: the keychain sends those transactions, and Kamui's backend pays for them.
 
 ::: warning Your route decides what you pay for
-Anyone can post to the route, and the paymaster sees only your key. The handler refuses calls outside `paidCalls`, and accounts whose class is not in `accountClasses`. The rest is yours to check:
+Anyone can post to the route, and the paymaster sees only your key. The example refuses calls outside `paidCalls`, and accounts whose class is not in `accountClasses`. Its `limits.ts` pays only for a signed-in player's own account, a set number of times a minute, and once per signed call; it pays for nobody until you connect it to your login. If you write your own checks:
 
-- **Who is asking.** `isAllowed` refuses everyone until you write it: your login, and a rate limit per user.
-- **Repeats.** The account runs a signed call once, but the route may be sent it twice, and the second transaction would revert. In `isAllowed`, record `invoke.account` with `invoke.nonce` until `invoke.executeBefore`, and answer `'in-flight'` for a pair that is on record: the wallet then leaves that nonce alone, while after `false` its next call uses it again. Do not keep the record longer: once `executeBefore` has passed, `KamuiWallet` can sign a new call with a nonce the account has not used.
+- **Repeats.** The account runs a signed call once, but the route may be sent it twice, and the second transaction would revert. Record `invoke.account` with `invoke.nonce` until `invoke.executeBefore`, and answer `'in-flight'` for a pair that is on record: the wallet then leaves that nonce alone, while after `false` or `'rate-limited'` its next call uses it again. Do not keep the record longer: once `executeBefore` has passed, `KamuiWallet` can sign a new call with a nonce the account has not used.
 - **Bad signatures.** The route does not verify the signature; the account does, on chain. Ask your paymaster whether it simulates a transaction before it pays for it.
 - **How much.** A sponsored SNIP-29 request carries no fee limit. Set spending limits with your paymaster.
 :::

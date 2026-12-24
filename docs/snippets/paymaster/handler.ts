@@ -18,10 +18,11 @@ export type PaymasterRouteOptions = {
   /** The only calls you pay for. */
   paidCalls: { to: string; entrypoint: string }[];
   /**
-   * Who may spend your money: your login, a rate limit per user, a record of the nonces in flight.
-   * Answer 'in-flight' for a nonce on record, so the wallet does not sign it again.
+   * Who may spend your money: your login, a rate limit per user, a record of the nonces in flight
+   * (`limits.ts` has all three). Answer 'in-flight' for a nonce on record, so the wallet does not
+   * sign it again, and 'rate-limited' for a user who has to wait.
    */
-  isAllowed(request: Request, invoke: PaymasterInvoke): Promise<boolean | 'in-flight'>;
+  isAllowed(request: Request, invoke: PaymasterInvoke): Promise<boolean | 'in-flight' | 'rate-limited'>;
 };
 
 const refuse = (status: number, error: string) => Response.json({ error }, { status });
@@ -82,6 +83,7 @@ export function paymasterRoute(options: PaymasterRouteOptions): (request: Reques
     // Last, so a nonce it records is one that is about to be sent.
     const allowed = await options.isAllowed(request, invoke);
     if (allowed === 'in-flight') return refuse(409, 'SPONSOR_NONCE_IN_FLIGHT');
+    if (allowed === 'rate-limited') return refuse(429, 'RATE_LIMITED');
     if (!allowed) return refuse(403, 'FORBIDDEN');
     return pay(options.paymaster, invoke);
   };

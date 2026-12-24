@@ -143,3 +143,25 @@ All 54 moves the route accepted were confirmed, none reverted, and no two carrie
 - **One relayer sends about two sponsored transactions a second.** The backend serializes its sends under one lock so that consecutive nonces never collide, and the lock held one send every 0.52 seconds in every wave. With 24 moves posted together the last one left the relayer 12 seconds after the first, which is why the fourth wave confirmed in 16 seconds instead of 9: the chain took each wave in a few consecutive blocks, the queue in front of it is what the player waits for. A game whose players together press more than twice a second needs more than one relayer account, each behind its own backend, or [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster).
 - **The route's limiter counts attempts per client address, refusals included.** Its default is 30 a minute, so the third wave lost 12 of 24 to `RATE_LIMITED` (answered at once, `retry-after` 60), and in an earlier attempt with the database still [paused](https://github.com/starknet-innovation/kamui/blob/main/services/backend/FUNDING.md) 42 refusals used up the minute by themselves. Behind the game's server every player is one client unless the backend is told how many proxies stand in front (`TRUSTED_PROXY_HOPS`), and the limit should be raised for play (`RATE_LIMITS=sponsor=60/600` or more); the starter's README says the same.
 - **A refused move leaves its session nonce free**, and the SDK finds it again. The twelve nonces the limiter refused sat behind 36 used ones; a fresh tab found the first of them in 10 reads of the account, a tab that remembered where it was in 1, and a session that looked used up scanned the range and found it in 32.
+
+### Under load, with the SDK's wallet
+
+The run above posted calls from a script. On 24 December 2026 a second one used what a game uses: `KamuiWallet.execute` from SDK 0.4.0, called without waiting for the call before. It ran on a local devnet with the real backend and account contract, a block every 2 seconds, and 150 ms added to every node request to stand in for a remote node. One run per row, times in seconds from the press, median / longest.
+
+| Players x calls | When | Sent | Hash back | Accepted |
+|---|---|---|---|---|
+| 1 x 10 | all at once | 10 | 3.5 / 5.0 | 4.8 / 6.8 |
+| 10 x 3 | all at once | 30 | 6.9 / 11.5 | 7.4 / 13.3 |
+| 10 x 10 | all at once | 100 | 19.4 / 35.5 | 21.3 / 37.4 |
+| 5 x 8 | 1 a second in all | 40 | 1.3 / 1.5 | 2.4 / 3.4 |
+| 10 x 8 | 2 a second in all | 80 | 1.3 / 1.6 | 2.4 / 3.4 |
+| 20 x 8 | 4 a second in all | 160 | 8.5 / 17.1 | 9.7 / 18.4 |
+
+Every call that was sent landed, none reverted, and every player could go on playing afterwards. What to plan for:
+
+- **Too many moves wait, they do not fail.** Up to 2 a second in all, a move took as long as a single one. At 4 a second the queue grew for as long as play went on. The hash comes back only when the relayer has sent the call, so show the move before `execute` resolves, and put it back if it fails.
+- **A budget in STRK runs out sooner than the fees suggest.** The backend counts the most a transaction may cost, about 2.25 times the fee in this run. A player with 3 STRK an hour got 3 moves of about 0.35 STRK, not 8; the rest were refused with `ACCOUNT_FUNDING_CAP`.
+- **The default rate limit stops a game first.** Of 40 calls at once through one game server, 30 were sent and 10 got `RATE_LIMITED`.
+- **A session that runs out ends cleanly.** Of 8 calls started on a session with 5 left, 5 landed and 3 got `SESSION_EXHAUSTED`. Renew before that.
+
+The script is [`contracts/scripts/sponsor-burst.ts`](https://github.com/starknet-innovation/kamui/blob/main/contracts/scripts/sponsor-burst.ts). Real networks answer differently: trust the mainnet run for the relayer's speed, and this one for how the wallet behaves.

@@ -1,6 +1,7 @@
 // POST /api/paymaster on your server. The paymaster key lives only here, never in the browser.
 import { PaymasterRpc, RpcProvider, constants } from 'starknet';
 import { paymasterRoute } from './handler';
+import { playerLimits } from './limits';
 
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 
@@ -22,6 +23,7 @@ export const POST = paymasterRoute({
   // each of its `legacyClasses` if you also pay for accounts of older classes.
   accountClasses: setting('KAMUI_ACCOUNT_CLASSES').split(','),
   paidCalls: [{ to: GAME, entrypoint: 'ping' }],
-  // Anyone can post here. Nobody is paid for until you write this check.
-  isAllowed: async () => false,
+  // Anyone can post here. Nobody is paid for until you write `playerOf`: read your login (a cookie,
+  // a bearer token) and return the player's id with the Kamui account you linked to it.
+  isAllowed: playerLimits({ playerOf: async () => null, callsPerMinute: 30 }),
 });
