@@ -30,7 +30,7 @@ import { openBackendStorage, recoveryBinding } from '../../storage/backend-stora
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { DISCORD_ISS } from '@kamui/shared/discord';
-import { sameClass, sweepTokens, upgradeTargets, type AccountClasses } from '@kamui/shared/account-classes';
+import { sweepTokens, upgradeTargets, type AccountClasses } from '@kamui/shared/account-classes';
 import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
