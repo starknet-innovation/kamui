@@ -1,3 +1,5 @@
+import { DISCORD_ISS } from '@kamui/shared/discord';
+import { JWK_REGISTRY_CLASSES_NOW } from '../../scripts/mainnet-registry-plan';
 import type { WatcherDeps } from './types';
 
 export const FELT = /^0x[0-9a-fA-F]{1,64}$/;
@@ -31,24 +33,31 @@ const APPLE_ISS = 'https://appleid.apple.com';
  * cannot use. On SN_MAIN the class hash is not optional (WATCHER_CLASS_HASH_REQUIRED): a class
  * remembered from the first read would make a planned, confirmed upgrade an alert until the next
  * restart, and would accept whatever class the registry had when the watcher first started.
+ * Around a planned upgrade it may list the class before and the one after, comma separated without
+ * spaces; each must then be a reviewed one (JWK_REGISTRY_CLASSES_NOW).
  */
-export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHash' | 'knownAudiences' | 'missingKeyGraceSeconds' | 'headLagBlocks'> {
+export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'classListAddress' | 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHashes' | 'knownAudiences' | 'missingKeyGraceSeconds' | 'headLagBlocks'> {
   const apple = vars.WATCHER_APPLE_KEYS || 'auto';
   if (!['auto', 'on', 'off'].includes(apple)) throw new Error('WATCHER_CONFIG_INVALID');
-  const classHash = vars[`${chain}_REGISTRY_CLASS_HASH`] || undefined;
-  if (classHash !== undefined && !FELT.test(classHash)) throw new Error('WATCHER_CONFIG_INVALID');
-  if (classHash === undefined && chain === 'SN_MAIN') throw new Error('WATCHER_CLASS_HASH_REQUIRED');
+  const classHashes = (vars[`${chain}_REGISTRY_CLASS_HASH`] || undefined)?.split(',');
+  if (classHashes?.some((value) => !FELT.test(value))) throw new Error('WATCHER_CONFIG_INVALID');
+  const reviewed = JWK_REGISTRY_CLASSES_NOW.map(normalizeFelt);
+  if (classHashes && classHashes.length > 1 && !classHashes.every((value) => reviewed.includes(normalizeFelt(value)))) throw new Error('WATCHER_CLASS_HASH_NOT_REVIEWED');
+  if (classHashes === undefined && chain === 'SN_MAIN') throw new Error('WATCHER_CLASS_HASH_REQUIRED');
+  const classList = vars[`${chain}_CLASS_LIST_ADDRESS`] || undefined;
+  if (classList !== undefined && !FELT.test(classList)) throw new Error('WATCHER_CONFIG_INVALID');
   const grace = vars.WATCHER_MISSING_KEY_GRACE_SECONDS || String(DEFAULT_MISSING_KEY_GRACE_SECONDS);
   if (!/^\d+$/.test(grace) || !Number.isSafeInteger(Number(grace))) throw new Error('WATCHER_CONFIG_INVALID');
   const lag = vars.WATCHER_HEAD_LAG_BLOCKS || String(DEFAULT_HEAD_LAG_BLOCKS);
   if (!/^\d+$/.test(lag) || Number(lag) > 1000) throw new Error('WATCHER_CONFIG_INVALID');
   const audiences = (iss: string, value: string | undefined) => (value ?? '').split(',').map((aud) => aud.trim()).filter(Boolean).map((aud) => ({ iss, aud }));
   return {
+    ...(classList === undefined ? {} : { classListAddress: normalizeFelt(classList) }),
     // Google is always checked, on every chain (mainnet included).
     publishedIssuers: apple === 'on' ? [GOOGLE_ISS, APPLE_ISS] : [GOOGLE_ISS],
-    publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS] : [],
-    expectedClassHash: classHash === undefined ? undefined : normalizeFelt(classHash),
-    knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID)],
+    publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS, DISCORD_ISS] : [DISCORD_ISS],
+    expectedClassHashes: classHashes?.map(normalizeFelt),
+    knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID), ...audiences(DISCORD_ISS, vars.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID)],
     missingKeyGraceSeconds: Number(grace),
     headLagBlocks: Number(lag),
   };

@@ -1,4 +1,4 @@
-import { filterEligibleKeys, modulusHash, parseRegistryEvent, storedKey, type RawEvent, type RegistryEvent } from '../../jwk/modulus';
+import { filterEligibleKeys, modulusHash, parseRegistryEvent, storedKeyHash, type RawEvent, type RegistryEvent } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
 import { checkClassHash, parseGovernanceEvent, type GovernanceAlert } from './governance';
 import { missingKeyId, type Alert, type AlertReason, type CheckResult, type MissingKeys, type PassResult, type PendingMissingKey, type WatcherDeps } from './types';
@@ -6,10 +6,10 @@ import { missingKeyId, type Alert, type AlertReason, type CheckResult, type Miss
 const hex = (value: bigint) => '0x' + value.toString(16);
 
 /** The issuer's published key for `kid`, as limbs, or undefined when none passes the filter. */
-function publishedModulus(keys: Jwk[], kid: string): bigint[] | undefined {
+function publishedModulus(keys: Jwk[], kid: string, iss: string): bigint[] | undefined {
   try {
-    // The same filter the registry's keys must pass: RS256, signing, e = 65537, 2048 bits.
-    return filterEligibleKeys(keys.filter((k) => k.kid === kid)).get(kid);
+    // The same filter the registry's keys must pass: RS256, signing, e = 65537, and the issuer's key size.
+    return filterEligibleKeys(keys.filter((k) => k.kid === kid), iss).get(kid);
   } catch {
     return undefined;
   }
@@ -50,7 +50,7 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
       if (!result.issuersUnavailable.includes(event.iss)) result.issuersUnavailable.push(event.iss);
       return;
     }
-    const problem = compareWrite(event, publishedModulus(keys, event.kid));
+    const problem = compareWrite(event, publishedModulus(keys, event.kid, event.iss));
     if (!problem) {
       result.verified += 1;
       return;
@@ -84,8 +84,8 @@ export async function fillMissingHashes(events: RegistryEvent[], deps: Pick<Watc
   for (const event of events) last.set(`${event.iss}\n${event.kid}`, event);
   for (const event of last.values()) {
     if (event.kind !== 'set' || event.modulusHash !== undefined) continue;
-    const key = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, event.iss, event.kid, toBlock);
-    if (key) event.modulusHash = modulusHash(key);
+    const stored = await storedKeyHash({ provider: deps.provider, registryContractAddress: deps.registryAddress }, event.iss, event.kid, toBlock);
+    if (stored !== null) event.modulusHash = stored;
   }
 }
 
@@ -112,7 +112,7 @@ export async function checkPublishedKeys(deps: WatcherDeps, jwks: Map<string, Jw
   };
   for (const iss of new Set(deps.publishedIssuers ?? [])) {
     if (!ISSUERS.some(issuer => issuer.iss === iss)) throw new Error('WATCHER_ISSUER_UNSUPPORTED');
-    const keys = eligiblePublishedKeys(jwks.get(iss));
+    const keys = eligiblePublishedKeys(jwks.get(iss), iss);
     if (!keys) { result.issuersUnavailable.push(iss); continue; }
     for (const [kid, limbs] of keys) await checkStoredKey(deps, pass, iss, kid, limbs);
   }
@@ -135,10 +135,10 @@ type PublishedKeysPass = {
 };
 
 /** An issuer's eligible published keys, or null when there are none to check (fetch failed, filter threw, or none left). */
-function eligiblePublishedKeys(published: Jwk[] | null | undefined): Map<string, bigint[]> | null {
+function eligiblePublishedKeys(published: Jwk[] | null | undefined, iss: string): Map<string, bigint[]> | null {
   if (!published) return null;
   let keys: Map<string, bigint[]>;
-  try { keys = filterEligibleKeys(published); }
+  try { keys = filterEligibleKeys(published, iss); }
   catch { return null; }
   return keys.size ? keys : null;
 }
@@ -146,9 +146,9 @@ function eligiblePublishedKeys(published: Jwk[] | null | undefined): Map<string,
 /** Compares one published key with registry storage. */
 async function checkStoredKey(deps: WatcherDeps, pass: PublishedKeysPass, iss: string, kid: string, limbs: bigint[]): Promise<void> {
   const issuerHash = hex(modulusHash(limbs));
-  const stored = await storedKey({ provider: deps.provider, registryContractAddress: deps.registryAddress }, iss, kid);
-  if (!stored) return recordMissingKey(pass, iss, kid, issuerHash);
-  const onChainHash = hex(modulusHash(stored));
+  const stored = await storedKeyHash({ provider: deps.provider, registryContractAddress: deps.registryAddress }, iss, kid);
+  if (stored === null) return recordMissingKey(pass, iss, kid, issuerHash);
+  const onChainHash = hex(stored);
   if (onChainHash !== issuerHash) pass.result.alerts.push({ source: 'issuer', reason: 'MODULUS_MISMATCH', iss, kid, onChainHash, issuerHash, inEffect: true });
   else pass.result.verified++;
 }
@@ -221,12 +221,12 @@ async function checkKeys(deps: WatcherDeps, raw: RawEvent[], liveAfterBlock: num
 }
 
 /** Fetch one unfiltered history for both decoders. Never use a partial page sequence. */
-async function fetchRegistryEvents(deps: WatcherDeps, toBlock?: number): Promise<RawEvent[]> {
+async function fetchEvents(deps: WatcherDeps, address: string, toBlock?: number): Promise<RawEvent[]> {
   const events: RawEvent[] = [];
   let continuation_token: string | undefined;
   do {
     const page = await deps.provider.getEvents({
-      address: deps.registryAddress,
+      address,
       from_block: { block_number: deps.fromBlock },
       to_block: toBlock === undefined ? 'latest' : { block_number: toBlock },
       keys: [],
@@ -239,6 +239,14 @@ async function fetchRegistryEvents(deps: WatcherDeps, toBlock?: number): Promise
   return events;
 }
 
+/** The account upgrade list's events. An address with no contract is a failure: it has no events either. */
+async function fetchClassListEvents(deps: WatcherDeps, toBlock?: number): Promise<RawEvent[]> {
+  const address = deps.classListAddress;
+  if (address === undefined) return [];
+  await (toBlock === undefined ? deps.provider.getClassHashAt(address) : deps.provider.getClassHashAt(address, toBlock));
+  return fetchEvents(deps, address, toBlock);
+}
+
 /**
  * Decode governance and keys independently from the same history. A failed scan still
  * allows a class-hash check. An incomplete pass raises the alerts from completed checks
@@ -249,13 +257,14 @@ export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, to
   const attempt = async <T>(check: () => T | Promise<T>): Promise<T | undefined> => {
     try { return await check(); } catch (e) { failures.push(e); return undefined; }
   };
-  const raw = await attempt(() => fetchRegistryEvents(deps, toBlock));
-  const administration = raw && await attempt(() =>
-    raw.map(event => parseGovernanceEvent(event, deps.knownAudiences)).filter(event => event !== null));
-  const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHash, remembered: rememberedClassHash }, toBlock));
+  const raw = await attempt(() => fetchEvents(deps, deps.registryAddress, toBlock));
+  const moves = await attempt(() => fetchClassListEvents(deps, toBlock));
+  const administration = await attempt(() =>
+    [...(raw ?? []), ...(moves ?? [])].map(event => parseGovernanceEvent(event, deps.knownAudiences)).filter(event => event !== null));
+  const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHashes, remembered: rememberedClassHash }, toBlock));
   const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
   const keys = raw && await attempt(() => checkKeys(deps, raw, liveAfterBlock, toBlock, previousMissing));
-  if (!administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
+  if (!raw || !moves || !administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
   return {
     ...keys,
     governance,

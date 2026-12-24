@@ -50,6 +50,8 @@ export type WatcherDeps = {
   };
   registryAddress: string;
   fromBlock: number;
+  /** `<CHAIN>_CLASS_LIST_ADDRESS`: the list of account upgrades. Every change to it is an alert. Unset: not watched. */
+  classListAddress?: string;
   /** WATCHER_HEAD_LAG_BLOCKS: `--once` with a state file checks up to this many blocks behind the head it
    * reads, never before the stored boundary or the start block. Public RPC endpoints balance requests across
    * nodes at slightly different heights, so a read at the exact head can land on a node that lacks it
@@ -65,8 +67,8 @@ export type WatcherDeps = {
   missingKeyGraceSeconds?: number;
   /** The clock, in epoch ms (tests replace it). */
   now?: () => number;
-  /** `<CHAIN>_REGISTRY_CLASS_HASH`: the class the registry must have. Unset: the first one observed is remembered. */
-  expectedClassHash?: string;
+  /** `<CHAIN>_REGISTRY_CLASS_HASH`: the classes the registry may have. Unset: the first one observed is remembered. */
+  expectedClassHashes?: string[];
   /** Audiences the operator expects, so a whitelist event's hashes can be named. */
   knownAudiences?: KnownAudience[];
   /** One issuer's published keys. Throws when they cannot be fetched. */

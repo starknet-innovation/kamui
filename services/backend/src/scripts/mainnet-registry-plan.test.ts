@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { byteArray, constants, defaultDeployer, hash } from 'starknet';
 import {
-  ADMIN_SALT, EXECUTOR_SALT, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, KMS_K1_ADMIN_CLASS, c1Plan, declareRefusal, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
+  ADMIN_SALT, EXECUTOR_SALT, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_DEPLOYED_CLASS, KEY_WRITER_ROLE, KMS_K1_ADMIN_CLASS, c1Plan, declareRefusal, REGISTRY_SALT, REVOKER_ROLE, UDC_ADDRESS, UDC_ENTRYPOINT,
   assertReadOnlyMethod, boundsFromEstimate, governanceHandoffCalls, initializeCall, kmsAdminConstructorCalldata, mainnetRegistryConstant, maxFeeFri,
   invokeV3Hash, renounceRoleCall, setKeyCall, shortStringHex, strk, strkTransferCall, udcDeploy,
 } from './mainnet-registry-plan';
@@ -32,12 +32,12 @@ describe('addresses', () => {
   test('a unique = false UDC deploy matches starknet.js and a from-zero derivation', () => {
     expect(UDC_ADDRESS).toBe(constants.UDC.ADDRESS);
     expect(UDC_ENTRYPOINT).toBe(constants.UDC.ENTRYPOINT);
-    const ours = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]);
-    const theirs = defaultDeployer.buildDeployerCall({ classHash: JWK_REGISTRY_CLASS, salt: REGISTRY_SALT, unique: false, constructorCalldata: [DESCRIBE_ADDRESS] }, '0x1234');
+    const ours = udcDeploy(JWK_REGISTRY_DEPLOYED_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]);
+    const theirs = defaultDeployer.buildDeployerCall({ classHash: JWK_REGISTRY_DEPLOYED_CLASS, salt: REGISTRY_SALT, unique: false, constructorCalldata: [DESCRIBE_ADDRESS] }, '0x1234');
     expect(BigInt(ours.address)).toBe(BigInt(theirs.addresses[0]!));
     expect(ours.call.calldata as string[]).toEqual((theirs.calls[0]!.calldata as string[]).map((v) => '0x' + BigInt(v).toString(16)));
     // unique = false: the sender plays no part, so it equals a DEPLOY_ACCOUNT-style derivation from 0.
-    expect(BigInt(ours.address)).toBe(BigInt(hash.calculateContractAddressFromHash(REGISTRY_SALT, JWK_REGISTRY_CLASS, [DESCRIBE_ADDRESS], 0)));
+    expect(BigInt(ours.address)).toBe(BigInt(hash.calculateContractAddressFromHash(REGISTRY_SALT, JWK_REGISTRY_DEPLOYED_CLASS, [DESCRIBE_ADDRESS], 0)));
   });
 
   test('the Sepolia rehearsal pin (networks.ts) is the registry the Sepolia planner derives', async () => {
@@ -45,12 +45,12 @@ describe('addresses', () => {
     const block = source.slice(source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     const account = /\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!;
     const registry = /\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!;
-    expect(BigInt(udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [account]).address)).toBe(BigInt(registry));
+    expect(BigInt(udcDeploy(JWK_REGISTRY_DEPLOYED_CLASS, REGISTRY_SALT, [account]).address)).toBe(BigInt(registry));
   });
 
   test('component.cairo pins the registry this plan deploys', async () => {
     const source = await Bun.file(`${import.meta.dir}/../../../../contracts/src/social/component.cairo`).text();
-    const registry = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]).address;
+    const registry = udcDeploy(JWK_REGISTRY_DEPLOYED_CLASS, REGISTRY_SALT, [DESCRIBE_ADDRESS]).address;
     expect(mainnetRegistryConstant(source)).toBe(registry);
   });
 });

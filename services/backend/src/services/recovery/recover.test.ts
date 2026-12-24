@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { RpcError } from 'starknet';
 import { HttpError } from '../../http';
 import { JwksCache, extractJwt, type Jwk } from '../../jwk/verification';
+import { modulusLimbs } from '../../jwk/modulus';
 import { MemoryLimiter } from '../../limiter';
 import { accountAddress, expectedNonce, extractIdentity } from '../../social-account';
 import { prepareDeployment } from './authenticated-deploy';
@@ -169,8 +170,11 @@ describe('pepper confirmation and deployment', () => {
     expect(await status(run(fakeJournal()))).toBe('409 KEY_NOT_IN_REGISTRY');
     expect(registryCalls).toEqual(['0x42 get_key']);
     expect(absent.seen.sent).toHaveLength(0);
-    // With the key present the check passes and the next one (the pepper service) is reached.
+    // Another key under the same id would fail the proof after the deployment was paid for.
     (absent.ctx.provider as any).callContract = async () => Array(24).fill('0x1');
+    expect(await status(run(fakeJournal()))).toBe('409 KEY_NOT_IN_REGISTRY');
+    // With the key present the check passes and the next one (the pepper service) is reached.
+    (absent.ctx.provider as any).callContract = async () => modulusLimbs(JWK.n).map((limb) => '0x' + limb.toString(16));
     expect(await status(run(fakeJournal()))).toBe('502 PEPPER_SERVICE_UNAVAILABLE');
   });
 

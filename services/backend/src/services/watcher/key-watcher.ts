@@ -61,7 +61,8 @@
 // Env: RPC_URL, <CHAIN>_REGISTRY_ADDRESS, <CHAIN>_REGISTRY_BLOCK, WATCHER_WEBHOOK_URL (optional),
 //   WATCHER_POLL_SECONDS (60), WATCHER_STATE_FILE (optional, --once only),
 //   WATCHER_MISSING_KEY_GRACE_SECONDS (28800; 0 alerts on a missing key at once),
-//   <CHAIN>_REGISTRY_CLASS_HASH (optional), WATCHER_APPLE_KEYS (auto, on or off; default auto),
+//   <CHAIN>_REGISTRY_CLASS_HASH (optional), <CHAIN>_CLASS_LIST_ADDRESS (optional: the list of
+//   account upgrades, whose every change is then an alert like the registry's administration), WATCHER_APPLE_KEYS (auto, on or off; default auto),
 //   AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID and AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional,
 //   comma-separated: audiences whose hashes a whitelist alert can then name), RELAYER_ADDRESS
 //   (optional, --once only: after the pass, logs `relayer_balance` for a low-balance alert).

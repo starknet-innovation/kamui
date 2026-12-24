@@ -1,8 +1,8 @@
 // Read-only view of a Kamui account.
 import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
-import { MAX_GUARDIANS, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
-import { ownerKey } from './signers.js';
+import { MAX_GUARDIANS, guardianOpPayload, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
+import { ownerCommitment, ownerKey } from './signers.js';
 import { isContractNotFound, sameFelt, shortStringText, toHex } from './utils.js';
 
 /**
@@ -22,6 +22,13 @@ const PENDING_GENERATION_KEY = toHex(hash.starknetKeccak('Pending_generation'));
 export function pendingLiveStorageKey(kind: string, payload: string): string {
   const liveKey = hash.computePoseidonHashOnElements([toHex(kind), toHex(payload)]);
   return toHex(BigInt(hash.computePedersenHash(toHex(hash.starknetKeccak('Pending_live')), liveKey)) % STORAGE_ADDRESS_BOUND);
+}
+
+// GuardiansComponent's storage (contracts/src/guardians.cairo), read the same way.
+const THRESHOLD_CHANGED_AT_KEY = toHex(hash.starknetKeccak('Guardians_threshold_changed_at'));
+/** The storage address of `Guardians_removed_at[commitment]`, when that guardian was last removed. */
+export function guardianRemovedAtStorageKey(commitment: string): string {
+  return toHex(BigInt(hash.computePedersenHash(toHex(hash.starknetKeccak('Guardians_removed_at')), toHex(commitment))) % STORAGE_ADDRESS_BOUND);
 }
 
 /** An owner as the account stores it: its kind, its key as felts, and the slot it occupies. */
@@ -173,6 +180,20 @@ export class KamuiReader {
     if (BigInt(opId) === 0n) return null;
     const [op, generation] = await Promise.all([this.pendingOp(opId), this.pendingGeneration()]);
     return KamuiReader.isLive(op, shortStringText(kind), generation) ? { opId: toHex(opId), op } : null;
+  }
+
+  /**
+   * The live proposal for one guardian change. A proposal older than the last change of the
+   * threshold, or than the last removal of that guardian, can no longer execute
+   * ('Guardians: older than a change'), so it is not live. Earlier classes store neither time and
+   * have no such rule: both read as 0 there.
+   */
+  async liveGuardianOp(change: Parameters<typeof guardianOpPayload>[0]): Promise<{ opId: string; op: PendingOp } | null> {
+    const { kind, payload } = guardianOpPayload(change);
+    const found = await this.liveOpFor(kind, payload);
+    if (!found || 'remove' in change) return found;
+    const changedAt = 'add' in change ? guardianRemovedAtStorageKey(ownerCommitment(change.add.kind, change.add.pubkey)) : THRESHOLD_CHANGED_AT_KEY;
+    return found.op.proposedAt >= Number(BigInt(await this.storage(changedAt))) ? found : null;
   }
 
   /** The verifier class registered for `kind`; 0 when the kind is not accepted. */

@@ -82,6 +82,7 @@ const BODIES: Record<string, unknown> = {
   '/deploy': { aud: 'not-ours', identity: '0x1' },
   get '/sponsor'() { return sponsorBody(); },
   '/wallet/sponsor': { account: ACCOUNT, calldata: ['0x1'] },
+  '/wallet/upgrade/execute': { account: ACCOUNT, opId: '0x1', newClass: '0x2' },
   '/registry/sessions': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'], session: {} },
   '/registry/sessions/list': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'] },
   '/registry/sessions/remove': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'], publicKey: '0x1' },

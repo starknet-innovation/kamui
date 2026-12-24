@@ -8,6 +8,7 @@ import {
   beginLogin,
   completeLogin,
   decodeIdToken,
+  exchangeDiscordCode,
   exportPepper,
   fetchPepper,
   type KamuiServiceError,
@@ -254,8 +255,19 @@ describe('completing a login', () => {
     const chain = fakeChain({ deployed: false, owners: [], anchor: '0x0' });
     const backend = { recover: async () => ({ transaction_hash: '0xdead' }) };
     await expect(
-      completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper }),
+      completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper, ownerReadIntervalMs: 0 }),
     ).rejects.toThrow(/not an owner/);
+  });
+
+  test('waits for a node that is a block behind the one that gave the receipt', async () => {
+    const { device, attempt, idToken, pepper } = signedIn();
+    const chain = fakeChain({ deployed: false, owners: [], anchor: '0x0' });
+    const { backend } = fakeBackend(chain);
+    const call = chain.provider.callContract;
+    let reads = 0;
+    chain.provider.callContract = async (request: any) => (request.entrypoint === 'is_owner' && ++reads < 4 ? ['0x0'] : call(request));
+    expect(await completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper, ownerReadIntervalMs: 0 })).toMatchObject({ status: 'added' });
+    expect(reads).toBe(4);
   });
 });
 
@@ -450,4 +462,50 @@ test('HTTP recovery bounds each request even if a transport ignores the abort si
   await expect(backend.recover({} as RecoverRequest)).rejects.toThrow('submission unavailable');
   expect(attempts).toBe(3);
   expect(signals.every((s) => s.aborted)).toBe(true);
+});
+
+describe('Discord login', () => {
+  const iss = 'https://discord.com';
+  const client = '123';
+  const redirect = 'http://localhost:5173/callback';
+  const login = beginLogin('discord', newKeyPair().publicKey);
+  const claims = { ...baseClaims(login.nonce), iss, aud: [client] };
+  const query = new URLSearchParams({ iss, code: 'local', state: login.state }).toString();
+  const answering = (body: object, status = 200) => async () => Response.json(body, { status });
+
+  test('only the PKCE challenge leaves the tab before the exchange', async () => {
+    const url = new URL(authUrl(login, client, redirect));
+    expect(url.searchParams.get('response_type')).toBe('code');
+    expect(url.href).not.toContain(login.verifier!);
+    const idToken = fakeToken(claims);
+    const result = await exchangeDiscordCode(query, login, client, redirect, async (endpoint, init) => {
+      expect(endpoint).toBe(`${iss}/api/oauth2/token`);
+      expect(init).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store' });
+      expect((init.body as URLSearchParams).get('code_verifier')).toBe(login.verifier!);
+      return Response.json({ id_token: idToken });
+    });
+    expect(result).toMatchObject({ idToken, claims: { aud: client } });
+    expect(() => parseLoginRedirect(`#id_token=${idToken}`, login)).toThrow('answers with a code');
+  });
+
+  test('a callback that is not the answer to this attempt never reaches the exchange', async () => {
+    let calls = 0;
+    const send = async () => { calls++; return Response.json({}); };
+    const bad: [string, string][] = [
+      [`${query}&code=y`, 'repeated field'], ['code=x', 'state mismatch'], [query.replace(login.state, '0x1'), 'state mismatch'],
+      [query.replace('discord', 'other'), 'does not name Discord'], [`error=access_denied&state=${login.state}`, 'discord answered access_denied'],
+    ];
+    for (const [answer, why] of bad) await expect(exchangeDiscordCode(answer, login, client, redirect, send)).rejects.toThrow(why);
+    expect(await exchangeDiscordCode('', login, client, redirect, send)).toBeNull();
+    await expect(exchangeDiscordCode(query, beginLogin('google', newKeyPair().publicKey), client, redirect, send)).rejects.toThrow('not started with Discord');
+    expect(calls).toBe(0);
+  });
+
+  test('a token for another issuer, audience or nonce is refused', async () => {
+    for (const patch of [{ iss: GOOGLE, aud: client }, { aud: ['other'] }, { aud: [client, 'other'] }, { aud: client }, { nonce: '0x1' }]) {
+      await expect(exchangeDiscordCode(query, login, client, redirect, answering({ id_token: fakeToken({ ...claims, ...patch }) }))).rejects.toThrow('login:');
+    }
+    await expect(exchangeDiscordCode(query, login, client, redirect, answering({}, 400))).rejects.toThrow('discord answered no token');
+    await expect(exchangeDiscordCode(query, login, client, redirect, answering({}))).rejects.toThrow('no id_token');
+  });
 });

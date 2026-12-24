@@ -6,6 +6,7 @@
 import { RpcError, type RpcProvider } from 'starknet';
 import { isKnownClass } from '@kamui/shared/account-classes';
 import { HttpError } from '../../http';
+import { accountAddress } from '../../social-account';
 
 export type ClassContext = {
   /** The class new accounts deploy with. */
@@ -17,6 +18,21 @@ export type ClassContext = {
 /** The classes `ctx` serves: the configured list, or the current class alone. */
 export function knownClasses(ctx: ClassContext): readonly string[] {
   return ctx.knownClassHashes ?? [ctx.classHash];
+}
+
+/**
+ * Whether `address` is where one of the classes at birth in `birthClasses` puts this identity,
+ * for one of the audiences. The class an account runs now says nothing about its address.
+ */
+export function isServedAddress(
+  address: string | bigint,
+  identity: string,
+  audiences: readonly string[],
+  birthClasses: readonly string[],
+): boolean {
+  return audiences.some((aud) =>
+    birthClasses.some((classHash) => BigInt(accountAddress(aud, identity, classHash)) === BigInt(address)),
+  );
 }
 
 /**

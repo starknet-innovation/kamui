@@ -1,6 +1,7 @@
 // Kamui: how an issuer's RSA key maps to what the on-chain registry stores and emits. Shared by
 // the rotator (which writes keys) and the watcher (which checks what was written). They share
 // this arithmetic and nothing else: no state, no cache, no key.
+import { DISCORD_ISS, discordModulus, limbs4096, LIMBS_4096 } from '@kamui/shared/discord';
 import { CallData, byteArray, hash } from 'starknet';
 import type { Jwk } from './verification';
 import { shortStringFelt } from '../short-string';
@@ -20,19 +21,36 @@ export function modulusLimbs(nBase64url: string): bigint[] {
 /**
  * `modulus_hash` in contracts/src/jwt/registry.cairo: poseidon_hash_span over the key's Serde
  * output, which is its 24 u96 limbs, low to high. This is the value in a `KeySet` event's keys.
+ * A 4096-bit key has 43 limbs, and its hash is the one in `KeySet4096`.
  */
 export function modulusHash(limbs: bigint[]): bigint {
-  if (limbs.length !== LIMBS) throw new Error(`a key has ${LIMBS} limbs, got ${limbs.length}`);
+  if (limbs.length !== LIMBS && limbs.length !== LIMBS_4096) throw new Error(`a key has ${LIMBS} or ${LIMBS_4096} limbs, got ${limbs.length}`);
   return BigInt(hash.computePoseidonHashOnElements(limbs));
 }
 
 /** The keys the registry mirrors: RS256 signing keys with e = 65537, by kid, as limbs. */
-export function filterEligibleKeys(keys: Jwk[]): Map<string, bigint[]> {
+export function filterEligibleKeys(keys: Jwk[], iss?: string): Map<string, bigint[]> {
+  if (iss === DISCORD_ISS) return discordKeys(keys);
   const out = new Map<string, bigint[]>();
   for (const k of keys) {
     if (k.kty !== 'RSA' || k.alg !== 'RS256' || k.use !== 'sig' || k.e !== 'AQAB') continue;
     out.set(k.kid, modulusLimbs(k.n));
   }
+  return out;
+}
+
+/**
+ * Discord's keys. A set with nothing in it, or with a key the contract cannot use, is refused as a
+ * whole: it must never read as "the issuer retired the key the registry holds".
+ */
+function discordKeys(keys: Jwk[]): Map<string, bigint[]> {
+  const out = new Map<string, bigint[]>();
+  for (const key of keys) {
+    const n = discordModulus(key);
+    if (n === null || !/^[\x21-\x7e]{1,256}$/.test(key.kid) || out.has(key.kid)) throw new Error('DISCORD_KEY_INVALID');
+    out.set(key.kid, limbs4096(n));
+  }
+  if (!out.size) throw new Error('DISCORD_KEYS_EMPTY');
   return out;
 }
 
@@ -86,6 +104,8 @@ export function byteArraysFromFelts(d: string[]): string[] {
 }
 
 export const KEY_SET_SELECTOR = hash.getSelectorFromName('KeySet');
+/** Kamui: a 4096-bit key written. Same shape as `KeySet`, under its own name. */
+export const KEY_SET_4096_SELECTOR = hash.getSelectorFromName('KeySet4096');
 export const KEY_REMOVED_SELECTOR = hash.getSelectorFromName('KeyRemoved');
 
 export type RegistryEvent = {
@@ -100,11 +120,11 @@ export type RegistryEvent = {
 
 export type RawEvent = { keys: string[]; data: string[]; block_number?: number; transaction_hash?: string };
 
-/** A `KeySet` or `KeyRemoved` event decoded, or null for any other event or a malformed one. */
+/** A `KeySet`, `KeySet4096` or `KeyRemoved` event decoded, or null for any other event or a malformed one. */
 export function parseRegistryEvent(e: RawEvent): RegistryEvent | null {
   try {
     const selector = BigInt(e.keys[0]!);
-    const isSet = selector === BigInt(KEY_SET_SELECTOR);
+    const isSet = selector === BigInt(KEY_SET_SELECTOR) || selector === BigInt(KEY_SET_4096_SELECTOR);
     if (!isSet && selector !== BigInt(KEY_REMOVED_SELECTOR)) return null;
     const [iss, kid] = byteArraysFromFelts(e.data);
     if (iss === undefined || kid === undefined) return null;
@@ -133,7 +153,7 @@ export type EventsProvider = {
   }): Promise<{ events: RawEvent[]; continuation_token?: string }>;
 };
 
-/** Every `KeySet` and `KeyRemoved` event of the registry from `fromBlock`, oldest first. */
+/** Every `KeySet`, `KeySet4096` and `KeyRemoved` event of the registry from `fromBlock`, oldest first. */
 export async function registryEvents(provider: EventsProvider, address: string, fromBlock: number, toBlock: 'latest' | number = 'latest'): Promise<RegistryEvent[]> {
   const out: RegistryEvent[] = [];
   let continuation_token: string | undefined;
@@ -142,7 +162,7 @@ export async function registryEvents(provider: EventsProvider, address: string, 
       address,
       from_block: { block_number: fromBlock },
       to_block: toBlock === 'latest' ? 'latest' : { block_number: toBlock },
-      keys: [[KEY_SET_SELECTOR, KEY_REMOVED_SELECTOR]],
+      keys: [[KEY_SET_SELECTOR, KEY_SET_4096_SELECTOR, KEY_REMOVED_SELECTOR]],
       chunk_size: 1000,
       continuation_token,
     });
@@ -158,18 +178,22 @@ export async function registryEvents(provider: EventsProvider, address: string, 
 const UNKNOWN_KID = 'UNKNOWN_KID';
 const UNKNOWN_KID_FELT = shortStringFelt(UNKNOWN_KID).replace(/^0x0*/, '');
 
+type RegistryReader = {
+  provider: { callContract(call: { contractAddress: string; entrypoint: string; calldata: string[] }, blockIdentifier?: number): Promise<string[]> };
+  registryContractAddress: string;
+};
+
 /**
- * The key the registry stores for (iss, kid), as 24 limbs, read from
- * storage with `get_key`. null when the registry has no such key. Any other failure throws, so
- * a node error can never be mistaken for "no key". With `blockNumber`, storage is read as of
- * that block (`block_id: {block_number}`) instead of the node's default (latest).
+ * One registry read by (iss, kid), or null when the registry has no such key. Any other failure
+ * throws, so a node error can never be mistaken for "no key". With `blockNumber`, storage is read as
+ * of that block (`block_id: {block_number}`) instead of the node's default (latest).
  */
-export async function storedKey(ctx: { provider: { callContract(call: { contractAddress: string; entrypoint: string; calldata: string[] }, blockIdentifier?: number): Promise<string[]> }; registryContractAddress: string }, iss: string, kid: string, blockNumber?: number): Promise<bigint[] | null> {
+async function readKey(ctx: RegistryReader, entrypoint: string, count: number, iss: string, kid: string, blockNumber?: number): Promise<bigint[] | null> {
   let felts: string[];
   try {
     const call = {
       contractAddress: ctx.registryContractAddress,
-      entrypoint: 'get_key',
+      entrypoint,
       calldata: CallData.compile([byteArray.byteArrayFromString(iss), byteArray.byteArrayFromString(kid)]),
     };
     felts = await (blockNumber === undefined ? ctx.provider.callContract(call) : ctx.provider.callContract(call, blockNumber));
@@ -178,6 +202,21 @@ export async function storedKey(ctx: { provider: { callContract(call: { contract
     if (text.includes(UNKNOWN_KID) || text.toLowerCase().includes(UNKNOWN_KID_FELT)) return null;
     throw e;
   }
-  if (felts.length !== 24) throw new Error(`get_key returned ${felts.length} felts, expected 24`);
+  if (felts.length !== count) throw new Error(`${entrypoint} returned ${felts.length} felts, expected ${count}`);
   return felts.map(BigInt);
+}
+
+/** The 2048-bit key the registry stores for (iss, kid), as 24 limbs, read with `get_key`. */
+export function storedKey(ctx: RegistryReader, iss: string, kid: string, blockNumber?: number): Promise<bigint[] | null> {
+  return readKey(ctx, 'get_key', LIMBS, iss, kid, blockNumber);
+}
+
+/**
+ * The hash of the key the registry stores for (iss, kid), whatever its size. For a 4096-bit issuer
+ * the hash is all the registry keeps.
+ */
+export async function storedKeyHash(ctx: RegistryReader, iss: string, kid: string, blockNumber?: number): Promise<bigint | null> {
+  if (iss === DISCORD_ISS) return (await readKey(ctx, 'get_key_hash_4096', 1, iss, kid, blockNumber))?.[0] ?? null;
+  const limbs = await storedKey(ctx, iss, kid, blockNumber);
+  return limbs && modulusHash(limbs);
 }

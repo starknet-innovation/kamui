@@ -4,7 +4,7 @@
 import { RpcError, hash, type RpcProvider } from 'starknet';
 import { isKnownClass, sameClass } from '@kamui/shared/account-classes';
 import { HttpError } from '../../http';
-import { accountAddress } from '../../social-account';
+import { isServedAddress, knownClasses } from './account-class';
 import { CONTRACT_BOUND, bad, uint } from './management/shapes';
 
 export const TRANSFER_SELECTOR = BigInt(hash.getSelectorFromName('transfer'));
@@ -55,6 +55,8 @@ export function parseSweepCalls(account: bigint, calls: OutsideCall[]): SweepSha
 export type SweepContext = {
   /** The class new accounts deploy with: the one the recipient must run. */
   classHash: string;
+  /** Every class served: the recipient may have been deployed with an older one and upgraded. */
+  knownClassHashes?: readonly string[];
   /** The `aud` served per `iss`: the recipient must be this user's address for one of them. */
   audiences?: Record<string, string>;
   /** The tokens a sweep may move (account-classes.ts `sweepTokens`). Unset means none. */
@@ -70,7 +72,7 @@ export function assertSweepTokens(sweep: SweepShape, ctx: Pick<SweepContext, 'sw
 
 /**
  * The recipient must be this user's own account on the current class, deployed. `classHash` is
- * the class the sending account runs, already read: a sweep from the current class has nowhere
+ * the class the sending account runs now, already read: a sweep from the current class has nowhere
  * to go. The identity read from the sending account binds the recipient to the same user, so
  * the amounts are not checked: the user moves their own funds between their own addresses.
  */
@@ -88,7 +90,7 @@ export async function checkSweepRecipient(
   });
   if (typeof identity !== 'string' || !/^0x[0-9a-fA-F]+$/.test(identity)) throw new HttpError(400, 'SWEEP_RECIPIENT');
   const audiences = Object.values(ctx.audiences ?? {});
-  if (!audiences.some((aud) => BigInt(accountAddress(aud, identity, ctx.classHash)) === sweep.recipient))
+  if (!isServedAddress(sweep.recipient, identity, audiences, knownClasses(ctx)))
     throw new HttpError(400, 'SWEEP_RECIPIENT');
   let recipientClass: string;
   try {

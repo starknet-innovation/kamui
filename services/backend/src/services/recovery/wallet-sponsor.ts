@@ -10,6 +10,7 @@ import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { readServedClass } from './account-class';
 import { validateManagementCall } from './management';
 import { assertSweepTokens, checkSweepRecipient, parseSweepCalls, type SweepContext } from './sweep';
+import { assertServedBirth, assertUpgradeReady, listedMoveReadyAt, parseUpgradeCall, parseUpgradeExecution, type UpgradeRequest } from './upgrade';
 import { DEFAULT_SESSION_CEILINGS, type SessionCeilings } from './management/sessions';
 import { CONTRACT_BOUND, bad } from './management/shapes';
 import { DEFAULT_WALLET_FEE_MARGINS, maxFee, requireSignedFeeBounds, withFeeMargins, type FeeMargins } from './fees';
@@ -27,6 +28,8 @@ export type WalletSponsorContext = {
   /** For a sweep (sweep.ts): the audiences the recipient may be derived for, and the tokens paid for. */
   audiences?: SweepContext['audiences'];
   sweepTokens?: SweepContext['sweepTokens'];
+  /** The classes the relayer pays to upgrade to (upgrade.ts). Unset or empty: only cancellations. */
+  upgradeTargets?: readonly string[];
   chainId: string;
   /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
   poolProbe?: PoolProbe;
@@ -52,7 +55,7 @@ function assertWindow(execution: ReturnType<typeof decodeOutsideExecution>, now:
 }
 
 /** Pure shape/allow-list checks happen before any RPC, signing or budget debit. */
-export function parseWalletManagement(body: SponsorRequest, chainId: string, now: number, ceilings: SessionCeilings = DEFAULT_SESSION_CEILINGS) {
+export function parseWalletManagement(body: SponsorRequest, chainId: string, now: number, ceilings: SessionCeilings = DEFAULT_SESSION_CEILINGS, upgradeTargets: readonly string[] = []) {
   const request=parseSponsorRequest(body);
   if (BigInt(request.account) === 0n || BigInt(request.account) >= CONTRACT_BOUND) throw new HttpError(400,'BAD_ACCOUNT');
   const execution=decodeOutsideExecution(request.calldata,chainId);
@@ -63,16 +66,18 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   const calls=message.Calls as {To:string;Selector:string;Calldata:string[]}[];
   if (!calls.length || calls.length>MAX_WALLET_CALLS) bad();
   // Either the account's own management calls, or a sweep of its funds to the same user's
-  // account on the current class (sweep.ts); never both in one request.
+  // account on the current class (sweep.ts); never both in one request. An upgrade call
+  // (upgrade.ts) comes alone.
   const sweep=parseSweepCalls(BigInt(request.account),calls);
-  if (!sweep) for (const call of calls) {
+  const upgrade=sweep?null:parseUpgradeCall(BigInt(request.account),calls,upgradeTargets);
+  if (!sweep && !upgrade) for (const call of calls) {
     if (BigInt(call.To) !== BigInt(request.account)) bad();
     validateManagementCall(BigInt(request.account),call.Selector,call.Calldata,now,ceilings);
   }
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
   const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
-  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep};
+  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep,upgrade};
 }
 
 /** The metric label a request is counted under: the account's own management, or a sweep. */
@@ -107,42 +112,49 @@ async function estimateWalletFee(ctx: WalletSponsorContext, call: Call): Promise
   }
 }
 
-async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext, onParsed:(parsed:ParsedWalletManagement)=>void): Promise<SponsorResult> {
-  const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
-  const parsed=parseWalletManagement(body,ctx.chainId,now(),ctx.sessionCeilings);
-  onParsed(parsed);
-  if (parsed.sweep) assertSweepTokens(parsed.sweep,ctx);
+/** One call the relayer pays for from the wallet budget. */
+type PaidWalletCall = {
+  account: string;
+  call: Call;
+  /** One paid attempt per id. */
+  debitId: string;
+  /** The external service that sends it instead of the relayer, when one is configured. */
+  external?: () => Promise<SponsorResult>;
+  /** Pure and repeated up to the send: the request may still be sent now. */
+  assertOpen: () => void;
+  /** Everything read from the chain before the estimate. */
+  check: () => Promise<void>;
+};
+
+async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,external,assertOpen,check}: PaidWalletCall): Promise<SponsorResult> {
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
   let debited=false;
   try {
   return await withRelayerLock(ctx.relayer as Account,async()=>{
-    assertWindow(parsed.execution,now());
+    assertOpen();
     await ctx.assertPaidAvailable?.();
-    const classHash=await assertWalletClass(ctx,parsed.request.account);
-    if (parsed.sweep) await checkSweepRecipient(parsed.sweep,parsed.request.account,classHash,ctx);
-    await assertOwnerApproval(ctx,parsed);
-    const call={contractAddress:parsed.request.account,entrypoint:'execute_from_outside_v2',calldata:parsed.request.calldata};
+    await check();
     const estimated=await estimateWalletFee(ctx,call);
     requireSignedFeeBounds(estimated);
     // The node's estimate carries starknet.js's 50 percent margins; the relayer signs, the ceiling
     // is checked and the budget is debited with the wallet route's own (fees.ts).
     const estimate=withFeeMargins(estimated,ctx.feeMargins ?? DEFAULT_WALLET_FEE_MARGINS);
     requireSignedFeeBounds(estimate);
-    assertWindow(parsed.execution,now());
+    assertOpen();
     await ctx.assertPaidAvailable?.();
     // The relayer's nonce is read before the debit: a read that fails must not leave the attempt
     // paid with nothing sent, since the same signed request would then be refused as already
     // debited. The signed window is checked again after the read, which took network time.
-    const relayerNonce=ctx.paymaster?undefined:await nextRelayerNonce(ctx.relayer);
+    const relayerNonce=external?undefined:await nextRelayerNonce(ctx.relayer);
     await beforeRelayerSend(ctx.relayer,relayerNonce,async()=>{
-      assertWindow(parsed.execution,now());
-      await ctx.funding!.debit({kind:'wallet',account:parsed.request.account,maxFee:maxFee(estimate),id:parsed.debitId,external:Boolean(ctx.paymaster)});
+      assertOpen();
+      await ctx.funding!.debit({kind:'wallet',account,maxFee:maxFee(estimate),id:debitId,external:Boolean(external)});
       debited=true;
       await ctx.assertPaidAvailable?.();
-      assertWindow(parsed.execution,now());
+      assertOpen();
     });
     // No refund after this boundary: an error can conceal a paid submission.
-    if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
+    if (external) return external();
     return sendRelayerCall(ctx.relayer,ctx.provider,ctx.chainId,relayerNonce,call,sendDetails(estimate.resourceBounds,relayerNonce),ctx.poolProbe);
   });
   } catch(error) {
@@ -153,13 +165,54 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     // conceal a paid submission and stays debited.
     const refusal=walletSendRefusal(error);
     if (!refusal) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
-    if (refusal.decision==='relayer_busy' && !ctx.paymaster) {
+    if (refusal.decision==='relayer_busy' && !external) {
       // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
-      try {await ctx.funding!.release?.({kind:'wallet',id:parsed.debitId});}
+      try {await ctx.funding!.release?.({kind:'wallet',id:debitId});}
       catch(releaseError) {log('error','funding_release_failed',{kind:'wallet',code:errorCode(releaseError)});}
     }
     throw refusal.error;
   }
+}
+
+const clock=(ctx: WalletSponsorContext)=>ctx.now ?? (()=>Math.floor(Date.now()/1000));
+
+async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext, onParsed:(parsed:ParsedWalletManagement)=>void): Promise<SponsorResult> {
+  const now=clock(ctx);
+  const parsed=parseWalletManagement(body,ctx.chainId,now(),ctx.sessionCeilings,ctx.upgradeTargets);
+  onParsed(parsed);
+  if (parsed.sweep) assertSweepTokens(parsed.sweep,ctx);
+  const {account,calldata}=parsed.request, paymaster=ctx.paymaster;
+  return payWalletCall(ctx,{
+    account,debitId:parsed.debitId,
+    call:{contractAddress:account,entrypoint:'execute_from_outside_v2',calldata},
+    ...(paymaster?{external:()=>paymaster.execute(account,parsed.execution)}:{}),
+    assertOpen:()=>assertWindow(parsed.execution,now()),
+    check:async()=>{
+      const classHash=await assertWalletClass(ctx,account);
+      if (parsed.sweep) await checkSweepRecipient(parsed.sweep,account,classHash,ctx);
+      if (parsed.upgrade) await assertServedBirth(account,ctx);
+      // The list's own delay may still run: the proposal waits as long, and execution checks both.
+      if (parsed.upgrade?.newClass) await listedMoveReadyAt(classHash,parsed.upgrade.newClass,ctx);
+      await assertOwnerApproval(ctx,parsed);
+    },
+  });
+}
+
+/** A failed or lost execution can be paid for again after this long; until then the same proposal is refused. */
+export const UPGRADE_ATTEMPT_SECONDS = 3600;
+
+/** `execute_upgrade` as the relayer's own transaction: the account accepts it from anyone, so no signature is asked for. */
+async function fundUpgradeExecution(body: UpgradeRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+  const now=clock(ctx);
+  const {account,opId,newClass,call}=parseUpgradeExecution(body,ctx.upgradeTargets ?? []);
+  // Nothing signed carries a nonce here: one paid attempt per proposal in each clock hour.
+  const attempt='0x'+Math.floor(now()/UPGRADE_ATTEMPT_SECONDS).toString(16);
+  const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.upgrade.v1'),ctx.chainId,account,opId,attempt]);
+  return payWalletCall(ctx,{account,debitId,call,assertOpen:()=>{},check:async()=>{
+    const classHash=await assertWalletClass(ctx,account);
+    await assertServedBirth(account,ctx);
+    await assertUpgradeReady(account,opId,await listedMoveReadyAt(classHash,newClass,ctx),now(),ctx);
+  }});
 }
 
 /** The relayer's send details, with the reserved nonce when there is one. */
@@ -179,20 +232,29 @@ function walletSendRefusal(error: RpcError | RelayerSendAbsent) {
 }
 
 /** Fixed-label telemetry only; no owner signature, calldata, nonce or account is logged. */
-export async function sponsorWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
-  let parsed:ReturnType<typeof parseWalletManagement>|undefined;
+async function counted(ctx: WalletSponsorContext, budget: () => string, event: () => string, run: () => Promise<SponsorResult>, external = Boolean(ctx.paymaster)): Promise<SponsorResult> {
   try {
-    const result=await fundWalletManagement(body,ctx,(p)=>{parsed=p;});
+    const result=await run();
     if (typeof result?.transaction_hash !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(result.transaction_hash) || BigInt(result.transaction_hash) === 0n || BigInt(result.transaction_hash) >= FELT_BOUND) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
-    metrics.sponsor.inc({budget:walletBudgetLabel(parsed),decision:'sponsored'});
-    if (!ctx.paymaster) metrics.relayerTransactions.inc({kind:'wallet'});
-    log('info',parsed?.sweep?'wallet_sweep_sponsored':'wallet_sponsored',{tx:result.transaction_hash});
+    metrics.sponsor.inc({budget:budget(),decision:'sponsored'});
+    if (!external) metrics.relayerTransactions.inc({kind:'wallet'});
+    log('info',event(),{tx:result.transaction_hash});
     return result;
   } catch(error) {
     const code=error instanceof HttpError?error.message:'';
     const relayerFailure = code === 'RELAYER_BUSY' || code === 'RELAYER_UNFUNDED' || code === 'RELAYER_VALIDATION_FAILED';
     const decision = relayerFailure ? code.toLowerCase() : error instanceof HttpError && error.status < 500 ? 'refused' : 'failed';
-    metrics.sponsor.inc({ budget: walletBudgetLabel(parsed), decision });
+    metrics.sponsor.inc({ budget: budget(), decision });
     throw error;
   }
+}
+
+export async function sponsorWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+  let parsed:ReturnType<typeof parseWalletManagement>|undefined;
+  return counted(ctx,()=>walletBudgetLabel(parsed),()=>parsed?.sweep?'wallet_sweep_sponsored':'wallet_sponsored',()=>fundWalletManagement(body,ctx,(p)=>{parsed=p;}));
+}
+
+/** POST /wallet/upgrade/execute. Always sent by the local relayer: an external paymaster only sends outside executions. */
+export async function sponsorUpgradeExecution(body: UpgradeRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+  return counted(ctx,()=>'wallet',()=>'wallet_upgrade_sponsored',()=>fundUpgradeExecution(body,ctx),false);
 }

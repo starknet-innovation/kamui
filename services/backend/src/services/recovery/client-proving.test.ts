@@ -87,6 +87,18 @@ describe('client proof validation', () => {
     // An address derived with the current class for this identity is not this account's.
     expect(() => checkRelay({ ...request, account: accountAddress(AUD, IDENTITY, '0x99') }, chain, ctx)).toThrow('PROOF_MISMATCH');
   });
+  test('an upgraded account relays: its address comes from its class at birth, its checks from the class it runs', () => {
+    const request = parseRelayRequest(relay(), 'SN_SEPOLIA');
+    // Deployed with CLASS, upgraded in place to 0x99, the class new accounts deploy with.
+    const chain = { head: 100, classHash: '0x99', identity: IDENTITY, currentPubkey: ANCHOR };
+    const ctx = { classHash: '0x99', knownClassHashes: ['0x99', CLASS], audiences: { [ISS]: AUD } };
+    expect(checkRelay(request, chain, ctx)).toBe(IDENTITY);
+    // A class at birth this API does not serve gives an address it does not relay for.
+    expect(() => checkRelay(request, chain, { ...ctx, knownClassHashes: ['0x99'] })).toThrow('WRONG_AUDIENCE');
+    expect(() => checkRelay(request, chain, { ...ctx, audiences: { [ISS]: 'another-client' } })).toThrow('WRONG_AUDIENCE');
+    // Upgraded to a class this API does not serve.
+    expect(() => checkRelay(request, { ...chain, classHash: '0x98' }, ctx)).toThrow('WRONG_CLASS');
+  });
   test('relaying needs one served class that may relay proofs; a legacy class that may not is refused once read', async () => {
     const table = { '0xc1': { registry: '0xabc', production: true, executor: '0xe1', note: 'test' }, '0xc2': { registry: '0xdef', production: false, note: 'test' } };
     expect(() => assertAnyProofProfileAvailable('SN_MAIN', ['0xc2', '0xc1'], table)).not.toThrow();

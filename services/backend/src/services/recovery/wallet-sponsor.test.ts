@@ -141,6 +141,18 @@ describe('moving funds to the new account (a sweep)',()=>{
     }
     expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);
   });
+  test('the recipient may be an older account of this user upgraded to the current class, never one still on an older class',async()=>{
+    const upgraded=accountAddress(aud,identity,'0x888');
+    const setup=(runs:string,known=[classHash,legacyClass,'0x888'])=>{const made=sweepContext();made.ctx.knownClassHashes=known;made.classes.set(BigInt(upgraded),runs);return made;};
+    const good=setup(classHash);
+    expect(await sponsorWalletManagement(signed([transfer(STRK_TOKEN,upgraded)],'0x48'),good.ctx)).toEqual({transaction_hash:'0xabc'});
+    forgetRelayerNonce(good.ctx.relayer);
+    const stale=setup('0x888');
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,upgraded)],'0x49'),stale.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    const unserved=setup(classHash,[classHash,legacyClass]);
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,upgraded)],'0x4a'),unserved.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    for(const {seen} of [stale,unserved]) {expect(seen.estimated).toBe(0);expect(seen.sent).toBe(0);}
+  });
   test('the recipient must be this user\'s deployed account on the current class, and the sender a legacy account',async()=>{
     const other=sweepContext();
     await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,accountAddress(aud,'0x78',classHash))],'0x44'),other.ctx)).rejects.toThrow('SWEEP_RECIPIENT');

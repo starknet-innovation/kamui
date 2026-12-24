@@ -5,10 +5,10 @@
 import { isKnownClass } from '@kamui/shared/account-classes';
 import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
 import { RpcError } from 'starknet';
-import { accountAddress, recoverMessageHash } from '../../social-account';
+import { recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
 import { log } from '../../log';
-import { knownClasses } from './account-class';
+import { isServedAddress, knownClasses } from './account-class';
 import type { RecoveryJournal } from './jobs';
 import { relayRecover, type RecoverContext } from './recover';
 import { shortStringFelt } from '../../short-string';
@@ -129,6 +129,7 @@ export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay
   return { ...req, baseBlock, proofBytes };
 }
 
+/** `classHash` is the class the account runs now, which may not be the one it was deployed with. */
 export type ChainView = { head: number; classHash: string; identity: string; currentPubkey: string };
 
 export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<RecoverContext, 'classHash' | 'knownClassHashes' | 'audiences'>): string {
@@ -145,9 +146,9 @@ export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<Recover
     throw new HttpError(400, 'PROOF_MISMATCH');
   }
 
-  // The address is derived with the class the account runs, not the class new accounts deploy
-  // with: a legacy account's address commits to its own class.
-  if (!Object.values(ctx.audiences).some((aud) => BigInt(accountAddress(aud, chain.identity, chain.classHash)) === BigInt(req.account))) {
+  // The address commits to the class the account was deployed with. An upgraded account runs
+  // another one, so any class served here may be the one at birth.
+  if (!isServedAddress(req.account, chain.identity, Object.values(ctx.audiences), knownClasses(ctx))) {
     throw new HttpError(400, 'WRONG_AUDIENCE');
   }
 

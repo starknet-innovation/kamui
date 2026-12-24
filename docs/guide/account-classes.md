@@ -1,6 +1,6 @@
 # Account classes
 
-A Kamui account never changes its class. The address is derived from the class hash, the sign-in audience and the user's identity, and the class has no upgrade entry point: that is a deliberate choice (a user's account cannot be swapped under them by whoever holds a key), and the audit of the contracts keeps it. So when Kamui ships a newer account class, every user gets a new address with it, and what the old account holds has to be moved.
+A Kamui account has two classes. Its **class at birth** is the one it was deployed with: the address is derived from it, the sign-in audience and the user's identity, so it never changes. Its **class now** is the one the chain reports. Accounts of the first classes cannot be upgraded, so the two are always the same: when Kamui ships a newer class, their users get a new address with it, and what the old account holds has to be moved. An account of an upgradeable class keeps its address through an upgrade, and only its class now changes. The keychain and the backend derive addresses with the class at birth (any class they serve) and decide everything else, such as the registry a proof is checked against, with the class now. Both classes must be served, so keep a class in the legacy list for as long as accounts born with it are to be served, upgraded ones included.
 
 This page is for operators who run a keychain and a backend through such a change, and for app developers who want to know what their users will see. Most apps need nothing: an app learns the account address at connect time and the SDK keeps working against either class.
 
@@ -13,8 +13,9 @@ A deployment serves one **current class**, the class new accounts are created wi
 | `KAMUI_ACCOUNT_CLASS_HASH` or `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH` | The current class, as before. |
 | `KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` or `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES` | Legacy classes, comma separated. The generic name wins when it is set, even to an empty value, which means none. |
 | `SWEEP_TOKENS` or `<CHAIN>_SWEEP_TOKENS` | Tokens the keychain moves and the backend pays to move, in addition to STRK and ETH. |
+| `KAMUI_UPGRADE_CLASS_HASHES` or `<CHAIN>_KAMUI_UPGRADE_CLASS_HASHES` | Backend only. Classes the relayer pays to upgrade accounts to. Each must be one of the classes above. Empty, the default, means none; cancelling an upgrade is still paid for. |
 
-Both the backend (`services/backend`) and the keychain server (`keychain/server.ts`) read these, the keychain from `services/backend/deployments.env` outside production. The `declare-account.ts` script, which declares a class and writes its hash into `deployments.env`, moves the class it replaces into the legacy list on its own.
+Both the backend (`services/backend`) and the keychain server (`keychain/server.ts`) read the others, the keychain from `services/backend/deployments.env` outside production. The `declare-account.ts` script, which declares a class and writes its hash into `deployments.env`, moves the class it replaces into the legacy list on its own.
 
 An account of a legacy class keeps every service it had: it signs in (a passkey, a guardian recovery, a recovery file, or a Google or Apple sign-in when the class can still be proved on that network), approves sessions, adds and removes owners and guardians, and relays proofs. What it no longer gets is created: `/deploy/authenticated` deploys the current class only, and refuses a user's address under a legacy class that is not deployed with `LEGACY_CLASS_NOT_DEPLOYABLE`.
 

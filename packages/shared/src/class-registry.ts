@@ -13,7 +13,7 @@
  * prove against a registry that has no key for it (UNKNOWN_KID), after the account may already
  * have been deployed and paid for. No issuers listed means none.
  */
-export type Issuer = 'google' | 'apple';
+export type Issuer = 'google' | 'apple' | 'discord';
 export type ClassRegistry = { registry: string; production: boolean; executor?: string; issuers?: readonly Issuer[]; note: string };
 
 export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> = {
@@ -35,6 +35,19 @@ export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> =
     issuers: ['google'],
     note: 'Foundation class bound to the Foundation registry',
   },
+};
+
+/**
+ * An upgrade the keychain offers to accounts that run `from`. `changes` is shown to users as it is
+ * written here: one or two plain sentences on what the new version changes for them. `to` must be a
+ * class the deployment serves, and the move must be on the network's AccountClassList: an entry
+ * that is not is never shown.
+ */
+export type ClassUpgrade = { from: string; to: string; changes: string };
+
+export const CLASS_UPGRADES: Readonly<Record<'SN_MAIN' | 'SN_SEPOLIA', readonly ClassUpgrade[]>> = {
+  SN_MAIN: [],
+  SN_SEPOLIA: [],
 };
 
 const FELT = /^0x[0-9a-fA-F]{1,64}$/;
@@ -96,7 +109,11 @@ export function mainnetLegacyClassRefusal(classHash: string | undefined, table: 
 }
 
 /** The setting that names each issuer's recovery client. */
-const ISSUER_SETTINGS: Readonly<Record<Issuer, string>> = { google: 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID', apple: 'AUTHORIZED_APPLE_RECOVERY_CLIENT_ID' };
+const ISSUER_SETTINGS: Readonly<Record<Issuer, string>> = {
+  google: 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID',
+  apple: 'AUTHORIZED_APPLE_RECOVERY_CLIENT_ID',
+  discord: 'AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID',
+};
 
 /**
  * The first issuer setting configured for an SN_MAIN class whose registry does not hold that
@@ -112,4 +129,13 @@ export function mainnetIssuerRefusal(classHash: string | undefined, settings: Pa
     if (settings[name] && !(entry.issuers ?? []).includes(issuer)) return name;
   }
   return null;
+}
+
+/**
+ * The upgrades to offer on `chain`. An account checks that a class is a newer Kamui account only
+ * when the upgrade executes, after both delays, so on SN_MAIN a target that has no production
+ * entry above is never offered. Sepolia has no such table: there the keychain's served classes decide.
+ */
+export function classUpgrades(chain: 'SN_MAIN' | 'SN_SEPOLIA', upgrades: readonly ClassUpgrade[] = CLASS_UPGRADES[chain], table: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): readonly ClassUpgrade[] {
+  return chain === 'SN_MAIN' ? upgrades.filter(({ to }) => mainnetClassRegistry(to, table)?.production) : upgrades;
 }

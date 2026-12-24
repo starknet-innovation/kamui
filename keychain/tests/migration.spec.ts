@@ -78,6 +78,31 @@ test.describe('moving to a new account', () => {
     await expect(page.getByRole('heading', { name: /^Owners \(1 of/ })).toBeVisible();
   });
 
+  test('an account upgraded in place keeps its address: sign-in opens it, proves for it, and no move is offered', async ({
+    page,
+    context,
+  }) => {
+    const world = legacyWorld();
+    world.legacyUpgraded = true;
+    await installFakes(context, world);
+    await signInWithGoogle(page);
+    expect(world.recoverRequests.map((request) => request.account)).toEqual([LEGACY_ACCOUNT]);
+    expect(world.deployed).toBe(false);
+    await expect(shownAddress(page)).toHaveText(LEGACY_ACCOUNT);
+    await expect(page.getByRole('heading', { name: MOVE_HEADING })).toHaveCount(0);
+  });
+
+  test('a signed-in device notices that its account was upgraded since the last visit', async ({ page, context }) => {
+    const world = legacyWorld();
+    await installFakes(context, world);
+    await signInWithGoogle(page);
+    await expect(page.getByRole('heading', { name: MOVE_HEADING })).toBeVisible();
+    world.legacyUpgraded = true;
+    await page.reload();
+    await expect(shownAddress(page)).toHaveText(LEGACY_ACCOUNT);
+    await expect(page.getByRole('heading', { name: MOVE_HEADING })).toHaveCount(0);
+  });
+
   test('the three steps: the same key owns the new account, one sponsored transaction moves the funds, finishing leaves the new account', async ({
     page,
     context,

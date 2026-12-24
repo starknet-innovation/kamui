@@ -67,7 +67,9 @@ function checkedProof(proof: ClientProof, expectedMessage: string, chainId: stri
 }
 
 export function browserRecoverBackend(args: {
-  apiUrl: string; provider: RpcProvider; classHash: string; prove: ClientProver;
+  apiUrl: string; provider: RpcProvider; prove: ClientProver;
+  /** The class the account is deployed with (its class at birth), which gives its address. */
+  classHash: string;
   /** The network the caller is configured for (chain id felt). The provider must report the same one. */
   chainId: string;
   polling?: RecoveryPollingOptions; send?: Parameters<typeof httpRecoverBackend>[1];

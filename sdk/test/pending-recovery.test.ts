@@ -219,6 +219,19 @@ describe('show and cancel a pending recovery', () => {
     expect(source).toContain(`FINALIZE_WINDOW: u64 = ${RECOVERY_WINDOW_SECONDS}`);
   });
 
+  test('the next class is in the table for both networks', () => {
+    const hashes = readFileSync(new URL('../../contracts/next-account-classes.txt', import.meta.url), 'utf8')
+      .trim()
+      .split('\n');
+    const source = readFileSync(new URL('../../contracts/src/social/component.cairo', import.meta.url), 'utf8');
+    expect(hashes).toHaveLength(2);
+    for (const hash of hashes) {
+      const { registry, layout } = PENDING_RECOVERY_CLASSES[hash]!;
+      expect(source).toContain(registry);
+      expect(layout.pending).toStartWith('Social_');
+    }
+  });
+
   test('the package does not export it', () => {
     expect(Object.keys(sdk)).not.toContain('readPendingRecoveries');
     expect(Object.keys(sdk)).not.toContain('cancelOverrideRecoveryCall');

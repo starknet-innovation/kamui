@@ -1,5 +1,6 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
 import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet';
+import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness } from '@kamui/shared/discord';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
@@ -122,6 +123,42 @@ function signatureWitness(header: string, payload: string, signature: string, mo
   catch { throw new Error('prover: could not prepare the RSA signature witness'); }
 }
 
+type KeyReader = { call(entrypoint: string, iss: string, kid: string): Promise<string[]>; signal: AbortSignal; send?: typeof fetch };
+
+/** What the contract checks a token's signature with: the witness, against the key the registry holds. */
+export async function loginWitness(jwt: string, iss: string, reader: KeyReader): Promise<bigint[]> {
+  const [header, payload, signature] = jwt.split('.');
+  const kid = loginTokenKid(header!);
+  if (iss === DISCORD_ISS) {
+    const modulus = await discordKey(kid, reader);
+    const s = integer(bytes(signature!));
+    if (s >= modulus) throw new Error('prover: could not prepare the RSA signature witness');
+    return rsa4096Witness(s, modulus);
+  }
+  const modulus = registeredModulus(await reader.call('get_key', iss, kid));
+  await init();
+  return signatureWitness(header!, payload!, signature!, modulus);
+}
+
+/**
+ * Discord's key for `kid`. The registry keeps only the hash of a 4096-bit key, so the key comes from
+ * Discord and must hash to what the registry holds: that hash is what the contract checks.
+ */
+async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
+  const invalid = () => new Error('prover: invalid registered RSA key');
+  const [stored] = await reader.call('get_key_hash_4096', DISCORD_ISS, kid);
+  let keys: Parameters<typeof discordModulus>[0][];
+  try {
+    const answer = await (reader.send ?? fetch)(DISCORD_CERTS, { signal: reader.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    if (!answer.ok) throw new Error();
+    ({ keys } = await answer.json() as { keys: typeof keys });
+  } catch { throw new Error("prover: Discord's signing key could not be read"); }
+  const key = Array.isArray(keys) ? keys.find((k) => k?.kid === kid) : undefined;
+  const modulus = key ? discordModulus(key) : null;
+  if (modulus === null || BigInt(stored!) !== BigInt(hash.computePoseidonHashOnElements(limbs4096(modulus)))) throw invalid();
+  return modulus;
+}
+
 /** Shows a worker status. No raw worker errors, panics, captures or request data in UI/logs/telemetry. */
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
   if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
@@ -160,7 +197,7 @@ export async function readAtNewBlock<T>(
   return read();
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
     const lifetime = new AbortController();
@@ -197,20 +234,20 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       if (!('block_hash' in block)) throw new Error('prover: finalized base block unavailable');
       const [chain, nonce] = await Promise.all([provider.getChainId(), readAtNewBlock(() => provider.getNonceForAddress(args.executor, block.block_hash), check)]);
       check();
-      const [header, payload, signature] = request.jwt.split('.');
+      const [header, payload] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
       args.onStatus('Preparing the browser proof…');
-      const keyCall = { contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) };
-      const limbs = await readAtNewBlock(() => provider.callContract(keyCall, block.block_hash), check);
-      check();
-      const modulus = registeredModulus(limbs);
-      await init();
-      check();
-      const hint = signatureWitness(header!, payload!, signature!, modulus);
+      const hint = await loginWitness(request.jwt, claims.iss, {
+        signal: lifetime.signal,
+        call: (entrypoint, iss, id) => {
+          const call = { contractAddress: args.registry, entrypoint, calldata: CallData.compile([byteArray.byteArrayFromString(iss), byteArray.byteArrayFromString(id)]) };
+          return readAtNewBlock(() => provider.callContract(call, block.block_hash), check);
+        },
+      });
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);
-      const reads = proveJwtReads({ account: request.account, registry: args.registry, iss: claims.iss, kid });
+      const reads = proveJwtReads({ account: request.account, classHash: args.classHash, registry: args.registry, iss: claims.iss, kid });
       const assets = PROVERS[args.prover].assets;
       const base = new URL(assets, location.origin);
       const module = await import(new URL('public-run-controller.mjs', base).href);

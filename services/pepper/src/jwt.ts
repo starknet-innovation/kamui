@@ -5,12 +5,14 @@
 // Changes: typed errors, claim type checks, an injectable clock and JWKS fetcher, a strict
 // JWKS fetch (https only, no redirects, size cap, deadline) with a cache bounded in staleness,
 // `iat` and token-age checks, and the audience check moved in here.
+import { DISCORD_CERTS, DISCORD_ISS, discordModulus, tokenAudience } from '@kamui/shared/discord';
 import { readLimitedJson } from '@kamui/shared/gcp-kms-core';
 import { ApiError } from './errors';
 
 export const ISSUERS = [
   { name: 'google', iss: 'https://accounts.google.com', certs: 'https://www.googleapis.com/oauth2/v3/certs' },
   { name: 'apple', iss: 'https://appleid.apple.com', certs: 'https://appleid.apple.com/auth/oauth2/v2/keys' },
+  { name: 'discord', iss: DISCORD_ISS, certs: DISCORD_CERTS },
 ] as const;
 export type IssuerName = (typeof ISSUERS)[number]['name'];
 
@@ -175,7 +177,8 @@ export function extractJwt(jwt: string): Jwt {
   if (h.alg !== 'RS256' || typeof h.kid !== 'string' || !h.kid) throw new ApiError(400, 'UNSUPPORTED_ALG');
   const str = (v: unknown) => typeof v === 'string' && v.length > 0;
   const int = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-  // `aud` must be one string. The contract hashes it as one ByteArray, and both issuers send one.
+  // The contract hashes `aud` as one ByteArray: one string, or Discord's list of exactly one.
+  p.aud = tokenAudience(p);
   if (!str(p.iss) || !str(p.aud) || !str(p.sub) || !str(p.nonce) || !int(p.exp) || !int(p.iat))
     throw new ApiError(400, 'BAD_PAYLOAD');
 
@@ -214,7 +217,7 @@ export async function verifyJwt(token: Jwt, opts: VerifyOptions): Promise<void> 
 
   const jwk = await opts.lookupKey(token.iss, token.kid);
   if (!jwk) throw new ApiError(401, 'UNKNOWN_KID');
-  if (jwk.kty !== 'RSA') throw new ApiError(401, 'UNKNOWN_KID');
+  if (jwk.kty !== 'RSA' || (token.iss === DISCORD_ISS && discordModulus(jwk) === null)) throw new ApiError(401, 'UNKNOWN_KID');
 
   const key = await crypto.subtle.importKey(
     'jwk',

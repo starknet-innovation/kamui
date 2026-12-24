@@ -24,6 +24,13 @@ const SOCIAL_V1: Layout = {
   revocationCount: 'pending_revocation_count',
 };
 
+/** The upgradeable class prefixes every name. Its cancel is refused when nothing waits (NO_PENDING_RECOVERY). */
+const SOCIAL_V2: Layout = {
+  pending: 'Social_pending_recovery',
+  readyAt: 'Social_pending_ready_at',
+  revocationCount: 'Social_pending_revocation_count',
+};
+
 /**
  * The classes whose storage names are known, with the JWK registry compiled into each: the
  * registry's revocation count decides whether a pending override can still be completed. Add a
@@ -40,11 +47,26 @@ export const PENDING_RECOVERY_CLASSES: Readonly<Record<string, { registry: strin
     registry: '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237',
     layout: SOCIAL_V1,
   },
+  // The next, upgradeable class (contracts/next-account-classes.txt): mainnet, then Sepolia.
+  '0x706fed1f6ab5400d24a70c76d6f0123a457109fd9a5fb31a896f0c0416067e7': {
+    registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
+    layout: SOCIAL_V2,
+  },
+  '0x67a287da0481280c175d1b20c83fd4f140054f4c327b1d00efa98d92deed849': {
+    registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
+    layout: SOCIAL_V2,
+  },
   // Sepolia, the hosted class.
   '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8': {
     registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
     layout: SOCIAL_V1,
   },
+};
+
+/** The storage name of a SocialComponent field in `classHash`. A class not listed is taken for a later one. */
+export const socialStorageName = (classHash: string, name: string): string => {
+  const layout = Object.entries(PENDING_RECOVERY_CLASSES).find(([known]) => sameFelt(known, classHash))?.[1].layout;
+  return layout === SOCIAL_V1 ? name : `Social_${name}`;
 };
 
 /** Times are Unix seconds on the chain's clock. `ready` means it can be completed in the next block. */
@@ -156,7 +178,7 @@ export async function readPendingRecoveries(
   }
 }
 
-/** `cancel_override_recovery()`, by the account. The contract accepts it with nothing pending too, so read the state again after it. */
+/** `cancel_override_recovery()`, by the account. The first classes accept it with nothing pending too, so read the state again after it. */
 export function cancelOverrideRecoveryCall(account: string): Call {
   return { contractAddress: account, entrypoint: 'cancel_override_recovery', calldata: [] };
 }

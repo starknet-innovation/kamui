@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { CallData, RpcError, RpcProvider, byteArray, hash } from 'starknet';
 import { byteArraysFromFelts, modulusHash, modulusLimbs, parseRegistryEvent } from '../../jwk/modulus';
 import { setLogSink } from '../../log';
+import { JWK_REGISTRY_CLASSES_NOW } from '../../scripts/mainnet-registry-plan';
 import { TEST_JWK, cairoFixture } from '../../test-fixtures';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -526,7 +527,7 @@ describe('registry administration', () => {
   test('a governance decoder failure still delivers the key and class alerts from this pass', async () => {
     const events = [at('WhitelistAdded', [GOOGLE_HASH, '0x1'], ++block), keySet('kid', OTHER_N)];
     const { deps, posts } = watcher(events, { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x');
-    deps.expectedClassHash = '0xbeef';
+    deps.expectedClassHashes = ['0xbeef'];
     deps.knownAudiences = [{ iss: GOOGLE, get aud(): string { throw new Error('audience unavailable'); } }];
     await expect(run(deps, 0)).rejects.toBeInstanceOf(IncompletePassError);
     expect(posts).toHaveLength(1);
@@ -712,7 +713,7 @@ describe('registry administration', () => {
     try {
       // Configured (<CHAIN>_REGISTRY_CLASS_HASH): compared on every pass, state file or not.
       const configured = watcher([], {}, 'https://hooks.test/x');
-      configured.deps.expectedClassHash = CLASS;
+      configured.deps.expectedClassHashes = [CLASS];
       expect(await run(configured.deps)).toMatchObject({ code: 0, result: { classHash: CLASS } });
       classHash = UPGRADED;
       const mismatch = await run(configured.deps);
@@ -744,9 +745,22 @@ describe('registry administration', () => {
         expect(readFileSync(path, 'utf8')).toBe(before);
       }
       // Acknowledged by configuring the new class: the configured value wins over the remembered one.
-      deps.expectedClassHash = UPGRADED;
+      deps.expectedClassHashes = [UPGRADED];
       expect((await stateful(deps, path)).code).toBe(0);
       expect(JSON.parse(readFileSync(path, 'utf8')).registry_class_hash).toBe(UPGRADED);
+    } finally { classHash = CLASS; }
+  });
+
+  test('class hash: with the class before and after an upgrade configured, both pass and any other is an alert', async () => {
+    const [before, after] = JWK_REGISTRY_CLASSES_NOW as [string, string];
+    const { deps } = watcher([], {});
+    Object.assign(deps, watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: `${before},${after}` }), { publishedIssuers: [] });
+    try {
+      for (classHash of [before, after]) expect(await run(deps)).toMatchObject({ code: 0, result: { classHash } });
+      classHash = '0xbeef';
+      const unknown = await run(deps);
+      expect(unknown.code).toBe(1);
+      expect(unknown.result.governance).toMatchObject([{ reason: 'CLASS_HASH_MISMATCH', detail: { class_hash: '0xbeef', expected_class_hash: `${before},${after}` } }]);
     } finally { classHash = CLASS; }
   });
 
@@ -764,7 +778,7 @@ describe('registry administration', () => {
   test('class hash: a read that fails or is not a felt fails the pass, never reports unchanged', async () => {
     for (const read of [async () => { throw new Error('RPC_SOCKET_UNAVAILABLE'); }, async () => 'nope', async () => undefined as unknown as string]) {
       const { deps } = watcher([], {});
-      deps.expectedClassHash = CLASS;
+      deps.expectedClassHashes = [CLASS];
       deps.provider.getClassHashAt = read;
       await expect(run(deps)).rejects.toThrow();
     }
@@ -808,7 +822,7 @@ describe('registry administration', () => {
       const broken = () => { throw new Error('ENTRYPOINT_FAILED'); };
       const { deps, posts } = watcher([at('Upgraded', [UPGRADED], 205)], { [GOOGLE]: [jwk('kid')] }, 'https://hooks.test/x', broken);
       deps.publishedIssuers = [GOOGLE];
-      deps.expectedClassHash = CLASS;
+      deps.expectedClassHashes = [CLASS];
       classHash = UPGRADED;
       const failure = await watchOnce(deps, 200).catch((e) => e);
       expect(failure).toBeInstanceOf(IncompletePassError);
@@ -825,7 +839,7 @@ describe('registry administration', () => {
 
       // The event read failing does not hide the class-hash alert either.
       const blind = watcher([], {}, 'https://hooks.test/x');
-      blind.deps.expectedClassHash = CLASS;
+      blind.deps.expectedClassHashes = [CLASS];
       blind.deps.provider.getEvents = async () => { throw new Error('RPC_SOCKET_UNAVAILABLE'); };
       await expect(watchOnce(blind.deps)).rejects.toBeInstanceOf(IncompletePassError);
       expect(blind.posts).toHaveLength(1);
@@ -897,18 +911,76 @@ describe('Apple in the published-key baseline', () => {
   });
 
   test('configuration: defaults, the per-chain class hash, known audiences, and refused values', () => {
-    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE], expectedClassHash: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, headLagBlocks: 10 });
+    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE, 'https://discord.com'], expectedClassHashes: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, headLagBlocks: 10 });
     expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '0' }).headLagBlocks).toBe(0);
     expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '25' }).headLagBlocks).toBe(25);
     for (const bad of ['-1', '1.5', 'ten', '1001']) expect(() => watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: bad })).toThrow('WATCHER_CONFIG_INVALID');
     // Mainnet has no remembered-hash fallback: the class the registry must have is configuration.
     expect(() => watcherConfig('SN_MAIN', {})).toThrow('WATCHER_CLASS_HASH_REQUIRED');
     expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '', SN_SEPOLIA_REGISTRY_CLASS_HASH: '0x1' })).toThrow('WATCHER_CLASS_HASH_REQUIRED');
-    expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '0x1' }).expectedClassHash).toBe('0x1');
+    expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '0x1' }).expectedClassHashes).toEqual(['0x1']);
     expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: '0x00Ab', SN_SEPOLIA_REGISTRY_CLASS_HASH: '0x1', AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g-1, g-2', AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a-1' }))
-      .toMatchObject({ expectedClassHash: '0xab', knownAudiences: [{ iss: GOOGLE, aud: 'g-1' }, { iss: GOOGLE, aud: 'g-2' }, { iss: APPLE, aud: 'a-1' }] });
+      .toMatchObject({ expectedClassHashes: ['0xab'], knownAudiences: [{ iss: GOOGLE, aud: 'g-1' }, { iss: GOOGLE, aud: 'g-2' }, { iss: APPLE, aud: 'a-1' }] });
+    // Around an upgrade: the class before and the one after, both reviewed ones.
+    const both = JWK_REGISTRY_CLASSES_NOW.join(',');
+    expect(watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: both }).expectedClassHashes).toEqual([...JWK_REGISTRY_CLASSES_NOW]);
+    expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: `${both},0xbeef` })).toThrow('WATCHER_CLASS_HASH_NOT_REVIEWED');
+    for (const bad of [`${both},`, ',']) expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: bad })).toThrow('WATCHER_CONFIG_INVALID');
     expect(() => watcherConfig('SN_MAIN', { WATCHER_APPLE_KEYS: 'yes' })).toThrow('WATCHER_CONFIG_INVALID');
     expect(() => watcherConfig('SN_MAIN', { SN_MAIN_REGISTRY_CLASS_HASH: 'abc' })).toThrow('WATCHER_CONFIG_INVALID');
+  });
+});
+
+describe('the list of account upgrades', () => {
+  const LIST = '0x77';
+  const move = (name: string, data: string[]) => ({ keys: [hash.getSelectorFromName(name), '0xa', '0xb'], data, block_number: ++block, transaction_hash: '0x5' });
+  function listWatcher(moves: any[]) {
+    const made = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] }, 'https://hooks.test/x', () => modulusLimbs(TEST_JWK.n).map(String));
+    const registry = made.deps.provider.getEvents.bind(made.deps.provider);
+    made.deps.provider.getEvents = async (filter: any) => (filter.address === LIST ? { events: moves } : registry(filter));
+    Object.assign(made.deps, watcherConfig('SN_SEPOLIA', { SN_SEPOLIA_CLASS_LIST_ADDRESS: '0x0077' }));
+    return made;
+  }
+
+  test('an announced and a withdrawn move alert once each, with both classes and the date', async () => {
+    const before = block;
+    const { deps, posts } = listWatcher([move('MoveAnnounced', ['0x67748580']), move('MoveWithdrawn', [])]);
+    const quiet = setLogSink(() => {});
+    try {
+      const poll = poller(deps, before);
+      await poll();
+      await poll();
+    } finally { setLogSink(quiet); }
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.alerts).toMatchObject([
+      { reason: 'ACCOUNT_MOVE_ANNOUNCED', detail: { from_class: '0xa', to_class: '0xb', ready_at_utc: '2025-01-01T00:00:00.000Z' } },
+      { reason: 'ACCOUNT_MOVE_WITHDRAWN', detail: { from_class: '0xa', to_class: '0xb' } },
+    ]);
+  });
+
+  test('a list that cannot be read, or has no contract, fails the pass; other alerts are still raised', async () => {
+    for (const method of ['getEvents', 'getClassHashAt'] as const) {
+      const { deps, posts } = listWatcher([]);
+      deps.registryAddress = '0x1';
+      const real = (deps.provider[method] as any).bind(deps.provider);
+      (deps.provider as any)[method] = async (first: any, ...rest: any[]) => {
+        if ((first.address ?? first) === LIST) throw new Error('down');
+        return real(first, ...rest);
+      };
+      deps.fetchKeys = async () => [jwk('kid-1', OTHER_N)];
+      await expect(once(deps)).rejects.toThrow('down');
+      expect(posts[0]!.body.alerts.some((alert: any) => alert.reason === 'MODULUS_MISMATCH')).toBe(true);
+    }
+  });
+
+  test('unset, only the registry is read; a malformed address stops the start', async () => {
+    const asked: string[] = [];
+    const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
+    const events = deps.provider.getEvents.bind(deps.provider);
+    deps.provider.getEvents = async (filter: any) => { asked.push(filter.address); return events(filter); };
+    expect((await once(deps)).code).toBe(0);
+    expect(asked).toEqual(['0x1']);
+    expect(() => watcherConfig('SN_SEPOLIA', { SN_SEPOLIA_CLASS_LIST_ADDRESS: 'list' })).toThrow('WATCHER_CONFIG_INVALID');
   });
 });
 

@@ -30,14 +30,15 @@
 // - Fee estimated per transaction; refused above ROTATOR_MAX_FEE_FRI (default 3 STRK, max 5 STRK);
 //   the transaction carries those resource bounds, so it cannot cost more.
 // - Startup refuses OWNER_PRIVATE_KEY, and needs ROTATOR_KMS_KEY_VERSION, ROTATOR_ACCOUNT_ADDRESS,
-//   ROTATOR_REGISTRY_ADDRESS (= the pinned registry), ROTATOR_REGISTRY_CLASS_HASH (= the pinned
-//   class = the class on chain) and ROTATOR_REGISTRY_BLOCK; then checks the KMS key, the account's
+//   ROTATOR_REGISTRY_ADDRESS (= the pinned registry), ROTATOR_REGISTRY_CLASS_HASH (reviewed
+//   classes, one of them the class on chain) and ROTATOR_REGISTRY_BLOCK; then checks the KMS key, the account's
 //   on-chain key, and that the account has KEY_WRITER_ROLE and neither DEFAULT_ADMIN_ROLE nor
 //   REVOKER_ROLE. Class and roles are checked again before every transaction.
 
 import { Account, CallData, byteArray, type Call } from 'starknet';
 import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
-import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, strictEligibleKeys } from '../../jwk/modulus';
+import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, storedKeyHash, strictEligibleKeys } from '../../jwk/modulus';
+import { DISCORD_ISS } from '@kamui/shared/discord';
 import { ISSUERS, fetchJwks, fetchJwksStrict, type IssuerJwks } from '../../jwk/verification';
 import { GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup } from './mainnet';
 import { errorCode, log } from '../../log';
@@ -82,15 +83,15 @@ export type SyncPlan = { add: string[]; replace: string[]; remove: string[] };
 
 /**
  * Kamui (audit finding #2): what to write, from key material and not from key ids.
- * `issuer` is the issuer's current keys; `stored` is what the registry holds for each kid of
- * interest (null: nothing). A kid is replaced only when a limb really differs.
+ * `issuer` is the issuer's current keys, as limbs; `stored` is the hash of what the registry holds
+ * for each kid of interest (null: nothing). A kid is replaced only when the key really differs.
  */
-export function planSync(issuer: Map<string, bigint[]>, stored: Map<string, bigint[] | null>): SyncPlan {
+export function planSync(issuer: Map<string, bigint[]>, stored: Map<string, bigint | null>): SyncPlan {
   const plan: SyncPlan = { add: [], replace: [], remove: [] };
   for (const [kid, limbs] of issuer) {
     const onChain = stored.get(kid) ?? null;
     if (onChain === null) plan.add.push(kid);
-    else if (onChain.length !== limbs.length || onChain.some((limb, i) => limb !== limbs[i])) plan.replace.push(kid);
+    else if (onChain !== modulusHash(limbs)) plan.replace.push(kid);
   }
   for (const [kid, onChain] of stored) {
     if (onChain !== null && !issuer.has(kid)) plan.remove.push(kid);
@@ -119,16 +120,16 @@ const hex = (value: bigint) => '0x' + value.toString(16);
  * Kamui (audit finding #2): upstream compared key ids only, so a different modulus published
  * under an existing kid was never installed and the old key stayed trusted. Now:
  * - the event history only says which kids to look at (it is the only way to list them);
- * - what the registry holds for each kid is read from storage and compared limb by limb;
+ * - what the registry holds for each kid is read from storage and compared by hash;
  * - a kid whose material changed is removed and set again in one transaction. That counts as a
  *   revocation: it cancels every recovery proof in flight and every pending override, for all
- *   users. It happens only when the stored limbs differ, and it is logged at error level.
+ *   users. It happens only when the stored key differs, and it is logged at error level.
  */
 export async function syncOnce(ctx: Ctx, iss: string) {
   const mainnet = ctx.mainnet;
   if (mainnet) assertMainnetPins(ctx, mainnet, iss);
   const { keys, headers } = await (ctx.fetchJwks ?? (mainnet ? (i: string) => fetchJwksStrict(i) : fetchJwks))(iss);
-  const upToDateKeys = mainnet ? strictUpToDateKeys(iss, keys) : filterEligibleKeys(keys);
+  const upToDateKeys = mainnet ? strictUpToDateKeys(iss, keys) : filterEligibleKeys(keys, iss);
   const issuer = ISSUERS.find((i) => i.iss === iss)!.variant;
 
   const history = await latestHistory(ctx, iss);
@@ -138,8 +139,8 @@ export async function syncOnce(ctx: Ctx, iss: string) {
   const kidCalldata = (kid: string) => byteArray.byteArrayFromString(kid);
   const setKey = (kid: string): Call => ({
     contractAddress: ctx.registryContractAddress,
-    entrypoint: 'set_key',
-    calldata: CallData.compile([issuer, kidCalldata(kid), ...upToDateKeys.get(kid)!]),
+    entrypoint: iss === DISCORD_ISS ? 'set_key_4096' : 'set_key',
+    calldata: setKeyCalldata(iss, issuer, kid, upToDateKeys.get(kid)!),
   });
   const removeKey = (kid: string): Call => ({
     contractAddress: ctx.registryContractAddress,
@@ -153,7 +154,7 @@ export async function syncOnce(ctx: Ctx, iss: string) {
     log('error', 'key_material_changed', {
       iss,
       kid,
-      old_hash: hex(modulusHash(stored.get(kid)!)),
+      old_hash: hex(stored.get(kid)!),
       new_hash: hex(modulusHash(upToDateKeys.get(kid)!)),
       note: 'the issuer published different key material under an existing kid; replacing it revokes in-flight recovery proofs and pending overrides for every user',
     });
@@ -168,6 +169,12 @@ export async function syncOnce(ctx: Ctx, iss: string) {
     log(plan.replace.length ? 'error' : 'info', 'registry_updated', { iss, added: plan.add.length, replaced: plan.replace.length, removed: plan.remove.length, tx });
   }
   return extractRefreshDelay(headers);
+}
+
+/** `set_key` takes the 24 limbs as a struct; `set_key_4096` takes the 43 as a span, so a length comes first. */
+function setKeyCalldata(iss: string, issuer: number, kid: string, limbs: bigint[]): string[] {
+  const args = [issuer, byteArray.byteArrayFromString(kid)];
+  return CallData.compile(iss === DISCORD_ISS ? [...args, limbs] : [...args, ...limbs]);
 }
 
 /** Mainnet: Google only, and only the pinned registry. */
@@ -193,14 +200,13 @@ async function latestHistory(ctx: Ctx, iss: string): Promise<Map<string, bigint 
 }
 
 /** What storage holds for each of `kids`; a disagreement with the event history is logged. */
-async function readStored(ctx: Ctx, iss: string, kids: Set<string>, history: Map<string, bigint | null | undefined>): Promise<Map<string, bigint[] | null>> {
-  const stored = new Map<string, bigint[] | null>();
+async function readStored(ctx: Ctx, iss: string, kids: Set<string>, history: Map<string, bigint | null | undefined>): Promise<Map<string, bigint | null>> {
+  const stored = new Map<string, bigint | null>();
   for (const kid of kids) {
-    const onChain = await storedKey(ctx, iss, kid);
-    stored.set(kid, onChain);
+    const fromStorage = await storedKeyHash(ctx, iss, kid);
+    stored.set(kid, fromStorage);
     // Storage is what the accounts read, so storage wins; a disagreement still deserves a look.
     const fromEvents = history.has(kid) ? history.get(kid) : null;
-    const fromStorage = onChain ? modulusHash(onChain) : null;
     // undefined: the contract emitted no hash for that write, so there is nothing to compare.
     if (fromEvents !== undefined && fromEvents !== fromStorage) {
       log('error', 'registry_history_mismatch', { iss, kid, events_hash: fromEvents === null ? 'none' : hex(fromEvents), storage_hash: fromStorage === null ? 'none' : hex(fromStorage) });
@@ -210,12 +216,12 @@ async function readStored(ctx: Ctx, iss: string, kids: Set<string>, history: Map
 }
 
 /** Mainnet: additions only. Replacements and removals are reported, never sent. */
-async function mainnetSync(ctx: Ctx, iss: string, plan: SyncPlan, setKey: (kid: string) => Call, stored: Map<string, bigint[] | null>, upToDateKeys: Map<string, bigint[]>, headers: Headers) {
+async function mainnetSync(ctx: Ctx, iss: string, plan: SyncPlan, setKey: (kid: string) => Call, stored: Map<string, bigint | null>, upToDateKeys: Map<string, bigint[]>, headers: Headers) {
   for (const kid of plan.replace) {
     log('error', 'key_material_changed_not_replaced', {
       iss,
       kid,
-      old_hash: hex(modulusHash(stored.get(kid)!)),
+      old_hash: hex(stored.get(kid)!),
       new_hash: hex(modulusHash(upToDateKeys.get(kid)!)),
       note: 'the issuer publishes different key material under a kid the registry holds; the mainnet rotator never overwrites: the REVOKER_ROLE holder must remove_key, then the rotator sets the new key',
     });
@@ -282,7 +288,8 @@ async function main(): Promise<void> {
   const { chain, confirmed } = await resolveChain(provider);
   exitOnWrongChain(confirmed);
   let ctx: Ctx;
-  let issuers: readonly string[] = ISSUERS.map((i) => i.iss);
+  // Discord needs a registry class with a store for 4096-bit keys: off unless asked for.
+  let issuers: readonly string[] = ISSUERS.map((i) => i.iss).filter((iss) => iss !== DISCORD_ISS || process.env.ROTATOR_DISCORD_KEYS === 'on');
   const pins = keyWriterPins(chain, process.env);
   if (pins) {
     // Nothing is signed before the node is known to be on the configured chain.

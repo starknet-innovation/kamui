@@ -82,3 +82,13 @@ test('an earlier sign-in still being processed does not promise a minute, and a 
   );
   expect(title('JOB_CONFLICT')).toBe('Kamui could not match this request to your sign-in. Sign in again.');
 });
+
+test('a refused account upgrade says why, from the service or from the account', () => {
+  const title = (code: string) => explain(new KamuiServiceError('sponsor', code, 400)).title;
+  expect(title('UPGRADES_DISABLED')).toStartWith('Kamui is not paying for account upgrades');
+  expect(title('UPGRADE_NOT_READY')).toStartWith('The waiting period is not over');
+  expect(title('REVERTED: Upgrade: list delay not met')).toStartWith('The waiting period is not over');
+  expect(title('REVERTED: Upgrade: class not listed')).toBe(
+    'Your account cannot be upgraded to this version. It stays on its current version.',
+  );
+});

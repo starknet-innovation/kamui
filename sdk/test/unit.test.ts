@@ -59,9 +59,9 @@ describe('address', () => {
     const current = accountAddressFromLogin('0x1', claims, NO_PEPPER);
     const legacy = accountAddressFromLogin('0x2', claims, NO_PEPPER);
     const onlyLegacy = { getClassHashAt: async (address: string) => { if (BigInt(address) === BigInt(legacy)) return '0x2'; throw notFound; } };
-    expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, onlyLegacy)).toEqual({ classHash: '0x2', account: legacy });
+    expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, onlyLegacy)).toEqual({ classHash: '0x2', account: legacy, classNow: '0x2' });
     const both = { getClassHashAt: async () => '0x1' };
-    expect(await deployedAccounts(['0x1', '0x2'], claims, NO_PEPPER, both)).toEqual([{ classHash: '0x1', account: current }, { classHash: '0x2', account: legacy }]);
+    expect(await deployedAccounts(['0x1', '0x2'], claims, NO_PEPPER, both)).toEqual([{ classHash: '0x1', account: current, classNow: '0x1' }, { classHash: '0x2', account: legacy, classNow: '0x1' }]);
     const none = { getClassHashAt: async () => { throw notFound; } };
     expect(await findDeployedAccount(['0x1', '0x2'], claims, NO_PEPPER, none)).toBeNull();
     // A read that fails for another reason is not "not deployed": it stops the sign-in instead of

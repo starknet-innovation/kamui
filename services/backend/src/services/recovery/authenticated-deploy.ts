@@ -2,8 +2,8 @@
 import { sameClass } from '@kamui/shared/account-classes';
 import { accountAddress, deployCall, extractIdentity } from '../../social-account';
 import { knownClasses } from './account-class';
-import { verifyJwt } from '../../jwk/verification';
-import { storedKey } from '../../jwk/modulus';
+import { verifyJwt, type Jwk, type Jwt } from '../../jwk/verification';
+import { filterEligibleKeys, modulusHash, storedKeyHash } from '../../jwk/modulus';
 import { HttpError } from '../../http';
 import { HOUR } from '../../limiter';
 import { errorCode } from '../../log';
@@ -12,11 +12,20 @@ import { isDeployed, precheckRecover, type RecoverContext, type RecoverRequest }
 import type { RecoveryJournal } from './jobs';
 import { journaledTransaction, waitForAcceptedTransaction } from './transaction';
 
+/** The registry must hold the very key that signed this token: the proof is checked against it. */
+async function requireRegisteredKey(ctx: RecoverContext, token: Jwt, signingKey: Jwk): Promise<void> {
+  if (!ctx.registryAddress) return;
+  const stored = await storedKeyHash({ provider: ctx.provider, registryContractAddress: ctx.registryAddress }, token.iss, token.kid);
+  const signing = filterEligibleKeys([signingKey], token.iss).get(token.kid);
+  if (stored === null || !signing || stored !== modulusHash(signing)) throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
+}
+
 export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: RecoverContext) {
   if (req.override) throw new HttpError(400, 'OVERRIDE_NOT_SUPPORTED');
   const token = precheckRecover(req, ctx);
+  let signingKey: Jwk;
   try {
-    await verifyJwt(token, await ctx.jwks.keys(token.iss, token.kid));
+    signingKey = await verifyJwt(token, await ctx.jwks.keys(token.iss, token.kid));
   } catch (e) {
     // The token's own faults are the client's: 400 with the verifier's name for it. A JWKS
     // fetch failure already carries its 502; anything else is a server failure.
@@ -40,9 +49,7 @@ export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: Re
     if (ctx.deploysPerHour === 0) throw new HttpError(403, 'DEPLOY_DISABLED');
     // A key the issuer signs with but the registry does not hold yet (a rotation not written yet)
     // verifies here and fails the proof: refuse before paying for the deployment.
-    if (ctx.registryAddress && !(await storedKey({ provider: ctx.provider, registryContractAddress: ctx.registryAddress }, token.iss, token.kid))) {
-      throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
-    }
+    await requireRegisteredKey(ctx, token, signingKey);
     await confirmPepper(req, ctx.pepper);
     if (!(await ctx.limiter.take(`deploy:${ip}`, 3, HOUR))) throw new HttpError(429, 'RATE_LIMITED');
     if (!(await ctx.limiter.take('deploy', ctx.deploysPerHour, HOUR))) throw new HttpError(429, 'DEPLOY_CAP');

@@ -173,6 +173,10 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `SWEEP_FROM_CURRENT_CLASS` | 400 | A sweep from an account that already runs the current class | no |
 | `SWEEP_RECIPIENT` | 400 | A sweep's recipient is not this user's own address under the current class, for an audience this backend serves | no |
 | `SWEEP_RECIPIENT_NOT_DEPLOYED` | 400 | The user's new account is not deployed yet: create it first | no |
+| `UPGRADES_DISABLED` | 403 | `propose_upgrade` or an execution, and the operator lists no class to upgrade to (`KAMUI_UPGRADE_CLASS_HASHES`). `cancel_upgrade` is paid for all the same | no |
+| `UPGRADE_CLASS_NOT_ALLOWED` | 400 | `propose_upgrade` names a class the operator does not list | no |
+| `UPGRADE_NOT_LISTED` | 400 | The move from the class the account runs now to the new one is not on the network's class list | no |
+| `UPGRADE_STATE_UNREADABLE` | 503 | The node answered the account's identity or the class list with something else than expected | no |
 | `WALLET_SESSION_TOO_LONG` | 400 | A session grant whose `valid_until` is more than the operator's maximum lifetime after now (30 days by default, `WALLET_SESSION_MAX_LIFETIME_SECONDS`) | no |
 | `WALLET_SESSION_TOO_MANY_CALLS` | 400 | A session grant whose `max_calls` is above the operator's maximum (10,000 by default, `WALLET_SESSION_MAX_CALLS`) | no |
 | `WALLET_SESSION_FEE_TOO_HIGH` | 400 | A session grant whose `max_fee_per_tx` is above the operator's maximum (5 STRK by default, `WALLET_SESSION_MAX_FEE_FRI`); 0, a paymaster-only session with every transaction sponsored, is always allowed | no |
@@ -187,6 +191,17 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds | no |
 | `WALLET_SUBMISSION_UNCERTAIN` | 502 | The relayer or paymaster answered without a valid hash, or the node failed after the debit | yes |
 | `RPC_ERROR` | 502 | A node failure before the debit | no |
+
+### `/wallet/upgrade/execute`: finishing an account upgrade
+
+The relayer sends `execute_upgrade`, which the account accepts from anyone once the delays are over. The codes of `/wallet/sponsor` apply, without those about a signature, a window or an outside nonce, and these. The account asks the new class for its version only here, not at the proposal, so a class that is no newer Kamui account is `REVERTED: Upgrade: ...` on this route:
+
+| Code | Status | Meaning | Budget |
+|---|---|---|---|
+| `UPGRADE_BAD_REQUEST` | 400 | A malformed `opId`, `newClass` or `data` | no |
+| `UPGRADE_NOT_PENDING` | 409 | The account has no upgrade proposal with this id, or it was executed, was cancelled or has expired | no |
+| `UPGRADE_NOT_READY` | 409 | The proposal's 48 hours or the class list's are not over | no |
+| `FUNDING_ALREADY_DEBITED` | 409 | This proposal's execution was already paid for in this clock hour. Read the account; if it did not go through, try again in the next hour | yes |
 
 ### `/recovery/guardian`: guardian recovery
 

@@ -293,7 +293,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   };
   switch (state.phase) {
     case 'completed':
-      nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account.'), button('Open the account', () => finish(), true));
+      nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account. The keys of lost devices are still owners too: open the account and remove them.'), button('Open the account', () => finish(), true));
       break;
     case 'ended':
       nodes.push(

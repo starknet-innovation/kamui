@@ -12,22 +12,27 @@
 // owner set instead of one key, a pepper, and no proof at all when the device already owns
 // the account. Storing the attempt across the redirect and doing the redirect itself are left
 // to the caller (the keychain).
+import { sha256 } from '@noble/hashes/sha2.js';
 import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { signNewOwner } from './owners.js';
 import { MAX_PEPPER, pepperFileMatchesLogin, type PepperFile } from './pepper.js';
 import { KamuiServiceError, serviceRefusal } from './service-error.js';
 import { KamuiReader } from './reader.js';
+import { toBase64Url } from './signers/encoding.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
-export type LoginProvider = 'google' | 'apple';
+export type LoginProvider = 'google' | 'apple' | 'discord';
+
+const DISCORD_ISS = 'https://discord.com';
 
 const AUTH_URLS: Record<LoginProvider, string> = {
   google: 'https://accounts.google.com/o/oauth2/v2/auth',
   apple: 'https://appleid.apple.com/auth/authorize',
+  discord: `${DISCORD_ISS}/api/oauth2/authorize`,
 };
 
-/** What must survive the redirect to the issuer and back. Holds no secret key. */
+/** What must survive the redirect to the issuer and back. Holds no secret key; `verifier` must stay in this tab. */
 export type LoginAttempt = {
   provider: LoginProvider;
   /** Random value hidden in the nonce; needed again for the pepper and the proof. */
@@ -36,6 +41,8 @@ export type LoginAttempt = {
   nonce: string;
   /** Random value echoed by the issuer, against login CSRF. */
   state: string;
+  /** Discord only: the secret half of the code exchange (PKCE), used once in `exchangeDiscordCode`. */
+  verifier?: string;
 };
 
 /** The nonce the account contract and the pepper service expect in the token. */
@@ -45,10 +52,29 @@ export function loginNonce(devicePublicKey: string, blinding: string): string {
 
 export function beginLogin(provider: LoginProvider, devicePublicKey: string): LoginAttempt {
   const blinding = randomFelt();
-  return { provider, blinding, nonce: loginNonce(devicePublicKey, blinding), state: randomFelt() };
+  const attempt = { provider, blinding, nonce: loginNonce(devicePublicKey, blinding), state: randomFelt() };
+  return provider === 'discord' ? { ...attempt, verifier: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) } : attempt;
 }
 
-/** Where to send the user. The id_token comes back in the URL fragment of `redirectUri`. */
+/** What each issuer is asked for, beyond the client, the redirect, the nonce and the state. */
+function authParams(attempt: LoginAttempt): Record<string, string> {
+  if (attempt.provider === 'google') return { response_type: 'id_token', scope: 'openid', prompt: 'select_account' };
+  // Apple refuses a bare id_token, and any scope forces form_post. Without a scope the token
+  // lands in the fragment like Google's. The code that comes with it is ignored.
+  if (attempt.provider === 'apple') return { response_type: 'code id_token', response_mode: 'fragment' };
+  if (!attempt.verifier) throw new Error('login: the Discord attempt has no verifier');
+  return {
+    response_type: 'code',
+    scope: 'openid',
+    code_challenge_method: 'S256',
+    code_challenge: toBase64Url(sha256(new TextEncoder().encode(attempt.verifier))),
+  };
+}
+
+/**
+ * Where to send the user. Google and Apple answer with the id_token in the URL fragment of
+ * `redirectUri` (`parseLoginRedirect`), Discord with a code in its query (`exchangeDiscordCode`).
+ */
 export function authUrl(attempt: LoginAttempt, clientId: string, redirectUri: string): string {
   const url = new URL(AUTH_URLS[attempt.provider]);
   url.search = new URLSearchParams({
@@ -56,11 +82,7 @@ export function authUrl(attempt: LoginAttempt, clientId: string, redirectUri: st
     redirect_uri: redirectUri,
     nonce: attempt.nonce,
     state: attempt.state,
-    ...(attempt.provider === 'google'
-      ? { response_type: 'id_token', scope: 'openid', prompt: 'select_account' }
-      // Apple refuses a bare id_token, and any scope forces form_post. Without a scope the token
-      // lands in the fragment like Google's. The code that comes with it is ignored.
-      : { response_type: 'code id_token', response_mode: 'fragment' }),
+    ...authParams(attempt),
   }).toString();
   return url.toString();
 }
@@ -83,6 +105,8 @@ export function decodeIdToken(idToken: string): IdTokenClaims {
   } catch {
     throw new Error('login: the id_token payload cannot be read');
   }
+  // Discord names its audience in a list. The account contract takes it only with one entry.
+  if (payload?.iss === DISCORD_ISS) payload.aud = Array.isArray(payload.aud) && payload.aud.length === 1 ? payload.aud[0] : undefined;
   for (const field of ['iss', 'aud', 'sub', 'nonce'] as const) {
     if (typeof payload[field] !== 'string' || payload[field] === '') throw new Error(`login: the id_token has no ${field}`);
   }
@@ -101,6 +125,7 @@ export function parseLoginRedirect(
   fragment: string,
   attempt: LoginAttempt,
 ): { idToken: string; claims: IdTokenClaims } | null {
+  if (attempt.provider === 'discord') throw new Error('login: a Discord sign-in answers with a code');
   const params = new URLSearchParams(fragment.replace(/^#/, ''));
   if (!params.has('id_token') && !params.has('error')) return null;
   if (params.has('error')) throw new Error(`login: ${attempt.provider} answered ${params.get('error')}`);
@@ -109,6 +134,59 @@ export function parseLoginRedirect(
   const claims = decodeIdToken(idToken);
   if (claims.nonce !== attempt.nonce) throw new Error('login: the token was issued for another nonce');
   return { idToken, claims };
+}
+
+/** How long Discord has to answer the code exchange. */
+const DISCORD_EXCHANGE_MS = 15_000;
+
+/**
+ * Reads Discord's answer from the redirect URL's query (`?code=...&state=...&iss=...`) and trades the
+ * code for the id_token, directly with Discord. Returns null when the query is not a login answer.
+ * A code works once, and only with the attempt's verifier: take the attempt and the query out of
+ * the tab before calling this.
+ */
+export async function exchangeDiscordCode(
+  query: string,
+  attempt: LoginAttempt,
+  clientId: string,
+  redirectUri: string,
+  send: (url: string, init: RequestInit) => Promise<Response> = fetch,
+): Promise<{ idToken: string; claims: IdTokenClaims } | null> {
+  if (attempt.provider !== 'discord' || !attempt.verifier) throw new Error('login: this sign-in was not started with Discord');
+  const params = new URLSearchParams(query);
+  if (!params.has('code') && !params.has('error')) return null;
+  if (new Set(params.keys()).size !== [...params.keys()].length) throw new Error('login: Discord answered with a repeated field');
+  if (params.get('state') !== attempt.state) throw new Error('login: state mismatch');
+  if (params.has('error')) throw new Error(`login: discord answered ${params.get('error')}`);
+  if (params.get('iss') !== DISCORD_ISS) throw new Error('login: the answer does not name Discord');
+  let body: { id_token?: unknown };
+  try {
+    const answer = await send(`${DISCORD_ISS}/api/oauth2/token`, {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(DISCORD_EXCHANGE_MS),
+      body: new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code: params.get('code')!,
+        code_verifier: attempt.verifier,
+        grant_type: 'authorization_code',
+      }),
+    });
+    if (!answer.ok) throw new Error();
+    body = await answer.json() as { id_token?: unknown };
+  } catch {
+    // The cause can quote the request; the code and the verifier must reach no log or page.
+    throw new Error('login: discord answered no token');
+  }
+  if (typeof body?.id_token !== 'string') throw new Error('login: Discord sent no id_token');
+  const claims = decodeIdToken(body.id_token);
+  if (claims.iss !== DISCORD_ISS || claims.aud !== clientId) throw new Error('login: the id_token is for another service');
+  if (claims.nonce !== attempt.nonce) throw new Error('login: the token was issued for another nonce');
+  return { idToken: body.id_token, claims };
 }
 
 /** 'kamui.pepper.v1' as a short string: separates this signature from any other use of the key. */
@@ -367,6 +445,8 @@ export type LoginResult = {
 
 /** How long `completeLogin` waits for the recovery transaction to be accepted (5 minutes). */
 export const DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS = 5 * 60_000;
+/** How often the owner set is read after a confirmed recovery before the login fails. */
+const OWNER_READS = 10;
 
 /**
  * Step 5: makes this device an owner of the user's account, if it is not one already.
@@ -385,12 +465,15 @@ export async function completeLogin(args: {
   provider: ProviderInterface;
   backend: RecoverBackend;
   chainId: string;
+  /** The class the account is deployed with (its class at birth), which gives its address. */
   classHash: string;
   idToken: string;
   attempt: LoginAttempt;
   device: KeyPair;
   pepper: Pepper;
   confirmTimeoutMs?: number;
+  /** Pause between those reads. */
+  ownerReadIntervalMs?: number;
 }): Promise<LoginResult> {
   const confirmTimeoutMs = args.confirmTimeoutMs ?? DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS;
   if (!Number.isFinite(confirmTimeoutMs) || confirmTimeoutMs <= 0) throw new Error('login: confirmTimeoutMs must be a positive number');
@@ -440,7 +523,14 @@ export async function completeLogin(args: {
     () => args.provider.waitForTransaction(transaction_hash),
     () => new Error(`login: the recovery transaction ${transaction_hash} was sent but not confirmed within ${Math.round(confirmTimeoutMs / 1000)} s; it may still land, sign in again later`),
   );
-  if (!(await reader.isOwner(args.device.publicKey))) {
+  // A public RPC has several nodes, and the one that answers next may be a block or two behind the
+  // one that gave the receipt.
+  let owner = await reader.isOwner(args.device.publicKey);
+  for (let read = 1; !owner && read < OWNER_READS; read++) {
+    await new Promise((resolve) => setTimeout(resolve, args.ownerReadIntervalMs ?? 2000));
+    owner = await reader.isOwner(args.device.publicKey);
+  }
+  if (!owner) {
     throw new Error('login: the recovery was sent but this device is not an owner of the account');
   }
   return { ...result, status: 'added', existed, transactionHash: transaction_hash };

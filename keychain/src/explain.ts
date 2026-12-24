@@ -28,6 +28,7 @@ export const short = (felt: string) => (felt.length > 20 ? `${felt.slice(0, 10)}
 
 const TRY_LATER = 'Try again in a few minutes.';
 const SERVICE_SILENT = 'Kamui\'s service did not answer. The request may or may not have been sent: wait a moment, reload the page and check before trying again.';
+const UPGRADE_REFUSED = 'Your account cannot be upgraded to this version. It stays on its current version.';
 const SIGNATURE_REFUSED = 'Your account did not accept this device\'s signature. If you changed your account from another device, reload this page and try again; otherwise sign in again.';
 const ALREADY_SENT = 'This request was already sent once. Reload the page to see whether it went through before trying again.';
 const CANNOT_READ = 'Kamui\'s service could not read what this page sent. Reload the page and try again.';
@@ -90,6 +91,14 @@ const CODES: Record<string, string> = {
   SWEEP_RECIPIENT: 'Kamui pays for moving funds only to your own new account, and this transaction sent them somewhere else. Nothing was sent.',
   SWEEP_RECIPIENT_NOT_DEPLOYED: 'Your new account does not exist on Starknet yet, so nothing can be moved to it. Create it first, then try again.',
   LEGACY_CLASS_NOT_DEPLOYABLE: 'This account runs an older version of Kamui, and accounts of that version are no longer created. Sign in to the account you already have, or create one on the current version.',
+  // Upgrading the account, paid by Kamui.
+  UPGRADES_DISABLED: 'Kamui is not paying for account upgrades on this network right now. Nothing was sent.',
+  UPGRADE_CLASS_NOT_ALLOWED: UPGRADE_REFUSED,
+  UPGRADE_NOT_LISTED: UPGRADE_REFUSED,
+  UPGRADE_BAD_REQUEST: CANNOT_READ,
+  UPGRADE_NOT_PENDING: 'This upgrade is no longer open. Reload the page.',
+  UPGRADE_NOT_READY: 'The waiting period is not over on Starknet yet. Try again in a few minutes.',
+  UPGRADE_STATE_UNREADABLE: `Kamui could not read your account on Starknet. Nothing was sent. ${TRY_LATER}`,
   // Sign-in and adding a device.
   TOKEN_EXPIRED: 'Your sign-in took too long and has expired. Sign in again.',
   TOKEN_TOO_OLD: 'Your sign-in is too old to use. Sign in again.',
@@ -140,6 +149,8 @@ const REVERTS: [RegExp, string][] = [
   [/Guardians: full/, 'Your account already has as many guardians as it can hold. Remove one first.'],
   [/Owners: not an owner/, 'That key is no longer an owner of your account. Reload the page.'],
   [/Guardians: too soon/, 'A recovery of this account was started less than 12 hours ago. Wait before starting another.'],
+  [/Guardians: last one waits 48h/, 'This is your last guardian, so removing it takes 48 hours from when you proposed it. Try again then.'],
+  [/Guardians: older than a change/, 'Your guardians changed since this was proposed, so it can no longer be completed. Propose it again.'],
   [/Guardians: not ready|Ops: timelock not met/, 'The waiting period is not over on Starknet yet. Try again in a few minutes.'],
   [/Guardians: state changed|Ops: owners changed/, 'Your account changed since this was proposed, so it can no longer be completed. Propose it again.'],
   [/Guardians: recovery pending/, 'A recovery of this account is already in flight.'],
@@ -151,6 +162,8 @@ const REVERTS: [RegExp, string][] = [
   [/Ops: expired/, 'This proposal expired before it was completed. Propose it again.'],
   [/Ops: (already executed|cancelled|unknown op|wrong kind|payload mismatch)/, 'This proposal is no longer open. Reload the page.'],
   [/Ops: already pending/, 'This change is already proposed. Reload the page.'],
+  [/Upgrade: list delay not met/, 'The waiting period is not over on Starknet yet. Try again in a few minutes.'],
+  [/Upgrade: /, UPGRADE_REFUSED],
   [/Spending: /, 'Your account refused this because it goes past a spending limit.'],
   [/Session: /, 'Your account refused this change to a session.'],
 ];
@@ -242,7 +255,7 @@ function proverSentence(text: string): Explained {
   if (/owners changed/.test(text)) return sentence('Your account changed while this device was being added. Start a fresh sign-in.', raw);
   if (/account mismatch|another network/.test(text)) return sentence('This sign-in does not match the account Kamui expected. Reload the page and sign in again.', raw);
   if (/no proving profile|no pinned profile|incompatible proof profile/.test(text)) return sentence(`This site cannot verify sign-ins for this network. ${OUT_OF_DATE}`, raw);
-  if (/unsupported login token|invalid registered RSA key/.test(text)) return sentence('Kamui cannot verify sign-ins from this account provider right now. Try again later.', raw);
+  if (/unsupported login token|invalid registered RSA key|signing key could not be read/.test(text)) return sentence('Kamui cannot verify sign-ins from this account provider right now. Try again later.', raw);
   return sentence('Kamui could not verify your sign-in in this browser. Start a fresh sign-in; if it happens again, use desktop Chrome with enough free memory.', raw);
 }
 

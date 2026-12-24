@@ -1,8 +1,9 @@
 // Guardians, from the account page: who can recover the account together, the threshold, the
 // proposals in flight and the recovery in flight. Guardians never sign transactions; a change to
-// the set is a 48-hour proposal (24 to remove) and a recovery is a 7-day delay any owner cancels.
+// the set is a 48-hour proposal (24 to remove, unless it is the last one) and a recovery is a 7-day delay any owner cancels.
 // The device signed in here sends every change through wallet sponsorship.
 import {
+  GUARDIAN_ADD_TIMELOCK_SECONDS,
   GUARDIAN_RECOVERY_DELAY_SECONDS,
   KamuiReader,
   MAX_GUARDIANS,
@@ -11,7 +12,6 @@ import {
   executeAddGuardianCall,
   executeGuardianThresholdCall,
   executeRemoveGuardianCall,
-  guardianOpPayload,
   ownerKindName,
   proposeAddGuardianCall,
   proposeGuardianThresholdCall,
@@ -33,7 +33,7 @@ export type GuardianState = {
   threshold: number;
   recovery: PendingGuardianRecovery;
   /** Proposals in flight for this page's actions, with whether their timelock has passed. */
-  pending: { kind: 'add' | 'remove' | 'threshold'; label: string; opId: string; op: PendingOp; ready: boolean; execute: Call }[];
+  pending: { kind: 'add' | 'remove' | 'threshold'; label: string; opId: string; op: PendingOp; readyAt: number; ready: boolean; /** The proposed threshold, for that kind. */ threshold?: number; /** The threshold must be lowered to this first. */ needsThreshold?: number; execute: Call }[];
 };
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -48,6 +48,16 @@ export const totalWeight = (guardians: GuardianRecord[]) => guardians.reduce((su
 export const everyWeightOne = (guardians: GuardianRecord[]) => guardians.every((g) => g.weight === 1);
 
 /**
+ * The threshold must stay within reach: the account refuses a removal that would leave less weight
+ * than it. Returns what it must be lowered to before `g` can go, or undefined when it can go now.
+ * The last guardian can always go, and takes the threshold along.
+ */
+export function thresholdBeforeRemoval(guardians: GuardianRecord[], threshold: number, g: GuardianRecord): number | undefined {
+  const left = totalWeight(guardians) - g.weight;
+  return guardians.length > 1 && threshold > left ? left : undefined;
+}
+
+/**
  * Everything the Guardians section shows, in four reads plus the live proposals for the obvious
  * changes. Each proposal is found through the account's own pointer to the live op for that
  * change (`liveOpFor`), so it is found whatever the account's proposal count has reached.
@@ -56,24 +66,24 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
   const [guardians, threshold, recovery] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);
   const pending: GuardianState['pending'] = [];
   for (const c of candidates) {
-    const op = guardianOpPayload({ add: { kind: c.kind, pubkey: c.pubkey, weight: 1 } });
-    const found = await reader.liveOpFor(op.kind, op.payload);
-    if (found) pending.push({ kind: 'add', label: c.label, ...found, ready: found.op.validAfter <= now(), execute: executeAddGuardianCall(account, found.opId, c.kind, c.pubkey, 1) });
+    const found = await reader.liveGuardianOp({ add: { kind: c.kind, pubkey: c.pubkey, weight: 1 } });
+    if (found) pending.push({ kind: 'add', label: c.label, ...found, readyAt: found.op.validAfter, ready: found.op.validAfter <= now(), execute: executeAddGuardianCall(account, found.opId, c.kind, c.pubkey, 1) });
   }
   for (const g of guardians) {
-    const op = guardianOpPayload({ remove: { guardianId: g.id, kind: g.kind, pubkey: g.pubkey } });
-    const found = await reader.liveOpFor(op.kind, op.payload);
-    if (found) pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, ready: found.op.validAfter <= now(), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
+    const found = await reader.liveGuardianOp({ remove: { guardianId: g.id, kind: g.kind, pubkey: g.pubkey } });
+    if (!found) continue;
+    // The last guardian leaves 48 hours after the proposal, also when it became the last one since.
+    const readyAt = guardians.length === 1 ? Math.max(found.op.validAfter, found.op.proposedAt + GUARDIAN_ADD_TIMELOCK_SECONDS) : found.op.validAfter;
+    pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, readyAt, ready: readyAt <= now(), needsThreshold: thresholdBeforeRemoval(guardians, threshold, g), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
   }
   // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
   // summed weight; with every guardian at weight 1 that is the number who must approve.
   const total = totalWeight(guardians);
   const counted = everyWeightOne(guardians);
   for (let t = 1; t <= Math.max(1, guardians.length); t++) {
-    const op = guardianOpPayload({ threshold: t });
-    const found = await reader.liveOpFor(op.kind, op.payload);
+    const found = await reader.liveGuardianOp({ threshold: t });
     const label = counted ? `${t} of ${guardians.length} to recover` : `a total weight of ${t} of ${total} to recover`;
-    if (found) pending.push({ kind: 'threshold', label, ...found, ready: found.op.validAfter <= now(), execute: executeGuardianThresholdCall(account, found.opId, t) });
+    if (found) pending.push({ kind: 'threshold', label, ...found, readyAt: found.op.validAfter, ready: found.op.validAfter <= now(), threshold: t, execute: executeGuardianThresholdCall(account, found.opId, t) });
   }
   return { guardians, threshold, recovery, pending };
 }

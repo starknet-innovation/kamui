@@ -1,8 +1,12 @@
 // The KamuiAccount classes a deployment serves. New accounts deploy with the current class;
 // accounts deployed with a legacy class keep signing in and managing themselves, and can move
-// their funds to the current class's address (docs/guide/account-classes.md). A KamuiAccount
-// cannot change its class (PLAN.md, decision D1: the address commits to the class hash), so a
-// class change is a new address per user, never an upgrade in place.
+// their funds to the current class's address (docs/guide/account-classes.md).
+//
+// An account has two classes. Its class at birth is the one it was deployed with: the address
+// commits to it, for ever. Its class now is the one the chain reports. They are the same for an
+// account that was never upgraded, and always for one of the first classes, which cannot be.
+// Derive an address with the class at birth; decide what an account can do, which registry it
+// trusts and whether it is legacy with the class now.
 //
 // Shared by keychain and services/backend via @kamui/shared/account-classes. The current class
 // is KAMUI_ACCOUNT_CLASS_HASH or <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH (the generic name wins, as
@@ -90,4 +94,21 @@ export function sweepTokens(chain: string, vars: Record<string, string | undefin
   const out = [STRK_TOKEN, ETH_TOKEN];
   for (const token of parseClassList(vars[name], name)) if (!isKnownClass(token, out)) out.push(token);
   return out;
+}
+
+/**
+ * The classes the API pays to upgrade accounts to: KAMUI_UPGRADE_CLASS_HASHES or
+ * <CHAIN>_KAMUI_UPGRADE_CLASS_HASHES, comma separated. None, the default, leaves only cancellations paid for.
+ * Each must be a class the deployment serves: it would refuse the account after the upgrade.
+ */
+export function upgradeTargets(
+  chain: string,
+  vars: Record<string, string | undefined>,
+  classes: Pick<AccountClasses, 'known'>,
+): string[] {
+  const generic = 'KAMUI_UPGRADE_CLASS_HASHES';
+  const name = vars[generic] !== undefined ? generic : `${chain}_${generic}`;
+  const targets = parseClassList(vars[name], name);
+  if (!targets.every((target) => isKnownClass(target, classes.known))) throw new Error('UPGRADE_CLASS_NOT_SERVED');
+  return targets;
 }

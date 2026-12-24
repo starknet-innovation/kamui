@@ -24,7 +24,7 @@ import { CallData, byteArray, hash, json, type Call } from 'starknet';
 import { filterEligibleKeys, modulusHash, storedKey } from '../jwk/modulus';
 import { fetchJwks } from '../jwk/verification';
 import {
-  ADMIN_SALT, DEFAULT_ADMIN_ROLE, EXECUTOR_SALT, GOOGLE_ISS, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE,
+  ADMIN_SALT, DEFAULT_ADMIN_ROLE, EXECUTOR_SALT, GOOGLE_ISS, GOOGLE_RECOVERY_AUD, JWK_REGISTRY_CLASSES_NOW, JWK_REGISTRY_DEPLOYED_CLASS, KEY_WRITER_ROLE,
   KMS_K1_ADMIN_CLASS, PREVIOUS_JWK_REGISTRY_CLASS, REGISTRY_SALT, REVOKER_ROLE, SEPOLIA_REHEARSAL_GOOGLE_AUD, SN_MAIN_CHAIN_ID,
   SN_SEPOLIA_CHAIN_ID, STRK_TOKEN, UDC_ADDRESS,
   assertReadOnlyMethod, boundsFromEstimate, c1Plan, declareRefusal, executeCalldata, governanceHandoffCalls, initializeCall, invokeV3Hash,
@@ -220,13 +220,13 @@ const built = {
   admin: await classHashes('KmsK1Admin'),
   executor: await classHashes('ProverExecutor'),
 };
-const toolchainMatches = BigInt(built.registry.classHash) === BigInt(JWK_REGISTRY_CLASS) && BigInt(built.admin.classHash) === BigInt(KMS_K1_ADMIN_CLASS);
+const toolchainMatches = BigInt(built.registry.classHash) === BigInt(JWK_REGISTRY_DEPLOYED_CLASS) && BigInt(built.admin.classHash) === BigInt(KMS_K1_ADMIN_CLASS);
 
 // ---------- addresses ----------
 
 const adminDeploy = udcDeploy(KMS_K1_ADMIN_CLASS, ADMIN_SALT, kmsAdminConstructorCalldata(publicKey));
 const admin = adminDeploy.address;
-const registryDeploy = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [admin]);
+const registryDeploy = udcDeploy(JWK_REGISTRY_DEPLOYED_CLASS, REGISTRY_SALT, [admin]);
 const registry = registryDeploy.address;
 const executorDeploy = udcDeploy(built.executor.classHash, EXECUTOR_SALT, []);
 const pinned = mainnetRegistryConstant(await Bun.file(`${CONTRACTS}/src/social/component.cairo`).text());
@@ -239,10 +239,14 @@ const state = {
   registryDeployed: await classAt(registry),
   executorDeployed: await classAt(executorDeploy.address),
   adminClassDeclared: await declared(KMS_K1_ADMIN_CLASS),
-  registryClassDeclared: await declared(JWK_REGISTRY_CLASS),
+  registryClassDeclared: await declared(JWK_REGISTRY_DEPLOYED_CLASS),
   accountClassDeclared: await declared(built.account.classHash),
   executorClassDeclared: await declared(built.executor.classHash),
 };
+if (state.registryDeployed && !JWK_REGISTRY_CLASSES_NOW.some((known) => BigInt(known) === BigInt(state.registryDeployed!))) {
+  console.error(`REGISTRY_CLASS_UNKNOWN: the registry runs class ${state.registryDeployed}, which is not one of the reviewed classes (${JWK_REGISTRY_CLASSES_NOW.join(', ')}). Find the upgrade before planning anything.`);
+  process.exit(1);
+}
 // The built KamuiAccount must carry the registry this plan deploys, compiled in as a constant: the
 // check reads the artifact D would declare, not the source (a stale or Sepolia build, or a source
 // edit after the last build, fails it).
@@ -505,7 +509,7 @@ if (NETWORK === 'mainnet') console.log(`  component.cairo mainnet pin ${pinned} 
 console.log(`  built KamuiAccount artifact ${out.addresses.builtAccountPinsRegistry ? 'carries this registry' : `DOES NOT carry this registry: rebuild for ${NETWORK === 'mainnet' ? 'mainnet' : 'the rehearsal'} (D refused)`}`);
 console.log(`ProverExecutor  ${executorDeploy.address}  (${state.executorDeployed ? 'DEPLOYED' : 'not deployed'}; class ${state.executorClassDeclared ? 'declared' : 'not declared'})`);
 console.log(`KamuiAccount    ${built.account.classHash}  (${state.accountClassDeclared ? 'declared' : 'not declared'}), compiled ${built.account.compiledClassHash}`);
-console.log(`JwkRegistry class ${JWK_REGISTRY_CLASS}  (${state.registryClassDeclared ? 'declared' : 'not declared: B0'})`);
+console.log(`JwkRegistry class at deployment ${JWK_REGISTRY_DEPLOYED_CLASS}  (${state.registryClassDeclared ? 'declared' : 'not declared: B0'})`);
 console.log(`The build produces the planned JwkRegistry class and the declared KmsK1Admin class: ${toolchainMatches}`);
 if (pending) console.log(`Pending on the registry: upgrade ${pending.upgrade ? `${pending.upgrade.value}, ready at ${new Date(pending.upgrade.readyAt * 1000).toISOString()}` : 'none'}; key writer ${pending.keyWriter ? `${pending.keyWriter.value}, ready at ${new Date(pending.keyWriter.readyAt * 1000).toISOString()}` : 'none'}; revoker removal ${pending.revokerRemoval ? `${pending.revokerRemoval.value}, ready at ${new Date(pending.revokerRemoval.readyAt * 1000).toISOString()}` : 'none'}${pendingNames.length ? ' (NOT EXPECTED by this plan: find out who proposed it; the admin can cancel any of them, a revoker the upgrade or the key writer)' : ''}`);
 if (adminRoles) console.log(`KMS admin roles on the registry: DEFAULT_ADMIN ${adminRoles.defaultAdmin}, REVOKER ${adminRoles.revoker}, KEY_WRITER ${adminRoles.keyWriter}${c2Done ? ' (handoff done)' : ' (handoff C2 pending)'}`);

@@ -11,7 +11,15 @@ import { proveJwtReads, type StorageReads } from './src/proving-reads';
 const hex = (v: bigint | number | string) => `0x${BigInt(v).toString(16)}`;
 const name = (text: string) => hex(hash.starknetKeccak(text));
 const [EXECUTOR, ACCOUNT, REGISTRY, BLOCK] = ['0xe0', '0xa0', '0xb0', '0xb10c'];
-const LOGIN = { account: ACCOUNT, registry: REGISTRY, iss: 'https://accounts.google.com', kid: 'test-kid' };
+/** Sepolia, the hosted class: its storage names have no prefix. */
+const FIRST_CLASS = '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8';
+const LOGIN = {
+  account: ACCOUNT,
+  classHash: FIRST_CLASS,
+  registry: REGISTRY,
+  iss: 'https://accounts.google.com',
+  kid: 'test-kid',
+};
 const SECRET = '0x5ec4e7';
 const REQUEST = { captured_chain_id: '0x1', transaction: { sender_address: EXECUTOR, calldata: [SECRET] } };
 
@@ -271,5 +279,28 @@ describe('the slots prove_jwt reads', () => {
       (login) => proveJwtReads(login)[0]!.keys[0],
     );
     expect(new Set(bases).size).toBe(3);
+  });
+  test('for the next class are the ones its source reads: a field read there and not listed here fails', async () => {
+    const contracts = `${import.meta.dir}/../contracts`;
+    const classes = (await Bun.file(`${contracts}/next-account-classes.txt`).text()).trim().split('\n');
+    const source = await Bun.file(`${contracts}/src/social/component.cairo`).text();
+    const start = source.lastIndexOf('fn prove_jwt(');
+    const body = source.slice(start, source.indexOf('fn recover(', start));
+    const fields = [...body.matchAll(/self\.(\w+)\.read\(\)/g)].map((m) => m[1]!);
+    expect(fields).toContain('Social_identity');
+    for (const classHash of classes) {
+      const keys = proveJwtReads({ ...LOGIN, classHash })[1]!.keys;
+      // The original application is read only for a token of another one.
+      const listed = [...fields.filter((field) => field !== 'Social_original_aud'), 'Owners_anchor'].map(name);
+      expect(keys.toSorted()).toEqual(listed.toSorted());
+    }
+  });
+  test('for a Discord token are the one hash of its key, in the map the registry keeps them in', async () => {
+    const login = { ...LOGIN, iss: 'https://discord.com' };
+    const [discord] = proveJwtReads(login) as [StorageReads];
+    expect(discord.keys).toHaveLength(1);
+    const registry = await Bun.file(`${import.meta.dir}/../contracts/src/jwt/registry.cairo`).text();
+    expect(registry).toContain('keys_4096: Map<(felt252, felt252), felt252>,');
+    expect(discord.keys[0]).not.toBe(proveJwtReads(LOGIN)[0]!.keys[0]);
   });
 });

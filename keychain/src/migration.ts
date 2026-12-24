@@ -36,12 +36,18 @@ const STAYS = 'Passkeys, guardians and sessions stay with the account they were 
 /**
  * The "Move to your new Kamui account" part of the account page: for an account on a legacy
  * class, the three steps with the first one to take; for the new account of a move in progress,
- * what is done and the funds still to move. Nothing for everyone else.
+ * what is done and the funds still to move. Nothing for everyone else, nor for an account whose
+ * class can be upgraded in place (`upgradeable`, src/upgrades.ts): it keeps its address.
  */
-export async function movingSection(page: HomeAccount, resume: Resume, protectDone: boolean): Promise<Node[]> {
+export async function movingSection(
+  page: HomeAccount,
+  resume: Resume,
+  protectDone: boolean,
+  upgradeable: boolean,
+): Promise<Node[]> {
   const { record } = page;
   if (record.movingFrom) return newAccountSteps(record, resume, protectDone);
-  if (isLegacyClass(record.classHash)) return legacyAccountSteps(record, resume);
+  if (isLegacyClass(record.classHash) && !upgradeable) return legacyAccountSteps(record, resume);
   return [];
 }
 
@@ -63,7 +69,11 @@ function legacyAccountSteps(record: AccountRecord, resume: Resume): Node[] {
     );
   } else {
     const start = (via: LoginProvider) => async () => {
-      await startMovingLogin(via, { account: record.account, classHash: record.classHash }, resume);
+      await startMovingLogin(
+        via,
+        { account: record.account, classHash: record.classAtBirth ?? record.classHash },
+        resume,
+      );
     };
     const actions = el('p');
     actions.append(button('Continue with Google', start('google'), true));

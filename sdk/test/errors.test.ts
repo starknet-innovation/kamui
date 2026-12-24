@@ -185,6 +185,10 @@ describe('describeSponsorError', () => {
     for (const match of app.matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1]!);
     expect(codes.size).toBeGreaterThan(25);
     for (const expected of ['REVERTED', 'SIGNED_FEE_BOUNDS_REQUIRED', 'RELAYER_BUSY', 'RELAYER_UNFUNDED', 'RELAYER_VALIDATION_FAILED', 'RATE_LIMITED', 'RPC_ERROR', 'UPSTREAM_UNAVAILABLE', 'FUNDING_CAP', 'PAYMASTER_SUBMISSION_UNCERTAIN']) expect(codes.has(expected)).toBe(true);
+    // Account upgrades, which the keychain sends to the wallet routes.
+    const upgrades = readFileSync(join(backend, 'services/recovery/upgrade.ts'), 'utf8');
+    for (const match of upgrades.matchAll(/HttpError\(\d{3}, *'([A-Z][A-Z0-9_]*)/g)) codes.add(match[1]!);
+    expect(codes.has('UPGRADE_NOT_READY')).toBe(true);
     const missing = [...codes].filter((code) => !(code in SPONSOR_ERRORS));
     expect(missing).toEqual([]);
   });

@@ -34,7 +34,7 @@ export function proposeAddGuardianCall(account: string, kind: string, pubkey: re
 export function executeAddGuardianCall(account: string, opId: string, kind: string, pubkey: readonly string[], weight: number): Call {
   return { contractAddress: account, entrypoint: 'execute_add_guardian', calldata: [toHex(opId), toHex(kind), ...span(pubkey), toHex(weight)] };
 }
-/** `propose_remove_guardian(id)`, by the account; 24 hours. */
+/** `propose_remove_guardian(id)`, by the account; 24 hours, or 48 for the last guardian. */
 export function proposeRemoveGuardianCall(account: string, guardianId: number): Call {
   return { contractAddress: account, entrypoint: 'propose_remove_guardian', calldata: [toHex(guardianId)] };
 }

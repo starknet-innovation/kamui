@@ -1,3 +1,4 @@
+import { DISCORD_CERTS, DISCORD_ISS, discordModulus, tokenAudience } from '@kamui/shared/discord';
 import { HttpError } from '../http';
 import { metrics } from '../metrics';
 import { fetchWithTimeout, type Fetch } from '../net';
@@ -7,6 +8,8 @@ import { readLimitedJson } from '../kms/gcp-kms';
 export const ISSUERS = [
   { iss: 'https://accounts.google.com', variant: 0, certs: 'https://www.googleapis.com/oauth2/v3/certs' },
   { iss: 'https://appleid.apple.com', variant: 1, certs: 'https://appleid.apple.com/auth/oauth2/v2/keys' },
+  // Kamui: signs with RSA-4096 (jwk/modulus.ts) and names its audience in a list.
+  { iss: DISCORD_ISS, variant: 2, certs: DISCORD_CERTS },
 ] as const;
 
 export type Jwk = {
@@ -196,7 +199,8 @@ export function extractJwt(jwt: string): Jwt {
   if (h.alg !== 'RS256' || typeof h.kid !== 'string' || !h.kid) throw new Error('UNSUPPORTED_ALG');
   const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
   const int = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-  // `aud` must be one string. The contract hashes it as one ByteArray, and both issuers send one.
+  // The contract hashes `aud` as one ByteArray: one string, or Discord's list of exactly one.
+  p.aud = tokenAudience(p);
   if (!str(p.iss) || !str(p.aud) || !str(p.sub) || !str(p.nonce) || !int(p.exp) || !int(p.iat)) throw new Error('BAD_PAYLOAD');
 
   return {
@@ -218,7 +222,7 @@ export function extractJwt(jwt: string): Jwt {
  */
 export async function verifyJwt(token: Jwt, keys: Jwk[]): Promise<Jwk> {
   const jwk = keys.find((k) => k.kid === token.kid);
-  if (!jwk) throw new Error('UNKNOWN_KID');
+  if (!jwk || (token.iss === DISCORD_ISS && discordModulus(jwk) === null)) throw new Error('UNKNOWN_KID');
 
   const key = await crypto.subtle.importKey(
     'jwk',

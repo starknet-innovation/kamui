@@ -8,6 +8,7 @@ import {
   guardianOpPayload,
   guardianRecoveryExpired,
   pendingLiveStorageKey,
+  guardianRemovedAtStorageKey,
   GUARDIAN_ADD_TIMELOCK_SECONDS,
   GUARDIAN_RECOVERY_DELAY_SECONDS,
   OWNER_KINDS,
@@ -156,5 +157,25 @@ describe('reader', () => {
     const none = fakeProvider({});
     expect(await new KamuiReader(none.provider, ACCOUNT).liveOpFor(p.kind, p.payload)).toBeNull();
     expect(none.calls).toHaveLength(0);
+  });
+
+  test('a guardian proposal older than the last change it depends on is not live', async () => {
+    const add = { kind: OWNER_KINDS.STARK, pubkey: [ec.starkCurve.getStarkKey('0x6001')], weight: 1 };
+    const cases = [
+      { change: { threshold: 2 }, kind: 'GUARDIAN_THRESHOLD', slot: hash.starknetKeccak('Guardians_threshold_changed_at') },
+      { change: { add }, kind: 'ADD_GUARDIAN', slot: BigInt(guardianRemovedAtStorageKey(ownerCommitment(add.kind, add.pubkey))) },
+    ];
+    for (const { change, kind, slot } of cases) {
+      const p = guardianOpPayload(change);
+      const opId = guardianOpId(change, 0);
+      const op = pending(kind, 0);
+      const read = (changedAt: number) => new KamuiReader(fakeProvider({
+        ops: { [BigInt(opId).toString(16)]: op },
+        storage: { [BigInt(pendingLiveStorageKey(p.kind, p.payload)).toString(16)]: opId, [slot.toString(16)]: '0x' + changedAt.toString(16) },
+      }).provider, ACCOUNT).liveGuardianOp(change);
+      expect(await read(0)).not.toBeNull();
+      expect(await read(1)).not.toBeNull();
+      expect(await read(2)).toBeNull();
+    }
   });
 });

@@ -7,6 +7,7 @@ import {
   legacyAccountClassHashes,
   parseClassList,
   sameClass,
+  upgradeTargets,
 } from '@kamui/shared/account-classes';
 
 test('a class list is parsed, checked and deduplicated; unset or blank is none', () => {
@@ -50,4 +51,19 @@ test('the served classes are the current one first, then the legacy ones, which 
   expect(isLegacyClass('0x3a', classes)).toBe(false);
   expect(sameClass('0x0A', '0xa')).toBe(true);
   expect(sameClass('0xa', 'a')).toBe(false);
+});
+
+test('upgrade classes are none by default, read per chain, and must be served', () => {
+  const classes = { known: ['0x3a', '0x1'] };
+  const vars = { SN_MAIN_KAMUI_UPGRADE_CLASS_HASHES: '0x003a', SN_SEPOLIA_KAMUI_UPGRADE_CLASS_HASHES: '0x1' };
+  expect(upgradeTargets('SN_MAIN', {}, classes)).toEqual([]);
+  expect(upgradeTargets('SN_MAIN', vars, classes)).toEqual(['0x003a']);
+  expect(upgradeTargets('SN_SEPOLIA', vars, classes)).toEqual(['0x1']);
+  expect(upgradeTargets('SN_MAIN', { ...vars, KAMUI_UPGRADE_CLASS_HASHES: '' }, classes)).toEqual([]);
+  expect(() => upgradeTargets('SN_MAIN', { KAMUI_UPGRADE_CLASS_HASHES: '0x3a,0x9' }, classes)).toThrow(
+    'UPGRADE_CLASS_NOT_SERVED',
+  );
+  expect(() => upgradeTargets('SN_MAIN', { KAMUI_UPGRADE_CLASS_HASHES: 'latest' }, classes)).toThrow(
+    'not a class hash',
+  );
 });

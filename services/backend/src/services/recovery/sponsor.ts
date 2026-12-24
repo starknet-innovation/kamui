@@ -42,6 +42,8 @@ export type SponsorResult = { transaction_hash: string };
 export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash' | 'knownClassHashes'> & Partial<Pick<RecoverContext, 'audiences'>> & {
   /** The tokens `/wallet/sponsor` pays to move to a new account (recovery/sweep.ts). */
   sweepTokens?: readonly string[];
+  /** The classes the relayer pays to upgrade accounts to (recovery/upgrade.ts). Unset or empty: only cancellations. */
+  upgradeTargets?: readonly string[];
   funding: FundingController;
   /** The chain the relayer sends on: part of every debit id, and of a preset check's typed data. */
   chainId: string;
@@ -105,12 +107,12 @@ export function sponsorNonce(calldata: string[]): string {
 /**
  * The contract's own reason out of an RPC error, when the account or a called contract gave one.
  * The prefixes are the ones the contracts use (contracts/src: Kamui, Owners, Guardians, Session,
- * Spending, Account, Ops) and the characters their reasons are written with; nothing else of the
+ * Spending, Account, Ops, Upgrade) and the characters their reasons are written with; nothing else of the
  * node's text is passed on, since it repeats the request.
  */
 export function revertReason(e: RpcError): string {
   const text = JSON.stringify(e.baseError ?? e.message);
-  const known = /((?:Kamui|Owners|Guardians|Session|Spending|Account|Ops): [a-z][a-z0-9 =<>_-]*)/.exec(text);
+  const known = /((?:Kamui|Owners|Guardians|Session|Spending|Account|Ops|Upgrade): [a-z][a-z0-9 =<>_-]*)/.exec(text);
   return known ? known[1]!.trimEnd() : 'the account refused the call';
 }
 

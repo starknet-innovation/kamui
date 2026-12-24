@@ -31,11 +31,17 @@
 // is the signal to review the class and, if it was not expected, to cancel.
 //   WhitelistAdded         data: iss, aud   (each poseidon over the string's ByteArray, see `slot`)
 //   WhitelistRemoved       data: iss, aud
-// `KeySet` and `KeyRemoved` are the key watcher's and are skipped here. Any other event from the
+// The list of account upgrades (contracts/src/class_list.cairo) is another contract, read the same
+// way when <CHAIN>_CLASS_LIST_ADDRESS is set:
+//   MoveAnnounced          keys: from [key], to [key]; data: ready_at
+//   MoveWithdrawn          keys: from [key], to [key]; data: (none)
+// From `ready_at`, accounts running `from` may move to `to` once their owner approves. An announced
+// move nobody planned must be withdrawn before then.
+// `KeySet`, `KeySet4096` and `KeyRemoved` are the key watcher's and are skipped here. Any other event from the
 // registry, or one of the above with another shape, is reported with its raw keys and data rather
 // than dropped: a registry class that gains events is then visible before this table knows them.
 import { CallData, byteArray, hash } from 'starknet';
-import { KEY_REMOVED_SELECTOR, KEY_SET_SELECTOR, type RawEvent } from '../../jwk/modulus';
+import { KEY_REMOVED_SELECTOR, KEY_SET_4096_SELECTOR, KEY_SET_SELECTOR, type RawEvent } from '../../jwk/modulus';
 import { ISSUERS } from '../../jwk/verification';
 
 const felt = (value: string | bigint) => '0x' + BigInt(value).toString(16);
@@ -57,6 +63,7 @@ export type GovernanceReason =
   | 'INITIALIZED' | 'ROLE_GRANTED' | 'ROLE_GRANTED_WITH_DELAY' | 'ROLE_REVOKED' | 'ROLE_ADMIN_CHANGED' | 'UPGRADED'
   | 'UPGRADE_PROPOSED' | 'UPGRADE_CANCELLED' | 'KEY_WRITER_PROPOSED' | 'KEY_WRITER_CANCELLED'
   | 'REVOKER_REMOVAL_PROPOSED' | 'REVOKER_REMOVAL_CANCELLED'
+  | 'ACCOUNT_MOVE_ANNOUNCED' | 'ACCOUNT_MOVE_WITHDRAWN'
   | 'WHITELIST_ADDED' | 'WHITELIST_REMOVED' | 'UNKNOWN_EVENT' | 'MALFORMED_EVENT' | 'CLASS_HASH_MISMATCH';
 
 export type GovernanceAlert = {
@@ -89,10 +96,12 @@ const LAYOUTS = new Map<bigint, Layout & { name: string }>(Object.entries({
   KeyWriterCancelled: { reason: 'KEY_WRITER_CANCELLED', keys: ['account'], fields: [] },
   RevokerRemovalProposed: { reason: 'REVOKER_REMOVAL_PROPOSED', keys: ['account'], fields: ['ready_at'] },
   RevokerRemovalCancelled: { reason: 'REVOKER_REMOVAL_CANCELLED', keys: ['account'], fields: [] },
+  MoveAnnounced: { reason: 'ACCOUNT_MOVE_ANNOUNCED', keys: ['from_class', 'to_class'], fields: ['ready_at'] },
+  MoveWithdrawn: { reason: 'ACCOUNT_MOVE_WITHDRAWN', keys: ['from_class', 'to_class'], fields: [] },
   WhitelistAdded: { reason: 'WHITELIST_ADDED', fields: ['iss_hash', 'aud_hash'] },
   WhitelistRemoved: { reason: 'WHITELIST_REMOVED', fields: ['iss_hash', 'aud_hash'] },
 } satisfies Record<string, Layout>).map(([name, layout]): [bigint, Layout & { name: string }] => [BigInt(hash.getSelectorFromName(name)), { name, ...layout }]));
-const KEY_EVENTS = new Set([BigInt(KEY_SET_SELECTOR), BigInt(KEY_REMOVED_SELECTOR)]);
+const KEY_EVENTS = new Set([BigInt(KEY_SET_SELECTOR), BigInt(KEY_SET_4096_SELECTOR), BigInt(KEY_REMOVED_SELECTOR)]);
 /** Fields holding a role, which get a `<field>_name` beside them. */
 const ROLE_FIELDS = new Set(['role', 'previous_admin_role', 'new_admin_role']);
 /** How many raw felts of an undecoded event are reported. */
@@ -104,7 +113,7 @@ function raw(event: RawEvent): Record<string, string> {
 }
 
 /**
- * One registry event as a governance alert, or null for `KeySet` / `KeyRemoved`. Never throws: an
+ * One registry or upgrade list event as a governance alert, or null for a key event. Never throws: an
  * event this code cannot decode is returned as UNKNOWN_EVENT or MALFORMED_EVENT with its raw felts.
  */
 export function parseGovernanceEvent(event: RawEvent, knownAudiences: KnownAudience[] = []): GovernanceAlert | null {
@@ -127,8 +136,8 @@ export function parseGovernanceEvent(event: RawEvent, knownAudiences: KnownAudie
   } catch {
     return { source: 'governance', reason: 'MALFORMED_EVENT', detail: { event_name: layout.name, ...raw(event) }, ...at };
   }
-  // Seconds since the epoch; also given as a date so the alert says when the upgrade, the grant or the removal becomes possible.
-  if (layout.reason === 'UPGRADE_PROPOSED' || layout.reason === 'KEY_WRITER_PROPOSED' || layout.reason === 'REVOKER_REMOVAL_PROPOSED') {
+  // Seconds since the epoch; also given as a date so the alert says when the change becomes possible.
+  if (layout.fields[0] === 'ready_at') {
     const readyAt = BigInt(detail.ready_at as string);
     if (readyAt <= 8_640_000_000_000n) detail.ready_at_utc = new Date(Number(readyAt) * 1000).toISOString();
   }
@@ -147,21 +156,21 @@ export type ClassHashProvider = { getClassHashAt(address: string, blockIdentifie
 
 /**
  * Reads the registry's class hash (`starknet_getClassHashAt`, as of `toBlock` when given) and
- * compares it with `configured` (`<CHAIN>_REGISTRY_CLASS_HASH`), else with `remembered` (the hash
- * an earlier pass observed). With neither there is nothing to compare and no alert. A read that
+ * compares it with `configured` (`<CHAIN>_REGISTRY_CLASS_HASH`: any class it lists is right),
+ * else with `remembered` (the hash an earlier pass observed). With neither there is nothing to compare and no alert. A read that
  * fails or returns something that is not a felt throws, so it is never reported as unchanged.
  */
-export async function checkClassHash(provider: ClassHashProvider, address: string, expected: { configured?: string; remembered?: string }, toBlock?: number): Promise<{ observed: string; alert?: GovernanceAlert }> {
+export async function checkClassHash(provider: ClassHashProvider, address: string, expected: { configured?: string[]; remembered?: string }, toBlock?: number): Promise<{ observed: string; alert?: GovernanceAlert }> {
   const read = await (toBlock === undefined ? provider.getClassHashAt(address) : provider.getClassHashAt(address, toBlock));
   if (typeof read !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(read)) throw new Error('WATCHER_CLASS_HASH_UNREADABLE');
   const observed = felt(read);
-  const want = expected.configured ?? expected.remembered;
-  if (want === undefined || felt(want) === observed) return { observed };
+  const want = (expected.configured ?? (expected.remembered === undefined ? undefined : [expected.remembered]))?.map(felt);
+  if (want === undefined || want.includes(observed)) return { observed };
   return {
     observed,
     alert: {
       source: 'governance', reason: 'CLASS_HASH_MISMATCH', inEffect: true,
-      detail: { class_hash: observed, expected_class_hash: felt(want), expected_from: expected.configured !== undefined ? 'configuration' : 'first_observed' },
+      detail: { class_hash: observed, expected_class_hash: want.join(','), expected_from: expected.configured !== undefined ? 'configuration' : 'first_observed' },
     },
   };
 }

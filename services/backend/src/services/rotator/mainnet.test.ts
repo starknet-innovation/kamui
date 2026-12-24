@@ -8,7 +8,7 @@ import { KEY_SET_SELECTOR, modulusLimbs } from '../../jwk/modulus';
 import { ozEthPublicKeyCalldata } from '../../kms/gcp-kms-signer';
 import type { Secp256k1Kms } from '../../kms/gcp-kms';
 import { setLogSink } from '../../log';
-import { DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REVOKER_ROLE } from '../../scripts/mainnet-registry-plan';
+import { DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASSES_NOW, JWK_REGISTRY_DEPLOYED_CLASS, KEY_WRITER_ROLE, NEXT_JWK_REGISTRY_CLASS, REVOKER_ROLE } from '../../scripts/mainnet-registry-plan';
 import { TEST_JWK } from '../../test-fixtures';
 import { syncOnce, type Ctx } from './jwk-rotator';
 import {
@@ -31,9 +31,10 @@ const ENV = {
   ROTATOR_KMS_KEY_VERSION: KEY_VERSION,
   ROTATOR_ACCOUNT_ADDRESS: ACCOUNT,
   ROTATOR_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN,
-  ROTATOR_REGISTRY_CLASS_HASH: JWK_REGISTRY_CLASS,
+  ROTATOR_REGISTRY_CLASS_HASH: JWK_REGISTRY_DEPLOYED_CLASS,
   ROTATOR_REGISTRY_BLOCK: '1000',
 };
+const BOTH_CLASSES = `${JWK_REGISTRY_DEPLOYED_CLASS},${NEXT_JWK_REGISTRY_CLASS}`;
 const CONFIG: MainnetRotatorConfig = parseMainnetEnv(ENV);
 
 const jwk = (kid: string, n = TEST_JWK.n, extra: Record<string, string> = {}) => ({ kid, kty: 'RSA', alg: 'RS256', use: 'sig', e: 'AQAB', n, ...extra });
@@ -53,7 +54,7 @@ const setKeyCall = (kid: string, limbs = LIMBS, variant = 0, registry = MAINNET_
 function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint } = {}) {
   const storage = new Map<string, bigint[]>(Object.entries(initial));
   const roles = new Map<string, boolean>([[KEY_WRITER_ROLE, true], [DEFAULT_ADMIN_ROLE, false], [REVOKER_ROLE, false]]);
-  const chain = { classHash: JWK_REGISTRY_CLASS, publicKey: PUBLIC_KEY };
+  const chain = { classHash: JWK_REGISTRY_DEPLOYED_CLASS, publicKey: PUBLIC_KEY };
   const sent: Call[][] = [];
   const executed: { resourceBounds: unknown; tip: bigint }[] = [];
   const provider = {
@@ -122,7 +123,14 @@ describe('pins', () => {
     const block = source.slice(source.indexOf('export const MAINNET_PINS'), source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     expect(BigInt(/\n  account: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_ADMIN));
     expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(MAINNET_REGISTRY_PIN));
-    expect(MAINNET_PINS.registryClass).toBe(JWK_REGISTRY_CLASS);
+  });
+
+  test('the address comes from the class at deployment; the reviewed classes now are that one and the next', () => {
+    expect(MAINNET_REGISTRY_PIN).toBe('0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403');
+    expect(JWK_REGISTRY_DEPLOYED_CLASS).toBe('0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558');
+    expect(NEXT_JWK_REGISTRY_CLASS).toMatch(/^0x[1-9a-f][0-9a-f]{0,63}$/);
+    expect(NEXT_JWK_REGISTRY_CLASS).not.toBe(JWK_REGISTRY_DEPLOYED_CLASS);
+    expect(MAINNET_PINS.registryClasses).toEqual([JWK_REGISTRY_DEPLOYED_CLASS, NEXT_JWK_REGISTRY_CLASS]);
   });
 });
 
@@ -151,6 +159,16 @@ describe('startup refusals on SN_MAIN', () => {
     expect(() => parseMainnetEnv({ ...ENV, ROTATOR_REGISTRY_CLASS_HASH: '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506' })).toThrow('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
   });
 
+  test('a list of classes is accepted only when every one is reviewed', () => {
+    const configured = (value: string) => parseMainnetEnv({ ...ENV, ROTATOR_REGISTRY_CLASS_HASH: value }).registryClasses;
+    expect(CONFIG.registryClasses).toEqual([JWK_REGISTRY_DEPLOYED_CLASS]);
+    expect(configured(NEXT_JWK_REGISTRY_CLASS)).toEqual([NEXT_JWK_REGISTRY_CLASS]);
+    expect(configured(BOTH_CLASSES)).toEqual([JWK_REGISTRY_DEPLOYED_CLASS, NEXT_JWK_REGISTRY_CLASS]);
+    expect(() => configured(`${BOTH_CLASSES},0xbeef`)).toThrow('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
+    for (const bad of [`${BOTH_CLASSES},`, `,${JWK_REGISTRY_DEPLOYED_CLASS}`, `${JWK_REGISTRY_DEPLOYED_CLASS},0x0`, ','])
+      expect(() => configured(bad)).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_REGISTRY_CLASS_HASH');
+  });
+
   test('the fee cap defaults to 3 STRK and cannot exceed 5 STRK', () => {
     expect(CONFIG.maxFeeFri).toBe(DEFAULT_MAX_FEE_FRI);
     expect(DEFAULT_MAX_FEE_FRI).toBe(3n * STRK);
@@ -166,6 +184,28 @@ describe('startup refusals on SN_MAIN', () => {
   test('the class on chain must be the configured class', async () => {
     const { provider, chain } = mainnet();
     chain.classHash = '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506';
+    await expect(mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 })).rejects.toThrow('ROTATOR_REGISTRY_CLASS_MISMATCH');
+  });
+
+  test('with both classes configured, startup and every send work before and after the upgrade, and stop on any other class', async () => {
+    const env = { ...ENV, ROTATOR_REGISTRY_CLASS_HASH: BOTH_CLASSES };
+    const { provider, account, chain, sent } = mainnet();
+    const start = () => mainnetStartup({ env, provider: provider as never, kms: fakeKms(), retryMs: 0 });
+    const submitter = keyWriterSubmitter({ account: account as never, provider: provider as never, config: (await start()).config });
+    await submitter.execute([setKeyCall('kid-before')]);
+    chain.classHash = NEXT_JWK_REGISTRY_CLASS; // upgraded under the running process
+    await submitter.execute([setKeyCall('kid-after')]);
+    expect((await start()).config.registry).toBe(CONFIG.registry);
+    expect(sent).toHaveLength(2);
+    chain.classHash = '0xbeef';
+    await expect(submitter.execute([setKeyCall('kid-unknown')])).rejects.toThrow('ROTATOR_REGISTRY_CLASS_MISMATCH');
+    await expect(start()).rejects.toThrow('ROTATOR_REGISTRY_CLASS_MISMATCH');
+    expect(sent).toHaveLength(2);
+  });
+
+  test("today's single class keeps refusing the next one on chain", async () => {
+    const { provider, chain } = mainnet();
+    chain.classHash = NEXT_JWK_REGISTRY_CLASS;
     await expect(mainnetStartup({ env: ENV, provider: provider as never, kms: fakeKms(), retryMs: 0 })).rejects.toThrow('ROTATOR_REGISTRY_CLASS_MISMATCH');
   });
 
@@ -403,7 +443,7 @@ describe('key-writer mode on SN_SEPOLIA', () => {
     const source = await Bun.file(`${import.meta.dir}/../../../../../infra/registry-admin/networks.ts`).text();
     const block = source.slice(source.indexOf('export const SEPOLIA_REHEARSAL_PINS'));
     expect(BigInt(/\n  registry: '(0x[0-9a-f]+)'/.exec(block)![1]!)).toBe(BigInt(SEPOLIA_REGISTRY_PIN));
-    expect(SEPOLIA_KEY_WRITER_PINS).toEqual({ registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS, chain: 'SN_SEPOLIA' });
+    expect(SEPOLIA_KEY_WRITER_PINS).toEqual({ registry: SEPOLIA_REGISTRY_PIN, registryClasses: JWK_REGISTRY_CLASSES_NOW, chain: 'SN_SEPOLIA' });
   });
 
   test('chosen on SN_SEPOLIA only when ROTATOR_KMS_KEY_VERSION is set; always on SN_MAIN; never elsewhere', () => {
@@ -415,7 +455,7 @@ describe('key-writer mode on SN_SEPOLIA', () => {
   });
 
   test('the configuration is pinned to Sepolia: chain, registry, no raw key, no conflicting registry', () => {
-    expect(parseMainnetEnv(SEPOLIA_ENV, SEPOLIA_KEY_WRITER_PINS)).toMatchObject({ chain: 'SN_SEPOLIA', registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS });
+    expect(parseMainnetEnv(SEPOLIA_ENV, SEPOLIA_KEY_WRITER_PINS)).toMatchObject({ chain: 'SN_SEPOLIA', registry: SEPOLIA_REGISTRY_PIN, registryClasses: [JWK_REGISTRY_DEPLOYED_CLASS] });
     expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, CHAIN_ID: 'SN_MAIN' }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: CHAIN_ID');
     expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, ROTATOR_REGISTRY_ADDRESS: MAINNET_REGISTRY_PIN }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_REGISTRY_NOT_PINNED');
     expect(() => parseMainnetEnv({ ...SEPOLIA_ENV, OWNER_PRIVATE_KEY: '0x1' }, SEPOLIA_KEY_WRITER_PINS)).toThrow('ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN');

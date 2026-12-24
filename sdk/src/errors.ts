@@ -91,6 +91,14 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   SWEEP_RECIPIENT: never('The funds can only move to your own new account.', 'The recipient is not this user\'s address on the current account class. The keychain derives it; sign in again and retry.'),
   SWEEP_RECIPIENT_NOT_DEPLOYED: never('Your new account does not exist yet.', 'Create the new account first (sign in with Google or Apple on the new class), then move the funds.'),
   SWEEP_FROM_CURRENT_CLASS: never('This account is already on the current class.', 'There is nothing to move: funds are swept only from an account of an older class.'),
+  // Upgrading an account's class (docs/guide/account-classes.md), on /wallet/sponsor and /wallet/upgrade/execute.
+  UPGRADES_DISABLED: never('Kamui does not pay for account upgrades here.', 'The operator lists no class to upgrade to on this network. Cancelling an upgrade is still paid for.'),
+  UPGRADE_CLASS_NOT_ALLOWED: never('Kamui does not pay to upgrade to this class.', 'The new class is not one the operator lists. Propose one that is.'),
+  UPGRADE_NOT_LISTED: never('This account cannot be upgraded to this version.', 'The move from the class the account runs now to the new one is not on the network\'s class list, or was withdrawn.'),
+  UPGRADE_NOT_PENDING: never('There is no such upgrade to finish.', 'The proposal is unknown, executed, cancelled or expired. Read it with `upgradeOpState`; propose again if it is still wanted.'),
+  UPGRADE_NOT_READY: later('This upgrade has to wait longer.', 'The account\'s 48 hours or the class list\'s are not over: the later of the proposal\'s `validAfter` and `classListReadyAt`.'),
+  UPGRADE_BAD_REQUEST: never('The upgrade request was not what Kamui expects.', 'Send `opId`, `newClass` and `data` (hex felts, at most 500) as `latestProposedUpgrade` gives them.'),
+  UPGRADE_STATE_UNREADABLE: later('Kamui could not read the upgrade from the chain.', 'The node answered something else than the account or the class list would. Retry later.'),
   // The app's own sponsor route, as the docs give it (docs/snippets/server/sponsor-route.ts).
   FORBIDDEN: never('This app is not paying for your calls right now.', 'Your own sponsor route refused the request before it reached Kamui. The route in the docs answers 403 `FORBIDDEN` until you write `isAllowed`: sign the user in, or check your route\'s own rules.'),
   // The SDK's own, for answers without a code.

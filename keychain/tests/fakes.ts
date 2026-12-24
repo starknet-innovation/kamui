@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { ACCOUNT_CLASS_MAGIC, CLASS_LIST_ADDRESSES, GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 import { identity } from '../../sdk/src/address';
 import { PENDING_RECOVERY_CLASSES } from '../../sdk/src/pending-recovery';
 
@@ -21,6 +21,9 @@ export const CLAIMS = { iss: 'https://accounts.google.com', aud: 'test-client', 
 export const ACCOUNT = accountAddressFromLogin(CLASS_HASH, CLAIMS, PEPPER);
 /** The same person signing in with Apple is another user, with another account. */
 export const APPLE_CLAIMS = { iss: 'https://appleid.apple.com', aud: 'test-apple-client', sub: 'apple-user-1' };
+/** Discord is offered only in the run of tests/discord.spec.ts (KAMUI_TEST_DISCORD in playwright.config.ts). */
+export const DISCORD_CLAIMS = { iss: 'https://discord.com', aud: 'test-discord-client', sub: 'discord-user-1' };
+export const DISCORD_ACCOUNT = accountAddressFromLogin(CLASS_HASH, DISCORD_CLAIMS, PEPPER);
 export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, PEPPER);
 /** A class the test server still serves but no longer creates (KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts). */
 export const LEGACY_CLASS_HASH = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
@@ -87,6 +90,8 @@ export type World = {
   /** Every signature the account was asked about (`is_valid_signature`). */
   signatureChecks: { hash: string; signature: string[] }[];
   issuerVisits: number;
+  /** The hash the registry holds for Discord's key. */
+  discordKeyHash?: string;
   /** The query of each visit to Apple's sign-in page. */
   appleVisits: Record<string, string>[];
   /** Make the next /sponsor fail with this error. */
@@ -113,6 +118,18 @@ export type World = {
   pepper?: string;
   /** When set, only this address is deployed; every other address is "Contract not found". */
   onlyDeployed?: string;
+  /** The account deployed with the legacy class was upgraded in place to the current one. */
+  legacyUpgraded?: boolean;
+  /** The version `account_class_version` answers. Unset: the class has no such entry point, as the first classes. */
+  classVersion?: number;
+  /** When the class list lets accounts move from the legacy class to the current one. Unset: the move is not listed. */
+  upgradeListedAt?: number;
+  /** The `UpgradeProposed` events, oldest first. */
+  upgradeEvents: { opId: string; newClass: string; data: string[]; transactionHash: string }[];
+  /** Calldata of the transactions `starknet_getTransactionByHash` knows. */
+  transactions: Map<string, string[]>;
+  /** Every request to /api/wallet/upgrade/execute. */
+  upgradeExecutions: any[];
   /** The node cannot say whether any address is deployed: `starknet_getClassHashAt` fails with an error that is not "Contract not found". */
   classHashUnreadable?: boolean;
   /** The node cannot read the account's owners: `get_owners` and `get_owner_at` fail. */
@@ -215,7 +232,7 @@ function startRecovery(world: World, body: any): void {
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
+  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), upgradeEvents: [], transactions: new Map(), upgradeExecutions: [], proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
 }
 
 /** The world as it is now, for `behind`. */
@@ -263,15 +280,15 @@ const fixtureRsa = generateKeyPairSync('rsa', {modulusLength:2048});
 const fixtureModulus = BigInt('0x' + Buffer.from(fixtureRsa.publicKey.export({format:'jwk'}).n!, 'base64url').toString('hex'));
 
 /** A test issuer token, signed only to exercise real browser RSA witness construction. */
-function token(nonce: string, claims: { iss: string; aud: string; sub: string } = CLAIMS): string {
+export function token(nonce: string, claims: { iss: string; aud: string | string[]; sub: string } = CLAIMS, key = fixtureRsa.privateKey): string {
   const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const message = `${b64({ alg: 'RS256', kid: 'test' })}.${b64({ ...claims, nonce, iat: now - 5, exp: now + 3600 })}`;
-  return `${message}.${sign('RSA-SHA256', Buffer.from(message), fixtureRsa.privateKey).toString('base64url')}`;
+  return `${message}.${sign('RSA-SHA256', Buffer.from(message), key).toString('base64url')}`;
 }
 
 /** The fake chain has one account's state, reachable at the Google, the Apple and the legacy-class address. */
-const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
+const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, DISCORD_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
 /** Whether the account at `contract` exists on the fake chain. */
 /**
  * Whether a contract exists: the legacy account by its own flag; the Google and Apple accounts and
@@ -346,9 +363,9 @@ export function passkeySigned(messageHash: string, payload: string[], pubkey: st
 }
 
 /** The account's answer for an owner envelope: the slot's kind must match and the payload verify. */
-function envelopeSigned(world: World, messageHash: string, signature: string[]): boolean {
+function envelopeSigned(world: World, messageHash: string, signature: string[], contract?: string): boolean {
   if (signature.length < 5 || signature.length > 128 || BigInt(signature[0]!) !== BigInt(OWNER_ENVELOPE_TAG)) return false;
-  const owner = slots(world)[Number(BigInt(signature[1]!))];
+  const owner = slots(world, contract)[Number(BigInt(signature[1]!))];
   if (!owner || BigInt(owner.kind) !== BigInt(signature[2]!)) return false;
   const payload = signature.slice(3);
   if (BigInt(owner.kind) === BigInt(OWNER_KINDS.STARK)) return payload.length === 2 && signedBy(messageHash, payload[0]!, payload[1]!, owner.pubkey[0]!);
@@ -363,10 +380,15 @@ function nonceAvailable(world: World, nonce: string): string {
 
 const ERC721_ID = 0x33eb2f84c309543403fd69f0d0f363781ef06ef6faeb0131ff16ea3175bd943n;
 
+/** The class list's `ready_at(from, to)`: it lists the move from the legacy class to the current one. */
+const listReadyAt = (world: World, [from, to]: string[]) =>
+  same(from!, LEGACY_CLASS_HASH) && same(to!, CLASS_HASH) ? hex(world.upgradeListedAt ?? 0) : '0x0';
+
 /** A call to a contract other than the account: a wallet's `get_owner`, a token's `symbol`, `decimals` and `balance_of`. */
 function otherContractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (world.unreadableContracts?.has(BigInt(contract))) throw new Error('fake chain: the node did not answer');
   if (world.nfts?.has(BigInt(contract)) && entry === selector('supports_interface')) return [BigInt(calldata[0]!) === ERC721_ID ? '0x1' : '0x0'];
+  if (same(contract, CLASS_LIST_ADDRESSES.SN_SEPOLIA) && entry === selector('ready_at')) return [listReadyAt(world, calldata)];
   const walletKey = world.walletContracts.get(BigInt(contract));
   if (walletKey && entry === selector('get_owner')) return [walletKey];
   const token = world.tokens.get(BigInt(contract));
@@ -384,7 +406,7 @@ function isValidSignature(world: World, calldata: string[], contract?: string): 
   if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
   const valid = signature.length === 2
     ? starkOwnersOf(world, contract).some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
-    : envelopeSigned(world, messageHash, signature);
+    : envelopeSigned(world, messageHash, signature, contract);
   return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
 }
 
@@ -412,7 +434,7 @@ function spendingPolicy(world: World, calldata: string[]): string[] {
 
 /** The account's view entry points, by selector. The third argument is the address called: the Google and Apple accounts share one owner state and differ in identity; the legacy-class account has its own Stark owners and anchor. */
 const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: string) => string[]][] = [
-  ['identity', (_world, _calldata, contract) => [identity(same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
+  ['identity', (_world, _calldata, contract) => [identity(same(contract, DISCORD_ACCOUNT) ? DISCORD_CLAIMS : same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
   ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
   ['get_owners', (world, _calldata, contract) => {
@@ -440,6 +462,10 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: str
     return r && r.active && !same(contract, LEGACY_ACCOUNT) ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
   }],
   ['get_pending_op', pendingOp],
+  ['account_class_version', (world) => {
+    if (world.classVersion === undefined) throw { code: 21, message: 'Requested entry point does not exist in the contract' };
+    return [ACCOUNT_CLASS_MAGIC, hex(world.classVersion)];
+  }],
   ['get_owners_anchor', (world, _calldata, contract) => [hex(anchorOf(world, contract))]],
   ['get_session_epoch', (world) => [hex(world.epoch)]],
   ['get_session_data', (world, calldata) => {
@@ -484,6 +510,7 @@ function storageAt(world: World, params: any): string {
   if (recovery) return recovery;
   if (key === hash.starknetKeccak('Owners_counter')) return hex((pastBlock(world, params) ?? world).generation);
   if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
+  if (key === hash.starknetKeccak('Pending_count')) return hex(world.proposalCount);
   if (key === hash.starknetKeccak('Guardians_last_initiated_at')) return hex(world.lastInitiatedAt);
   let live = '0x0';
   for (const [opId, op] of world.pendingOps) {
@@ -511,6 +538,11 @@ function receiptOf(world: World, transaction: string) {
     execution_resources: { l1_gas: 0, l1_data_gas: 0, l2_gas: 0 },
   };
 }
+
+const upgradeEvents = (world: World) =>
+  world.upgradeEvents.map(({ opId, newClass, data, transactionHash }) => ({ from_address: LEGACY_ACCOUNT, keys: [hash.getSelectorFromName('UpgradeProposed'), opId, newClass], data: [hex(data.length), ...data], block_hash: '0x1', block_number: 90, transaction_hash: transactionHash }));
+
+const transactionOf = (world: World, params: any, transaction = params.transaction_hash ?? params[0]) => ({ type: 'INVOKE', version: '0x3', transaction_hash: transaction, sender_address: '0x1', calldata: world.transactions.get(transaction) ?? [], signature: [] });
 
 function lagBehind(world: World, read: 'nonce' | 'key') {
   if (!world.laggingBlocks?.[read]) return;
@@ -550,6 +582,7 @@ function call(world: World, params: any): unknown {
   const request = params.request ?? params[0];
   if (BigInt(request.entry_point_selector) === selector('get_key')) lagBehind(world, 'key');
   if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
+  if (BigInt(request.entry_point_selector) === selector('get_key_hash_4096')) return [world.discordKeyHash ?? '0x0'];
   if (isRevocationCount(request)) return [hex(world.revocationCount)];
   // An earlier block by number: only the owners anchor is remembered.
   const past = pastBlock(world, params);
@@ -571,14 +604,17 @@ function rpc(world: World, method: string, params: any): unknown {
       const address = String(params.contract_address ?? params[1] ?? params[0]);
       if (world.classHashUnreadable) throw { code: -32000, message: 'fake chain: the node is unavailable' };
       if (!deployedAt(world, address) || (world.onlyDeployed && BigInt(address) !== BigInt(world.onlyDeployed))) throw { code: 20, message: 'Contract not found' };
-      return same(address, LEGACY_ACCOUNT) ? LEGACY_CLASS_HASH : world.reportedClass ?? CLASS_HASH;
+      if (same(address, LEGACY_ACCOUNT) && !world.legacyUpgraded) return LEGACY_CLASS_HASH;
+      return world.reportedClass ?? CLASS_HASH;
     }
     case 'starknet_call':
       return call(world, params);
     case 'starknet_getEvents':
-      return { events: recoveryEvents(world, params.filter ?? params[0]) };
+      return { events: [...recoveryEvents(world, params.filter ?? params[0]), ...upgradeEvents(world)] };
     case 'starknet_getStorageAt':
       return storageAt(world, params);
+    case 'starknet_getTransactionByHash':
+      return transactionOf(world, params);
     case 'starknet_getTransactionStatus':
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
     case 'starknet_getTransactionReceipt':
@@ -671,6 +707,8 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
   }],
   ['execute_remove_guardian', (world, data) => {
+    const left = world.guardians.filter((g, i) => g && i !== Number(BigInt(data[1]!)));
+    if (left.length && world.guardianThreshold > left.reduce((sum, g) => sum + g!.weight, 0)) throw new Error('Guardians: threshold too high');
     executeOp(world, hex(BigInt(data[0]!)));
     // The slot is emptied, the others stay where they are (execute_remove_guardian).
     world.guardians[Number(BigInt(data[1]!))] = undefined;
@@ -684,6 +722,10 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     executeOp(world, hex(BigInt(data[0]!)));
     world.guardianThreshold = Number(BigInt(data[1]!));
     if (world.pendingRecovery) world.pendingRecovery.active = false;
+  }],
+  ['propose_upgrade', (world, data) => proposeUpgrade(world, { newClass: data[0]!, data: data.slice(2), transactionHash: '0xbbb' })],
+  ['cancel_upgrade', (world, data) => {
+    world.pendingOps.get(hex(BigInt(data[0]!)))!.cancelled = true;
   }],
   // Accepted with nothing pending too, as in component.cairo.
   ['cancel_override_recovery', (world) => {
@@ -738,6 +780,14 @@ function propose(world: World, opId: string, kind: string, payload: string) {
   const now = Math.floor(Date.now() / 1000);
   const validAfter = world.timelockElapsed ? now - 1 : now + GUARDIAN_ADD_TIMELOCK_SECONDS;
   world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt(kind))), payload: hex(BigInt(payload)), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false, generation: world.generation });
+}
+/** An owner of the legacy-class account proposes an upgrade. Without a known transaction, it is another device's. */
+export function proposeUpgrade(world: World, { newClass = CLASS_HASH, data = [], transactionHash = '0xf00' }: { newClass?: string; data?: string[]; transactionHash?: string } = {}): FakePendingOp {
+  const payload = hash.computePoseidonHashOnElements([shortStringFelt('upgrade'), LEGACY_CLASS_HASH, newClass, hash.computePoseidonHashOnElements(data)]);
+  const opId = hex(BigInt(hash.computePoseidonHashOnElements([shortStringFelt('UPGRADE'), payload, hex(world.proposalCount)])));
+  propose(world, opId, 'UPGRADE', payload);
+  world.upgradeEvents.push({ opId, newClass, data, transactionHash });
+  return world.pendingOps.get(opId)!;
 }
 function executeOp(world: World, opId: string) {
   const op = world.pendingOps.get(opId);
@@ -927,9 +977,21 @@ export async function installFakes(context: BrowserContext, world: World) {
       return reply({ error: `REVERTED: ${(error as Error).message}` }, 400);
     }
     world.inSameBlock = undefined;
+    // The relayer's transaction: one call, to the account's `execute_from_outside_v2`.
+    if (calls.some((call) => call.selector === selector('propose_upgrade'))) world.transactions.set('0xbbb', ['0x1', request.account, hash.getSelectorFromName('execute_from_outside_v2'), hex(request.calldata.length), ...request.calldata]);
     world.usedNonces.add(nonce);
     if (uncertain === 'applied') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
     return reply({ transaction_hash: '0xbbb' });
+  });
+
+  // Anyone may finish an upgrade: the relayer sends it unsigned.
+  await context.route(`${KEYCHAIN}/api/wallet/upgrade/execute`, async (route) => {
+    const body = route.request().postDataJSON();
+    world.upgradeExecutions.push(body);
+    executeOp(world, hex(BigInt(body.opId)));
+    world.legacyUpgraded = true;
+    world.classVersion! += 1;
+    return json(route, { transaction_hash: '0xabc' });
   });
 
   // The backend's guardian recovery route: anyone's call, relayed; the fake account checks the

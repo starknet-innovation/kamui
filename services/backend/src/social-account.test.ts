@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Deployer } from 'starknet';
 import type { Jwt } from './jwk/verification';
+import { accountAddress as sdkAccountAddress } from '../../../sdk/src/address';
 import { accountAddress, constructorCalldata, deployCall, extractIdentity } from './social-account';
 
 test('identity matches the Cairo reference (jwt/types.cairo::tests::identity_reference)', () => {
@@ -32,4 +33,20 @@ test('accountAddress is where deployCall lands (UDC from_zero, salt = identity, 
   expect(BigInt(accountAddress(aud, identity, classHash))).toBe(BigInt(addresses[0]));
   expect(accountAddress(aud, identity, classHash)).toMatch(/^0x[0-9a-f]+$/);
   expect(deployCall(aud, identity, classHash).entrypoint).toBe('deploy_contract');
+});
+
+test('the backend and the client SDK put a user at the same address, for every length of audience', () => {
+  for (const aud of [
+    '1',
+    '1531402222222222222',
+    'a'.repeat(31),
+    '123-abc.apps.googleusercontent.com',
+    'b'.repeat(62),
+  ]) {
+    for (const classHash of ['0x1', '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8']) {
+      expect(BigInt(accountAddress(aud, '0x1234', classHash))).toBe(
+        BigInt(sdkAccountAddress(classHash, aud, '0x1234')),
+      );
+    }
+  }
 });

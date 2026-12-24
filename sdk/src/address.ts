@@ -29,8 +29,8 @@ export function constructorCalldata(aud: string, accountIdentity: BigNumberish):
 
 /**
  * The account's address: deployed through the UDC from zero, with the identity as salt.
- * It depends on the class hash, so it changes if the account class changes (Kamui accounts are
- * not upgradeable).
+ * It depends on the class the account is deployed with, for ever: an account that is upgraded
+ * later keeps its address, so derive with the class at birth, never the class it runs now.
  */
 export function accountAddress(classHash: string, aud: string, accountIdentity: BigNumberish): string {
   return hash.calculateContractAddressFromHash(
@@ -59,24 +59,30 @@ export function deployAccountCall(classHash: string, aud: string, accountIdentit
   ).calls[0]!;
 }
 
+/** An account found on chain: its class at birth, its address, and the class it runs now. */
+export type DeployedAccount = { classHash: string; account: string; classNow: string };
+
 /**
  * The accounts a login maps to when a deployment serves more than one class: for each class in
  * `classHashes`, in that order, the address derived under it when that address is deployed. Only
  * "not deployed" (CONTRACT_NOT_FOUND) skips a class; any other failure to read the chain is
  * thrown, so a timeout or a rate limit never passes a user's existing account off as missing.
+ * `classHash` is the class at birth, which gives the address. `classNow` is the class the account
+ * runs, another one once it has been upgraded: it says what the account can do and what it proves
+ * against.
  */
 export async function deployedAccounts(
   classHashes: readonly string[],
   claims: LoginClaims,
   pepper: BigNumberish,
   provider: { getClassHashAt(address: string): Promise<string> },
-): Promise<{ classHash: string; account: string }[]> {
-  const found: { classHash: string; account: string }[] = [];
+): Promise<DeployedAccount[]> {
+  const found: DeployedAccount[] = [];
   for (const classHash of classHashes) {
     const account = accountAddressFromLogin(classHash, claims, pepper);
     try {
-      await provider.getClassHashAt(account);
-      found.push({ classHash, account });
+      const classNow = await provider.getClassHashAt(account);
+      found.push({ classHash, account, classNow });
     } catch (error) {
       if (!isContractNotFound(error)) throw error;
     }
@@ -94,6 +100,6 @@ export async function findDeployedAccount(
   claims: LoginClaims,
   pepper: BigNumberish,
   provider: { getClassHashAt(address: string): Promise<string> },
-): Promise<{ classHash: string; account: string } | null> {
+): Promise<DeployedAccount | null> {
   return (await deployedAccounts(classHashes, claims, pepper, provider))[0] ?? null;
 }

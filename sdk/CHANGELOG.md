@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Added:
+
+- Account upgrades, for accounts of a class that supports them: `proposeUpgradeCall`, `cancelUpgradeCall`, `executeUpgradeCall`, `supportsUpgrades`, `accountClassVersion`, `latestProposedUpgrade`, `upgradeOpState`, `upgradeStatus`, `classListAddress`, `classListReadyAt` and `CLASS_LIST_ADDRESSES`. `describeSponsorError` knows the backend's `UPGRADE_*` codes.
+
 Changed:
 
 - `browserRecoverBackend` also accepts proofs of StarkWare's next proof circuit (`V2_HEADER_9EC459A7`, new export). A network accepts one circuit at a time, so your prover must still match it.

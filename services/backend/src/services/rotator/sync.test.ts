@@ -75,9 +75,9 @@ async function logged(work: () => Promise<unknown>): Promise<any[]> {
 }
 
 describe('plan', () => {
-  test('compares limbs, not ids', () => {
+  test('compares keys, not ids', () => {
     const issuer = new Map([['same', LIMBS], ['changed', OTHER_LIMBS], ['new', LIMBS]]);
-    const stored = new Map<string, bigint[] | null>([['same', LIMBS], ['changed', LIMBS], ['new', null], ['retired', LIMBS], ['gone', null]]);
+    const stored = new Map<string, bigint | null>([['same', modulusHash(LIMBS)], ['changed', modulusHash(LIMBS)], ['new', null], ['retired', modulusHash(LIMBS)], ['gone', null]]);
     expect(planSync(issuer, stored)).toEqual({ add: ['new'], replace: ['changed'], remove: ['retired'] });
   });
 });
@@ -191,7 +191,8 @@ describe('submitting key updates', () => {
 
 describe('writing to the registry', () => {
   test("a known issuer's keys are written to the registry under that issuer's variant", async () => {
-    for (const { iss, variant } of ISSUERS) {
+    // Discord's keys are larger and go through their own call: jwk/discord.test.ts.
+    for (const { iss, variant } of ISSUERS.filter((issuer) => issuer.iss !== 'https://discord.com')) {
       const { ctx, sent, publish } = chain();
       publish([jwk('kid-1')]);
       const raw: Call[][] = [];
@@ -205,7 +206,7 @@ describe('writing to the registry', () => {
     }
   });
 
-  test('an issuer that is not Google or Apple is refused before anything is read or written', async () => {
+  test('an unknown issuer is refused before anything is read or written', async () => {
     const { ctx, sent } = chain();
     let reads = 0;
     ctx.provider.getEvents = async () => { reads += 1; return { events: [] }; };

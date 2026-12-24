@@ -148,8 +148,9 @@ export function loadConfig(env: Env) {
   const audiences: Record<string, string[]> = {
     [ISSUERS[0].iss]: list(env.GOOGLE_AUDIENCES),
     [ISSUERS[1].iss]: list(env.APPLE_AUDIENCES),
+    [ISSUERS[2].iss]: list(env.DISCORD_AUDIENCES),
   };
-  if (Object.values(audiences).every((a) => a.length === 0)) throw new Error('Set GOOGLE_AUDIENCES or APPLE_AUDIENCES');
+  if (Object.values(audiences).every((a) => a.length === 0)) throw new Error('Set GOOGLE_AUDIENCES, APPLE_AUDIENCES or DISCORD_AUDIENCES');
   return {
     port: number(env, 'PORT', 8787),
     audiences,

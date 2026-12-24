@@ -24,7 +24,10 @@ type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 export type AccountRecord = {
   account: string;
   chainId: string;
+  /** The class the account runs, as last read: an upgrade changes it (`noteAccountClass`). */
   classHash: string;
+  /** The class the account was deployed with, which gives its address. Missing when unknown or the same. */
+  classAtBirth?: string;
   /** Identifies this local login even when the same account signs in again. */
   loginId?: string;
   /** The pepper and the recovery file come from a login. A device signed in with a passkey has neither. */
@@ -43,7 +46,7 @@ export type AccountRecord = {
   /**
    * When this account was created to replace one on a legacy class, the account it replaces,
    * until the user finishes moving (src/migration.ts). The replaced login itself is kept under
-   * `previous`, so this device can still sign for it.
+   * `previous`, so this device can still sign for it. `classHash` is its class at birth.
    */
   movingFrom?: { account: string; classHash: string; movedAt?: number };
   /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
@@ -255,6 +258,15 @@ export async function savePrevious(login: PreviousLogin): Promise<void> {
 
 export async function loadPrevious(): Promise<PreviousLogin | null> {
   return unseal<PreviousLogin>(await get<Sealed>('previous'));
+}
+
+/** Keeps the class the chain reports for the signed-in account, when it was upgraded since the last visit. */
+export async function noteAccountClass(record: AccountRecord, classHash: string): Promise<void> {
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return;
+  const current = await unsealAccount(sealed);
+  if (!current || current.loginId !== record.loginId) return;
+  await replaceSealed('account', sealed, await seal({ ...current, classHash }));
 }
 
 /** Records that the funds were moved, while the login that moved them is still current. */

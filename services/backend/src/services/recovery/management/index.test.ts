@@ -45,12 +45,14 @@ for (const [name, valid, invalid] of cases) {
 }
 
 test('an unrelated selector cannot use session-shaped calldata', () => {
-  expect(() => validateManagementCall(account, String(ping), [...session, 0n].map(String), now))
-    .toThrow('WALLET_CALL_NOT_ALLOWED');
+  expect(() => validateManagementCall(account, String(ping), [...session, 0n].map(String), now)).toThrow(
+    'WALLET_CALL_NOT_ALLOWED',
+  );
 });
 
 test('session grants are bounded by the operator ceilings: lifetime, calls and fee', () => {
-  const grant = (validUntil: bigint, maxCalls: bigint, maxFee: bigint) => [1n, validUntil, maxCalls, maxFee, 0n].map(String);
+  const grant = (validUntil: bigint, maxCalls: bigint, maxFee: bigint) =>
+    [1n, validUntil, maxCalls, maxFee, 0n].map(String);
   const selector = hash.getSelectorFromName('add_or_update_session_key');
   const validate = (data: string[], ceilings = DEFAULT_SESSION_CEILINGS) =>
     validateManagementCall(account, selector, data, now, ceilings);
@@ -81,11 +83,23 @@ test('session grants are bounded by the operator ceilings: lifetime, calls and f
 });
 
 test('session ceilings come from the environment, with defaults and startup refusals', () => {
-  expect(DEFAULT_SESSION_CEILINGS).toEqual({ maxLifetimeSeconds: 2_592_000, maxFeeFri: 5_000_000_000_000_000_000n, maxCalls: 10_000 });
+  expect(DEFAULT_SESSION_CEILINGS).toEqual({
+    maxLifetimeSeconds: 2_592_000,
+    maxFeeFri: 5_000_000_000_000_000_000n,
+    maxCalls: 10_000,
+  });
   expect(sessionCeilings({})).toEqual(DEFAULT_SESSION_CEILINGS);
-  const empty = { WALLET_SESSION_MAX_LIFETIME_SECONDS: '', WALLET_SESSION_MAX_FEE_FRI: '', WALLET_SESSION_MAX_CALLS: '' };
+  const empty = {
+    WALLET_SESSION_MAX_LIFETIME_SECONDS: '',
+    WALLET_SESSION_MAX_FEE_FRI: '',
+    WALLET_SESSION_MAX_CALLS: '',
+  };
   expect(sessionCeilings(empty)).toEqual(DEFAULT_SESSION_CEILINGS);
-  const set = { WALLET_SESSION_MAX_LIFETIME_SECONDS: '86400', WALLET_SESSION_MAX_FEE_FRI: '0x1', WALLET_SESSION_MAX_CALLS: '500' };
+  const set = {
+    WALLET_SESSION_MAX_LIFETIME_SECONDS: '86400',
+    WALLET_SESSION_MAX_FEE_FRI: '0x1',
+    WALLET_SESSION_MAX_CALLS: '500',
+  };
   expect(sessionCeilings(set)).toEqual({ maxLifetimeSeconds: 86_400, maxFeeFri: 1n, maxCalls: 500 });
   expect(sessionCeilings({ WALLET_SESSION_MAX_FEE_FRI: '0' }).maxFeeFri).toBe(0n);
   expect(sessionCeilings({ WALLET_SESSION_MAX_FEE_FRI: `0x${'f'.repeat(32)}` }).maxFeeFri).toBe((1n << 128n) - 1n);
@@ -99,4 +113,18 @@ test('session ceilings come from the environment, with defaults and startup refu
     { WALLET_SESSION_MAX_FEE_FRI: `0x${'f'.repeat(33)}` },
   ];
   for (const vars of bad) expect(() => sessionCeilings(vars)).toThrow(/^WALLET_SESSION_/);
+});
+
+test('a session grant for any entry point the contract blocks is refused, whatever the list says here', async () => {
+  const source = await Bun.file(`${import.meta.dir}/../../../../../../contracts/src/session/interface.cairo`).text();
+  const body = source.slice(source.indexOf('pub fn is_blocked_selector'));
+  const blocked = [...body.matchAll(/selector!\("([^"]+)"\)/g)].map((match) => match[1]!);
+  expect(blocked).toContain('propose_upgrade');
+  const grant = hash.getSelectorFromName('add_or_update_session_key');
+  for (const name of blocked) {
+    const data = [1n, 101n, 1n, 0n, 1n, BigInt(hash.getSelectorFromName(name))].map(String);
+    expect(() => validateManagementCall(account, grant, data, now, DEFAULT_SESSION_CEILINGS)).toThrow(
+      'WALLET_CALL_NOT_ALLOWED',
+    );
+  }
 });

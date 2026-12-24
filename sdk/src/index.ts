@@ -18,6 +18,7 @@ export * from './signers.js';
 export * from './guardians.js';
 export * from './ownerAccount.js';
 export * from './tokens.js';
+export * from './upgrades.js';
 export * from './watch.js';
 export { keyPairFromPrivateKey, newKeyPair, randomFelt, signHash, type KeyPair } from './utils.js';
 export * from './client-proving.js';

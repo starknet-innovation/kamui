@@ -25,8 +25,9 @@
 //   ROTATOR_KMS_KEY_VERSION      full Cloud KMS key *version* name (EC_SIGN_SECP256K1_SHA256, HSM)
 //   ROTATOR_ACCOUNT_ADDRESS      the key-writer account (KmsK1Admin or OZ EthAccount) for that key
 //   ROTATOR_REGISTRY_ADDRESS     must equal the pinned mainnet registry (MAINNET_REGISTRY_PIN)
-//   ROTATOR_REGISTRY_CLASS_HASH  must equal the pinned JwkRegistry class (planner JWK_REGISTRY_CLASS)
-//                                and the class deployed at the registry
+//   ROTATOR_REGISTRY_CLASS_HASH  the class the registry runs now, one of the reviewed classes (planner
+//                                JWK_REGISTRY_CLASSES_NOW). Around a planned upgrade, both of them,
+//                                comma separated without spaces: the registry may then run either
 //   ROTATOR_REGISTRY_BLOCK       block the registry was deployed at (event scan start)
 //   ROTATOR_MAX_FEE_FRI          per-transaction ceiling, default 3 STRK, at most 5 STRK
 // OWNER_PRIVATE_KEY must be unset on SN_MAIN: a raw key is refused.
@@ -38,7 +39,7 @@ import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
 import { assertRelayerAccountKey } from '../../kms/relayer-signer';
 import { log } from '../../log';
 import {
-  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID, STRK_TOKEN,
+  DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASSES_NOW, JWK_REGISTRY_DEPLOYED_CLASS, KEY_WRITER_ROLE, REGISTRY_SALT, REVOKER_ROLE, SN_MAIN_CHAIN_ID, SN_SEPOLIA_CHAIN_ID, STRK_TOKEN,
   maxFeeFri, udcDeploy, type Bounds,
 } from '../../scripts/mainnet-registry-plan';
 
@@ -54,21 +55,21 @@ export const MAX_FEE_CEILING_FRI = 5n * STRK;
  * networks.ts MAINNET_PINS.account. Public, on chain. Only an input to the registry address.
  */
 export const MAINNET_REGISTRY_ADMIN = '0x47a69bea97ed0561d974cf2ce78ef38aac07394b070a7ee96cad7596185030f';
-/** The Foundation registry: derived like the planner does, so it follows JWK_REGISTRY_CLASS. */
-export const MAINNET_REGISTRY_PIN = udcDeploy(JWK_REGISTRY_CLASS, REGISTRY_SALT, [MAINNET_REGISTRY_ADMIN]).address;
-export const MAINNET_REGISTRY_CLASS_PIN = JWK_REGISTRY_CLASS;
+/** The Foundation registry: derived like the planner does, from the class it was deployed with. An upgrade does not move it. */
+export const MAINNET_REGISTRY_PIN = udcDeploy(JWK_REGISTRY_DEPLOYED_CLASS, REGISTRY_SALT, [MAINNET_REGISTRY_ADMIN]).address;
 
 export type KeyWriterChain = 'SN_MAIN' | 'SN_SEPOLIA';
-export type MainnetPins = { registry: string; registryClass: string; chain?: KeyWriterChain };
-export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClass: MAINNET_REGISTRY_CLASS_PIN, chain: 'SN_MAIN' };
+/** `registryClasses`: the reviewed classes the configuration may name as the registry's class now. */
+export type MainnetPins = { registry: string; registryClasses: readonly string[]; chain?: KeyWriterChain };
+export const MAINNET_PINS: MainnetPins = { registry: MAINNET_REGISTRY_PIN, registryClasses: JWK_REGISTRY_CLASSES_NOW, chain: 'SN_MAIN' };
 
 /**
  * The hosted Sepolia registry (infra/registry-admin/networks.ts SEPOLIA_REHEARSAL_PINS.registry,
- * deployed 11 December 2026 at block 19487744) and its class, the same JwkRegistry class as mainnet.
- * Public, on Sepolia.
+ * deployed 11 December 2026 at block 19487744) and the reviewed classes, the same as mainnet's: both
+ * networks build one JwkRegistry class. Public, on Sepolia.
  */
 export const SEPOLIA_REGISTRY_PIN = '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2';
-export const SEPOLIA_KEY_WRITER_PINS: MainnetPins = { registry: SEPOLIA_REGISTRY_PIN, registryClass: JWK_REGISTRY_CLASS, chain: 'SN_SEPOLIA' };
+export const SEPOLIA_KEY_WRITER_PINS: MainnetPins = { registry: SEPOLIA_REGISTRY_PIN, registryClasses: JWK_REGISTRY_CLASSES_NOW, chain: 'SN_SEPOLIA' };
 
 /**
  * Which key-writer pins apply, if any: always on SN_MAIN; on SN_SEPOLIA only when
@@ -87,7 +88,8 @@ export type MainnetRotatorConfig = {
   keyVersion: string;
   account: string;
   registry: string;
-  registryClass: string;
+  /** The configured classes; the registry must run one of them. */
+  registryClasses: string[];
   fromBlock: number;
   maxFeeFri: bigint;
 };
@@ -106,8 +108,7 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
     if (!value) throw new Error(`ROTATOR_MAINNET_CONFIG_MISSING: ${name}`);
     return value;
   };
-  const felt = (name: string, bound: bigint) => {
-    const value = required(name);
+  const felt = (name: string, bound: bigint, value = required(name)) => {
     if (!HEX.test(value) || BigInt(value) === 0n || BigInt(value) >= bound) throw new Error(`ROTATOR_MAINNET_CONFIG_INVALID: ${name}`);
     return hex(BigInt(value));
   };
@@ -119,12 +120,12 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   if (!GCP_KEY_VERSION.test(keyVersion)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_KMS_KEY_VERSION');
   const account = felt('ROTATOR_ACCOUNT_ADDRESS', ADDRESS_BOUND);
   const registry = felt('ROTATOR_REGISTRY_ADDRESS', ADDRESS_BOUND);
-  const registryClass = felt('ROTATOR_REGISTRY_CLASS_HASH', FIELD);
+  const registryClasses = required('ROTATOR_REGISTRY_CLASS_HASH').split(',').map((value) => felt('ROTATOR_REGISTRY_CLASS_HASH', FIELD, value));
   const block = required('ROTATOR_REGISTRY_BLOCK');
   if (!/^(0|[1-9][0-9]{0,11})$/.test(block)) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_REGISTRY_BLOCK');
 
   if (!same(registry, pins.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
-  if (!same(registryClass, pins.registryClass)) throw new Error('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
+  if (!registryClasses.every((value) => pins.registryClasses.some((pin) => same(value, pin)))) throw new Error('ROTATOR_REGISTRY_CLASS_NOT_PINNED');
   // deployments.env or the deployment may also name this chain's registry; it must be the same one.
   const named = env[`${chain}_REGISTRY_ADDRESS`];
   if (named && (!HEX.test(named) || !same(named, registry))) throw new Error('ROTATOR_REGISTRY_CONFLICT');
@@ -137,20 +138,20 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   }
   if (maxFee > MAX_FEE_CEILING_FRI) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
 
-  return { chain, keyVersion, account, registry, registryClass, fromBlock: Number(block), maxFeeFri: maxFee };
+  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee };
 }
 
 type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
 
 /**
- * The registry is the configured class, and the account holds KEY_WRITER_ROLE and neither
+ * The registry runs a configured class, and the account holds KEY_WRITER_ROLE and neither
  * DEFAULT_ADMIN_ROLE nor REVOKER_ROLE. Checked at startup and again before every transaction.
  */
-export async function assertRegistryState(provider: RegistryReader, config: Pick<MainnetRotatorConfig, 'registry' | 'registryClass' | 'account'>): Promise<void> {
+export async function assertRegistryState(provider: RegistryReader, config: Pick<MainnetRotatorConfig, 'registry' | 'registryClasses' | 'account'>): Promise<void> {
   let classHash: string;
   try { classHash = await provider.getClassHashAt(config.registry, 'latest'); }
   catch { throw new Error('ROTATOR_REGISTRY_UNAVAILABLE'); }
-  if (typeof classHash !== 'string' || !HEX.test(classHash) || !same(classHash, config.registryClass)) throw new Error('ROTATOR_REGISTRY_CLASS_MISMATCH');
+  if (typeof classHash !== 'string' || !HEX.test(classHash) || !config.registryClasses.some((allowed) => same(classHash, allowed))) throw new Error('ROTATOR_REGISTRY_CLASS_MISMATCH');
 
   const hasRole = async (role: string) => {
     let result: string[];

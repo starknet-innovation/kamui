@@ -45,7 +45,7 @@ The keychain and the reference game use one name per idea. Use the same names in
 | The requesting app | this site, or the app's name | the dapp, the client |
 | The network | Starknet mainnet, Starknet Sepolia | the network, L2, chain id |
 | A transaction whose fee Kamui's relayer paid | paid by Kamui, or paid by your app's name | sponsored, gasless, paymaster, outside execution, SNIP-9 |
-| The delay before a change to the guardian set or threshold takes effect | waiting period. Adding a guardian or changing the threshold takes 48 hours. Removing a guardian takes 24 hours. | timelock, valid_after, cooldown |
+| The delay before a change to the guardian set or threshold takes effect | waiting period. Adding a guardian or changing the threshold takes 48 hours. Removing a guardian takes 24 hours, or 48 for the last one. | timelock, valid_after, cooldown |
 | Guardians giving a device a new key | recovery | guardian op, pending op, social recovery |
 | A trusted account that can approve a recovery | guardian | recoverer, signer |
 | A key, passkey or wallet that controls the account | owner | signer, authority |

@@ -5,6 +5,7 @@
 
 import { assertSec1Point } from '../kms/gcp-kms-signer';
 import { CallData, ETransactionVersion, byteArray, hash, transaction, type Call } from 'starknet';
+import nextJwkRegistryClass from './next-jwk-registry-class.txt' with { type: 'text' };
 
 export const SN_MAIN_CHAIN_ID = '0x534e5f4d41494e';
 export const SN_SEPOLIA_CHAIN_ID = '0x534e5f5345504f4c4941';
@@ -18,13 +19,25 @@ export const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201
 
 /** Already declared on mainnet (contracts/docs/mainnet-proof.md). */
 export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0';
+// A registry has two classes. The one it was DEPLOYED with gives its address, for ever. The one it
+// runs NOW changes when governance upgrades it in place. Derive an address only from
+// JWK_REGISTRY_DEPLOYED_CLASS; compare what the chain reports only with JWK_REGISTRY_CLASSES_NOW.
 /**
- * The JwkRegistry with KEY_WRITER_ROLE, the delayed upgrade, key-writer grant and revoker
+ * The class the mainnet and hosted Sepolia registries were deployed with. Never change it: both
+ * addresses follow from it. The JwkRegistry with KEY_WRITER_ROLE, the delayed upgrade, key-writer grant and revoker
  * removal, and `set_key` that never overwrites a kid ('KEY_EXISTS', runbook decision 7)
  * (contracts/src/jwt/registry.cairo), as `scarb build`
- * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
+ * (2.22.0) produced it at that commit. Declared on mainnet on 15 December 2026 (step B0).
  */
-export const JWK_REGISTRY_CLASS = '0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558';
+export const JWK_REGISTRY_DEPLOYED_CLASS = '0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558';
+/**
+ * The class the registries are upgraded to next: what contracts/ builds now. The hash is written
+ * only in next-jwk-registry-class.txt; contracts/tests/test_class_list.cairo declares the class
+ * and checks it against that file.
+ */
+export const NEXT_JWK_REGISTRY_CLASS = nextJwkRegistryClass.trim();
+/** The reviewed classes a registry may run now, before and after the upgrade. No other is accepted. */
+export const JWK_REGISTRY_CLASSES_NOW: readonly string[] = [JWK_REGISTRY_DEPLOYED_CLASS, NEXT_JWK_REGISTRY_CLASS];
 /**
  * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
  * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,

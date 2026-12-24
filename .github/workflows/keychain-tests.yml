@@ -153,6 +153,13 @@ jobs:
         # individual tests within each shard to keep all four runner cores busy.
         run: bun run test --project=chrome --fully-parallel --workers=4 --shard="${SHARD}/4"
 
+      # On its own server: the others do not offer Discord.
+      - name: Browser tests for Discord sign-in
+        if: matrix.shard == 1
+        env:
+          KAMUI_TEST_DISCORD: '1'
+        run: bun run test --project=chrome
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
