@@ -66,6 +66,13 @@ test('iOS: serves only the app that received the proof of this very browser', as
   }
 });
 
+test('Android: recognises Chrome set to desktop sites, and no other system', () => {
+  const ask = (platform: string) =>
+    get('/kamui/start/connect', { 'x-kamui-app': '1', 'sec-ch-ua-platform': platform })!.status;
+  expect(ask('"Linux"')).toBe(200);
+  for (const platform of ['"macOS"', '"iOS"', '"Windows"', 'Android', '']) expect(ask(platform)).toBe(302);
+});
+
 test('an app for one platform has no way in through the other', () => {
   const base = { keychainUrl: 'https://sepolia.kamui.page', appName: 'x' };
   const ask = (serve: ReturnType<typeof kamuiAppPages>, headers: Record<string, string>) =>

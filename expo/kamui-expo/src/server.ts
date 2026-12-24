@@ -122,8 +122,10 @@ export function kamuiAppPages(options: AppPagesOptions): (request: Request) => R
   const start = (request: Request, kind: string): Response => {
     const header = request.headers.get(APP_HEADER);
     // Set by the browser itself: iOS lets no app add a header that starts with `sec-`, so an app
-    // there cannot pass for one on Android.
-    const isAndroid = android !== undefined && request.headers.get('sec-ch-ua-platform') === '"Android"';
+    // there cannot pass for one on Android. Chrome on Android says "Linux" when set to desktop
+    // sites. Not any value: an iPhone app running on a Mac can open Chrome there, which says "macOS".
+    const platform = request.headers.get('sec-ch-ua-platform');
+    const isAndroid = android !== undefined && (platform === '"Android"' || platform === '"Linux"');
     if (header !== null && !isAndroid && ios) {
       if (!PROOF.test(header) || header !== heldProof(request)) return pair(request);
     } else if (header === null || !isAndroid) {
