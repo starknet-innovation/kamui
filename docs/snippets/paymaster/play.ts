@@ -57,4 +57,7 @@ async function play() {
 // Reads the keychain's answer when the player comes back, or the session from the last visit.
 const connection = await kamui.resume();
 show(connection ? 'Ready.' : kamui.error ? 'You are not connected. Press Play to try again.' : 'Press Play to start.');
-button.addEventListener('click', () => void play());
+button.addEventListener('click', async () => {
+  button.disabled = true; // one press at a time: a double click must not send a second move
+  await play().finally(() => (button.disabled = false));
+});
