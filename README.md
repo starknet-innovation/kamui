@@ -78,6 +78,10 @@ The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrad
 | [expo-package](.github/workflows/expo-package.yml) | PRs touching `expo/` | Typechecks, tests and builds the Expo package, bundles the example app for iOS and Android, and generates its native projects |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, runs the docs tests, builds the site, and deploys it to GitHub Pages from `main` |
 
+## Contributing and security
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change. Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
+
 ## Licence
 
 [MIT](LICENSE). Third-party code keeps its own licence: see `THIRD_PARTY.md` in [contracts](contracts/THIRD_PARTY.md), [services/backend](services/backend/THIRD_PARTY.md) and [services/pepper](services/pepper/THIRD_PARTY.md), and the [browser prover's notices](keychain/prover/THIRD_PARTY_NOTICES.md).
