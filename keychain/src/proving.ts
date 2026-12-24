@@ -3,6 +3,7 @@ import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet'
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
+import { proveJwtReads } from './proving-reads';
 
 /**
  * What each pinned release makes: the circuit its proofs start with, and the prover module the
@@ -95,6 +96,10 @@ function receiptMetrics(receipt: Receipt): ProofMetrics {
 }
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
 type WorkerStatus = { kind: string; phase?: string };
+
+/** The pinned Worker for the execution step, and Kamui's in its place (src/execution-worker.ts). */
+const PINNED_EXECUTION_WORKER = './public-execution-worker.mjs';
+const EXECUTION_WORKER_PATH = '/execution-worker.js';
 
 /** The key id of an RS256 login token's header. */
 function loginTokenKid(header: string): string {
@@ -205,21 +210,23 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);
-      const base = new URL(PROVERS[args.prover].assets, location.origin);
+      const reads = proveJwtReads({ account: request.account, registry: args.registry, iss: claims.iss, kid });
+      const assets = PROVERS[args.prover].assets;
+      const base = new URL(assets, location.origin);
       const module = await import(new URL('public-run-controller.mjs', base).href);
       check();
       const receipt = await new Promise<Receipt>((resolve, reject) => {
         let finished = false;
         const fail = (message: string) => { if (finished) return; finished = true; controller?.cancel(); reject(new Error(message)); };
         controller = new module.PublicRunController({
-          workerFactory: (url: string) => new Worker(new URL(url, base), { type: 'module' }),
+          workerFactory: (url: string) => new Worker(new URL(url === PINNED_EXECUTION_WORKER ? EXECUTION_WORKER_PATH : url, base), { type: 'module' }),
           save: async () => {}, // Never persist receipts, private requests, captures or PIE.
           onStatus: (s: WorkerStatus) => workerStatus(s, fail, () => interruption().message, args.onStatus),
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
         args.onStatus('Loading the verifier (about 100 MB on first use)…');
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);
