@@ -205,6 +205,9 @@ async function heldByEvents(
   return { nfts, all: false };
 }
 
+/** An id from the enumerable extension: a u256, or one felt in some contracts. `confirmed` checks each one. */
+const listedId = (result: string[]): bigint => (result.length === 1 ? BigInt(result[0]!) : u256(result));
+
 /** The ids an ERC-721 with the enumerable extension lists for the account, or null without it. */
 async function enumeratedIds(
   provider: NftReader,
@@ -215,7 +218,7 @@ async function enumeratedIds(
   try {
     return await Promise.all(
       Array.from({ length: count }, async (_, index) =>
-        u256(
+        listedId(
           await provider.callContract({
             contractAddress: address,
             entrypoint: 'token_of_owner_by_index',

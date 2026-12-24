@@ -82,6 +82,22 @@ describe('what the account holds', () => {
     expect(filters).toHaveLength(0);
   });
 
+  test('ERC-721 whose list gives each id as one felt', async () => {
+    const id = (0x1542n << 128n) + 0x5n;
+    const asked: string[][] = [];
+    const { provider, filters } = node({
+      balance_of: () => ['0x1', '0x0'],
+      token_of_owner_by_index: () => [`0x${id.toString(16)}`],
+      owner_of: (calldata) => {
+        asked.push(calldata);
+        return ['0xabc'];
+      },
+    });
+    expect(await readHolding(provider, ART, ME)).toMatchObject({ nfts: [{ id, amount: 1n }], incomplete: false });
+    expect(asked).toEqual([['0x5', '0x1542']]);
+    expect(filters).toHaveLength(0);
+  });
+
   test('ERC-1155 from single and batch events, with the balance read for each id', async () => {
     const single = { keys: [selector('TransferSingle'), '0x1', '0x0', '0xabc'], data: ['0x1', '0x0', '0x4', '0x0'] };
     const batch = {
