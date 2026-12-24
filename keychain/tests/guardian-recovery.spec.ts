@@ -204,7 +204,7 @@ test.describe('guardian recovery', () => {
     // The key is still here, and a completed recovery offers only opening the account.
     await page.reload();
     await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
-    await expect(page.getByText('The recovery is complete: this device\'s key is an owner of the account.')).toBeVisible();
+    await expect(page.getByText('The recovery is complete: this device\'s key is an owner of the account. The keys of lost devices are still owners too: open the account and remove them.', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Give up this recovery' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Open the account' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();

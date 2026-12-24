@@ -148,8 +148,9 @@ test.describe('guardians', () => {
     expect(world.sponsorRequests[2]!.calls[0]!.selector).toBe(selectorOf('cancel_guardian_recovery'));
     expect(world.pendingRecovery.active).toBe(false);
 
-    // Removing the guardian is a 24-hour proposal.
+    // It is the only guardian, so removing it is a 48-hour proposal.
     await page.getByRole('button', { name: 'Remove' }).last().click();
+    await expect(page.getByRole('alertdialog').getByText('Remove this Starknet wallet as a guardian? It is your last one, so the removal takes 48 hours. After that no guardian can recover your account.', { exact: true })).toBeVisible();
     await confirm(page);
     await expect(page.getByText('Removing Starknet wallet (guardian 1) is proposed; it can be completed in 48 hours (')).toBeVisible();
     expect(world.sponsorRequests[3]!.calls[0]!.selector).toBe(selectorOf('propose_remove_guardian'));
@@ -207,7 +208,7 @@ test.describe('guardians', () => {
     world.guardianThreshold = 2;
     await page.reload();
     await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
-    await expect(page.getByRole('alertdialog')).toContainText('this also proposes to require 1 of the 1 left, which takes 48 hours');
+    await expect(page.getByRole('alertdialog')).toContainText('Remove this device key as a guardian? Without it your other guardians could not reach the number who must approve, so this also proposes to require 1 of the 1 left, which takes 48 hours. Come back then and finish both together: with only the first one done, this guardian could start a recovery with fewer approvals.');
     await confirm(page);
     await expect(page.getByText('Removing device key (guardian 2) is proposed; it can be completed in 48 hours (')).toBeVisible();
     expect(world.sponsorRequests[0]!.calls.map((c) => c.selector)).toEqual(['propose_guardian_threshold', 'propose_remove_guardian'].map(selectorOf));
@@ -253,6 +254,7 @@ test.describe('guardians', () => {
     world.guardianThreshold = 1;
     await page.reload();
     await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('alertdialog').getByText('Remove this device key as a guardian? The removal takes 24 hours.', { exact: true })).toBeVisible();
     await confirm(page);
     await expect(page.getByText('Removing device key (guardian 2) is proposed', { exact: false })).toBeVisible();
     const op = [...world.pendingOps.values()][0]!;

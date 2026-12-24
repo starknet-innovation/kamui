@@ -8,6 +8,7 @@ import {
   KEYCHAIN,
   LEGACY_ACCOUNT,
   LEGACY_CLASS_HASH,
+  RPC,
   installFakes,
   newWorld,
   proposeUpgrade,
@@ -18,6 +19,7 @@ import {
 
 const OFFER = 'A new version of Kamui is available';
 const CHANGES = 'Sign in with Discord, and approve several transactions at once.';
+const SAME_ACCOUNT = 'Your address, tokens and NFTs stay the same. There is nothing to move.';
 const now = () => Math.floor(Date.now() / 1000);
 
 function upgradeableWorld(): World {
@@ -102,14 +104,25 @@ test.describe('upgrading an account in place', () => {
     await open(page, context, world);
     await expect(page.getByRole('heading', { name: OFFER })).toBeVisible();
     await expect(page.getByText(CHANGES)).toBeVisible();
-    await expect(page.getByText('Your address, tokens and NFTs stay the same.', { exact: false })).toBeVisible();
-    await expect(page.getByText('The upgrade takes 48 hours.', { exact: false })).toContainText(
-      'any device signed in to it can cancel',
-    );
+    await expect(page.getByText(SAME_ACCOUNT, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        'The upgrade takes 48 hours. Until it is finished your account works as before, and any device signed in to it can cancel. Signing in on a new device, or adding or removing an owner, cancels it too.',
+        { exact: true },
+      ),
+    ).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Move to your new Kamui account' })).toHaveCount(0);
     await shot(page, 'offered');
 
     await page.getByRole('button', { name: 'Start the upgrade' }).click();
+    await expect(
+      page
+        .getByRole('alertdialog')
+        .getByText(
+          'Start the upgrade to the new version? You can finish it in 48 hours, and any of your devices can cancel it until then.',
+          { exact: true },
+        ),
+    ).toBeVisible();
     await confirm(page);
     await expect(page.getByText('Upgrade started. Come back in 48 hours to finish it.')).toBeVisible();
     expect(world.sponsorRequests).toHaveLength(1);
@@ -120,7 +133,19 @@ test.describe('upgrading an account in place', () => {
 
     await reload(page);
     await expect(page.getByRole('heading', { name: 'Your upgrade is waiting' })).toBeVisible();
-    await expect(page.getByText('It can be finished in 48 hours (', { exact: false })).toBeVisible();
+    await expect(
+      page.getByText(
+        'You started an upgrade to the new version of Kamui from this device. It can be finished in 48 hours (',
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(page.getByText(SAME_ACCOUNT, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        'Your account works as before until the upgrade is finished. Any device signed in to it can cancel. Signing in on a new device, or adding or removing an owner, cancels it too.',
+        { exact: true },
+      ),
+    ).toBeVisible();
     await expect(page.getByRole('heading', { name: OFFER })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Finish the upgrade' })).toHaveCount(0);
     await expect(page.getByText('this device did not start it', { exact: false })).toHaveCount(0);
@@ -130,6 +155,7 @@ test.describe('upgrading an account in place', () => {
     op.validAfter = now() - 60;
     await reload(page);
     await expect(page.getByRole('heading', { name: 'Your upgrade is ready' })).toBeVisible();
+    await expect(page.getByText('It can be finished now, until ', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel the upgrade' })).toBeVisible();
     await shot(page, 'ready');
     await page.getByRole('button', { name: 'Finish the upgrade' }).click();
@@ -168,8 +194,12 @@ test.describe('upgrading an account in place', () => {
     const op = proposeUpgrade(world);
     await reload(page);
     const warning = page.getByRole('alert');
-    await expect(warning).toContainText('this device did not start it');
-    await expect(warning).toContainText('cancel it now, then remove every owner you do not recognise');
+    await expect(warning).toContainText(
+      'An upgrade of your account is waiting, and as far as Kamui can tell this device did not start it. It can be finished in 48 hours (',
+    );
+    await expect(warning).toContainText(
+      'If you did not start it on another device, cancel it now, then remove every owner you do not recognise.',
+    );
     await expect(warning.getByRole('button')).toHaveText(['Cancel the upgrade']);
     // Above everything else on the page.
     const above = await warning.evaluate((node) => {
@@ -238,6 +268,28 @@ test.describe('upgrading an account in place', () => {
     await page.getByRole('button', { name: 'Start the upgrade' }).click();
     await confirm(page);
     await expect(page.getByRole('heading', { name: 'Your upgrade is waiting' })).toBeVisible();
+  });
+
+  test('when the waiting upgrades cannot be read, the page says so', async ({ page, context }) => {
+    const world = upgradeableWorld();
+    await open(page, context, world);
+    proposeUpgrade(world);
+    await context.route(`${RPC}/**`, async (route) => {
+      const { id, method } = route.request().postDataJSON() ?? {};
+      if (method !== 'starknet_getEvents') return route.fallback();
+      await route.fulfill({
+        headers: { 'access-control-allow-origin': '*' },
+        json: { jsonrpc: '2.0', id, error: { code: -32000, message: 'fake chain: the node is unavailable' } },
+      });
+    });
+    await reload(page);
+    await expect(
+      page.getByText(
+        'Kamui could not check whether an upgrade of your account is waiting. Reload the page to try again.',
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: OFFER })).toHaveCount(0);
   });
 
   test('a version withdrawn from the list can only be cancelled', async ({ page, context }) => {

@@ -85,10 +85,27 @@ test('an earlier sign-in still being processed does not promise a minute, and a 
 
 test('a refused account upgrade says why, from the service or from the account', () => {
   const title = (code: string) => explain(new KamuiServiceError('sponsor', code, 400)).title;
-  expect(title('UPGRADES_DISABLED')).toStartWith('Kamui is not paying for account upgrades');
-  expect(title('UPGRADE_NOT_READY')).toStartWith('The waiting period is not over');
-  expect(title('REVERTED: Upgrade: list delay not met')).toStartWith('The waiting period is not over');
+  expect(title('UPGRADES_DISABLED')).toBe(
+    'Kamui is not paying for account upgrades on this network right now. Nothing was sent.',
+  );
+  expect(title('UPGRADE_NOT_PENDING')).toBe('This upgrade is no longer open. Reload the page.');
+  expect(title('UPGRADE_STATE_UNREADABLE')).toBe(
+    'Kamui could not read your account on Starknet. Nothing was sent. Try again in a few minutes.',
+  );
+  const notOver = 'The waiting period is not over on Starknet yet. Try again in a few minutes.';
+  expect(title('UPGRADE_NOT_READY')).toBe(notOver);
+  expect(title('REVERTED: Upgrade: list delay not met')).toBe(notOver);
   expect(title('REVERTED: Upgrade: class not listed')).toBe(
     'Your account cannot be upgraded to this version. It stays on its current version.',
+  );
+});
+
+test('a refused guardian change says whether to wait or to propose it again', () => {
+  const title = (code: string) => explain(new KamuiServiceError('sponsor', code, 400)).title;
+  expect(title('REVERTED: Guardians: last one waits 48h')).toBe(
+    'This is your last guardian, so removing it takes 48 hours from when you proposed it. Try again then.',
+  );
+  expect(title('REVERTED: Guardians: older than a change')).toBe(
+    'Your guardians changed since this was proposed, so it can no longer be completed. Propose it again.',
   );
 });
