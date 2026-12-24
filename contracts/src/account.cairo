@@ -6,16 +6,21 @@
 //! adds the device's key; a later login on another device adds another key.
 //!
 //! Whenever the owner set changes (a login on a new device, a key added or removed by an
-//! owner), every session is revoked and any pending override recovery is dropped (plan D5).
+//! owner), every session is revoked and any pending override recovery is dropped (plan D5). Pending
+//! guardian recoveries, guardian proposals and upgrade proposals end too, and a login token issued
+//! before the change makes no new proof.
 //!
-//! Not upgradeable (plan D1). Not audited. Do not deploy with real funds.
+//! An owner can move the account to a later class that the version list allows
+//! (`src/upgrade.cairo`). Not audited.
 
 #[starknet::contract(account)]
 pub mod KamuiAccount {
+    use AccountUpgradeComponent::InternalTrait as UpgradeInternalTrait;
     use GuardiansComponent::InternalTrait as GuardiansInternalTrait;
     use PendingOpsComponent::InternalTrait as PendingInternalTrait;
     use SocialComponent::InternalSocialComponentTrait;
     use openzeppelin_introspection::src5::SRC5Component;
+    use openzeppelin_upgrades::UpgradeableComponent;
     use crate::core::KamuiCoreComponent;
     use crate::guardians::GuardiansComponent;
     use crate::owners::OwnersComponent;
@@ -25,6 +30,7 @@ pub mod KamuiAccount {
     use crate::session::spending::SpendingPolicyComponent;
     use crate::signer::interface::owner_commitment;
     use crate::social::component::{RecoveryTarget, SocialComponent};
+    use crate::upgrade::{AccountUpgradeComponent, UpgradeConfig};
 
     component!(path: OwnersComponent, storage: owners, event: OwnersEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);
@@ -34,6 +40,8 @@ pub mod KamuiAccount {
     component!(path: SocialComponent, storage: social, event: SocialEvent);
     component!(path: PendingOpsComponent, storage: pending, event: PendingEvent);
     component!(path: GuardiansComponent, storage: guardians, event: GuardiansEvent);
+    component!(path: UpgradeableComponent, storage: upgradeable, event: UpgradeableEvent);
+    component!(path: AccountUpgradeComponent, storage: upgrade, event: UpgradeEvent);
 
     #[abi(embed_v0)]
     impl KamuiAccountImpl = KamuiCoreComponent::KamuiAccountImpl<ContractState>;
@@ -62,6 +70,13 @@ pub mod KamuiAccount {
     #[abi(embed_v0)]
     impl SocialRecoverableImpl =
         SocialComponent::SocialRecoverableImpl<ContractState>;
+    #[abi(embed_v0)]
+    impl PendingOverrideRecoveryImpl =
+        SocialComponent::PendingOverrideRecoveryImpl<ContractState>;
+
+    #[abi(embed_v0)]
+    impl AccountUpgradeImpl =
+        AccountUpgradeComponent::AccountUpgradeImpl<ContractState>;
 
     impl OwnersReadImpl = OwnersComponent::ReadImpl<ContractState>;
     impl OwnersInternalImpl = OwnersComponent::InternalImpl<ContractState>;
@@ -86,6 +101,10 @@ pub mod KamuiAccount {
         pending: PendingOpsComponent::Storage,
         #[substorage(v0)]
         guardians: GuardiansComponent::Storage,
+        #[substorage(v0)]
+        upgradeable: UpgradeableComponent::Storage,
+        #[substorage(v0)]
+        upgrade: AccountUpgradeComponent::Storage,
     }
 
     #[event]
@@ -107,6 +126,10 @@ pub mod KamuiAccount {
         PendingEvent: PendingOpsComponent::Event,
         #[flat]
         GuardiansEvent: GuardiansComponent::Event,
+        #[flat]
+        UpgradeableEvent: UpgradeableComponent::Event,
+        #[flat]
+        UpgradeEvent: AccountUpgradeComponent::Event,
     }
 
     /// The address commits to `(aud, identity)` only, so it can be computed from a login.
@@ -115,6 +138,7 @@ pub mod KamuiAccount {
     fn constructor(ref self: ContractState, aud: ByteArray, identity: felt252) {
         self.social.initializer(aud, identity);
         self.core.initializer();
+        self.upgrade.initializer();
     }
 
     impl AccountOwner of HasAccountOwner<ContractState> {
@@ -133,7 +157,8 @@ pub mod KamuiAccount {
             contract.session.bump_session_epoch();
             // A pending guardian recovery was approved against the previous owner set.
             contract.guardians.on_owners_changed();
-            // Every pending guardian proposal was made by the previous owner set.
+            // Every pending proposal (guardians, threshold, upgrade) was made by the previous owner
+            // set.
             contract.pending.on_owners_changed();
         }
 
@@ -144,6 +169,25 @@ pub mod KamuiAccount {
         ) -> bool {
             self.get_contract().guardians.is_guardian(owner_commitment(kind, pubkey))
         }
+    }
+
+    impl Upgrades of UpgradeConfig<ContractState> {
+        fn version() -> u32 {
+            1
+        }
+
+        /// Every upgrade cuts off login proofs made by the old class's `prove_jwt`. An override
+        /// that is already queued stays, or its owner would wait seven days again: before an
+        /// upgrade that repairs the login, owners must cancel one they did not start.
+        fn before_upgrade(ref self: ContractState) {
+            self.social.refuse_earlier_proofs();
+        }
+
+        fn login_state(self: @ContractState) -> felt252 {
+            self.social.login_state()
+        }
+
+        fn migrate(ref self: ContractState, from_version: u32, data: Span<felt252>) {}
     }
 
     impl Recovery of RecoveryTarget<ContractState> {

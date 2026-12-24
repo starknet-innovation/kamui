@@ -300,8 +300,8 @@ fn a_finalized_override_adds_a_key_and_revokes_sessions() {
     // An override queued against the current owner set and ready now.
     let anchor = owners(env.account).get_owners_anchor();
     let pending = poseidon_hash_span([device(1).public_key, anchor].span());
-    store(env.account, selector!("pending_recovery"), array![pending].span());
-    store(env.account, selector!("pending_ready_at"), array![NOW.into()].span());
+    store(env.account, selector!("Social_pending_recovery"), array![pending].span());
+    store(env.account, selector!("Social_pending_ready_at"), array![NOW.into()].span());
 
     let signature = new_owner_signature(env.account, device(1));
     stop_cheat_caller_address(env.account);
@@ -348,15 +348,16 @@ fn registry() -> IJwkRegistryDispatcher {
     IJwkRegistryDispatcher { contract_address: JWK_REGISTRY_ADDRESS }
 }
 
-/// An RSA key whose 24 limbs are `first`, `first + 1`, ... Distinct `first` values give keys
-/// with different material.
+/// An RSA key of 2048 bits whose low limbs are `first`, `first + 1`, ... `first` is odd, and
+/// distinct values give keys with different material.
 fn rsa_key(first: felt252) -> RSA2048PublicKey {
     let mut felts: Array<felt252> = array![];
     let mut limb = first;
-    for _ in 0_u32..24 {
+    for _ in 0_u32..21 {
         felts.append(limb);
         limb += 1;
     }
+    felts.append_span([0x80000000, 0, 0].span());
     let mut span = felts.span();
     Serde::<RSA2048PublicKey>::deserialize(ref span).unwrap()
 }
@@ -397,7 +398,7 @@ fn the_registry_records_the_block_of_each_revocation() {
     assert_eq!(registry().revocation_count(), 1);
     // ...and then setting the new one, which revokes nothing more.
     at_block(80);
-    registry().set_key(Issuer::Google, "kid-1", rsa_key(100));
+    registry().set_key(Issuer::Google, "kid-1", rsa_key(101));
     assert_eq!(registry().last_revocation_block(), 70);
     assert_eq!(registry().revocation_count(), 1);
 
@@ -468,7 +469,7 @@ fn a_proof_made_before_a_key_was_replaced_cannot_recover() {
     // Replaced: removed by the revoker, then set again (set_key never overwrites).
     at_block(100);
     registry().remove_key(Issuer::Google, "kid-1");
-    registry().set_key(Issuer::Google, "kid-1", rsa_key(500));
+    registry().set_key(Issuer::Google, "kid-1", rsa_key(501));
     recover_with_base(env, device(1), 99);
 }
 
@@ -531,7 +532,7 @@ fn replacing_a_key_cancels_an_override_queued_before_it() {
     // The key it was proven under is replaced (removed, then set again).
     at_block(70);
     registry().remove_key(Issuer::Google, "kid-1");
-    registry().set_key(Issuer::Google, "kid-1", rsa_key(500));
+    registry().set_key(Issuer::Google, "kid-1", rsa_key(501));
 
     // A week later the override must not finalize.
     start_cheat_block_timestamp_global(NOW + 604800 + 1);

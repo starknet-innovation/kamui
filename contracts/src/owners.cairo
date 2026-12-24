@@ -8,7 +8,8 @@
 //!   it is checked against each STARK owner in turn. Any owner, of any kind, signs the tagged
 //!   envelope `[OWNER_ENVELOPE_TAG, slot, kind, payload...]`.
 //! - A recovery adds the new device's key. If the set is full it replaces the oldest key, so a
-//!   user who lost every device can always get back in.
+//!   user who lost every device can get back in. A thief who holds an owner key can stand in the
+//!   way: each owner change makes login proofs started before it worthless.
 //! - An owner can add a key (which must prove it exists by signing) and remove one, but never
 //!   the last one.
 //! - `anchor` changes on every change of the set. Recovery proofs and new-owner signatures are
@@ -70,6 +71,11 @@ pub fn new_owner_message_hash(account: starknet::ContractAddress, anchor: felt25
         .finalize()
 }
 
+/// Whether `x` is the x of a point of the STARK curve, which every STARK public key is.
+pub fn is_on_stark_curve(x: felt252) -> bool {
+    core::ec::EcPointTrait::new_nz_from_x(x).is_some()
+}
+
 #[starknet::component]
 pub mod OwnersComponent {
     use core::num::traits::Zero;
@@ -79,7 +85,7 @@ pub mod OwnersComponent {
         Map, StorageMapReadAccess, StorageMapWriteAccess, StoragePointerReadAccess,
         StoragePointerWriteAccess,
     };
-    use starknet::{ClassHash, get_caller_address, get_contract_address};
+    use starknet::{ClassHash, ContractAddress, get_caller_address, get_contract_address};
     use crate::signer::classes::{
         EIP191_SECP256K1_VERIFIER_CLASS, STARK_SNIP12_VERIFIER_CLASS, WEBAUTHN_P256_VERIFIER_CLASS,
     };
@@ -89,7 +95,7 @@ pub mod OwnersComponent {
     };
     use super::{
         IOwnerKinds, IOwners, MAX_OWNERS, MAX_PUBKEY_FELTS, OWNER_ENVELOPE_MAX_LEN,
-        OWNER_ENVELOPE_MIN_LEN, OWNER_ENVELOPE_TAG, new_owner_message_hash,
+        OWNER_ENVELOPE_MIN_LEN, OWNER_ENVELOPE_TAG, is_on_stark_curve, new_owner_message_hash,
     };
 
     #[storage]
@@ -371,15 +377,20 @@ pub mod OwnersComponent {
             self.verify_with_class(kind, pubkey, hash, signature)
         }
 
-        /// Whether `pubkey` is a well-formed key of `kind`. A STARK key is one non-zero felt;
-        /// every other built-in kind delegates to its pinned verifier class.
+        /// Whether `pubkey` is a well-formed key of `kind`. A STARK key is the x of a point of the
+        /// curve; every other built-in kind delegates to its pinned verifier class. A number that
+        /// is no such x has no private key, so it could never sign. Nor could a wallet whose
+        /// address is out of range.
         fn validate_kind_pubkey(
             self: @ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
         ) -> bool {
             if kind == KIND_STARK {
-                return pubkey.len() == 1 && *pubkey.at(0) != 0;
+                return pubkey.len() == 1 && is_on_stark_curve(*pubkey.at(0));
             }
             self.validate_pubkey_with_class(kind, pubkey)
+                && (kind != KIND_STARK_SNIP12
+                    || (is_on_stark_curve(*pubkey.at(0))
+                        && TryInto::<felt252, ContractAddress>::try_into(*pubkey.at(1)).is_some()))
         }
 
         fn anchor(self: @ComponentState<TContractState>) -> felt252 {

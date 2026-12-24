@@ -35,6 +35,8 @@ pub struct PendingOp {
 #[starknet::interface]
 pub trait IPendingOps<TContractState> {
     fn get_pending_op(self: @TContractState, op_id: felt252) -> PendingOp;
+    /// Goes up at every owner change. An op from a lower generation is dead.
+    fn get_pending_generation(self: @TContractState) -> u64;
 }
 
 #[starknet::component]
@@ -111,6 +113,10 @@ pub mod PendingOpsComponent {
     impl PendingOps<
         TContractState, +HasComponent<TContractState>, +Drop<TContractState>,
     > of IPendingOps<ComponentState<TContractState>> {
+        fn get_pending_generation(self: @ComponentState<TContractState>) -> u64 {
+            self.Pending_generation.read()
+        }
+
         fn get_pending_op(self: @ComponentState<TContractState>, op_id: felt252) -> PendingOp {
             self.Pending_ops.read(op_id)
         }
@@ -210,6 +216,20 @@ pub mod PendingOpsComponent {
 
         fn read_op(self: @ComponentState<TContractState>, op_id: felt252) -> PendingOp {
             self.Pending_ops.read(op_id)
+        }
+
+        /// Cancels the live op for `(kind, payload)` if it was proposed before `changed_at`: for
+        /// the caller it is dead, so it must not block the same change from being proposed again.
+        fn drop_older(
+            ref self: ComponentState<TContractState>,
+            kind: felt252,
+            payload: felt252,
+            changed_at: u64,
+        ) {
+            let live = self.live_op_id(kind, payload);
+            if live != 0 && self.Pending_ops.read(live).proposed_at < changed_at {
+                self.cancel(live);
+            }
         }
 
         /// The id of the live (not executed, not cancelled, not expired, same owner set

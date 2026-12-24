@@ -11,8 +11,9 @@
 //!
 //! The wallet popup shows the 32 bytes of `message_hash` as a hex blob. The verifier recomputes
 //! `digest` from the hash the account passes in and recovers the key against it. Replay across
-//! chains and accounts is prevented by the hash itself, which is a transaction or SNIP-12 hash
-//! and already carries chain id, account and nonce.
+//! chains and accounts must be prevented by the hash itself. A transaction or SNIP-12 hash carries
+//! chain id, account and nonce. The message that accepts ownership carries the account and the
+//! owner anchor. An app that asks for a signature on its own hash must put them in.
 //!
 //! Pubkey: `[x_low, x_high, y_low, y_high]`, the secp256k1 point as two u256 in u128 halves.
 //! Signature: `[r_low, r_high, s_low, s_high, y_parity]`, five felts, consumed completely.

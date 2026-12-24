@@ -1,19 +1,25 @@
-//! RS256 check of a Google ID token, plus the claims `recover` needs.
+//! RS256 check of an ID token, plus the claims `recover` needs.
 //!
 //! Runs inside the prover as a virtual call. The signature is verified by `jwt::rsa` (garaga's
-//! check without circuits) against the JwkRegistry key the caller names by `kid`. The reduction
-//! witnesses it needs cannot be derived from the token, so the client sends them as `rsa_hint`.
+//! check without circuits), or for an issuer with 4096-bit keys by `jwt::rsa4096`, against the
+//! JwkRegistry key the caller names by `kid`. The reduction witnesses it needs cannot be derived
+//! from the token, so the client sends them as `rsa_hint`.
 
 use alexandria_encoding::base64::Base64ByteArrayDecoder;
+use core::poseidon::poseidon_hash_span;
 use garaga::signatures::rsa::RSA2048SignatureWithHint;
 use starknet::ContractAddress;
 use crate::jwt::rec_aud_component::{
     IWhitelistedAudienceRecoverableDispatcher, IWhitelistedAudienceRecoverableDispatcherTrait,
 };
 use super::parsing::extract_payload;
-use super::registry::{IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait};
+use super::registry::{
+    IJwkRegistry4096Dispatcher, IJwkRegistry4096DispatcherTrait, IJwkRegistryDispatcher,
+    IJwkRegistryDispatcherTrait,
+};
 use super::rsa::is_valid_rsa2048_sha256_signature;
-use super::types::JwtPayload;
+use super::rsa4096;
+use super::types::{JwtPayload, uses_rsa4096};
 
 /// Verifies a token given as its two base64url segments and returns its claims.
 ///
@@ -27,7 +33,8 @@ use super::types::JwtPayload;
 /// A wrong `iss`, `kid` pair just fails the signature check. The `alg` claim is ignored
 /// for the same reason: RS256 is the only algorithm ever run, so nothing dispatches on it.
 ///
-/// `rsa_hint` is what `rsa2048Sha256CalldataBuilder` produced for this token.
+/// `rsa_hint` is what `rsa2048Sha256CalldataBuilder` produced for this token. For a 4096-bit issuer
+/// it is the 43 limbs of the modulus, then the hint of `jwt::rsa4096`.
 pub fn verify_and_extract(
     header_b64: ByteArray,
     payload_b64: ByteArray,
@@ -37,6 +44,22 @@ pub fn verify_and_extract(
 ) -> JwtPayload {
     let signing_input = header_b64 + "." + payload_b64.clone();
     let payload = extract_payload(base64url_decode(@payload_b64));
+    // Kamui: the issuer decides the key size, never the hint. The two sizes live in separate
+    // registry maps.
+    if uses_rsa4096(@payload.iss) {
+        let registry = IJwkRegistry4096Dispatcher { contract_address: jwk_registry };
+        let key_hash = registry.get_key_hash_4096(payload.iss.clone(), kid);
+        assert(rsa_hint.len() == rsa4096::KEY_AND_HINT_LEN, 'BAD_RSA_HINT');
+        // The registry stores a hash of the modulus: the client sends the limbs in front.
+        let modulus = rsa_hint.slice(0, rsa4096::LIMBS);
+        assert(poseidon_hash_span(modulus) == key_hash, 'WRONG_KEY');
+        let hint = rsa_hint.slice(rsa4096::LIMBS, rsa4096::HINT_LEN);
+        assert(
+            rsa4096::is_valid_rsa4096_sha256_signature(hint, modulus, @signing_input),
+            'BAD_SIGNATURE',
+        );
+        return payload;
+    }
     let key = IJwkRegistryDispatcher { contract_address: jwk_registry }
         .get_key(payload.iss.clone(), kid);
 

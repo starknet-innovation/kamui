@@ -2,7 +2,7 @@
 //! session signatures, and Kamui's own SNIP-9 outside execution.
 //!
 //! A component so that the production account (`KamuiAccount`, social login) and the devnet
-//! account (`mocks::DevAccount`, plain key) run exactly the same code.
+//! account (`DevAccount` in tests/mocks.cairo, plain key) run exactly the same code.
 use starknet::account::Call;
 
 #[starknet::interface]
@@ -79,7 +79,9 @@ pub mod KamuiCoreComponent {
     > of IKamuiAccount<ComponentState<TContractState>> {
         /// Session restrictions are enforced in `__validate__`, on the same calls. Spending
         /// policies (SNIP-41 Part H) are applied here, so that what a session spends is only
-        /// recorded if the transaction goes through.
+        /// recorded if the transaction goes through. The expiry is checked again here: during
+        /// `__validate__` the network rounds the time down to the hour. In that hour the calls fail
+        /// but the account still pays the fee, within the session's limits.
         fn __execute__(
             ref self: ComponentState<TContractState>, calls: Array<Call>,
         ) -> Array<Span<felt252>> {
@@ -89,6 +91,8 @@ pub mod KamuiCoreComponent {
             // owner envelope starts with the tag and is never a session.
             let signature = get_tx_info().unbox().signature;
             if signature.len() == 4 && *signature.at(0) != OWNER_ENVELOPE_TAG {
+                let session = get_dep_component!(@self, Session);
+                assert(session.is_open(signature), Errors::INVALID_SESSION);
                 let mut spending = get_dep_component_mut!(ref self, Spending);
                 spending.check_and_update_spending(*signature.at(0), calls.span());
             }

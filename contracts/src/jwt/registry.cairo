@@ -46,12 +46,28 @@ pub trait IJwkRegistry<T> {
     fn last_revocation_block(self: @T) -> u64;
 }
 
+/// Kamui: RSA-4096 keys, in their own map behind their own calls. `IJwkRegistry` is unchanged, so
+/// accounts of earlier classes see no difference.
+#[starknet::interface]
+pub trait IJwkRegistry4096<T> {
+    /// `modulus_hash_4096` of the key for `kid`. The caller brings the 43 limbs and checks them
+    /// against this. Panics with 'UNKNOWN_KID'.
+    fn get_key_hash_4096(self: @T, iss: ByteArray, kid: ByteArray) -> felt252;
+    /// Insert the key for a `kid` that holds none: 43 limbs of 96 bits, low to high. Key writer
+    /// only. Panics with 'WRONG_KEY_SIZE' for an issuer whose keys are not 4096 bits, 'BAD_KEY' for
+    /// a malformed modulus and 'KEY_EXISTS'.
+    fn set_key_4096(ref self: T, issuer: Issuer, kid: ByteArray, modulus: Span<felt252>);
+}
+
 /// Seconds between `propose_upgrade` and the earliest `upgrade`. Fixed at 48 hours.
 pub const UPGRADE_DELAY: u64 = 172800;
+/// Seconds a proposal can be used once its delay is over.
+pub const PROPOSAL_WINDOW: u64 = 1209600;
 
 /// Kamui: the registry's code decides what every account that pins it trusts, so replacing it
 /// is announced on chain first. `upgrade` only accepts the class proposed at least
-/// `UPGRADE_DELAY` earlier, and a revoker can cancel a proposal without the admin.
+/// `UPGRADE_DELAY` earlier, for less than `PROPOSAL_WINDOW` after that, and a revoker can cancel
+/// a proposal without the admin.
 #[starknet::interface]
 pub trait IDelayedUpgrade<T> {
     /// Announce `new_class_hash`. Admin only. Replaces any earlier proposal and restarts the delay.
@@ -74,7 +90,7 @@ pub trait IDelayedKeyWriter<T> {
     /// Drop the pending proposal. Admin or revoker. Panics with 'NO_PENDING_KEY_WRITER'.
     fn cancel_key_writer(ref self: T);
     /// Grant `KEY_WRITER_ROLE` to the proposed account. Admin only, once the delay has passed.
-    /// Panics with 'NO_PENDING_KEY_WRITER' or 'KEY_WRITER_NOT_READY'.
+    /// Panics with 'NO_PENDING_KEY_WRITER', 'KEY_WRITER_NOT_READY' or 'KEY_WRITER_EXPIRED'.
     fn grant_key_writer(ref self: T);
     /// The proposed account and the timestamp from which `grant_key_writer` works; (0, 0) if none.
     fn pending_key_writer(self: @T) -> (starknet::ContractAddress, u64);
@@ -95,8 +111,9 @@ pub trait IDelayedRevokerRemoval<T> {
     /// compromised revoker could never be removed. Panics with 'NO_PENDING_REMOVAL'.
     fn cancel_revoker_removal(ref self: T);
     /// Revoke REVOKER_ROLE from the proposed account. Admin only, once the delay has passed, and
-    /// only while no upgrade or key writer is pending. Panics with 'NO_PENDING_REMOVAL',
-    /// 'REMOVAL_NOT_READY' or 'PROPOSAL_PENDING'.
+    /// only while no upgrade or key writer is pending: an expired one must be cancelled first.
+    /// Panics with 'NO_PENDING_REMOVAL', 'REMOVAL_NOT_READY', 'REMOVAL_EXPIRED' or
+    /// 'PROPOSAL_PENDING'.
     fn remove_revoker(ref self: T);
     /// The account proposed for removal and the timestamp from which `remove_revoker` works;
     /// (0, 0) if none.
@@ -159,10 +176,12 @@ pub mod JwkRegistry {
     };
     use starknet::{ClassHash, ContractAddress, get_block_timestamp, get_caller_address};
     use crate::jwt::rec_aud_component::{REVOKER_ROLE, RecoveryAudienceComponent};
-    use crate::jwt::types::{Issuer, IssuerTrait, slot};
+    use crate::jwt::rsa::is_rsa2048_modulus;
+    use crate::jwt::rsa4096::is_rsa4096_modulus;
+    use crate::jwt::types::{Issuer, IssuerTrait, slot, uses_rsa4096};
     use super::{
-        IDelayedKeyWriter, IDelayedRevokerRemoval, IDelayedUpgrade, IJwkRegistry, KEY_WRITER_ROLE,
-        UPGRADE_DELAY,
+        IDelayedKeyWriter, IDelayedRevokerRemoval, IDelayedUpgrade, IJwkRegistry, IJwkRegistry4096,
+        KEY_WRITER_ROLE, PROPOSAL_WINDOW, UPGRADE_DELAY,
     };
 
     component!(path: AccessControlComponent, storage: accesscontrol, event: AccessControlEvent);
@@ -199,6 +218,8 @@ pub mod JwkRegistry {
         /// Keyed by (poseidon(iss), poseidon(kid)).
         /// None for a kid that was never set or was removed.
         keys: Map<(felt252, felt252), Option<RSA2048PublicKey>>,
+        /// Kamui: RSA-4096 keys, same map key. The modulus hash, or 0 for none.
+        keys_4096: Map<(felt252, felt252), felt252>,
         /// Set once by `initialize`.
         initialized: bool,
         /// The class `upgrade` will accept, and from when. Zero when nothing is proposed.
@@ -219,6 +240,7 @@ pub mod JwkRegistry {
     pub enum Event {
         Initialized: Initialized,
         KeySet: KeySet,
+        KeySet4096: KeySet4096,
         KeyRemoved: KeyRemoved,
         UpgradeProposed: UpgradeProposed,
         UpgradeCancelled: UpgradeCancelled,
@@ -246,6 +268,17 @@ pub mod JwkRegistry {
         /// poseidon over the key's 24 serialized u96 limbs, low to high. A watcher can
         /// recompute it from the issuer's JWKS and alert on a mismatch. In the keys, not the
         /// data, so the data layout stays two byte arrays.
+        #[key]
+        pub modulus_hash: felt252,
+    }
+
+    /// Kamui: its own event, so a watcher of `KeySet` never compares a 43-limb hash with a 24-limb
+    /// one.
+    #[derive(Drop, starknet::Event)]
+    pub struct KeySet4096 {
+        pub iss: ByteArray,
+        pub kid: ByteArray,
+        /// poseidon over the 43 limbs, low to high.
         #[key]
         pub modulus_hash: felt252,
     }
@@ -304,7 +337,8 @@ pub mod JwkRegistry {
     /// audience additions, upgrade) to the governance account and REVOKER_ROLE to its holder
     /// through `grant_role` / `renounce_role`, and keeps KEY_WRITER_ROLE only. From then on the
     /// loss of the key writer's key is repaired by governance (`propose_key_writer(new)`, then
-    /// `grant_key_writer()` after the delay), and the key writer cannot upgrade the registry or
+    /// `grant_key_writer()` after the delay, and `revoke_role` for the old one, which keeps the
+    /// role until then), and the key writer cannot upgrade the registry or
     /// change who holds a role. This is the only grant of KEY_WRITER_ROLE that is not delayed.
     fn constructor(ref self: ContractState, owner: ContractAddress) {
         assert(owner.is_non_zero(), 'ZERO_OWNER');
@@ -339,6 +373,8 @@ pub mod JwkRegistry {
         fn set_key(ref self: ContractState, issuer: Issuer, kid: ByteArray, key: RSA2048PublicKey) {
             self.accesscontrol.assert_only_role(KEY_WRITER_ROLE);
             let iss = issuer.iss();
+            assert(!uses_rsa4096(@iss), 'WRONG_KEY_SIZE');
+            assert(is_rsa2048_modulus(@key), 'BAD_KEY');
             let map_key = (slot(@iss), slot(@kid));
             // Kamui: no overwrite. Issuers do not reuse a kid for new material, so a write over an
             // existing kid is either a mistake or an attempt to swap out a trusted key. Replacing
@@ -353,12 +389,13 @@ pub mod JwkRegistry {
             self.accesscontrol.assert_only_role(REVOKER_ROLE);
             let iss = issuer.iss();
             let map_key = (slot(@iss), slot(@kid));
-            // Removing a kid that holds no key withdraws no trust, so it is not a revocation.
-            if self.keys.read(map_key).is_some() {
+            // Removing a kid that holds no key withdraws no trust: no revocation, no event.
+            if self.keys.read(map_key).is_some() || self.keys_4096.read(map_key) != 0 {
                 self.recovery_audience.bump_revocations();
+                self.keys.write(map_key, None);
+                self.keys_4096.write(map_key, 0);
+                self.emit(KeyRemoved { iss, kid });
             }
-            self.keys.write(map_key, None);
-            self.emit(KeyRemoved { iss, kid });
         }
 
         fn revocation_count(self: @ContractState) -> u64 {
@@ -368,6 +405,34 @@ pub mod JwkRegistry {
         fn last_revocation_block(self: @ContractState) -> u64 {
             self.recovery_audience.last_revocation_block()
         }
+    }
+
+    #[abi(embed_v0)]
+    impl JwkRegistry4096Impl of IJwkRegistry4096<ContractState> {
+        fn get_key_hash_4096(self: @ContractState, iss: ByteArray, kid: ByteArray) -> felt252 {
+            let hash = self.keys_4096.read((slot(@iss), slot(@kid)));
+            assert(hash != 0, 'UNKNOWN_KID');
+            hash
+        }
+
+        fn set_key_4096(
+            ref self: ContractState, issuer: Issuer, kid: ByteArray, modulus: Span<felt252>,
+        ) {
+            self.accesscontrol.assert_only_role(KEY_WRITER_ROLE);
+            let iss = issuer.iss();
+            assert(uses_rsa4096(@iss), 'WRONG_KEY_SIZE');
+            assert(is_rsa4096_modulus(modulus), 'BAD_KEY');
+            let map_key = (slot(@iss), slot(@kid));
+            assert(self.keys_4096.read(map_key) == 0, 'KEY_EXISTS');
+            self.keys_4096.write(map_key, poseidon_hash_span(modulus));
+            self.emit(KeySet4096 { iss, kid, modulus_hash: poseidon_hash_span(modulus) });
+        }
+    }
+
+    /// A proposal can be used for `PROPOSAL_WINDOW` once its delay is over, so a forgotten one does
+    /// not stay ready for years.
+    fn is_live(ready_at: u64) -> bool {
+        get_block_timestamp() < ready_at + PROPOSAL_WINDOW
     }
 
     pub fn modulus_hash(key: RSA2048PublicKey) -> felt252 {
@@ -438,6 +503,7 @@ pub mod JwkRegistry {
             assert(
                 get_block_timestamp() >= self.key_writer_ready_at.read(), 'KEY_WRITER_NOT_READY',
             );
+            assert(is_live(self.key_writer_ready_at.read()), 'KEY_WRITER_EXPIRED');
             self.clear_pending_key_writer();
             self.accesscontrol._grant_role(KEY_WRITER_ROLE, account);
         }
@@ -473,6 +539,7 @@ pub mod JwkRegistry {
             assert(
                 get_block_timestamp() >= self.revoker_removal_ready_at.read(), 'REMOVAL_NOT_READY',
             );
+            assert(is_live(self.revoker_removal_ready_at.read()), 'REMOVAL_EXPIRED');
             // Whatever was proposed while this revoker held the role, it can still cancel.
             assert(
                 self.pending_upgrade.read().is_zero() && self.pending_key_writer.read().is_zero(),
@@ -542,7 +609,8 @@ pub mod JwkRegistry {
     #[abi(embed_v0)]
     impl UpgradeableImpl of IUpgradeable<ContractState> {
         /// Admin only, and only the class announced with `propose_upgrade` at least
-        /// `UPGRADE_DELAY` ago. Panics with 'UPGRADE_NOT_PROPOSED' or 'UPGRADE_NOT_READY'.
+        /// `UPGRADE_DELAY` ago. Panics with 'UPGRADE_NOT_PROPOSED', 'UPGRADE_NOT_READY' or
+        /// 'UPGRADE_EXPIRED'.
         fn upgrade(ref self: ContractState, new_class_hash: ClassHash) {
             self.accesscontrol.assert_only_role(DEFAULT_ADMIN_ROLE);
             assert(
@@ -550,6 +618,7 @@ pub mod JwkRegistry {
                 'UPGRADE_NOT_PROPOSED',
             );
             assert(get_block_timestamp() >= self.upgrade_ready_at.read(), 'UPGRADE_NOT_READY');
+            assert(is_live(self.upgrade_ready_at.read()), 'UPGRADE_EXPIRED');
             self.clear_pending_upgrade();
             self.upgradeable.upgrade(new_class_hash);
         }
@@ -587,7 +656,7 @@ mod tests {
         IDelayedUpgradeDispatcher, IDelayedUpgradeDispatcherTrait, IDelayedUpgradeSafeDispatcher,
         IDelayedUpgradeSafeDispatcherTrait, IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait,
         IJwkRegistrySafeDispatcher, IJwkRegistrySafeDispatcherTrait, JwkRegistry, KEY_WRITER_ROLE,
-        UPGRADE_DELAY,
+        PROPOSAL_WINDOW, UPGRADE_DELAY,
     };
 
     fn owner() -> ContractAddress {
@@ -637,8 +706,8 @@ mod tests {
     #[test]
     fn initialize_rejects_unknown_issuer_index() {
         let address = deploy_uninitialized();
-        // [len=1, variant=2 (no such issuer), aud "a"]
-        let calldata: Array<felt252> = array![1, 2, 0, 'a', 1];
+        // [len=1, variant=3 (no such issuer), aud "a"]
+        let calldata: Array<felt252> = array![1, 3, 0, 'a', 1];
         let result = call_contract_syscall(address, selector!("initialize"), calldata.span());
         assert!(result.is_err(), "unknown issuer accepted");
     }
@@ -646,9 +715,11 @@ mod tests {
     /// 24 distinct limbs, as the calldata builder would emit them.
     fn key() -> RSA2048PublicKey {
         let mut felts: Array<felt252> = array![];
-        for i in 0_u32..24 {
+        for i in 0_u32..21 {
             felts.append(i.into() + 1);
         }
+        // Bit 2047 set, and nothing above it.
+        felts.append_span([0x80000000, 0, 0].span());
         let mut span = felts.span();
         Serde::<RSA2048PublicKey>::deserialize(ref span).unwrap()
     }
@@ -698,10 +769,11 @@ mod tests {
 
     /// A different key with the same limbs except the first.
     fn other_key() -> RSA2048PublicKey {
-        let mut felts: Array<felt252> = array![1000];
-        for i in 1_u32..24 {
+        let mut felts: Array<felt252> = array![1001];
+        for i in 1_u32..21 {
             felts.append(i.into() + 1);
         }
+        felts.append_span([0x80000000, 0, 0].span());
         let mut span = felts.span();
         Serde::<RSA2048PublicKey>::deserialize(ref span).unwrap()
     }
@@ -974,6 +1046,76 @@ mod tests {
         assert!(get_class_hash(address) == original);
         upgrade.upgrade(target).unwrap();
         assert!(get_class_hash(address) == target);
+    }
+
+    /// `deploy_with_revoker`, with the governance as caller at second 1000.
+    fn proposer() -> ContractAddress {
+        let address = deploy_with_revoker();
+        start_cheat_caller_address(address, governance());
+        start_cheat_block_timestamp(address, 1000);
+        address
+    }
+
+    /// An upgrade, a key writer and a revoker's removal can be used for `PROPOSAL_WINDOW`, up to
+    /// the last second and no longer.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn a_forgotten_proposal_expires() {
+        let last = 1000 + UPGRADE_DELAY + PROPOSAL_WINDOW - 1;
+        let target = other_class();
+        for (now, works) in array![(last, true), (last + 1, false)] {
+            let address = proposer();
+            IDelayedUpgradeDispatcher { contract_address: address }.propose_upgrade(target);
+            start_cheat_block_timestamp(address, now);
+            match (IUpgradeableSafeDispatcher { contract_address: address }).upgrade(target) {
+                Ok(_) => assert!(works, "an expired upgrade ran"),
+                Err(e) => assert!(!works && *e.at(0) == 'UPGRADE_EXPIRED'),
+            }
+
+            let address = proposer();
+            IDelayedKeyWriterDispatcher { contract_address: address }.propose_key_writer(owner());
+            start_cheat_block_timestamp(address, now);
+            match (IDelayedKeyWriterSafeDispatcher { contract_address: address })
+                .grant_key_writer() {
+                Ok(_) => assert!(works, "an expired key writer was granted"),
+                Err(e) => assert!(!works && *e.at(0) == 'KEY_WRITER_EXPIRED'),
+            }
+
+            let address = proposer();
+            IDelayedRevokerRemovalDispatcher { contract_address: address }
+                .propose_revoker_removal(revoker());
+            start_cheat_block_timestamp(address, now);
+            match (IDelayedRevokerRemovalSafeDispatcher { contract_address: address })
+                .remove_revoker() {
+                Ok(_) => assert!(works, "an expired removal ran"),
+                Err(e) => assert!(!works && *e.at(0) == 'REMOVAL_EXPIRED'),
+            }
+        }
+    }
+
+    /// Zero, even, one bit short, one bit too long, and a limb above the last one.
+    #[test]
+    #[feature("safe_dispatcher")]
+    fn a_malformed_2048_bit_key_is_refused() {
+        let address = deploy();
+        start_cheat_caller_address(address, owner());
+        let safe = IJwkRegistrySafeDispatcher { contract_address: address };
+        for (low, top, above) in array![
+            (0, 0, 0), (2, 0x80000000, 0), (1, 0x7fffffff, 0), (1, 0x100000000, 0),
+            (1, 0x80000000, 1),
+        ] {
+            let mut felts: Array<felt252> = array![low];
+            for _ in 1_u32..21 {
+                felts.append(7);
+            }
+            felts.append_span([top, above, 0].span());
+            let mut span = felts.span();
+            let bad = Serde::<RSA2048PublicKey>::deserialize(ref span).unwrap();
+            match safe.set_key(Issuer::Google, "bad", bad) {
+                Ok(_) => panic!("a malformed key was stored"),
+                Err(e) => assert!(*e.at(0) == 'BAD_KEY'),
+            }
+        }
     }
 
     #[test]

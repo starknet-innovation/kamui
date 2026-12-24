@@ -61,6 +61,13 @@ pub fn is_valid_rsa2048_sha256_signature(
     ok && x == m
 }
 
+/// Exactly 2048 bits (bit 2047 set, so a shorter key is refused) and odd.
+pub fn is_rsa2048_modulus(key: @RSA2048PublicKey) -> bool {
+    let n = limbs(key.modulus);
+    let top: u128 = (*n[21]).try_into().unwrap();
+    top_chunk_well_formed(n) && top >= 0x80000000 && !is_even(n)
+}
+
 /// a * b == q * n + r over the integers.
 ///
 /// Both sides are built as 47 base-2^96 coefficients (each < 24 * 2^192 + 2^96, so no felt252
@@ -79,7 +86,8 @@ fn reduction_holds(
 /// pop per term and nearly tripled the gas of the whole token check (140M vs 58M). Straight-line
 /// code lets each of the 576 terms be one mul and one add in the trace, which also matters for
 /// the prover's memory.
-fn product(mut a: Span<felt252>, mut b: Span<felt252>) -> Array<felt252> {
+/// Kamui: `pub(crate)`, for `rsa4096.cairo`.
+pub(crate) fn product(mut a: Span<felt252>, mut b: Span<felt252>) -> Array<felt252> {
     let [
         a0,
         a1,
@@ -660,7 +668,8 @@ fn product(mut a: Span<felt252>, mut b: Span<felt252>) -> Array<felt252> {
 
 /// Carries each coefficient (plus the matching limb of `add`, while it has any) into a 96-bit
 /// limb; the final carry is appended as the last element.
-fn normalize(coeffs: Span<felt252>, mut add: Span<felt252>) -> Array<felt252> {
+/// Kamui: `pub(crate)`, for `rsa4096.cairo`.
+pub(crate) fn normalize(coeffs: Span<felt252>, mut add: Span<felt252>) -> Array<felt252> {
     let mut out: Array<felt252> = array![];
     let mut carry: felt252 = 0;
     for c in coeffs {

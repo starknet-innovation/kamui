@@ -32,6 +32,8 @@ pub struct AllowedCall {
 pub trait ISessionKeyManager<TContractState> {
     /// Adds a session key or replaces an existing one. Owner only.
     /// Replacing resets the session's usage and its whitelist.
+    /// `max_calls` counts transactions, each with any number of calls, and counts those the account
+    /// pays for and the sponsored ones separately: up to `max_calls` of each.
     /// `max_fee_per_tx` is in fri; 0 makes the session paymaster-only.
     /// An empty `allowed_entrypoints` allows every selector that is not blocked.
     fn add_or_update_session_key(
@@ -133,6 +135,12 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         || selector == selector!("finalize_guardian_recovery")
         || selector == selector!("cancel_guardian_recovery")
         || selector == selector!("clear_expired_guardian_recovery")
+        // Account upgrades (`upgrade` itself is in the SNIP-41 list above)
+        || selector == selector!("propose_upgrade")
+        || selector == selector!("cancel_upgrade")
+        || selector == selector!("execute_upgrade")
+        || selector == selector!("upgrade_and_call")
+        || selector == selector!("migrate_account")
         // Protocol entry points
         || selector == selector!("__validate__")
         || selector == selector!("__validate_declare__")

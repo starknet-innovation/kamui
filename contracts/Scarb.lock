@@ -79,6 +79,7 @@ dependencies = [
  "openzeppelin_account",
  "openzeppelin_interfaces",
  "openzeppelin_introspection",
+ "openzeppelin_token",
  "openzeppelin_upgrades",
  "openzeppelin_utils",
  "snforge_std",
@@ -118,6 +119,18 @@ source = "registry+https://scarbs.xyz/"
 checksum = "sha256:087017ddb37b430704470a042c0d358a3e33098ac277b7f783dfb6cddbd4ad23"
 dependencies = [
  "openzeppelin_interfaces",
+]
+
+[[package]]
+name = "openzeppelin_token"
+version = "4.0.1"
+source = "registry+https://scarbs.xyz/"
+checksum = "sha256:bb435fb6b252ee54ccd93b8c793a9f5699e0711828634ae489dd6342eaeb6302"
+dependencies = [
+ "openzeppelin_access",
+ "openzeppelin_interfaces",
+ "openzeppelin_introspection",
+ "openzeppelin_utils",
 ]
 
 [[package]]

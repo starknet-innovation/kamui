@@ -24,8 +24,8 @@
 //!
 //! Not checked, by design: origin and rpIdHash (the authenticator binds a credential to one RP
 //! id, as Base, Daimo and OpenZeppelin also rely on), signCount (per-credential mutable state,
-//! risk scoring only), backup flags. The signed message is a transaction or SNIP-12 hash, so it
-//! already carries chain id, account and nonce.
+//! risk scoring only), backup flags. Replay is up to the signed message: see
+//! `eip191_secp256k1.cairo`.
 //!
 //! Ported from haycarlitos/shhh-wallet-cairo `src/signer/webauthn_p256/verifier.cairo` (MIT),
 //! with the user-verified flag, the r/s range and low-s checks, the fixed challenge position,

@@ -39,6 +39,13 @@ pub fn extract_payload(json: ByteArray) -> JwtPayload {
         // Value.
         let wanted = key == 'iss' || key == 'aud' || key == 'sub' || key == 'nonce';
         let numeric = key == 'exp' || key == 'iat';
+        // Kamui: `aud` may be a list of exactly one string: skip the bracket, require its close
+        // below.
+        let list = key == 'aud' && byte(s, i) == '[';
+        if list {
+            i += 1;
+            assert(byte(s, i) == '"', 'BAD_AUD');
+        }
         if byte(s, i) == '"' {
             i += 1;
             let value = read_string(s, ref i, wanted);
@@ -48,6 +55,10 @@ pub fn extract_payload(json: ByteArray) -> JwtPayload {
             } else if key == 'aud' {
                 assert(aud.is_none(), 'BAD_PAYLOAD');
                 aud = Some(value);
+                if list {
+                    assert(byte(s, i) == ']', 'BAD_AUD');
+                    i += 1;
+                }
             } else if key == 'sub' {
                 assert(sub.is_none(), 'BAD_PAYLOAD');
                 sub = Some(value);
@@ -122,9 +133,15 @@ fn read_string(s: Span<u8>, ref i: usize, collect: bool) -> ByteArray {
     out
 }
 
+/// JSON has no raw control byte, so one is refused. A zero byte in front of a claim name would
+/// otherwise vanish in the packed name.
 fn byte(s: Span<u8>, i: usize) -> u8 {
     match s.get(i) {
-        Some(b) => *b.unbox(),
+        Some(b) => {
+            let b = *b.unbox();
+            assert(b >= 0x20, 'BAD_PAYLOAD');
+            b
+        },
         None => core::panic_with_felt252('BAD_PAYLOAD'),
     }
 }
@@ -209,6 +226,15 @@ mod tests {
     #[should_panic(expected: 'NOT_FLAT')]
     fn rejects_a_nested_value() {
         extract_payload("{\"iss\":{\"x\":1}}");
+    }
+
+    #[test]
+    #[should_panic(expected: 'BAD_PAYLOAD')]
+    fn rejects_a_zero_byte_in_front_of_a_claim_name() {
+        let mut payload: ByteArray = "{\"iss\":\"i\",\"aud\":\"a\",\"";
+        payload.append_byte(0);
+        payload.append(@"sub\":\"s\",\"nonce\":\"0x1\",\"iat\":3,\"exp\":7}");
+        extract_payload(payload);
     }
 
     #[test]

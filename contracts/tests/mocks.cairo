@@ -1,4 +1,4 @@
-//! Test-only contracts.
+//! Test-only contracts. `scripts/build-test-contracts.sh` builds them for the devnet scripts.
 
 #[starknet::interface]
 pub trait ITarget<TContractState> {
@@ -45,15 +45,15 @@ pub mod Target {
 pub mod DevAccount {
     use GuardiansComponent::InternalTrait as GuardiansInternalTrait;
     use PendingOpsComponent::InternalTrait as PendingInternalTrait;
+    use kamui::core::KamuiCoreComponent;
+    use kamui::guardians::GuardiansComponent;
+    use kamui::owners::OwnersComponent;
+    use kamui::pending_ops::PendingOpsComponent;
+    use kamui::session::component::SessionKeyComponent;
+    use kamui::session::interface::HasAccountOwner;
+    use kamui::session::spending::SpendingPolicyComponent;
+    use kamui::signer::interface::owner_commitment;
     use openzeppelin_introspection::src5::SRC5Component;
-    use crate::core::KamuiCoreComponent;
-    use crate::guardians::GuardiansComponent;
-    use crate::owners::OwnersComponent;
-    use crate::pending_ops::PendingOpsComponent;
-    use crate::session::component::SessionKeyComponent;
-    use crate::session::interface::HasAccountOwner;
-    use crate::session::spending::SpendingPolicyComponent;
-    use crate::signer::interface::owner_commitment;
 
     component!(path: OwnersComponent, storage: owners, event: OwnersEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);

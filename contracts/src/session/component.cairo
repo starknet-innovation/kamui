@@ -309,6 +309,12 @@ pub mod SessionKeyComponent {
             true
         }
 
+        /// Whether the session of a 4-element signature exists and has not expired. Does not check
+        /// the signature.
+        fn is_open(self: @ComponentState<TContractState>, signature: Span<felt252>) -> bool {
+            self._open_session(signature).is_some()
+        }
+
         /// Validates a session signature on a SNIP-9 `OutsideExecution` (SNIP-41 Part F.5).
         /// Whitelist checks run before the signature check. This function writes nothing: the
         /// caller must mark `nonce` as used after it returns true, and that write is what

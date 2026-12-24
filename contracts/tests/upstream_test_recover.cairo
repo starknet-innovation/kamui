@@ -71,15 +71,19 @@ fn deployed_account_advertises_src6() {
 #[test]
 fn key_change_clears_pending_override() {
     let account = deploy();
-    store(account, selector!("pending_recovery"), array![0x777].span());
-    store(account, selector!("pending_ready_at"), array![1].span());
+    store(account, selector!("Social_pending_recovery"), array![0x777].span());
+    store(account, selector!("Social_pending_ready_at"), array![1].span());
 
     let (new_key, signature) = accept_ownership(account);
     start_cheat_caller_address(account, account);
     IOwnersDispatcher { contract_address: account }.add_owner(new_key, signature);
 
-    assert(load(account, selector!("pending_recovery"), 1) == array![0], 'PENDING_NOT_CLEARED');
-    assert(load(account, selector!("pending_ready_at"), 1) == array![0], 'READY_AT_NOT_CLEARED');
+    assert(
+        load(account, selector!("Social_pending_recovery"), 1) == array![0], 'PENDING_NOT_CLEARED',
+    );
+    assert(
+        load(account, selector!("Social_pending_ready_at"), 1) == array![0], 'READY_AT_NOT_CLEARED',
+    );
 }
 
 /// A fresh key and its signature over OpenZeppelin's accept_ownership message, current key 0.
@@ -109,8 +113,8 @@ fn deploy_registry() -> IJwkRegistryDispatcher {
 /// An override queued for `new_key` over current key 0, ready at `ready_at`, revocation count 0.
 fn queue_override(account: ContractAddress, new_key: felt252, ready_at: u64) {
     let hash = core::poseidon::poseidon_hash_span([new_key, 0].span());
-    store(account, selector!("pending_recovery"), array![hash].span());
-    store(account, selector!("pending_ready_at"), array![ready_at.into()].span());
+    store(account, selector!("Social_pending_recovery"), array![hash].span());
+    store(account, selector!("Social_pending_ready_at"), array![ready_at.into()].span());
 }
 
 #[feature("safe_dispatcher")]
@@ -195,7 +199,7 @@ fn recover_with_valid_facts_sets_the_key() {
     recover(account, new_key, signature).unwrap();
 
     assert!(IOwnersDispatcher { contract_address: account }.is_owner(new_key));
-    assert!(load(account, selector!("last_recovery"), 1) == array![500]);
+    assert!(load(account, selector!("Social_last_recovery"), 1) == array![500]);
     spy
         .assert_emitted(
             @array![
@@ -253,9 +257,9 @@ fn override_facts_queue_a_pending_recovery() {
     let ready_at = 500 + RECOVERY_DELAY;
     assert!(IOwnersDispatcher { contract_address: account }.get_owners_anchor() == 0);
     let pending = poseidon_hash_span([NEW_KEY, 0].span());
-    assert!(load(account, selector!("pending_recovery"), 1) == array![pending]);
-    assert!(load(account, selector!("pending_ready_at"), 1) == array![ready_at.into()]);
-    assert!(load(account, selector!("pending_revocation_count"), 1) == array![1]);
+    assert!(load(account, selector!("Social_pending_recovery"), 1) == array![pending]);
+    assert!(load(account, selector!("Social_pending_ready_at"), 1) == array![ready_at.into()]);
+    assert!(load(account, selector!("Social_pending_revocation_count"), 1) == array![1]);
     spy
         .assert_emitted(
             @array![
@@ -284,8 +288,8 @@ fn only_the_account_cancels_a_pending_override() {
     let mut spy = spy_events();
     start_cheat_caller_address(account, account);
     safe.cancel_override_recovery().unwrap();
-    assert!(load(account, selector!("pending_recovery"), 1) == array![0]);
-    assert!(load(account, selector!("pending_ready_at"), 1) == array![0]);
+    assert!(load(account, selector!("Social_pending_recovery"), 1) == array![0]);
+    assert!(load(account, selector!("Social_pending_ready_at"), 1) == array![0]);
     spy
         .assert_emitted(
             @array![

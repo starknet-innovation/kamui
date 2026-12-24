@@ -27,6 +27,7 @@ import {
 import { shortStringFelt, shortStringText } from '../../sdk/src/utils';
 
 const RPC = process.argv[2] ?? 'http://127.0.0.1:5050';
+// DevAccount and Target are test contracts: run ./build-test-contracts.sh first.
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
 const OWNER_KEY = '0x1111';
 const SESSION_KEY = '0x2222';

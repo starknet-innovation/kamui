@@ -18,6 +18,8 @@
 //!   exists.
 //! - Policies are stored apart from sessions and outlive them. A leftover policy can only
 //!   restrict a session key that is registered again.
+//! - Only the four functions below count. A session that must not move a token in another way
+//!   (`burn`, `withdraw`, `transfer_from`) also needs a contract-scoped whitelist.
 use starknet::ContractAddress;
 
 #[derive(Drop, Copy, Serde, PartialEq, Debug, starknet::Store)]
@@ -26,7 +28,7 @@ pub struct SpendingPolicy {
     pub max_per_call: u256,
     /// Maximum cumulative amount per time window. 0 means there is no policy.
     pub max_per_window: u256,
-    /// Duration of the window in seconds.
+    /// Duration of the window in seconds, never 0.
     pub window_seconds: u64,
     /// Amount spent in the current window.
     pub spent_in_window: u256,
@@ -103,6 +105,7 @@ pub mod SpendingPolicyComponent {
 
     pub mod Errors {
         pub const ZERO_WINDOW_LIMIT: felt252 = 'Spending: zero window limit';
+        pub const ZERO_WINDOW: felt252 = 'Spending: zero window';
         pub const BAD_CALLDATA: felt252 = 'Spending: bad calldata';
         pub const OVER_CALL_LIMIT: felt252 = 'Spending: over per-call limit';
         pub const OVER_WINDOW_LIMIT: felt252 = 'Spending: over window limit';
@@ -125,6 +128,8 @@ pub mod SpendingPolicyComponent {
         ) {
             self.get_contract().assert_only_self();
             assert(max_per_window != 0, Errors::ZERO_WINDOW_LIMIT);
+            // A window of 0 seconds would start again at every call and never add anything up.
+            assert(window_seconds != 0, Errors::ZERO_WINDOW);
             self
                 .Spending_policies
                 .write(

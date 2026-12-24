@@ -57,7 +57,7 @@ fn setup_account() -> Env {
 // Ethereum keys
 
 /// The fixture's key, so the point derived here must equal the fixture's `pubkey`.
-fn eth_key() -> KeyPair<u256, Secp256k1Point> {
+pub fn eth_key() -> KeyPair<u256, Secp256k1Point> {
     KeyPairTrait::<
         u256, Secp256k1Point,
     >::from_secret_key(0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20)
@@ -79,7 +79,7 @@ fn eth_pubkey(key: KeyPair<u256, Secp256k1Point>) -> Array<felt252> {
 
 /// `[r_low, r_high, s_low, s_high, y_parity]` of `key` over `digest`, with `s` in low form and
 /// `y_parity` the one that recovers `key`'s point, as an Ethereum wallet returns it.
-fn eth_sign(key: KeyPair<u256, Secp256k1Point>, digest: u256) -> Array<felt252> {
+pub fn eth_sign(key: KeyPair<u256, Secp256k1Point>, digest: u256) -> Array<felt252> {
     let (r, s) = key.sign(digest).unwrap();
     let s = if s > SECP256K1_HALF_ORDER {
         SECP256K1_ORDER - s
@@ -111,7 +111,7 @@ fn append_u256(ref buf: ByteArray, v: u256) {
 }
 
 /// `keccak256("\x19Ethereum Signed Message:\n32" || hash)`.
-fn personal_sign_digest(hash: felt252) -> u256 {
+pub fn personal_sign_digest(hash: felt252) -> u256 {
     let mut buf: ByteArray = "\x19Ethereum Signed Message:\n32";
     append_u256(ref buf, hash.into());
     be(compute_keccak_byte_array(@buf))
@@ -301,7 +301,7 @@ fn eip191_verifier_validates_points() {
 //
 
 /// Adds `eth_key()` as an EIP-191 owner with a signed acceptance, and returns its commitment.
-fn add_eip191_owner(env: Env) -> felt252 {
+pub fn add_eip191_owner(env: Env) -> felt252 {
     assert_eq!(
         kinds(env).get_verifier_class(KIND_EIP191_SECP256K1).into(),
         EIP191_SECP256K1_VERIFIER_CLASS,

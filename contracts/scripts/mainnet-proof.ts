@@ -50,6 +50,7 @@ if (!phase || !RPC || (!READ_ONLY && (!DEPLOYER || !DEPLOYER_KEY))) {
   process.exit(2);
 }
 
+// DevAccount is a test contract: run ./build-test-contracts.sh first.
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
 // A second account's evidence (for instance on a redeclared class while the first account's
 // recovery is still maturing) keeps its own state file: MAINNET_PROOF_STATE names it.

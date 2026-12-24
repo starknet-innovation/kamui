@@ -3,7 +3,6 @@ use core::num::traits::Zero;
 use kamui::core::{IKamuiAccountDispatcher, IKamuiAccountDispatcherTrait};
 use kamui::jwt::registry::{IJwkRegistryDispatcher, IJwkRegistryDispatcherTrait};
 use kamui::jwt::types::Issuer;
-use kamui::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use kamui::owners::{IOwnersDispatcher, IOwnersDispatcherTrait, new_owner_message_hash};
 use kamui::session::interface::{
     AllowedCall, ISessionKeyManagerDispatcher, ISessionKeyManagerDispatcherTrait,
@@ -26,6 +25,7 @@ use snforge_std::{
 };
 use starknet::account::Call;
 use starknet::{ContractAddress, ResourcesBounds, SyscallResultTrait};
+use super::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 
 pub const NOW: u64 = 1_000;
 pub const VALID_UNTIL: u64 = 5_000;

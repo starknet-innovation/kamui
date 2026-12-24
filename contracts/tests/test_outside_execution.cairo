@@ -1,6 +1,5 @@
 //! Session keys on the sponsored path (`execute_from_outside_v2`): SNIP-41 Part F.
 use kamui::core::OutsideExecutionSNIP12Metadata;
-use kamui::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use kamui::session::interface::{
     ISessionKeyManagerExtDispatcher, ISessionKeyManagerExtDispatcherTrait,
 };
@@ -12,6 +11,7 @@ use snforge_std::signature::stark_curve::StarkCurveSignerImpl;
 use snforge_std::{start_cheat_block_timestamp_global, start_cheat_caller_address};
 use starknet::account::Call;
 use starknet::{ContractAddress, get_contract_address};
+use super::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use super::test_sessions::{
     Env, FEE_CAP, NOW, VALID_UNTIL, add_session, as_owner, call, owner_key, session_key,
     session_signature, setup,

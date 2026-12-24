@@ -1,21 +1,25 @@
 # Kamui contracts
 
-Cairo contracts for the Kamui account, live on Starknet mainnet and Sepolia. Not audited: keep only what you can afford to lose on an account.
+Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
+
+This source is the next account class, which is not deployed. The class live on Starknet mainnet and Sepolia is an earlier one: see the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
 | File | What it is |
 |---|---|
 | `src/kms_admin.cairo` | Separate immutable secp256k1 registry administrator for Cloud KMS signing. Deployed on mainnet and Sepolia ([runbook](docs/mainnet-foundation-registry.md)); not audited. See [operator adapter and custody limits](../infra/registry-admin/README.md). |
-| `src/account.cairo` | `KamuiAccount`: social login and recovery, an owner set, session keys, outside execution. Deployed from `(aud, identity)` with no owner until the first recovery. Immutable: no `replace_class` entry point (plan D1) and no per-account runtime verifier registry (`IVerifierRegistry`) upgrade path; the verifier set is fixed per class, see `docs/security/signers-and-guardians.md` section 4. |
+| `src/account.cairo` | `KamuiAccount`: social login and recovery, an owner set, session keys, outside execution, upgrades. Deployed from `(aud, identity)`, with no owner until the first recovery. No per-account runtime verifier registry (`IVerifierRegistry`): the verifier set is fixed per class, see `docs/security/signers-and-guardians.md` section 4. |
+| `src/upgrade.cairo` | `AccountUpgradeComponent`: moves an account to a later class, see [Upgrades](#upgrades). |
+| `src/class_list.cairo` | `AccountClassList`: the version list, a separate contract with one fixed admin. It says which moves from class to class are allowed. |
 | `src/owners.cairo` | `OwnersComponent`: up to 5 owners, one per device (plan D4), each `(kind, pubkey)`: a STARK key, a passkey, a Starknet wallet, or an Ethereum wallet. Dispatches non-STARK kinds to the verifier classes pinned in `src/signer/classes.cairo`. |
 | `src/signer/` | The `ISigner` interface and the three pinned verifier classes the account ships with (`WebAuthnP256Verifier`, `StarkSnip12Verifier`, `EIP191Secp256k1Verifier`) with their compile-time class hashes in `classes.cairo` and Kamui's SNIP-12 domain (`STARK` is verified inline by `OwnersComponent`). Ported from haycarlitos/shhh-wallet-cairo (MIT), see `THIRD_PARTY.md`. |
-| `src/pending_ops.cairo` | `PendingOpsComponent`: timelocked proposals for guardian set and threshold changes (48 hours to add a guardian or change the threshold, 24 to remove, 14-day expiry). |
+| `src/pending_ops.cairo` | `PendingOpsComponent`: timelocked proposals for guardian set and threshold changes (48 hours to add a guardian or change the threshold, 24 to remove, 14-day expiry) and for upgrades (48 hours, 14-day expiry). |
 | `src/guardians.cairo` | `GuardiansComponent`: guardians of any kind with weights and an N-of-M threshold; a 7-day recovery any owner can cancel. |
 | `src/core.cairo` | `KamuiCoreComponent`: `__validate__`, `__execute__`, `is_valid_signature` and Kamui's own SNIP-9 `execute_from_outside_v2`, for owner and session signatures. |
 | `src/session/` | `SessionKeyComponent` and `SpendingPolicyComponent` (Part H), written from SNIP-41 (starknet-io/SNIPs PR 180 at `ae0970c`). The choices they make where the SNIP is open are listed at the top of `component.cairo` and `spending.cairo`. |
-| `src/jwt/`, `src/social/` | From keep-starknet-strange/social-account (MIT). Three files are modified: `social/component.cairo`, `jwt/registry.cairo` and `jwt/rec_aud_component.cairo`. See `THIRD_PARTY.md`. |
-| `src/mocks.cairo` | Test contracts, including `DevAccount`: the same core, owners and sessions with a first owner key set at deployment, for devnets. |
+| `src/jwt/`, `src/social/` | From keep-starknet-strange/social-account (MIT), with changes, and `src/jwt/rsa4096.cairo`, which is new. `THIRD_PARTY.md` lists what changed in each file. |
+| `tests/mocks.cairo`, `tests/account_v2.cairo` | Test contracts, which `scarb build` does not compile. `DevAccount` is the same core, owners and sessions with a first owner key set at deployment, for devnets. `KamuiAccountV2` is a made-up later class for the upgrade tests. |
 
 ## One class per network
 
@@ -29,13 +33,44 @@ compile. A build for one network can never verify a login against the other's re
 ## Owners, recovery and sessions
 
 - An owner is `(kind, pubkey)`. The verifier set is fixed per `KamuiAccount` class and ships with four kinds: `STARK` (a device key, or the key a login adds, verified inline), `WEBAUTHN_P256` (a passkey, verified on chain), `STARK_SNIP12` (Bramble, Braavos or Ready approving through `wallet_signTypedData` under Kamui's SNIP-12 domain), and `EIP191_SECP256K1` (Ethereum wallets approving through `personal_sign`). A STARK owner signs with a plain `[r, s]`; any owner signs the envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]`, which the account routes by its tag before any length rule.
-- Every kind but `STARK` is checked by a pinned verifier class (`src/signer/classes.cairo`) that the account `library_call`s through the safe dispatcher. There is no per-account runtime verifier registry (`IVerifierRegistry`) or upgrade path: `get_verifier_class(kind)` returns the compile-time pinned class hash for `WEBAUTHN_P256`, `STARK_SNIP12`, and `EIP191_SECP256K1`, and `0` for every other kind. The account sets no reentrancy flag around verifier calls: only the three reviewed classes, which never call back, can run (security note, sections 4 and 5).
+- Every kind but `STARK` is checked by a pinned verifier class (`src/signer/classes.cairo`) that the account `library_call`s through the safe dispatcher. There is no per-account runtime verifier registry (`IVerifierRegistry`), and an upgrade to a later class is the only way to change the set: `get_verifier_class(kind)` returns the compile-time pinned class hash for `WEBAUTHN_P256`, `STARK_SNIP12`, and `EIP191_SECP256K1`, and `0` for every other kind. The account sets no reentrancy flag around verifier calls: only the three reviewed classes, which never call back, can run (security note, sections 4 and 5).
 - `add_owner_of_kind` adds a passkey or a wallet; the new key signs `new_owner_message_hash(account, anchor)` in its own format. `get_owner_at(slot)` returns `(kind, pubkey)`.
 - A login on a new device (`recover`, or a finalized override) adds that device's key. Existing keys keep working.
 - If the set is full (5 keys), a recovery replaces the oldest key, so a user who lost every device can still get back in. An owner adding a key by hand gets an error instead.
 - An owner can remove a key, but not the last one.
-- Every change of the owner set (a login on a new device, a key added or removed by an owner) revokes every session and drops any pending override recovery (plan D5). Sessions have to be approved again afterwards.
+- Every change of the owner set (a login on a new device, a key added or removed by an owner) revokes every session and drops any pending override recovery (plan D5). It also makes every login token issued before it useless for a new proof (`STALE_IAT`), and ends every pending proposal, upgrades included. Sessions have to be approved again afterwards.
 - Recovery proofs and new-owner signatures are bound to an anchor that changes with every change of the set, so a proof cannot be replayed to bring back a removed key.
+- An override recovery (a login through another registered app) waits seven days and can then be finished for seven days. `get_pending_override_recovery` returns it. `cancel_override_recovery` needs one that is stored, live or not (`NO_PENDING_RECOVERY`).
+- An override proof queues only if its base block is later than that of the last one that queued and than the block of the last cancel (`PROOF_USED`). A cancel also makes login tokens issued before it useless for a new proof.
+
+## Login tokens
+
+- The registry holds keys for three issuers: Google, Apple and Discord. Each issuer has one RSA key size, fixed in `src/jwt/types.cairo`: 4096 bits for Discord, 2048 for the others. The issuer named in the token decides the check, never the caller.
+- A 2048-bit key is stored whole. For a 4096-bit key the registry stores the Poseidon hash of its 43 limbs, and the caller sends the limbs in front of the hint.
+- `aud` is a string, or a list of exactly one string. No escape is accepted in a claim the contract reads.
+- A token makes a proof until its `exp`. A token issued at or before the last change of the owners makes none (`STALE_IAT`).
+
+## Upgrades
+
+An account moves to a later class in place: same address, same storage.
+
+1. The admin of the version list announces the move `(from, to)`. It can be used 48 hours later, and withdrawn at any time.
+2. Any owner calls `propose_upgrade`. The move must be on the list. The new class is not asked anything yet. Another 48 hours start. `UpgradeProposed` names the class.
+3. Any owner can cancel. Any change of owners ends the proposal, and it expires after 14 days. Guardians cannot cancel it.
+4. After both delays anyone can call `execute_upgrade`. The new class must be a Kamui account with a higher version, or the call reverts. The class is replaced, the new class runs its migration once, and the account compares identity, login state, owners and guardians before and after. A difference undoes everything.
+
+Login proofs based at or before the block of the upgrade are refused afterwards (`UPGRADED_SINCE_PROOF`). An account with no owner cannot approve an upgrade. The comparison calls the views of the new class, so it finds mistakes in an honest class; it is no protection against a dishonest one. It covers a waiting recovery of either kind, and that ended sessions stay ended. It does not cover session records, spending policies, used nonces, the owner counter, the last guardian recovery time or waiting proposals: compare the storage names of both classes for those.
+
+An upgrade keeps the address, so everything the account holds stays where it is: ERC-20, ERC-721 and ERC-1155 tokens need no move (`tests/test_tokens.cairo`). NFT contracts send safely only to an address that says it is an account (SRC-6), so an upgrade that lost this is undone too.
+
+Before a later class is listed, check that it:
+
+- keeps every storage variable, name and type, with a test that compares the layouts, and keeps every view the comparison calls;
+- still holds, sends and safely receives ERC-20, ERC-721 and ERC-1155 tokens after an upgrade from each class it can come from;
+- keeps the way owners sign, so that no device is locked out;
+- has had its own full review.
+
+The address of the list is pinned per network in `src/upgrade.cairo`, before the list is deployed. It follows from the list's class hash, so any change to `src/class_list.cairo` moves it. After `scarb build`, `bun run class-list-address.ts` in `scripts/` prints both addresses and fails on a wrong pin; `tests/test_class_list.cairo` checks the one of the build under test.
 
 ## Guardians
 
@@ -69,7 +104,9 @@ scarb build
 snforge test
 ```
 
-The tests cover sessions and outside execution, owners, recovery and registry revocations, spending policies, the registry and its administrator, the signer kinds and verifier classes (`tests/test_signers.cairo`, with fixtures a JavaScript signer produced in `scripts/gen-*-fixture.mjs`), guardians, and upstream's own tests (`tests/upstream_*.cairo` run against `KamuiAccount`, and the unit tests in `src/jwt`). CI runs `scarb fmt --check`, `scarb build` and `snforge test`.
+The tests also run for the Sepolia class: `snforge test --no-default-features --features sepolia`.
+
+The tests cover sessions and outside execution, upgrades and the version list, 4096-bit keys, login tokens made stale by an owner change, owners, recovery and registry revocations, spending policies, the registry and its administrator, the signer kinds and verifier classes (`tests/test_signers.cairo`, with fixtures a JavaScript signer produced in `scripts/gen-*-fixture.mjs`), guardians, and upstream's own tests (`tests/upstream_*.cairo` run against `KamuiAccount`, and the unit tests in `src/jwt`). CI runs `scarb fmt --check`, `scarb build` and `snforge test`.
 
 ## Devnet profile
 
@@ -77,6 +114,7 @@ The tests cover sessions and outside execution, owners, recovery and registry re
 
 ```sh
 docker run --rm -p 127.0.0.1:5050:5050 shardlabs/starknet-devnet-rs:latest --seed 0
+scripts/build-test-contracts.sh
 cd scripts && bun install && bun run devnet-profile.ts
 ```
 
@@ -106,11 +144,11 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 ## Not done
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
-- On a live network: a recovery on a full owner set, and override recovery.
+- On a live network: anything of this class, an upgrade, a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## First Sepolia runs (November 2026, earlier classes)
 
-The current class has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
+The class before this one has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
 
 On 2026-11-12 the class at commit `ac8e8a8` was declared on Sepolia (`0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc`) and run end to end with a real proof: a login, an owner adding and removing a key, an owner-approved session with a spending policy, and sponsored and self-paid session transactions, with the refusals checked. An earlier class (commit `f067f32`, before the spending policy) was run the same way with two logins. Results are in [`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived) (runs 3 and 4).
 

@@ -1,5 +1,5 @@
 //! Separate, immutable secp256k1 operator account. No social recovery, sessions or upgrades.
-//! AWS KMS signs the 32-byte big-endian transaction hash with MessageType=DIGEST.
+//! Google Cloud KMS signs the 32-byte big-endian transaction hash as a digest (secp256k1).
 //! Signature ABI: [r.low, r.high, s.low, s.high], with canonical low-s.
 //! Not audited; registry roles must not be handed over before custody/security review.
 #[starknet::interface]

@@ -1,10 +1,12 @@
 use core::poseidon::poseidon_hash_span;
 
-/// The only issuers the accounts trust. Serialized as the variant index: Google = 0, Apple = 1.
+/// The only issuers the accounts trust. Serialized as the variant index: Google = 0, Apple = 1,
+/// and, added by Kamui, Discord = 2.
 #[derive(Copy, Drop, Serde, PartialEq, Debug)]
 pub enum Issuer {
     Google,
     Apple,
+    Discord,
 }
 
 #[generate_trait]
@@ -14,8 +16,16 @@ pub impl IssuerImpl of IssuerTrait {
         match self {
             Issuer::Google => "https://accounts.google.com",
             Issuer::Apple => "https://appleid.apple.com",
+            Issuer::Discord => "https://discord.com",
         }
     }
+}
+
+/// Kamui: every issuer has one RSA key size, for good. The registry stores a key only in the map of
+/// its issuer's size, and the account picks the check from the token's `iss`, so the caller's hint
+/// never decides. Today: Discord 4096, everything else 2048.
+pub fn uses_rsa4096(iss: @ByteArray) -> bool {
+    *iss == Issuer::Discord.iss()
 }
 
 /// The six claims as they appear in the payload, see `parsing::extract_claims`.

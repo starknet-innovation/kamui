@@ -48,7 +48,7 @@ use super::test_signers::{
 
 const BRAMBLE_ADDRESS: felt252 = 0xb4a3b1e;
 
-fn guardians(env: Env) -> IGuardiansDispatcher {
+pub fn guardians(env: Env) -> IGuardiansDispatcher {
     IGuardiansDispatcher { contract_address: env.account }
 }
 
@@ -56,7 +56,7 @@ fn ops(env: Env) -> IPendingOpsDispatcher {
     IPendingOpsDispatcher { contract_address: env.account }
 }
 
-fn setup_guardians() -> Env {
+pub fn setup_guardians() -> Env {
     start_cheat_chain_id_global(CHAIN_ID);
     let env = setup();
     declare_verifiers();
@@ -64,24 +64,24 @@ fn setup_guardians() -> Env {
 }
 
 /// Moves the clock forward from wherever it is.
-fn warp(seconds: u64) {
+pub fn warp(seconds: u64) {
     start_cheat_block_timestamp_global(block_timestamp() + seconds);
 }
 
-fn g1() -> KeyPair<felt252, felt252> {
+pub fn g1() -> KeyPair<felt252, felt252> {
     KeyPairTrait::from_secret_key(0x6001)
 }
 
-fn g2() -> KeyPair<felt252, felt252> {
+pub fn g2() -> KeyPair<felt252, felt252> {
     KeyPairTrait::from_secret_key(0x6002)
 }
 
-fn new_device() -> KeyPair<felt252, felt252> {
+pub fn new_device() -> KeyPair<felt252, felt252> {
     KeyPairTrait::from_secret_key(0x7001)
 }
 
 /// Proposes and executes adding a STARK guardian.
-fn add_stark_guardian(env: Env, key: KeyPair<felt252, felt252>, weight: u8) -> u32 {
+pub fn add_stark_guardian(env: Env, key: KeyPair<felt252, felt252>, weight: u8) -> u32 {
     as_owner(env);
     let op = guardians(env).propose_add_guardian(KIND_STARK, array![key.public_key], weight);
     warp(TIMELOCK_ADD);
@@ -89,18 +89,18 @@ fn add_stark_guardian(env: Env, key: KeyPair<felt252, felt252>, weight: u8) -> u
     guardians(env).get_guardian_count() - 1
 }
 
-fn set_threshold(env: Env, threshold: u8) {
+pub fn set_threshold(env: Env, threshold: u8) {
     as_owner(env);
     let op = guardians(env).propose_guardian_threshold(threshold);
     warp(TIMELOCK_ADD);
     guardians(env).execute_guardian_threshold(op, threshold);
 }
 
-fn expiry() -> u64 {
+pub fn expiry() -> u64 {
     starknet::get_block_timestamp() + 3_600
 }
 
-fn stark_approval(
+pub fn stark_approval(
     env: Env, guardian_id: u32, key: KeyPair<felt252, felt252>, new_key: felt252, expires_at: u64,
 ) -> GuardianApproval {
     let hash = guardians(env).guardian_recovery_hash(KIND_STARK, array![new_key], expires_at);
@@ -110,7 +110,7 @@ fn stark_approval(
 
 /// Two STARK guardians, threshold 2, a session, and a recovery initiated for `new_device`.
 /// Returns the initiation time, the new key and the session's `valid_until`.
-fn initiated(env: Env) -> (u64, felt252, u64) {
+pub fn initiated(env: Env) -> (u64, felt252, u64) {
     add_stark_guardian(env, g1(), 1);
     add_stark_guardian(env, g2(), 1);
     set_threshold(env, 2);
@@ -172,7 +172,132 @@ fn the_threshold_cannot_exceed_the_total_weight() {
 }
 
 #[test]
-fn removing_guardians_keeps_the_threshold_reachable() {
+fn guardians_go_one_by_one_once_the_threshold_allows_it() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    add_stark_guardian(env, g2(), 1);
+    set_threshold(env, 2);
+    // Both can wait at the same time: the owner lowers the threshold, then the guardian goes.
+    as_owner(env);
+    let op = guardians(env).propose_remove_guardian(1);
+    set_threshold(env, 1);
+    guardians(env).execute_remove_guardian(op, 1);
+    assert_eq!(guardians(env).get_guardian_count(), 1);
+    assert_eq!(guardians(env).get_guardian_threshold(), 1);
+    as_owner(env);
+    let op = guardians(env).propose_remove_guardian(0);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_remove_guardian(op, 0);
+    assert_eq!(guardians(env).get_guardian_count(), 0);
+    assert_eq!(guardians(env).get_guardian_threshold(), 0);
+}
+
+/// A proposal that was left waiting does not undo a later change of the threshold.
+#[test]
+#[should_panic(expected: 'Guardians: older than a change')]
+fn an_old_threshold_proposal_dies_when_the_threshold_changes() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    add_stark_guardian(env, g2(), 1);
+    as_owner(env);
+    let old = guardians(env).propose_guardian_threshold(1);
+    let raise = guardians(env).propose_guardian_threshold(2);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_guardian_threshold(raise, 2);
+    guardians(env).execute_guardian_threshold(old, 1);
+}
+
+/// The dead proposal does not stand in the way of a new one, which waits its full delay.
+#[test]
+fn a_dead_proposal_gives_way_to_a_new_one() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    add_stark_guardian(env, g2(), 1);
+    as_owner(env);
+    let old = guardians(env).propose_guardian_threshold(1);
+    let raise = guardians(env).propose_guardian_threshold(2);
+    let key = array![new_device().public_key];
+    let first = guardians(env).propose_add_guardian(KIND_STARK, key.clone(), 1);
+    let second = guardians(env).propose_add_guardian(KIND_STARK, key.clone(), 2);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_guardian_threshold(raise, 2);
+    guardians(env).execute_add_guardian(first, KIND_STARK, key.clone(), 1);
+    let remove = guardians(env).propose_remove_guardian(2);
+    warp(TIMELOCK_REMOVE);
+    guardians(env).execute_remove_guardian(remove, 2);
+    let lower = guardians(env).propose_guardian_threshold(1);
+    let again = guardians(env).propose_add_guardian(KIND_STARK, key.clone(), 2);
+    assert!(lower != old && again != second);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_guardian_threshold(lower, 1);
+    guardians(env).execute_add_guardian(again, KIND_STARK, key, 2);
+    assert_eq!(guardians(env).get_guardian_threshold(), 1);
+    assert_eq!(guardians(env).get_guardian_count(), 3);
+}
+
+/// Nor does it bring a removed guardian back.
+#[test]
+#[should_panic(expected: 'Guardians: older than a change')]
+fn an_old_add_proposal_dies_when_the_guardian_is_removed() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    as_owner(env);
+    let key = array![g2().public_key];
+    let first = guardians(env).propose_add_guardian(KIND_STARK, key.clone(), 1);
+    let second = guardians(env).propose_add_guardian(KIND_STARK, key.clone(), 2);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_add_guardian(first, KIND_STARK, key.clone(), 1);
+    let remove = guardians(env).propose_remove_guardian(1);
+    warp(TIMELOCK_REMOVE);
+    guardians(env).execute_remove_guardian(remove, 1);
+    guardians(env).execute_add_guardian(second, KIND_STARK, key, 2);
+}
+
+#[test]
+#[should_panic(expected: 'Guardians: invalid pubkey')]
+fn a_wallet_with_an_impossible_address_cannot_be_a_guardian() {
+    let env = setup_guardians();
+    as_owner(env);
+    guardians(env).propose_add_guardian(KIND_STARK_SNIP12, array![g1().public_key, -1], 1);
+}
+
+/// Without a guardian there is no threshold, so this too takes 48 hours, also when it was not the
+/// last one yet at the proposal.
+#[test]
+#[should_panic(expected: 'Guardians: last one waits 48h')]
+fn the_last_guardian_goes_only_after_the_delay_of_a_threshold_change() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    add_stark_guardian(env, g2(), 1);
+    as_owner(env);
+    let first = guardians(env).propose_remove_guardian(0);
+    let second = guardians(env).propose_remove_guardian(1);
+    warp(TIMELOCK_ADD - 1);
+    guardians(env).execute_remove_guardian(first, 0);
+    guardians(env).execute_remove_guardian(second, 1);
+}
+
+/// The proposal itself says when it can be completed: later for the last guardian.
+#[test]
+fn the_proposal_to_remove_the_last_guardian_shows_the_longer_delay() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    add_stark_guardian(env, g2(), 1);
+    as_owner(env);
+    let one_of_two = guardians(env).propose_remove_guardian(0);
+    let op = ops(env).get_pending_op(one_of_two);
+    assert_eq!(op.valid_after - op.proposed_at, TIMELOCK_REMOVE);
+    warp(TIMELOCK_REMOVE);
+    guardians(env).execute_remove_guardian(one_of_two, 0);
+    let last = guardians(env).propose_remove_guardian(1);
+    let op = ops(env).get_pending_op(last);
+    assert_eq!(op.valid_after - op.proposed_at, TIMELOCK_ADD);
+}
+
+/// A removal has a shorter delay than a threshold change, so it never lowers the threshold.
+#[test]
+#[should_panic(expected: 'Guardians: threshold too high')]
+fn a_removal_cannot_lower_the_threshold() {
     let env = setup_guardians();
     add_stark_guardian(env, g1(), 1);
     add_stark_guardian(env, g2(), 1);
@@ -181,14 +306,6 @@ fn removing_guardians_keeps_the_threshold_reachable() {
     let op = guardians(env).propose_remove_guardian(1);
     warp(TIMELOCK_REMOVE);
     guardians(env).execute_remove_guardian(op, 1);
-    assert_eq!(guardians(env).get_guardian_count(), 1);
-    assert_eq!(guardians(env).get_guardian_threshold(), 1);
-    as_owner(env);
-    let op = guardians(env).propose_remove_guardian(0);
-    warp(TIMELOCK_REMOVE);
-    guardians(env).execute_remove_guardian(op, 0);
-    assert_eq!(guardians(env).get_guardian_count(), 0);
-    assert_eq!(guardians(env).get_guardian_threshold(), 0);
 }
 
 #[test]
@@ -331,12 +448,15 @@ fn a_guardian_change_cancels_a_pending_recovery_and_kills_its_approvals() {
         stark_approval(env, 0, g1(), new_key, expires_at),
         stark_approval(env, 1, g2(), new_key, expires_at),
     ];
-    // The owner removes a guardian: the recovery is cancelled, version and nonce move.
+    // The owner lowers the threshold: the recovery is cancelled, version and nonce move. Then a
+    // guardian goes, and the version moves again.
     as_owner(env);
     let op = guardians(env).propose_remove_guardian(1);
-    start_cheat_block_timestamp_global(block_timestamp() + TIMELOCK_REMOVE);
-    guardians(env).execute_remove_guardian(op, 1);
+    set_threshold(env, 1);
     assert!(!guardians(env).get_pending_guardian_recovery().active);
+    let version = guardians(env).get_guardians_version();
+    guardians(env).execute_remove_guardian(op, 1);
+    assert_eq!(guardians(env).get_guardians_version(), version + 1);
     // Twelve hours later the replay is attempted: refused, the hash it signed is gone.
     start_cheat_block_timestamp_global(block_timestamp() + MIN_INITIATION_INTERVAL);
     let expires_at = block_timestamp() + 3_000;
@@ -652,4 +772,23 @@ fn cancelling_an_expired_proposal_does_not_drop_the_live_one() {
     warp(TIMELOCK_ADD);
     guardians(env).execute_add_guardian(b, KIND_STARK, pubkey, 1);
     assert_eq!(guardians(env).get_guardian_count(), 1);
+}
+
+/// 5 is not the x of any point of the curve, so no private key belongs to it and it could never
+/// approve anything.
+#[test]
+#[should_panic(expected: 'Guardians: invalid pubkey')]
+fn a_stark_key_off_the_curve_cannot_be_a_guardian() {
+    let env = setup_guardians();
+    as_owner(env);
+    guardians(env).propose_add_guardian(KIND_STARK, array![5], 1);
+}
+
+/// The same curve as above, held by a Starknet wallet.
+#[test]
+#[should_panic(expected: 'Guardians: invalid pubkey')]
+fn a_wallet_key_off_the_curve_cannot_be_a_guardian() {
+    let env = setup_guardians();
+    as_owner(env);
+    guardians(env).propose_add_guardian(KIND_STARK_SNIP12, array![5, 0x1234], 1);
 }

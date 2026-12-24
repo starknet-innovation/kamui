@@ -10,12 +10,14 @@ on:
   pull_request:
     paths:
       - 'contracts/**'
+      - 'services/backend/src/scripts/next-jwk-registry-class.txt'
       - '!**/*.md'
       - '.github/workflows/contracts.yml'
   push:
     branches: [main]
     paths:
       - 'contracts/**'
+      - 'services/backend/src/scripts/next-jwk-registry-class.txt'
       - '!**/*.md'
       - '.github/workflows/contracts.yml'
 

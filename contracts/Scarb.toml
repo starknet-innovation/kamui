@@ -26,6 +26,7 @@ sepolia = []
 [dev-dependencies]
 snforge_std = "0.64.0"
 assert_macros = "2.22.0"
+openzeppelin_token = "4.0.1"
 
 [[target.starknet-contract]]
 sierra = true

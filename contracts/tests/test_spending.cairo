@@ -3,7 +3,6 @@ use core::num::traits::Zero;
 use kamui::core::{
     IKamuiAccountDispatcher, IKamuiAccountDispatcherTrait, OutsideExecutionSNIP12Metadata,
 };
-use kamui::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use kamui::session::interface::{
     ISessionKeyManagerExtDispatcher, ISessionKeyManagerExtDispatcherTrait,
 };
@@ -20,6 +19,7 @@ use snforge_std::{
 };
 use starknet::account::Call;
 use starknet::{ContractAddress, get_contract_address};
+use super::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use super::test_sessions::{
     Env, FEE_CAP, NOW, VALID_UNTIL, add_session, as_owner, default_fees, owner_key, session_key,
     session_signature, setup, validate_session,
@@ -128,6 +128,15 @@ fn a_policy_needs_a_window_limit() {
     let env = setup();
     as_owner(env);
     policies(env).set_spending_policy(session_key().public_key, env.target, 100, 0, WINDOW);
+}
+
+/// It would start again at every call, so nothing would ever add up.
+#[test]
+#[should_panic(expected: 'Spending: zero window')]
+fn a_policy_needs_a_window_length() {
+    let env = setup();
+    as_owner(env);
+    policies(env).set_spending_policy(session_key().public_key, env.target, 100, 100, 0);
 }
 
 #[test]
@@ -325,4 +334,17 @@ fn an_owner_transaction_is_not_limited() {
         .__execute__(array![transfer(env, 1_000_000)]);
     assert_eq!(count(env), 1);
     assert_eq!(spent(env), 0);
+}
+
+/// `__validate__` sees a time rounded down to the hour, so it can let an expired session through.
+/// `__execute__` sees the exact time.
+#[test]
+#[should_panic(expected: 'Kamui: invalid session')]
+fn an_expired_session_does_not_execute_even_if_it_was_validated() {
+    let env = setup_with_policy();
+    start_cheat_block_timestamp_global(VALID_UNTIL);
+    execute_self_paid(env, array![transfer(env, 10)]);
+    assert_eq!(count(env), 1);
+    start_cheat_block_timestamp_global(VALID_UNTIL + 1);
+    execute_self_paid(env, array![transfer(env, 10)]);
 }

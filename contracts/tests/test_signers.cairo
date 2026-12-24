@@ -5,7 +5,6 @@ use core::sha256::compute_sha256_byte_array;
 use kamui::core::{
     IKamuiAccountDispatcher, IKamuiAccountDispatcherTrait, OutsideExecutionSNIP12Metadata,
 };
-use kamui::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use kamui::owners::{
     IOwnerKindsDispatcher, IOwnerKindsDispatcherTrait, IOwnersDispatcherTrait, OWNER_ENVELOPE_TAG,
     new_owner_message_hash,
@@ -38,6 +37,7 @@ use starknet::account::Call;
 use starknet::secp256_trait::Secp256PointTrait;
 use starknet::secp256r1::Secp256r1Point;
 use starknet::{ContractAddress, SyscallResultTrait, get_contract_address};
+use super::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use super::test_sessions::{
     Env, FEE_CAP, NOW, add_session, as_owner, call, default_fees, manager, owner_key, owners, setup,
     validate_raw, validate_session,
@@ -310,7 +310,7 @@ pub fn add_passkey(env: Env) -> (KeyPair<u256, Secp256r1Point>, felt252) {
     (key, owner_commitment(KIND_WEBAUTHN_P256, pubkey.span()))
 }
 
-fn add_bramble(env: Env) -> felt252 {
+pub fn add_bramble(env: Env) -> felt252 {
     let acceptance = bramble_approval(
         env.account, new_owner_message_hash(env.account, owners(env.account).get_owners_anchor()),
     );

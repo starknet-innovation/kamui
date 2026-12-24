@@ -1,7 +1,6 @@
 //! K1 account tests use ephemeral test keys only; no AWS access or deployed account.
 use core::num::traits::Zero;
 use kamui::kms_admin::{IKmsAdminDispatcher, IKmsAdminDispatcherTrait};
-use kamui::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 use openzeppelin_interfaces::access::accesscontrol::{
     IAccessControlDispatcher, IAccessControlDispatcherTrait,
 };
@@ -17,6 +16,7 @@ use starknet::SyscallResultTrait;
 use starknet::account::Call;
 use starknet::secp256_trait::Secp256PointTrait;
 use super::kms_k1_vector::{HASH, R, S, X, Y};
+use super::mocks::{ITargetDispatcher, ITargetDispatcherTrait};
 
 fn setup() -> (IKmsAdminDispatcher, Secp256k1CurveKeyPair) {
     let key = KeyPairTrait::generate();

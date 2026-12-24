@@ -13,8 +13,15 @@
 //! makes every approval given before it worthless.
 //!
 //! Guardian changes and the threshold are timelocked (48 hours to add or change the threshold,
-//! 24 to remove), both shorter than the recovery delay, so the set cannot be reshaped to flip a
-//! recovery in flight without the owner seeing it.
+//! 24 to remove, 48 for the last one), both shorter than the recovery delay, so the set cannot be
+//! reshaped to flip a recovery in flight without the owner seeing it. A removal that leaves less
+//! weight than the threshold is refused: the owner lowers the threshold first, or adds the new
+//! guardian first.
+//!
+//! A recovery adds a key. It does not take the lost device's key away, unless the set is full and
+//! that key is the oldest: the owner removes it with the new one. It covers lost devices, not a
+//! thief who holds an owner key and keeps acting: any owner can cancel, and every owner change ends
+//! what waits.
 //!
 //! Design informed by haycarlitos/shhh-wallet-cairo `src/recovery/` (MIT, see THIRD_PARTY.md),
 //! Argent's escape and Braavos's deferred removal: one pending recovery at a time, a minimum
@@ -170,6 +177,11 @@ pub mod GuardiansComponent {
         /// Bumped on every initiation, cancellation, finalization and clearing.
         pub Guardians_recovery_nonce: u64,
         pub Guardians_last_initiated_at: u64,
+        /// When the threshold last changed. A threshold proposal made before is dead, or it could
+        /// undo the change with no notice.
+        pub Guardians_threshold_changed_at: u64,
+        /// Commitment -> when that guardian was last removed. An add proposal made before is dead.
+        pub Guardians_removed_at: Map<felt252, u64>,
         pub Guardians_pending: PendingGuardianRecovery,
     }
 
@@ -230,6 +242,8 @@ pub mod GuardiansComponent {
         pub const IS_OWNER: felt252 = 'Guardians: is an owner';
         pub const ZERO_WEIGHT: felt252 = 'Guardians: zero weight';
         pub const THRESHOLD_ZERO: felt252 = 'Guardians: threshold zero';
+        pub const OLD_PROPOSAL: felt252 = 'Guardians: older than a change';
+        pub const LAST_GUARDIAN: felt252 = 'Guardians: last one waits 48h';
         pub const THRESHOLD_TOO_HIGH: felt252 = 'Guardians: threshold too high';
         pub const BELOW_THRESHOLD: felt252 = 'Guardians: below threshold';
         pub const NO_GUARDIANS: felt252 = 'Guardians: no guardians';
@@ -280,7 +294,10 @@ pub mod GuardiansComponent {
             assert(self.find_guardian(commitment) == MAX_GUARDIANS, Errors::DUPLICATE);
             assert(self.Guardians_count.read() < MAX_GUARDIANS, Errors::FULL);
             let mut pending = get_dep_component_mut!(ref self, Pending);
-            pending.propose(OP_ADD_GUARDIAN, add_payload(kind, pubkey.span(), weight), TIMELOCK_ADD)
+            let payload = add_payload(kind, pubkey.span(), weight);
+            pending
+                .drop_older(OP_ADD_GUARDIAN, payload, self.Guardians_removed_at.read(commitment));
+            pending.propose(OP_ADD_GUARDIAN, payload, TIMELOCK_ADD)
         }
 
         fn execute_add_guardian(
@@ -299,6 +316,10 @@ pub mod GuardiansComponent {
             let commitment = owner_commitment(kind, pubkey.span());
             assert(!owners.is_owner_key(owners.key_of(kind, pubkey.span())), Errors::IS_OWNER);
             assert(self.find_guardian(commitment) == MAX_GUARDIANS, Errors::DUPLICATE);
+            assert(
+                pending.read_op(op_id).proposed_at >= self.Guardians_removed_at.read(commitment),
+                Errors::OLD_PROPOSAL,
+            );
             let mut slot = MAX_GUARDIANS;
             for i in 0..MAX_GUARDIANS {
                 if self.Guardians_records.read(i).commitment == 0 {
@@ -323,8 +344,7 @@ pub mod GuardiansComponent {
             // The first guardian sets a threshold of its own weight, so recovery is possible
             // without a second proposal. Later changes go through the threshold op.
             if self.Guardians_threshold.read() == 0 {
-                self.Guardians_threshold.write(weight);
-                self.emit(GuardianThresholdChanged { threshold: weight });
+                self.set_threshold(weight);
             }
             self.emit(GuardianAdded { guardian_id: slot, kind, commitment, weight });
             self._guardians_changed();
@@ -336,12 +356,15 @@ pub mod GuardiansComponent {
             self.assert_only_self();
             let record = self.record(guardian_id);
             let mut pending = get_dep_component_mut!(ref self, Pending);
+            // The last guardian takes the threshold along, so it waits as long as a threshold
+            // change.
+            let delay = if self.Guardians_count.read() == 1 {
+                TIMELOCK_ADD
+            } else {
+                TIMELOCK_REMOVE
+            };
             pending
-                .propose(
-                    OP_REMOVE_GUARDIAN,
-                    remove_payload(guardian_id, record.commitment),
-                    TIMELOCK_REMOVE,
-                )
+                .propose(OP_REMOVE_GUARDIAN, remove_payload(guardian_id, record.commitment), delay)
         }
 
         fn execute_remove_guardian(
@@ -357,17 +380,21 @@ pub mod GuardiansComponent {
                     guardian_id, GuardianRecord { kind: 0, weight: 0, added_at: 0, commitment: 0 },
                 );
             self.Guardians_pubkey_len.write(guardian_id, 0);
+            self.Guardians_removed_at.write(record.commitment, get_block_timestamp());
             let count = self.Guardians_count.read() - 1;
             self.Guardians_count.write(count);
-            // Keep the threshold reachable: lower it to the remaining weight if needed; with no
-            // guardians left there is no threshold.
+            // The threshold must stay reachable, and only a threshold change lowers it, with its
+            // own longer delay. With no guardians left there is no threshold.
             let total = self.total_weight();
             if count == 0 {
-                self.Guardians_threshold.write(0);
-                self.emit(GuardianThresholdChanged { threshold: 0 });
-            } else if self.Guardians_threshold.read() > total {
-                self.Guardians_threshold.write(total);
-                self.emit(GuardianThresholdChanged { threshold: total });
+                // It may have become the last one after the proposal.
+                assert(
+                    get_block_timestamp() >= pending.read_op(op_id).proposed_at + TIMELOCK_ADD,
+                    Errors::LAST_GUARDIAN,
+                );
+                self.set_threshold(0);
+            } else {
+                assert(self.Guardians_threshold.read() <= total, Errors::THRESHOLD_TOO_HIGH);
             }
             self.emit(GuardianRemoved { guardian_id, commitment: record.commitment });
             self._guardians_changed();
@@ -380,7 +407,12 @@ pub mod GuardiansComponent {
             assert(threshold > 0, Errors::THRESHOLD_ZERO);
             assert(threshold <= self.total_weight(), Errors::THRESHOLD_TOO_HIGH);
             let mut pending = get_dep_component_mut!(ref self, Pending);
-            pending.propose(OP_GUARDIAN_THRESHOLD, threshold_payload(threshold), TIMELOCK_ADD)
+            let payload = threshold_payload(threshold);
+            pending
+                .drop_older(
+                    OP_GUARDIAN_THRESHOLD, payload, self.Guardians_threshold_changed_at.read(),
+                );
+            pending.propose(OP_GUARDIAN_THRESHOLD, payload, TIMELOCK_ADD)
         }
 
         fn execute_guardian_threshold(
@@ -388,10 +420,13 @@ pub mod GuardiansComponent {
         ) {
             let mut pending = get_dep_component_mut!(ref self, Pending);
             pending.execute(op_id, OP_GUARDIAN_THRESHOLD, threshold_payload(threshold));
+            assert(
+                pending.read_op(op_id).proposed_at >= self.Guardians_threshold_changed_at.read(),
+                Errors::OLD_PROPOSAL,
+            );
             assert(threshold > 0, Errors::THRESHOLD_ZERO);
             assert(threshold <= self.total_weight(), Errors::THRESHOLD_TOO_HIGH);
-            self.Guardians_threshold.write(threshold);
-            self.emit(GuardianThresholdChanged { threshold });
+            self.set_threshold(threshold);
             self._guardians_changed();
         }
 
@@ -639,6 +674,12 @@ pub mod GuardiansComponent {
                 }
             }
             found
+        }
+
+        fn set_threshold(ref self: ComponentState<TContractState>, threshold: u8) {
+            self.Guardians_threshold.write(threshold);
+            self.Guardians_threshold_changed_at.write(get_block_timestamp());
+            self.emit(GuardianThresholdChanged { threshold });
         }
 
         fn total_weight(self: @ComponentState<TContractState>) -> u8 {

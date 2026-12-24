@@ -15,7 +15,8 @@ policies, social login and override recovery are unchanged and documented elsewh
 - Every kind but `STARK` is verified by a separately declared class the account `library_call`s.
   The three verifier class hashes (`WebAuthnP256Verifier`, `StarkSnip12Verifier`,
   `EIP191Secp256k1Verifier`) are compile-time constants in `src/signer/classes.cairo`. There is no
-  per-account runtime verifier registry (`IVerifierRegistry`) and no upgrade path.
+  per-account runtime verifier registry (`IVerifierRegistry`). An account changes its set only by
+  an upgrade to a later class (`src/upgrade.cairo`).
 - Guardians are `(kind, pubkey, weight)` of any supported kind. They never sign transactions.
   Approvals whose weights reach a threshold start a recovery; seven days later anyone finalizes
   it, which adds the new owner the way a login does. Any owner cancels at once. Changes to the
@@ -35,7 +36,7 @@ copied unchanged; `THIRD_PARTY.md` lists each file and its changes.
 | Any owner, any kind | Everything an owner could do before: sign transactions, add and remove owners, manage sessions, cancel recoveries, propose guardian and threshold changes | Skip a timelock; remove the last owner; add or change verifier classes at runtime |
 | Guardians reaching the threshold | Start a recovery that adds one owner after 7 days | Sign a transaction; remove or lock an owner (a stolen owner key stays, and can cancel the recovery); finalize early; recover onto an existing owner or guardian; survive an owner's cancel or any change of owners, guardians or threshold |
 | A pinned verifier class | Decide whether a signature of its kind is valid; and, because a library call runs in the account's storage, anything at all (section 4) | Be swapped or added at runtime; the three hashes are compile-time constants in `src/signer/classes.cairo` |
-| The issuer account behind the sign-in (Google today), with the pepper the pepper service returns for it | Add a STARK owner at once with a fresh login proof for the account's own `aud`: no delay, no owner veto, no notice beyond events; on a full set the oldest owner of any kind is replaced (`social/component.cairo` `recover`, non-override branch; `owners.cairo` `add_recovered_owner`). Through another whitelisted `aud`, queue the same owner behind the 7-day `RECOVERY_DELAY`, which any owner can cancel | Be removed, delayed or restricted by the owners: the identity and `original_aud` are written once in the constructor and no entry point changes them. Owners of other kinds and guardians do not gate this path |
+| The issuer account behind the sign-in (Google, Apple or Discord), with the pepper the pepper service returns for it | Add a STARK owner at once with a fresh login proof for the account's own `aud`: no delay, no owner veto, no notice beyond events; on a full set the oldest owner of any kind is replaced (`social/component.cairo` `recover`, non-override branch; `owners.cairo` `add_recovered_owner`). Through another whitelisted `aud`, queue the same owner behind the 7-day `RECOVERY_DELAY`, which any owner can cancel | Be removed, delayed or restricted by the owners: the identity and `original_aud` are written once in the constructor and no entry point changes them. Owners of other kinds and guardians do not gate this path |
 | The registry's `KEY_WRITER_ROLE` holder (a Foundation operated Cloud KMS key; a second one for the rotator, granted by governance on 21 December 2026) | Add an issuer key under a new `kid` at once (`registry.cairo` `set_key`); every pinned account accepts tokens under it until a revoker removes it, which with a known pepper is the row above for any account | Overwrite a `kid` that already holds a key (`KEY_EXISTS`); remove a key; upgrade the registry; grant or revoke a role |
 | The registry's `DEFAULT_ADMIN_ROLE` and `REVOKER_ROLE` holder (one 2 of 3 multisig on mainnet) | Remove a key or a recovery audience at once; after a 48-hour on-chain announcement that a revoker can cancel: upgrade the registry, grant a new key writer, remove a revoker (`UPGRADE_DELAY`) | Skip the 48 hours; be refused on chain once they have passed. The delay is time to notice and warn, not a veto |
 | The pepper service (Foundation operated; one Cloud KMS HMAC key, no backup, no rotation) | Compute the pepper, and so the address, of any `(iss, sub)` it knows; refuse or misdirect sign-in on a new device and account creation (`services/pepper/DESIGN.md`, section 2) | Sign for an account or move funds. Existing owners keep working if the service or its key is lost; a user's exported recovery file is the fallback for sign-in |
@@ -73,16 +74,17 @@ check an owner signature on a transaction. A class the account `library_call`s i
 to verify a non-STARK signature in `__validate__`, and it comes with the account's authority.
 
 Because the verifier class has the account's authority, `KamuiAccount` has no per-account runtime
-verifier registry (`IVerifierRegistry`) and no `replace_class` entry point. The verifier set is
-fixed per `KamuiAccount` class:
+verifier registry (`IVerifierRegistry`). The class is replaced only through `execute_upgrade`: a
+move on the version list, approved by an owner, after 48 hours (`src/upgrade.cairo`). The verifier
+set is fixed per `KamuiAccount` class:
 
 - `STARK` is verified inline by `OwnersComponent` and needs no verifier class.
 - `WEBAUTHN_P256`, `STARK_SNIP12`, and `EIP191_SECP256K1` map to compile-time class hash constants
   in `src/signer/classes.cairo` (`WebAuthnP256Verifier`, `StarkSnip12Verifier`,
   `EIP191Secp256k1Verifier`). `get_verifier_class(kind)` returns the pinned hash for those three
   kinds and `0` for every other kind.
-- There is no runtime upgrade path for an already-deployed account. Adding a new verifier kind
-  requires declaring a new `KamuiAccount` class.
+- Adding a new verifier kind requires a new `KamuiAccount` class. A deployed account gets it by an
+  upgrade. Accounts of the class live since 15 December 2026 have no upgrade entry point.
 
 Before shipping a verifier class in `src/signer/classes.cairo`, review it for: no
 `storage_write_syscall`, no `replace_class_syscall`, no `call_contract_syscall`, no

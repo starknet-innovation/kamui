@@ -467,7 +467,7 @@ describe('mainnet calls are decoded exactly, or refused', () => {
     expect(await Bun.file(`${backend}/scripts/mainnet-registry-plan.ts`).text())
       .toContain("calldata: CallData.compile([issuer, byteArray.byteArrayFromString(kid), ...limbs])");
     expect(await Bun.file(`${import.meta.dir}/../../contracts/src/jwt/types.cairo`).text())
-      .toMatch(/pub enum Issuer \{\s+Google,\s+Apple,\s+\}/);
+      .toMatch(/pub enum Issuer \{\s+Google,\s+Apple,\s+Discord,\s+\}/);
   });
   test('decode(encode(jwk)) round-trips a real 2048-bit modulus, with the hash the registry emits', () => {
     const [call] = decodeMainnetCalls([setKey(0, SAMPLE_KID, limbsOf(SAMPLE_N))]);

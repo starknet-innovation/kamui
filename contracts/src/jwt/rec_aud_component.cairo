@@ -1,7 +1,8 @@
 use crate::jwt::types::Issuer;
 
-/// May remove keys and recovery auds, with no delay. Meant for a hot key or the multisig
-/// directly, while `DEFAULT_ADMIN_ROLE` (additions, upgrade) sits behind a timelock.
+/// May remove keys and recovery auds, with no delay, down to the last one. `DEFAULT_ADMIN_ROLE`
+/// adds recovery auds, also with no delay: what protects an account is the seven-day wait of an
+/// override and its owner's cancel. Watch `WhitelistAdded`.
 pub const REVOKER_ROLE: felt252 = selector!("REVOKER_ROLE");
 
 #[starknet::interface]
@@ -42,8 +43,6 @@ pub mod RecoveryAudienceComponent {
     pub struct Storage {
         /// (h(iss), h(aud)) => allowed to recover any account under iss.
         whitelist: Map<(felt252, felt252), bool>,
-        /// h(iss) => how many auds are whitelisted.
-        count: Map<felt252, u32>,
         /// Bumped on every key or aud removal in the registry. A pending override records
         /// it, and finalize refuses if it moved: a revocation cancels queued recoveries.
         // ponytail: one global counter; per-(iss, kid) binding if blanket cancels hurt.
@@ -101,9 +100,7 @@ pub mod RecoveryAudienceComponent {
             let iss = slot(@issuer.iss());
             let aud = slot(@aud);
             assert(!self.whitelist.entry((iss, aud)).read(), 'ALREADY_WHITELISTED');
-            let n = self.count.entry(iss).read();
             self.whitelist.entry((iss, aud)).write(true);
-            self.count.entry(iss).write(n + 1);
             self.emit(WhitelistAddedEvent { iss, aud });
         }
 
@@ -113,10 +110,7 @@ pub mod RecoveryAudienceComponent {
             let iss = slot(@issuer.iss());
             let aud = slot(@aud);
             assert(self.whitelist.entry((iss, aud)).read(), 'NOT_WHITELISTED');
-            let aud_count = self.count.entry(iss).read();
-            assert(aud_count > 1, 'LAST_AUD_FOR_ISS');
             self.whitelist.entry((iss, aud)).write(false);
-            self.count.entry(iss).write(aud_count - 1);
             self.bump_revocations();
             self.emit(WhitelistRemovedEvent { iss, aud })
         }
@@ -200,32 +194,24 @@ mod tests {
         assert!(error(safe.add_whitelisted(Issuer::Google, "aud2")) == 'ALREADY_WHITELISTED');
     }
 
+    /// Also the last one: a compromised recovery app must not stay because it is the only one.
     #[test]
     #[feature("safe_dispatcher")]
-    fn the_last_aud_of_an_iss_cannot_be_removed() {
+    fn every_aud_of_an_iss_can_be_removed_and_each_removal_is_a_revocation() {
         let (list, safe) = deploy();
-        assert!(error(safe.remove_whitelisted(Issuer::Google, "aud")) == 'LAST_AUD_FOR_ISS');
-
+        let registry = IJwkRegistryDispatcher { contract_address: list.contract_address };
         list.add_whitelisted(Issuer::Google, "aud2");
         list.remove_whitelisted(Issuer::Google, "aud");
-        assert!(!list.is_whitelisted(google(), "aud"));
-        let registry = IJwkRegistryDispatcher { contract_address: list.contract_address };
         assert!(registry.revocation_count() == 1);
-        assert!(list.is_whitelisted(google(), "aud2"));
-        assert!(error(safe.remove_whitelisted(Issuer::Google, "aud2")) == 'LAST_AUD_FOR_ISS');
-    }
-
-    #[test]
-    #[feature("safe_dispatcher")]
-    fn counts_are_per_iss() {
-        let (list, safe) = deploy();
-        list.add_whitelisted(Issuer::Apple, "aud");
-        // google has one aud and apple has two: only apple can lose one, even though "aud" is
-        // shared.
-        assert!(error(safe.remove_whitelisted(Issuer::Google, "aud")) == 'LAST_AUD_FOR_ISS');
-        list.remove_whitelisted(Issuer::Apple, "aud");
-        assert!(error(safe.remove_whitelisted(Issuer::Apple, "apple-aud")) == 'LAST_AUD_FOR_ISS');
-        assert!(error(safe.remove_whitelisted(Issuer::Google, "missing")) == 'NOT_WHITELISTED');
+        assert!(!list.is_whitelisted(google(), "aud") && list.is_whitelisted(google(), "aud2"));
+        list.remove_whitelisted(Issuer::Google, "aud2");
+        assert!(registry.revocation_count() == 2);
+        assert!(!list.is_whitelisted(google(), "aud2"));
+        // Another issuer's list is its own.
+        assert!(list.is_whitelisted(apple(), "apple-aud"));
+        assert!(error(safe.remove_whitelisted(Issuer::Google, "aud2")) == 'NOT_WHITELISTED');
+        list.add_whitelisted(Issuer::Google, "aud");
+        assert!(list.is_whitelisted(google(), "aud"));
     }
 
     #[test]

@@ -6,6 +6,15 @@ export const SRC6_ID = '0x2ceccef7f994940b3962a6c67e0ba4fcd37df7d131417c604f91e0
 export const SRC9_V2_ID = '0x1d1144bb2138366ff28d8e9ab57456b1d332ac42196230c3a602003c89872';
 export const SESSION_KEY_INTERFACE_ID = '0x9da822b09dda470480ed02c12ae8745d4ac010023df23c6db0314abe5cdc02';
 
+/**
+ * The AccountClassList each network's classes trust for account upgrades: `CLASS_LIST_ADDRESS` in
+ * `contracts/src/upgrade.cairo`; a test keeps them in step.
+ */
+export const CLASS_LIST_ADDRESSES = {
+  SN_MAIN: '0x113b28eeb215258390585823c4c922b419886636a458805235d351013dd2dfc',
+  SN_SEPOLIA: '0x1703c326749ecdaa0cbcd96e9fab2a5d2e9af0b0217a7628e979602d4e15649',
+} as const;
+
 /** Limits enforced by the contracts. */
 export const MAX_OWNERS = 5;
 export const MAX_SESSION_SCOPE_ENTRIES = 64;
@@ -45,6 +54,11 @@ export const BLOCKED_ENTRYPOINTS = [
   'finalize_guardian_recovery',
   'cancel_guardian_recovery',
   'clear_expired_guardian_recovery',
+  'propose_upgrade',
+  'cancel_upgrade',
+  'execute_upgrade',
+  'upgrade_and_call',
+  'migrate_account',
   '__validate__',
   '__validate_declare__',
   '__validate_deploy__',

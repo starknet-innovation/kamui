@@ -1,8 +1,10 @@
 use starknet::ContractAddress;
 
-/// SNIP-5 id of `ISocialRecoverable`
+/// Kamui: the SNIP-5 id of `ISocialRecoverable` as it is here: the XOR of the `starknet_keccak` of
+/// each function's signature, with structs written out as tuples. `tests/test_interface_id.cairo`
+/// computes it.
 pub const SOCIAL_COMPONENT_ID: felt252 =
-    0x208f33e072a27c962fa7268bbcedf164f801e76c0272646a0846ec641a81e35;
+    0x3cf593b88eb96b277c3b1e6adecc923fb16b58a4c7bbbdf5dc764f83b123724;
 
 /// How many blocks after its base block a recovery proof stays usable, on both paths.
 /// The token checks (`exp`, `iat`, the registry key) ran at the base block, so without a
@@ -27,7 +29,7 @@ pub const FINALIZE_WINDOW: u64 = 604800;
 /// The JwkRegistry this class trusts for its issuer keys and audiences, pinned per network: a
 /// Scarb feature picks it, so a mainnet build and a Sepolia build are two class hashes and a
 /// build for one network can never verify against the other's registry (see Scarb.toml).
-/// Mainnet: the Foundation-owned registry, counterfactual until it is deployed
+/// Mainnet: the Foundation-owned registry, on chain since 15 December 2026
 /// (contracts/docs/mainnet-foundation-registry.md). JwkRegistry class 0x265e8523…d558 deployed
 /// through the Universal Deployer with unique = false, salt 'jwk_registry_snf_v1' and
 /// owner = the KmsK1Admin account 0x47a69bea…5030f (Cloud KMS key
@@ -62,6 +64,25 @@ pub trait ISocialRecoverable<T> {
 
     fn finalize_override_recovery(ref self: T, new_pubkey: felt252, signature: Span<felt252>);
     fn cancel_override_recovery(ref self: T);
+}
+
+/// Kamui: kept out of `ISocialRecoverable`, so that its functions and id do not change.
+#[starknet::interface]
+pub trait IPendingOverrideRecovery<T> {
+    /// The override recovery waiting on this account, if any, and whether it can still end.
+    fn get_pending_override_recovery(self: @T) -> PendingOverrideRecovery;
+}
+
+/// Kamui: all zero and false when nothing is pending. A dead record keeps its values, with `live`
+/// false.
+#[derive(Drop, Copy, Serde, PartialEq, Debug)]
+pub struct PendingOverrideRecovery {
+    /// Unix seconds from which `finalize_override_recovery` accepts it.
+    pub ready_at: u64,
+    /// poseidon(new_pubkey, owners anchor when it was queued).
+    pub recovery_hash: felt252,
+    /// Waiting or ready: neither expired nor cancelled by a revocation in the registry.
+    pub live: bool,
 }
 
 /// Kamui change to upstream: how the component reaches the account's keys. Upstream calls
@@ -105,25 +126,32 @@ pub mod SocialComponent {
     use crate::jwt::verification::{verify_and_extract, verify_recovery_aud};
     use crate::social::proof_facts::ProofFactsVerificationTrait;
     use super::{
-        FINALIZE_WINDOW, ISocialRecoverable, JWK_REGISTRY_ADDRESS, PROOF_VALIDITY_BLOCKS,
-        PendingOverrideRecoveryCanceledEvent, PendingOverrideRecoveryEvent, RECOVERY_DELAY,
-        RecoveredEvent, RecoveryTarget, SOCIAL_COMPONENT_ID,
+        FINALIZE_WINDOW, IPendingOverrideRecovery, ISocialRecoverable, JWK_REGISTRY_ADDRESS,
+        PROOF_VALIDITY_BLOCKS, PendingOverrideRecovery, PendingOverrideRecoveryCanceledEvent,
+        PendingOverrideRecoveryEvent, RECOVERY_DELAY, RecoveredEvent, RecoveryTarget,
+        SOCIAL_COMPONENT_ID,
     };
 
 
+    /// Kamui: every name has the prefix `Social_`, and the last two are new.
     #[storage]
     pub struct Storage {
-        original_aud: ByteArray,
+        Social_original_aud: ByteArray,
         /// poseidon(iss, aud, sub) of the Google account allowed to recover this one.
-        identity: felt252,
+        Social_identity: felt252,
         /// timestamp of the last recovery.
-        last_recovery: u64,
+        Social_last_recovery: u64,
         // h(new_pubkey, current_pubkey) assigned when the user runs recover with override
-        pending_recovery: felt252,
+        Social_pending_recovery: felt252,
         // block timestamp + RECOVERY_DELAY
-        pending_ready_at: u64,
+        Social_pending_ready_at: u64,
         // registry revocation_count when the override was queued
-        pending_revocation_count: u64,
+        Social_pending_revocation_count: u64,
+        /// Proofs based at or before this block are refused. Set by an account upgrade.
+        Social_proofs_after_block: u64,
+        /// Override proofs based at or before this block are refused. Moves to the base block of
+        /// every override proof that queues, and to the current block when an owner cancels one.
+        Social_override_after_block: u64,
     }
 
     #[event]
@@ -155,18 +183,18 @@ pub mod SocialComponent {
                 header_b64, payload_b64, kid, rsa_hint, JWK_REGISTRY_ADDRESS,
             );
 
-            let last_recovery = self.last_recovery.read();
+            let last_recovery = self.Social_last_recovery.read();
             let nonce = poseidon_hash_span([new_pubkey, blinding].span());
             assert(jwt_payload.exp > get_block_timestamp(), 'TOKEN_EXPIRED');
             assert(jwt_payload.nonce == nonce, 'NONCE_MISMATCH');
             assert(jwt_payload.iat > last_recovery, 'STALE_IAT');
 
             let mut is_override = false;
-            let identity = self.identity.read();
+            let identity = self.Social_identity.read();
             if (jwt_payload.identity(pepper) != identity) {
                 // First check if the user is the same
                 // Reconstruct identity from original aud.
-                let original_aud = self.original_aud.read();
+                let original_aud = self.Social_original_aud.read();
                 let original_identity = jwt_payload.identity_from_other_aud(@original_aud, pepper);
                 assert(original_identity == identity, 'WRONG_IDENTITY');
                 // Since this is the same user, check if this aud
@@ -197,7 +225,7 @@ pub mod SocialComponent {
             let info = get_execution_info();
             let account_address = get_contract_address();
             let current_pubkey = self.get_contract().recovery_anchor();
-            let identity = self.identity.read();
+            let identity = self.Social_identity.read();
 
             let facts = ProofFactsVerificationTrait::extract_verified_program(info);
             let is_override = facts
@@ -220,25 +248,36 @@ pub mod SocialComponent {
                 facts.base_block_number > registry().last_revocation_block(), 'REVOKED_SINCE_PROOF',
             );
 
+            // Kamui: only proofs of the class the account runs now.
+            assert(
+                facts.base_block_number > self.Social_proofs_after_block.read(),
+                'UPGRADED_SINCE_PROOF',
+            );
+
             if is_override {
+                // Kamui: each override proof needs a base block later than this limit.
+                assert(
+                    facts.base_block_number > self.Social_override_after_block.read(), 'PROOF_USED',
+                );
+                self.Social_override_after_block.write(facts.base_block_number);
                 let ready_at = get_block_timestamp() + RECOVERY_DELAY;
                 self
-                    .pending_recovery
+                    .Social_pending_recovery
                     .write(poseidon_hash_span([new_pubkey, current_pubkey].span()));
-                self.pending_ready_at.write(ready_at);
-                self.pending_revocation_count.write(registry().revocation_count());
+                self.Social_pending_ready_at.write(ready_at);
+                self.Social_pending_revocation_count.write(registry().revocation_count());
                 self.emit(PendingOverrideRecoveryEvent { new_pubkey, ready_at });
             } else {
                 let mut contract = self.get_contract_mut();
                 contract.apply_recovery(new_pubkey, signature);
-                self.last_recovery.write(get_block_timestamp());
+                self.Social_last_recovery.write(get_block_timestamp());
 
                 self.emit(RecoveredEvent { new_pubkey });
             }
         }
 
         fn identity(self: @ComponentState<TContractState>) -> felt252 {
-            self.identity.read()
+            self.Social_identity.read()
         }
 
         fn finalize_override_recovery(
@@ -246,29 +285,25 @@ pub mod SocialComponent {
         ) {
             let current_pubkey = self.get_contract().recovery_anchor();
 
-            let pending_recovery = self.pending_recovery.read();
+            let pending_recovery = self.Social_pending_recovery.read();
             assert(pending_recovery != 0, 'NO_PENDING_RECOVERY');
             assert(
                 pending_recovery == poseidon_hash_span([new_pubkey, current_pubkey].span()),
                 'PENDING_RECOVERY_MISSMATCH',
             );
 
-            let now = get_block_timestamp();
-            let ready_at = self.pending_ready_at.read();
-            assert(now >= ready_at, 'PENDING_RECOVERY_NOT_READY');
-            assert(now <= ready_at + FINALIZE_WINDOW, 'PENDING_RECOVERY_EXPIRED');
+            let ready_at = self.Social_pending_ready_at.read();
+            assert(get_block_timestamp() >= ready_at, 'PENDING_RECOVERY_NOT_READY');
+            assert(not_expired(ready_at), 'PENDING_RECOVERY_EXPIRED');
             // A key or aud removed since the override was queued cancels it.
-            assert(
-                self.pending_revocation_count.read() == registry().revocation_count(),
-                'REVOKED_SINCE_PENDING',
-            );
+            assert(not_revoked_since_queued(@self), 'REVOKED_SINCE_PENDING');
 
             // Clear before the key change, so the on_key_changed hook sees nothing to cancel.
             clear_pending(ref self);
             let mut contract = self.get_contract_mut();
             contract.apply_recovery(new_pubkey, signature);
 
-            self.last_recovery.write(get_block_timestamp());
+            self.Social_last_recovery.write(get_block_timestamp());
 
             self.emit(RecoveredEvent { new_pubkey });
         }
@@ -276,9 +311,32 @@ pub mod SocialComponent {
         fn cancel_override_recovery(ref self: ComponentState<TContractState>) {
             let caller = get_caller_address();
             assert(caller == get_contract_address(), 'Account: unauthorized');
+            // Kamui: a record that expired or was revoked is still stored, and can still be
+            // cancelled.
+            assert(self.Social_pending_recovery.read() != 0, 'NO_PENDING_RECOVERY');
 
             clear_pending(ref self);
+            // Kamui: from here an override proof needs a later base block, and `prove_jwt` a token
+            // issued later.
+            self.Social_override_after_block.write(get_block_number());
+            self.Social_last_recovery.write(get_block_timestamp());
             self.emit(PendingOverrideRecoveryCanceledEvent {});
+        }
+    }
+
+    #[embeddable_as(PendingOverrideRecoveryImpl)]
+    impl PendingOverrideRecoveryView<
+        TContractState, +HasComponent<TContractState>,
+    > of IPendingOverrideRecovery<ComponentState<TContractState>> {
+        fn get_pending_override_recovery(
+            self: @ComponentState<TContractState>,
+        ) -> PendingOverrideRecovery {
+            let recovery_hash = self.Social_pending_recovery.read();
+            let ready_at = self.Social_pending_ready_at.read();
+            let live = recovery_hash != 0
+                && not_expired(ready_at)
+                && not_revoked_since_queued(self);
+            PendingOverrideRecovery { ready_at, recovery_hash, live }
         }
     }
 
@@ -295,15 +353,38 @@ pub mod SocialComponent {
             let mut src5_component = get_dep_component_mut!(ref self, SRC5);
             src5_component.register_interface(SOCIAL_COMPONENT_ID);
 
-            self.original_aud.write(aud);
-            self.identity.write(identity);
+            self.Social_original_aud.write(aud);
+            self.Social_identity.write(identity);
+        }
+
+        /// Kamui: everything this component stores except `identity`, which has its own view: one
+        /// hash for the state check of an upgrade. A later class must hash the same values in this
+        /// order.
+        fn login_state(self: @ComponentState<TContractState>) -> felt252 {
+            let mut parts: Array<felt252> = array![
+                self.Social_last_recovery.read().into(), self.Social_pending_recovery.read(),
+                self.Social_pending_ready_at.read().into(),
+                self.Social_pending_revocation_count.read().into(),
+                self.Social_proofs_after_block.read().into(),
+                self.Social_override_after_block.read().into(),
+            ];
+            self.Social_original_aud.read().serialize(ref parts);
+            poseidon_hash_span(parts.span())
+        }
+
+        /// Kamui: refuses every proof made up to and including this block: it ran the class being
+        /// replaced.
+        fn refuse_earlier_proofs(ref self: ComponentState<TContractState>) {
+            self.Social_proofs_after_block.write(get_block_number());
         }
 
         /// The contract must call this after every public key change, including the plain
         /// `set_public_key` entry point. A pending override is bound to the key it was proven
         /// against; if the key is ever reused, a stale record would become valid again.
         fn on_key_changed(ref self: ComponentState<TContractState>) {
-            if self.pending_recovery.read() != 0 {
+            // Kamui: a token issued before the change makes no proof after it (`STALE_IAT`).
+            self.Social_last_recovery.write(get_block_timestamp());
+            if self.Social_pending_recovery.read() != 0 {
                 clear_pending(ref self);
                 self.emit(PendingOverrideRecoveryCanceledEvent {});
             }
@@ -314,10 +395,21 @@ pub mod SocialComponent {
         IJwkRegistryDispatcher { contract_address: JWK_REGISTRY_ADDRESS }
     }
 
+    /// Kamui: this and the next are shared by `finalize_override_recovery` and the view.
+    fn not_expired(ready_at: u64) -> bool {
+        get_block_timestamp() <= ready_at + FINALIZE_WINDOW
+    }
+
+    fn not_revoked_since_queued<TContractState, +HasComponent<TContractState>>(
+        self: @ComponentState<TContractState>,
+    ) -> bool {
+        self.Social_pending_revocation_count.read() == registry().revocation_count()
+    }
+
     fn clear_pending<TContractState, +HasComponent<TContractState>>(
         ref self: ComponentState<TContractState>,
     ) {
-        self.pending_recovery.write(0);
-        self.pending_ready_at.write(0);
+        self.Social_pending_recovery.write(0);
+        self.Social_pending_ready_at.write(0);
     }
 }

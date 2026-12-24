@@ -11,7 +11,8 @@ use kamui::social::component::{
 use snforge_std::fs::{FileTrait, read_txt};
 use snforge_std::{
     ContractClassTrait, DeclareResultTrait, MessageToL1, MessageToL1SpyAssertionsTrait, declare,
-    spy_messages_to_l1, start_cheat_block_timestamp, start_cheat_caller_address, store,
+    spy_messages_to_l1, start_cheat_block_timestamp, start_cheat_block_timestamp_global,
+    start_cheat_caller_address, store,
 };
 use starknet::{ContractAddress, SyscallResultTrait};
 
@@ -24,14 +25,14 @@ const IAT: u64 = 1_000_000;
 const EXP: u64 = 2_000_000;
 
 #[derive(Drop)]
-struct Token {
-    header: ByteArray,
-    payload: ByteArray,
-    key: RSA2048PublicKey,
-    hint: Span<felt252>,
+pub struct Token {
+    pub header: ByteArray,
+    pub payload: ByteArray,
+    pub key: RSA2048PublicKey,
+    pub hint: Span<felt252>,
 }
 
-fn token() -> Token {
+pub fn token() -> Token {
     let mut felts = read_txt(@FileTrait::new("tests/data/test_jwt.txt")).span();
     let header = Serde::<ByteArray>::deserialize(ref felts).unwrap();
     let payload = Serde::<ByteArray>::deserialize(ref felts).unwrap();
@@ -62,6 +63,8 @@ fn deploy_registry(recovery_auds: Array<ByteArray>) {
 }
 
 fn deploy_account(original_aud: ByteArray, identity: felt252) -> ContractAddress {
+    // Kamui: a token is good for an hour after `iat`, so the block time must be near it.
+    start_cheat_block_timestamp_global(IAT + 100);
     let class = declare("KamuiAccount").unwrap_syscall().contract_class();
     let mut calldata = array![];
     original_aud.serialize(ref calldata);
@@ -165,6 +168,6 @@ fn nonce_must_bind_the_new_key() {
 fn token_older_than_the_last_recovery_is_refused() {
     deploy_registry(array!["recovery"]);
     let account = deploy_account("aud", identity("aud"));
-    store(account, selector!("last_recovery"), array![IAT.into()].span());
+    store(account, selector!("Social_last_recovery"), array![IAT.into()].span());
     assert!(error(prove(account, BLINDING)) == 'STALE_IAT');
 }
