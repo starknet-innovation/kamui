@@ -199,7 +199,7 @@ describe('chain profile', () => {
       expect(chainProfile(env, deployments)).toEqual({
         chain: 'SN_SEPOLIA', browserProving: true,
         proverRpcUrl: SEPOLIA_PROVER_RPC, proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
-        proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN],
+        proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], nftCollections: [],
         defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10', ignored: [],
       });
     }
@@ -211,7 +211,7 @@ describe('chain profile', () => {
     const profile = chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments);
     expect(profile).toEqual({
       chain: 'SN_MAIN', browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '',
-      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], defaultRpcUrl: undefined, ignored: [],
+      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], nftCollections: [], defaultRpcUrl: undefined, ignored: [],
     });
   });
 
@@ -225,13 +225,14 @@ describe('chain profile', () => {
     // The current class is never listed as legacy, however the file spells it.
     expect(sepolia.legacyClasses).toEqual([{ classHash: '0xc4', jwkRegistry: '0x5e', proverExecutor: '0xe1' }]);
     expect(chainProfile({ KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '' }, { ...deployments, SN_SEPOLIA_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc4' }).legacyClasses).toEqual([]);
-    const mainnet = chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc0,0xc2,0xc9', SN_MAIN_SWEEP_TOKENS: '0x77' }, deployments, false, registries);
+    const mainnet = chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc0,0xc2,0xc9', SN_MAIN_SWEEP_TOKENS: '0x77', SN_MAIN_NFT_COLLECTIONS: 'erc721:0x78' }, deployments, false, registries);
     expect(mainnet.legacyClasses).toEqual([
       { classHash: '0xc0', jwkRegistry: '0xaaa', proverExecutor: '0x122' },
       { classHash: '0xc2', jwkRegistry: '', proverExecutor: '' },
       { classHash: '0xc9', jwkRegistry: '', proverExecutor: '' },
     ]);
     expect(mainnet.sweepTokens).toEqual([STRK_TOKEN, ETH_TOKEN, '0x77']);
+    expect(mainnet.nftCollections).toEqual([{ address: '0x78', standard: 'erc721' }]);
     expect(() => chainProfile({ CHAIN_ID: 'SN_MAIN', KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: 'class' }, deployments, false, registries)).toThrow('KAMUI_LEGACY_ACCOUNT_CLASS_HASHES holds a value that is not a class hash');
   });
 
@@ -254,7 +255,7 @@ describe('chain profile', () => {
     const full = {
       chain: 'SN_MAIN', browserProving: true,
       proverRpcUrl: MAINNET_PROVER_RPC, proverRpcFallbackUrl: MAINNET_PROVER_RPC_FALLBACK,
-      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], defaultRpcUrl: undefined, ignored: [],
+      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], nftCollections: [], defaultRpcUrl: undefined, ignored: [],
     };
     // Unset executor and registry take the table's values; the same values written another way are accepted.
     expect(chainProfile(on, deployments, false, registries)).toEqual(full);

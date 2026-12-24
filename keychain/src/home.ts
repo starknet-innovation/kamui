@@ -25,6 +25,7 @@ import { loadSessions, registryFor } from './sessions';
 import { isUnmetered, uncoveredWarning } from './token-calls';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { movingSection } from './migration';
+import { nftSection } from './nfts';
 import { loadUpgrades, upgradeNodes } from './upgrades';
 import { checkRecovery, ownChange, ownersChangeShown, recoveryNotice, type RecoveryCheck } from './recovery-notice';
 import { addressCode, ask, button, copyable, el, noteDone, ownerKindWords, sameFelt, short, show, status, table, takeDone } from './ui';
@@ -512,6 +513,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     // An account on a legacy class, or the new account of a move in progress: the move's steps.
     ...(await movingSection(page, resume, protect.allDone(), upgrades.upgradeable)),
     ...protect.nodes,
+    ...nftSection(page, changesPaid, () => showHome(signing, record, resume)),
     el('h2', t.ownersHeading(formatNumber(owners.length), formatNumber(MAX_OWNERS))),
     table(['', t.columnKey, ''], ownerRows),
     el('p', t.ownersNote, 'note'),

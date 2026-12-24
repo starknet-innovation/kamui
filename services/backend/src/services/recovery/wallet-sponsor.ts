@@ -9,6 +9,8 @@ import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { readServedClass } from './account-class';
 import { validateManagementCall } from './management';
+import type { NftCollection } from '@kamui/shared/nft-collections';
+import { assertListedNft, parseNftTransfer } from './nft-transfer';
 import { assertSweepTokens, checkSweepRecipient, parseSweepCalls, type SweepContext } from './sweep';
 import { assertServedBirth, assertUpgradeReady, listedMoveReadyAt, parseUpgradeCall, parseUpgradeExecution, type UpgradeRequest } from './upgrade';
 import { DEFAULT_SESSION_CEILINGS, type SessionCeilings } from './management/sessions';
@@ -28,6 +30,8 @@ export type WalletSponsorContext = {
   /** For a sweep (sweep.ts): the audiences the recipient may be derived for, and the tokens paid for. */
   audiences?: SweepContext['audiences'];
   sweepTokens?: SweepContext['sweepTokens'];
+  /** The collections whose NFTs the relayer pays to send (nft-transfer.ts). Unset or empty: none. */
+  nftCollections?: readonly NftCollection[];
   /** The classes the relayer pays to upgrade to (upgrade.ts). Unset or empty: only cancellations. */
   upgradeTargets?: readonly string[];
   chainId: string;
@@ -67,21 +71,22 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   if (!calls.length || calls.length>MAX_WALLET_CALLS) bad();
   // Either the account's own management calls, or a sweep of its funds to the same user's
   // account on the current class (sweep.ts); never both in one request. An upgrade call
-  // (upgrade.ts) comes alone.
+  // (upgrade.ts) and an NFT transfer (nft-transfer.ts) each come alone.
   const sweep=parseSweepCalls(BigInt(request.account),calls);
-  const upgrade=sweep?null:parseUpgradeCall(BigInt(request.account),calls,upgradeTargets);
-  if (!sweep && !upgrade) for (const call of calls) {
+  const nft=sweep?null:parseNftTransfer(BigInt(request.account),calls);
+  const upgrade=sweep||nft?null:parseUpgradeCall(BigInt(request.account),calls,upgradeTargets);
+  if (!sweep && !nft && !upgrade) for (const call of calls) {
     if (BigInt(call.To) !== BigInt(request.account)) bad();
     validateManagementCall(BigInt(request.account),call.Selector,call.Calldata,now,ceilings);
   }
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
   const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
-  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep,upgrade};
+  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep,nft,upgrade};
 }
 
-/** The metric label a request is counted under: the account's own management, or a sweep. */
-export const walletBudgetLabel=(parsed:{sweep:unknown}|undefined)=>parsed?.sweep?'wallet_sweep':'wallet';
+/** The metric label a request is counted under: the account's own management, a sweep or an NFT transfer. */
+export const walletBudgetLabel=(parsed:{sweep:unknown;nft?:unknown}|undefined)=>parsed?.sweep?'wallet_sweep':parsed?.nft?'wallet_nft':'wallet';
 
 type ParsedWalletManagement = ReturnType<typeof parseWalletManagement>;
 type WalletFeeEstimate = Awaited<ReturnType<WalletSponsorContext['relayer']['estimateInvokeFee']>>;
@@ -181,6 +186,7 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   const parsed=parseWalletManagement(body,ctx.chainId,now(),ctx.sessionCeilings,ctx.upgradeTargets);
   onParsed(parsed);
   if (parsed.sweep) assertSweepTokens(parsed.sweep,ctx);
+  if (parsed.nft) assertListedNft(parsed.nft,ctx.nftCollections);
   const {account,calldata}=parsed.request, paymaster=ctx.paymaster;
   return payWalletCall(ctx,{
     account,debitId:parsed.debitId,
@@ -251,7 +257,7 @@ async function counted(ctx: WalletSponsorContext, budget: () => string, event: (
 
 export async function sponsorWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
   let parsed:ReturnType<typeof parseWalletManagement>|undefined;
-  return counted(ctx,()=>walletBudgetLabel(parsed),()=>parsed?.sweep?'wallet_sweep_sponsored':'wallet_sponsored',()=>fundWalletManagement(body,ctx,(p)=>{parsed=p;}));
+  return counted(ctx,()=>walletBudgetLabel(parsed),()=>`${walletBudgetLabel(parsed)}_sponsored`,()=>fundWalletManagement(body,ctx,(p)=>{parsed=p;}));
 }
 
 /** POST /wallet/upgrade/execute. Always sent by the local relayer: an external paymaster only sends outside executions. */

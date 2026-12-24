@@ -119,6 +119,8 @@ const config = {
   // The languages the page speaks, so an app can tell whether its `lang` will be honoured. The
   // page reads the same list from <html data-locales> (below) before it fetches this file.
   locales: keychainLocales(process.env.KAMUI_UNREVIEWED_LOCALES),
+  // The collections src/nfts.ts shows. The API pays to send from the ones in its own list.
+  nftCollections: chain.nftCollections,
   // The upgrades src/upgrades.ts offers, from the class table.
   upgrades: classUpgrades(chain.chain),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',

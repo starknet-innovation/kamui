@@ -111,6 +111,21 @@ The same holds when the registry answers but refuses the record. A full registry
 
 **"Revoke"** sends one sponsored call from the account, `revoke_session_key`, signed by this device's key, and then removes the record. **"Revoke all sessions"** sends `revoke_all_sessions` after a confirmation. It needs nothing from the registry, so it works when the registry is empty, wrong or down, and it is the way to end a session that is not listed.
 
+## NFTs
+
+`src/nfts.ts` (the pages) and `src/nft-reads.ts` (the reads and checks). The account page shows and sends NFTs (ERC-721 and ERC-1155) from the collections the operator lists, and has no NFT part when the list is empty, which is the default:
+
+```sh
+NFT_COLLECTIONS=erc721:0x…,erc1155:0x…   # or <CHAIN>_NFT_COLLECTIONS; the same value on the API
+```
+
+- **Only listed collections.** An NFT from any other contract is not shown, so one sent unasked to lead someone to a site never appears here. The API pays to send from its own list ([FUNDING.md](../services/backend/FUNDING.md), "Owner-authorized wallet maintenance").
+- **No pictures or descriptions.** The page does not read `token_uri` and loads nothing it points to: whoever hosts it would learn the visitor's address and what they hold. The collection's `name()` is the one text shown. It is cleaned of control, invisible and direction-changing characters, cut at 40, written as text, and shown with the contract's address.
+- **What is read, and when.** Nothing until "Show my NFTs" is clicked; then the page's RPC node sees the account and the collections. For ERC-721: the balance, then the ids from `token_of_owner_by_index`, or else from the transfer events to the account. For ERC-1155: the ids from the transfer events. Each id is then confirmed with the collection. The events are read newest first, in pieces of 81,920 blocks (public nodes stop there), back to the collection's first block or for about 25 million blocks. The page lists at most 50 NFTs of a collection. When it may have missed some it says so, and takes an id typed by the user. It always takes one for an ERC-1155 collection: such a contract has no count to compare with, and an older one may announce transfers in a form the page does not know.
+- **Who receives it.** Refused: a value that is not an address, a mixed-case address whose checksum is wrong, the account itself, the collection, and an address with nothing deployed. A contract that does not declare the account interface (SNIP-6) gets a warning on the approval screen, and the user decides.
+- **The approval screen** shows the collection, the id, the amount for ERC-1155, the network, who pays, and the collection's and the recipient's addresses in full. Approving signs one transaction, kept like a site's approval (`src/submissions.ts`), so approving again after a lost answer does not send twice.
+- **Afterwards** the page asks an ERC-721 collection who owns the NFT, and does not say "sent" when it still names this account.
+
 ## Pages
 
 | Page | What it does |
@@ -119,7 +134,7 @@ The same holds when the registry answers but refuses the record. A full registry
 | `/execute` | Receives an app's request for one transaction, then sign-in if needed, then the approval screen. |
 | `/sign` | Receives an app's request to sign one message, then sign-in if needed, then the approval screen. |
 | `/callback` | Where the issuer returns after a sign-in. |
-| `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, sessions with revocation, the recovery file, and "forget this device". |
+| `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, NFTs from the listed collections, sessions with revocation, the recovery file, and "forget this device". |
 
 ## Languages
 
@@ -225,6 +240,7 @@ bun run server.ts      # http://localhost:5173
   - guardians (`tests/guardians.spec.ts`, `tests/guardian-recovery.spec.ts`): a faked Starknet wallet is proposed and, after the timelock, added as a guardian; the threshold is shown; a recovery in flight is cancelled; a removal is proposed. On a fresh device the same wallet, as the only guardian, approves a recovery onto a key made there, the faked backend route relays it, and after the delay the device completes it and is signed in; an account without guardians, or with guardians elsewhere, is told so.
   - pending recoveries (`tests/pending-recovery.spec.ts`, `recovery-controller.test.ts`, `../sdk/test/pending-recovery.test.ts`): each box with its exact text, both kinds at once, the exact bounds of the waiting and completion windows, a recovery that can no longer be completed, an unknown class, a failed and a slow read; a cancel with a device key and with a passkey, a dismissed prompt, a refused payment, a lost answer, a send still on its way, two clicks and two tabs, a recovery completed just before the cancel, another one started after a lost answer, a node that is behind; each request unchanged after a cancel, and approved without one; owners changed from elsewhere and from this browser, both in one block, a login stored before the change is followed, a device that is no longer an owner, and a stored record that cannot be read;
   - wallets as owners (`tests/wallets.spec.ts`): a faked Starknet wallet announced the way extensions do adds itself as a co-owner and is refused when already an owner or on another network; a faked `window.ethereum` enables the EIP-191 kind through the registry, executes it after the timelock and is added, with the public key the signature recovers to.
+  - NFTs (`tests/nfts.spec.ts`, `nft-reads.test.ts`): the send and approval screens in Spanish and in Arabic, right to left; an ERC-721 and an amount of an ERC-1155 listed, reviewed and sent with the exact call; a lost answer approved again and sent once; each refused recipient and the warning for a contract that is no account; a name with markup and hidden characters, and no request to any other host; an NFT with no standard event, a collection that cannot be read and one that ignores the transfer; and no way to send when Kamui pays no fees;
   - reviewed presets (`tests/presets.spec.ts`, with a test registry in `tests/presets/`): a request naming its preset shown by the preset's names with the addresses still visible, the session covering the preset's scope and the account page using the same names; a preset with a spending limit; a preset from an origin it does not list, and one the keychain does not have, refused; a preset with no scope for this network and a site overriding its preset, both shown as unverified; and a request naming no preset unchanged.
   - the state a login proof is expected to read (`known-state.test.ts`, `tests/execution-worker.spec.ts`): fetched before the first execution, with each pinned release's own pipeline and a made-up node; a read nobody expected, a wrong expectation, a refused request and a false value all end in the same result as without it;
   - token calls no spending limit covers (`token-calls.test.ts`, `tests/keychain.spec.ts`, `tests/presets.spec.ts`): each listed entry point, a limit set on an NFT contract, a contract that cannot be read, a renewal and an overridden preset, all refused; a reviewed preset that lists one, approved with a warning; and a live session that holds one, flagged on the account page;

@@ -31,6 +31,7 @@ import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { DISCORD_ISS } from '@kamui/shared/discord';
 import { sweepTokens, upgradeTargets, type AccountClasses } from '@kamui/shared/account-classes';
+import { nftCollections } from '@kamui/shared/nft-collections';
 import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
@@ -240,7 +241,7 @@ async function main(): Promise<void> {
     chain,
     ctx,
     // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
-    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env), upgradeTargets: upgradeClasses },
+    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env), nftCollections: nftCollections(chain, process.env), upgradeTargets: upgradeClasses },
     registry: { provider, classHash: ctx.classHash, knownClassHashes: ctx.knownClassHashes, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

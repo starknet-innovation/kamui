@@ -157,6 +157,7 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 }
 ul { padding-inline-start: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
+input[type='text'] { font: 14px/1.4 var(--k-font-mono); box-sizing: border-box; width: 100%; padding: 10px 12px; color: var(--k-ink); background: var(--k-surface); border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); }
 input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 
 /* A session: a card whose border carries a slow travelling light. */

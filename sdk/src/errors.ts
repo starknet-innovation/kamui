@@ -91,6 +91,8 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   SWEEP_RECIPIENT: never('The funds can only move to your own new account.', 'The recipient is not this user\'s address on the current account class. The keychain derives it; sign in again and retry.'),
   SWEEP_RECIPIENT_NOT_DEPLOYED: never('Your new account does not exist yet.', 'Create the new account first (sign in with Google or Apple on the new class), then move the funds.'),
   SWEEP_FROM_CURRENT_CLASS: never('This account is already on the current class.', 'There is nothing to move: funds are swept only from an account of an older class.'),
+  // Sending an NFT from the keychain, also on /wallet/sponsor.
+  NFT_COLLECTION: never('Kamui does not pay to send this NFT.', 'The collection is not one the operator lists, or not under this token standard. Send it from an app that pays its own fees.'),
   // Upgrading an account's class (docs/guide/account-classes.md), on /wallet/sponsor and /wallet/upgrade/execute.
   UPGRADES_DISABLED: never('Kamui does not pay for account upgrades here.', 'The operator lists no class to upgrade to on this network. Cancelling an upgrade is still paid for.'),
   UPGRADE_CLASS_NOT_ALLOWED: never('Kamui does not pay to upgrade to this class.', 'The new class is not one the operator lists. Propose one that is.'),

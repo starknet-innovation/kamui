@@ -7,6 +7,7 @@
     "./account-classes": "./src/account-classes.ts",
     "./class-registry": "./src/class-registry.ts",
     "./discord": "./src/discord.ts",
-    "./gcp-kms-core": "./src/gcp-kms-core.ts"
+    "./gcp-kms-core": "./src/gcp-kms-core.ts",
+    "./nft-collections": "./src/nft-collections.ts"
   }
 }

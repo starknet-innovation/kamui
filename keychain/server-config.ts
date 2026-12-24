@@ -1,5 +1,6 @@
 import { legacyAccountClassHashes, sweepTokens, sameClass } from '@kamui/shared/account-classes';
 import { availableLocales, UNREVIEWED_LOCALES } from './src/i18n';
+import { nftCollections, type NftCollection } from '@kamui/shared/nft-collections';
 import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
 
 /**
@@ -152,6 +153,8 @@ export type ChainProfile = {
   legacyClasses: LegacyClass[];
   /** The tokens "Move to your new account" moves: STRK, ETH and SWEEP_TOKENS / <CHAIN>_SWEEP_TOKENS. */
   sweepTokens: string[];
+  /** The NFT collections the account page shows and sends from: NFT_COLLECTIONS / <CHAIN>_NFT_COLLECTIONS. None by default. */
+  nftCollections: NftCollection[];
   /** The page's RPC when none is configured. None on mainnet: it must be explicit. */
   defaultRpcUrl: string | undefined;
   /** Settings this chain does not use and that were set anyway, for a warning at startup. */
@@ -184,12 +187,13 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
   // The classes still served next to the current one; the current one is never listed as legacy.
   const legacy = legacyAccountClassHashes(chain, vars).filter((hash) => !sameClass(hash, classHash));
   const tokens = sweepTokens(chain, vars);
-  if (chain === 'SN_SEPOLIA') return sepoliaProfile(env, deployments, prefixed, classHash, legacy, tokens);
-  if (chain === 'SN_MAIN') return mainnetProfile(env, classHash, legacy, tokens, registries);
+  const nfts = () => nftCollections(chain, vars);
+  if (chain === 'SN_SEPOLIA') return { ...sepoliaProfile(env, deployments, prefixed, classHash, legacy, tokens), nftCollections: nfts() };
+  if (chain === 'SN_MAIN') return { ...mainnetProfile(env, classHash, legacy, tokens, registries), nftCollections: nfts() };
   throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
 }
 
-function sepoliaProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, prefixed: (name: string) => string | undefined, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens']): ChainProfile {
+function sepoliaProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, prefixed: (name: string) => string | undefined, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens']): Omit<ChainProfile, 'nftCollections'> {
   const proverExecutor = env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '';
   const jwkRegistry = env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '';
   return {
@@ -208,7 +212,7 @@ function sepoliaProfile(env: Record<string, string | undefined>, deployments: Re
   };
 }
 
-function mainnetProfile(env: Record<string, string | undefined>, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens'], registries: Readonly<Record<string, ClassRegistry>>): ChainProfile {
+function mainnetProfile(env: Record<string, string | undefined>, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens'], registries: Readonly<Record<string, ClassRegistry>>): Omit<ChainProfile, 'nftCollections'> {
   const legacyClasses = legacy.map((hash) => mainnetLegacyClass(hash, registries));
   // The class decides the registry (class-registry.ts). A JWK_REGISTRY_ADDRESS that names
   // another one refuses startup: proofs against it would fail at submission, after minutes of proving.

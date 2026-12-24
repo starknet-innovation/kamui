@@ -3,6 +3,7 @@
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
 import type { ClassUpgrade } from '@kamui/shared/class-registry';
+import type { NftCollection } from '@kamui/shared/nft-collections';
 import type { ProverName } from '../server-config';
 import { explain } from './explain';
 import { applyLocale, availableLocales, t } from './i18n';
@@ -32,6 +33,8 @@ type Config = {
   sweepTokens?: string[];
   /** The languages the page has a string table for (src/i18n). Absent in an older server's answer. */
   locales?: string[];
+  /** The NFT collections the account page shows. Absent in an older server's answer: none. */
+  nftCollections?: NftCollection[];
   /** The account upgrades offered on this network. Absent in an older server's answer: none. */
   upgrades?: readonly ClassUpgrade[];
   /** The reviewed session presets, by file name, as the server read them. Checked below. */

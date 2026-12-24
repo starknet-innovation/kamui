@@ -96,6 +96,8 @@ const CODES: Record<string, () => string> = {
   SWEEP_RECIPIENT: () => t.sweepRecipient,
   SWEEP_RECIPIENT_NOT_DEPLOYED: () => t.sweepRecipientNotDeployed,
   LEGACY_CLASS_NOT_DEPLOYABLE: () => t.legacyClassNotDeployable,
+  // Sending an NFT, paid by Kamui.
+  NFT_COLLECTION: () => t.nftNotListed,
   // Upgrading the account, paid by Kamui.
   UPGRADES_DISABLED: () => t.upgradesDisabled,
   UPGRADE_CLASS_NOT_ALLOWED: UPGRADE_REFUSED,

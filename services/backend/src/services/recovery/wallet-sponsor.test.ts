@@ -166,6 +166,22 @@ describe('moving funds to the new account (a sweep)',()=>{
   });
 });
 
+test('an NFT transfer from a listed collection is paid within the wallet limits and counted apart; any other is refused before any RPC',async()=>{
+  resetMetrics();
+  const {ctx,seen}=context();
+  const send=(contractAddress:string):Call=>({contractAddress,entrypoint:'transfer_from',calldata:[account,'0x9','0x7','0x0']});
+  // Off by default: no list, no payment.
+  await expect(sponsorWalletManagement(signed([send('0x721')],'0x61'),ctx)).rejects.toThrow('NFT_COLLECTION');
+  ctx.nftCollections=[{address:'0x721',standard:'erc721'}];
+  await expect(sponsorWalletManagement(signed([send('0x722')],'0x62'),ctx)).rejects.toThrow('NFT_COLLECTION');
+  expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);
+  expect(await sponsorWalletManagement(signed([send('0x721')],'0x63'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);
+  expect(metrics.sponsor.get({budget:'wallet_nft',decision:'sponsored'})).toBe(1);
+  expect(metrics.sponsor.get({budget:'wallet',decision:'sponsored'})).toBe(0);
+  forgetRelayerNonce(ctx.relayer);
+});
+
 test('wrong chain/class, non-owner signature and used nonce never reach fee estimation',async()=>{
   for(const kind of ['chain','class','signature','nonce'] as const){
     const {ctx,seen}=context();

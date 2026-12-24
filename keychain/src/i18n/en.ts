@@ -140,6 +140,9 @@ export const en: Strings = {
     'Your new account does not exist on Starknet yet, so nothing can be moved to it. Create it first, then try again.',
   legacyClassNotDeployable:
     'This account runs an older version of Kamui, and accounts of that version are no longer created. Sign in to the account you already have, or create one on the current version.',
+  // Sending an NFT, paid by Kamui
+  nftNotListed:
+    'Kamui pays to send NFTs only from the collections it lists, and this one is not on its list now. Nothing was sent.',
   // Upgrading the account, paid by Kamui
   upgradesDisabled: 'Kamui is not paying for account upgrades on this network right now. Nothing was sent.',
   upgradeRefused: 'Your account cannot be upgraded to this version. It stays on its current version.',
@@ -1062,4 +1065,55 @@ export const en: Strings = {
   recoveryCompletedKept:
     'The recovery is complete: the key made here is now an owner of the account, so it is kept. Open the account to sign in with it.',
   footerOnStarknet: 'Your account on Starknet',
+
+  // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one
+  nftHeading: 'NFTs',
+  nftNote:
+    'Kamui shows NFTs only from collections it lists, so one sent to you unasked by another collection does not appear here. It does not load their pictures: that would tell whoever hosts them that you are looking.',
+  nftShow: 'Show my NFTs',
+  nftReadAgain: 'Read my NFTs again',
+  nftReadingAll: 'Reading your NFTs…',
+  nftNone: 'Kamui found no NFT of yours in the collections it lists.',
+  nftNoneHere: 'Kamui found no NFT of yours in this collection. If you know the ID of one you hold, look for it here.',
+  nftMayHoldMore: 'You may hold more NFTs here than Kamui found.',
+  nftCollectionUnread:
+    'Kamui could not read this collection, so it cannot say what you hold in it. Try again in a few minutes.',
+  nftUnnamed: 'Unnamed collection',
+  nftSend: 'Send',
+  nftSendOne: (name: string, id: string) => `Send ${name} ${id}`,
+  nftIdNotListed: 'ID of an NFT that is not listed',
+  nftFind: 'Find it',
+  nftIdNotWhole: "An NFT's ID is a whole number.",
+  nftReadingOne: 'Reading the NFT…',
+  nftNotHeld: 'Your account does not hold this NFT.',
+  nftSendHeading: 'Send an NFT',
+  nftRowCollection: 'Collection',
+  nftRowId: 'ID',
+  nftRowAmount: 'Amount',
+  nftRowFrom: 'From',
+  nftRowFee: 'Fee',
+  nftFeePaid: 'paid by Kamui',
+  nftRecipient: 'Send to (Starknet address)',
+  nftAmountHeld: (held: string) => `Amount (you hold ${held})`,
+  nftAmountOfHeld: (amount: string, held: string) => `${amount} of the ${held} you hold`,
+  nftReview: 'Review',
+  nftAmountWrong: (held: string) => `The amount must be a whole number from 1 to ${held}.`,
+  nftCheckingAddress: 'Checking the address…',
+  nftNotAnAddress: 'That is not a Starknet address. It starts with 0x.',
+  nftAddressTypo: 'That address has a typing mistake: its capital letters do not match the rest. Copy it again.',
+  nftToYourself: 'That is your own account. The NFT is already there.',
+  nftToCollection: 'That is the address of the NFT collection, not of a person. An NFT sent there would be lost.',
+  nftToNobody:
+    'No account exists at that address on this network, so the NFT could be lost. Check the address. If it is a new wallet, its owner has to use it once first.',
+  nftApproveHeading: 'Send this NFT?',
+  nftApproveWarning:
+    'It leaves your account for good: only the person who receives it can send it back. Compare the whole address with the one you were given.',
+  nftNotAnAccount:
+    'This address does not say that it is an account. If it belongs to an app or a token, the NFT may be stuck there for ever. Approve only if you are sure.',
+  nftSending: 'Sending the NFT…',
+  nftStillHere:
+    'The transaction went through, but the collection still says the NFT is in your account. Reload the page before trying again.',
+  nftSent: (name: string, id: string) => `Sent ${name} ${id}.`,
+  nftSentSome: (amount: string, name: string, id: string) => `Sent ${amount} of ${name} ${id}.`,
+  nftChange: 'Change',
 };

@@ -27,6 +27,7 @@ import { RpcError, hash } from 'starknet';
 import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
+import type { NftCollection } from '@kamui/shared/nft-collections';
 import { shortStringFelt } from '../../short-string';
 import { decodeOutsideExecution, parseOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
@@ -42,6 +43,8 @@ export type SponsorResult = { transaction_hash: string };
 export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash' | 'knownClassHashes'> & Partial<Pick<RecoverContext, 'audiences'>> & {
   /** The tokens `/wallet/sponsor` pays to move to a new account (recovery/sweep.ts). */
   sweepTokens?: readonly string[];
+  /** The collections whose NFTs `/wallet/sponsor` pays to send (recovery/nft-transfer.ts). Unset or empty: none. */
+  nftCollections?: readonly NftCollection[];
   /** The classes the relayer pays to upgrade accounts to (recovery/upgrade.ts). Unset or empty: only cancellations. */
   upgradeTargets?: readonly string[];
   funding: FundingController;

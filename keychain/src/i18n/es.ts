@@ -138,6 +138,9 @@ export const es: Strings = {
     'Tu cuenta nueva todavía no existe en Starknet, así que no se puede mover nada a ella. Créala primero y luego vuelve a intentarlo.',
   legacyClassNotDeployable:
     'Esta cuenta usa una versión anterior de Kamui, y ya no se crean cuentas de esa versión. Inicia sesión en la cuenta que ya tienes, o crea una en la versión actual.',
+  // Sending an NFT, paid by Kamui
+  nftNotListed:
+    'Kamui solo paga el envío de los NFT de las colecciones de su lista, y esta no está en su lista ahora. No se envió nada.',
   // Upgrading the account, paid by Kamui
   upgradesDisabled: 'Kamui no está pagando actualizaciones de cuentas en esta red en este momento. No se envió nada.',
   upgradeRefused: 'Tu cuenta no se puede actualizar a esta versión. Se queda en su versión actual.',
@@ -1094,4 +1097,55 @@ export const es: Strings = {
   recoveryCompletedKept:
     'La recuperación está completa: la clave creada aquí ahora es propietaria de la cuenta, así que se conserva. Abre la cuenta para iniciar sesión con ella.',
   footerOnStarknet: 'Tu cuenta en Starknet',
+
+  // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one
+  nftHeading: 'NFT',
+  nftNote:
+    'Kamui solo muestra los NFT de las colecciones de su lista, así que uno que otra colección te envíe sin que lo pidas no aparece aquí. Tampoco carga sus imágenes: eso le diría a quien las aloja que las estás mirando.',
+  nftShow: 'Mostrar mis NFT',
+  nftReadAgain: 'Volver a leer mis NFT',
+  nftReadingAll: 'Leyendo tus NFT…',
+  nftNone: 'Kamui no encontró ningún NFT tuyo en las colecciones de su lista.',
+  nftNoneHere: 'Kamui no encontró ningún NFT tuyo en esta colección. Si conoces el ID de uno que tienes, búscalo aquí.',
+  nftMayHoldMore: 'Puede que tengas aquí más NFT de los que Kamui encontró.',
+  nftCollectionUnread:
+    'Kamui no pudo leer esta colección, así que no puede decir qué tienes en ella. Vuelve a intentarlo en unos minutos.',
+  nftUnnamed: 'Colección sin nombre',
+  nftSend: 'Enviar',
+  nftSendOne: (name: string, id: string) => `Enviar ${name} ${id}`,
+  nftIdNotListed: 'ID de un NFT que no aparece en la lista',
+  nftFind: 'Buscarlo',
+  nftIdNotWhole: 'El ID de un NFT es un número entero.',
+  nftReadingOne: 'Leyendo el NFT…',
+  nftNotHeld: 'Tu cuenta no tiene este NFT.',
+  nftSendHeading: 'Enviar un NFT',
+  nftRowCollection: 'Colección',
+  nftRowId: 'ID',
+  nftRowAmount: 'Cantidad',
+  nftRowFrom: 'Desde',
+  nftRowFee: 'Comisión',
+  nftFeePaid: 'la paga Kamui',
+  nftRecipient: 'Enviar a (dirección de Starknet)',
+  nftAmountHeld: (held: string) => `Cantidad (tienes ${held})`,
+  nftAmountOfHeld: (amount: string, held: string) => `${amount} de los ${held} que tienes`,
+  nftReview: 'Revisar',
+  nftAmountWrong: (held: string) => `La cantidad debe ser un número entero de 1 a ${held}.`,
+  nftCheckingAddress: 'Comprobando la dirección…',
+  nftNotAnAddress: 'Esa no es una dirección de Starknet. Empieza con 0x.',
+  nftAddressTypo: 'Esa dirección tiene un error: sus mayúsculas no coinciden con el resto. Cópiala otra vez.',
+  nftToYourself: 'Esa es tu propia cuenta. El NFT ya está ahí.',
+  nftToCollection: 'Esa es la dirección de la colección de NFT, no la de una persona. Un NFT enviado ahí se perdería.',
+  nftToNobody:
+    'No existe ninguna cuenta en esa dirección en esta red, así que el NFT podría perderse. Revisa la dirección. Si es una billetera nueva, la persona dueña tiene que usarla una vez primero.',
+  nftApproveHeading: '¿Enviar este NFT?',
+  nftApproveWarning:
+    'Sale de tu cuenta para siempre: solo quien lo recibe puede devolverlo. Compara la dirección completa con la que te dieron.',
+  nftNotAnAccount:
+    'Esta dirección no indica que sea una cuenta. Si es de una aplicación o de un token, el NFT puede quedar atrapado ahí para siempre. Aprueba solo si tienes la certeza.',
+  nftSending: 'Enviando el NFT…',
+  nftStillHere:
+    'La transacción se completó, pero la colección todavía dice que el NFT está en tu cuenta. Recarga la página antes de volver a intentarlo.',
+  nftSent: (name: string, id: string) => `Se envió ${name} ${id}.`,
+  nftSentSome: (amount: string, name: string, id: string) => `Se enviaron ${amount} de ${name} ${id}.`,
+  nftChange: 'Cambiar',
 };

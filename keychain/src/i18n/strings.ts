@@ -118,6 +118,8 @@ export type Strings = {
   sweepRecipient: string;
   sweepRecipientNotDeployed: string;
   legacyClassNotDeployable: string;
+  // Sending an NFT, paid by Kamui
+  nftNotListed: string;
   // Upgrading the account, paid by Kamui
   upgradesDisabled: string;
   upgradeRefused: string;
@@ -827,4 +829,49 @@ export type Strings = {
   recoveryCompletedKept: string;
   /** The footer under every page. */
   footerOnStarknet: string;
+
+  // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one
+  nftHeading: string;
+  nftNote: string;
+  nftShow: string;
+  nftReadAgain: string;
+  nftReadingAll: string;
+  nftNone: string;
+  nftNoneHere: string;
+  nftMayHoldMore: string;
+  nftCollectionUnread: string;
+  nftUnnamed: string;
+  nftSend: string;
+  nftSendOne: (name: string, id: string) => string;
+  nftIdNotListed: string;
+  nftFind: string;
+  nftIdNotWhole: string;
+  nftReadingOne: string;
+  nftNotHeld: string;
+  nftSendHeading: string;
+  nftRowCollection: string;
+  nftRowId: string;
+  nftRowAmount: string;
+  nftRowFrom: string;
+  nftRowFee: string;
+  nftFeePaid: string;
+  nftRecipient: string;
+  nftAmountHeld: (held: string) => string;
+  nftAmountOfHeld: (amount: string, held: string) => string;
+  nftReview: string;
+  nftAmountWrong: (held: string) => string;
+  nftCheckingAddress: string;
+  nftNotAnAddress: string;
+  nftAddressTypo: string;
+  nftToYourself: string;
+  nftToCollection: string;
+  nftToNobody: string;
+  nftApproveHeading: string;
+  nftApproveWarning: string;
+  nftNotAnAccount: string;
+  nftSending: string;
+  nftStillHere: string;
+  nftSent: (name: string, id: string) => string;
+  nftSentSome: (amount: string, name: string, id: string) => string;
+  nftChange: string;
 };

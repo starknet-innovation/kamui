@@ -80,7 +80,7 @@ export type World = {
   epoch: number;
   sessions: Map<string, FakeSession>;
   /** Contracts that answer `symbol()` and `decimals()`, by address. Anything else is not a token. */
-  tokens: Map<bigint, { symbol: string; decimals: number }>;
+  tokens: Map<bigint, FakeToken>;
   /** What the keychain asked the outside world to do. */
   recoverRequests: any[];
   sponsorRequests: { endpoint: string; account: string; nonce: string; calls: { to: string; selector: bigint; data: string[] }[]; signature: string[] }[];
@@ -138,6 +138,8 @@ export type World = {
   balancesUnreadable?: Set<bigint>;
   /** NFT contracts: they answer `supports_interface` for ERC-721 and have no `decimals()`. */
   nfts?: Set<bigint>;
+  /** NFT collections, by address: who holds how much of each id. */
+  collections?: Map<bigint, FakeCollection>;
   /** Contracts no call to which gets an answer, as when the node is down. */
   unreadableContracts?: Set<bigint>;
   /** The session registry's records, by session key (hex without leading zeros). */
@@ -209,6 +211,20 @@ export type World = {
   missingBlockReads?: number;
   /** Reads at a block by its number get no answer. */
   blockReadsHeld?: boolean;
+};
+
+/** A token contract, as its own `symbol` and `decimals` describe it. */
+export type FakeToken = { symbol: string; decimals: number };
+
+/** An NFT collection. `holdings` is by holder, then by id; every id in it was once received in a standard event. */
+export type FakeCollection = {
+  name: string[];
+  standard: 'erc721' | 'erc1155';
+  holdings: Map<bigint, Map<bigint, bigint>>;
+  /** Ids whose transfer event is missing, as in an older contract. */
+  unannounced?: Set<bigint>;
+  /** It takes a transfer and changes nothing. */
+  ignoresTransfers?: boolean;
 };
 
 /** `count` is the registry's revocation count when it started. */
@@ -297,7 +313,7 @@ const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract
  */
 const deployedAt = (world: World, contract: string) => {
   if (same(contract, LEGACY_ACCOUNT)) return world.legacyDeployed;
-  return (isAccount(contract) || world.walletContracts.has(BigInt(contract))) && world.deployed;
+  return (isAccount(contract) || world.walletContracts.has(BigInt(contract)) || world.tokens.has(BigInt(contract))) && world.deployed;
 };
 const balanceOf = (world: World, token: bigint, holder: bigint) => world.balances.get(token)?.get(holder) ?? 0n;
 /** The owners anchor of the account at `contract`. */
@@ -384,18 +400,68 @@ const ERC721_ID = 0x33eb2f84c309543403fd69f0d0f363781ef06ef6faeb0131ff16ea3175bd
 const listReadyAt = (world: World, [from, to]: string[]) =>
   same(from!, LEGACY_CLASS_HASH) && same(to!, CLASS_HASH) ? hex(world.upgradeListedAt ?? 0) : '0x0';
 
+const ACCOUNT_INTERFACE = 0x2ceccef7f994940b3962a6c67e0ba4fcd37df7d131417c604f91e03caecc1cdn;
+const id256 = (low: string, high: string) => BigInt(low) + (BigInt(high) << 128n);
+
+function collectionCall(collection: FakeCollection, entry: bigint, calldata: string[]): string[] {
+  if (entry === selector('name')) return collection.name;
+  if (collection.standard === 'erc1155' && entry === selector('balance_of')) return u256(collection.holdings.get(BigInt(calldata[0]!))?.get(id256(calldata[1]!, calldata[2]!)) ?? 0n);
+  if (collection.standard === 'erc721' && entry === selector('balance_of')) return u256(BigInt(collection.holdings.get(BigInt(calldata[0]!))?.size ?? 0));
+  if (collection.standard === 'erc721' && entry === selector('owner_of')) {
+    const holder = [...collection.holdings].find(([, ids]) => ids.has(id256(calldata[0]!, calldata[1]!)));
+    if (!holder) throw { code: 40, message: 'Contract error', data: { revert_error: 'ERC721: invalid token ID' } };
+    return [hex(holder[0])];
+  }
+  throw { code: 21, message: 'Requested entry point does not exist in the contract' };
+}
+
+/** The standard transfer events of a collection to the holder the filter names. */
+function collectionEvents(world: World, filter: any): unknown[] {
+  const collection = world.collections?.get(BigInt(filter.address ?? 0));
+  if (!collection) return [];
+  const to = BigInt(filter.keys.at(-1)[0]);
+  const ids = [...(collection.holdings.get(to)?.keys() ?? [])].filter((id) => !collection.unannounced?.has(id));
+  return ids.map((id) => collection.standard === 'erc721'
+    ? { keys: [hex(selector('Transfer')), '0x0', hex(to), ...u256(id)], data: [] }
+    : { keys: [hex(selector('TransferSingle')), '0x1', '0x0', hex(to)], data: [...u256(id), '0x1', '0x0'] });
+}
+
+/** `transfer_from` or `safe_transfer_from`, refused as the real contracts refuse it. */
+function transferNft(collection: FakeCollection, from: bigint, call: { selector: bigint; data: string[] }) {
+  const wanted = collection.standard === 'erc721' ? 'transfer_from' : 'safe_transfer_from';
+  if (call.selector !== selector(wanted) || BigInt(call.data[0]!) !== from) throw new Error('NFT: unauthorized caller');
+  if (collection.ignoresTransfers) return;
+  const [to, id] = [BigInt(call.data[1]!), id256(call.data[2]!, call.data[3]!)];
+  const amount = collection.standard === 'erc721' ? 1n : id256(call.data[4]!, call.data[5]!);
+  const held = collection.holdings.get(from)?.get(id) ?? 0n;
+  if (held < amount) throw new Error('NFT: insufficient balance');
+  if (held === amount) collection.holdings.get(from)!.delete(id);
+  else collection.holdings.get(from)!.set(id, held - amount);
+  const theirs = collection.holdings.get(to) ?? new Map<bigint, bigint>();
+  collection.holdings.set(to, theirs.set(id, (theirs.get(id) ?? 0n) + amount));
+}
+
+/** A token's `symbol`, `decimals` and `balance_of`. */
+function tokenCall(world: World, token: FakeToken, contract: string, entry: bigint, calldata: string[]): string[] {
+  if (entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
+  if (entry === selector('decimals')) return [hex(token.decimals)];
+  if (entry === selector('balance_of') && world.balancesUnreadable?.has(BigInt(contract))) throw new Error('fake chain: the balance cannot be read');
+  if (entry === selector('balance_of')) return u256(balanceOf(world, BigInt(contract), BigInt(calldata[0]!)));
+  throw { code: 21, message: 'Requested entry point does not exist in the contract' };
+}
+
 /** A call to a contract other than the account: a wallet's `get_owner`, a token's `symbol`, `decimals` and `balance_of`. */
 function otherContractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (world.unreadableContracts?.has(BigInt(contract))) throw new Error('fake chain: the node did not answer');
+  const collection = world.collections?.get(BigInt(contract));
+  if (collection) return collectionCall(collection, entry, calldata);
+  if (world.walletContracts.has(BigInt(contract)) && entry === selector('supports_interface')) return [BigInt(calldata[0]!) === ACCOUNT_INTERFACE ? '0x1' : '0x0'];
   if (world.nfts?.has(BigInt(contract)) && entry === selector('supports_interface')) return [BigInt(calldata[0]!) === ERC721_ID ? '0x1' : '0x0'];
   if (same(contract, CLASS_LIST_ADDRESSES.SN_SEPOLIA) && entry === selector('ready_at')) return [listReadyAt(world, calldata)];
   const walletKey = world.walletContracts.get(BigInt(contract));
   if (walletKey && entry === selector('get_owner')) return [walletKey];
   const token = world.tokens.get(BigInt(contract));
-  if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
-  if (token && entry === selector('decimals')) return [hex(token.decimals)];
-  if (token && entry === selector('balance_of') && world.balancesUnreadable?.has(BigInt(contract))) throw new Error('fake chain: the balance cannot be read');
-  if (token && entry === selector('balance_of')) return u256(balanceOf(world, BigInt(contract), BigInt(calldata[0]!)));
+  if (token) return tokenCall(world, token, contract, entry, calldata);
   throw { code: 21, message: 'Requested entry point does not exist in the contract' };
 }
 
@@ -610,7 +676,7 @@ function rpc(world: World, method: string, params: any): unknown {
     case 'starknet_call':
       return call(world, params);
     case 'starknet_getEvents':
-      return { events: [...recoveryEvents(world, params.filter ?? params[0]), ...upgradeEvents(world)] };
+      return { events: [...recoveryEvents(world, params.filter ?? params[0]), ...upgradeEvents(world), ...collectionEvents(world, params.filter ?? params[0])] };
     case 'starknet_getStorageAt':
       return storageAt(world, params);
     case 'starknet_getTransactionByHash':
@@ -757,6 +823,8 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>, fr
     } else if (world.tokens.has(BigInt(call.to)) && call.selector === selector('transfer') && from) {
       // A token transfer from the account, as a move to a new account makes them.
       transferToken(world, BigInt(call.to), BigInt(from), call.data);
+    } else if (world.collections?.has(BigInt(call.to)) && from) {
+      transferNft(world.collections.get(BigInt(call.to))!, BigInt(from), call);
     }
     // A site's own call (a game move) changes nothing the fake tracks.
   }

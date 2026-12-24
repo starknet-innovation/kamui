@@ -150,6 +150,9 @@ export const ar: Strings = {
     'حسابك الجديد غير موجود على Starknet بعد، لذا لا يمكن نقل أي شيء إليه. أنشئه أولًا، ثم حاول مرة أخرى.',
   legacyClassNotDeployable:
     'يعمل هذا الحساب بإصدار أقدم من Kamui، ولم تعد الحسابات من هذا الإصدار تُنشأ. سجّل الدخول إلى الحساب الذي لديك، أو أنشئ حسابًا بالإصدار الحالي.',
+  // Sending an NFT, paid by Kamui
+  nftNotListed:
+    'لا يدفع Kamui رسوم إرسال رموز NFT إلا من المجموعات التي يدرجها، وهذه ليست في قائمته الآن. لم يُرسل أي شيء.',
   // Upgrading the account, paid by Kamui
   upgradesDisabled: 'لا يدفع Kamui رسوم ترقية الحسابات على هذه الشبكة الآن. لم يُرسل أي شيء.',
   upgradeRefused: 'لا يمكن ترقية حسابك إلى هذا الإصدار. يبقى على إصداره الحالي.',
@@ -1036,4 +1039,53 @@ export const ar: Strings = {
   recoveryCompletedKept:
     'الاستعادة مكتملة: المفتاح الذي أُنشئ هنا الآن مالك للحساب، لذا يُحتفظ به. افتح الحساب لتسجّل الدخول به.',
   footerOnStarknet: 'حسابك على Starknet',
+
+  // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one
+  nftHeading: 'رموز NFT',
+  nftNote:
+    'لا يعرض Kamui إلا رموز NFT من المجموعات التي يدرجها، لذا لا يظهر هنا رمز أرسلته إليك مجموعة أخرى دون أن تطلبه. ولا يحمّل صورها: فذلك يخبر من يستضيفها بأنك تنظر إليها.',
+  nftShow: 'عرض رموز NFT الخاصة بي',
+  nftReadAgain: 'قراءة رموز NFT الخاصة بي مرة أخرى',
+  nftReadingAll: 'جارٍ قراءة رموز NFT الخاصة بك…',
+  nftNone: 'لم يعثر Kamui على أي رمز NFT لك في المجموعات التي يدرجها.',
+  nftNoneHere: 'لم يعثر Kamui على أي رمز NFT لك في هذه المجموعة. إذا كنت تعرف معرّف رمز تملكه، فابحث عنه هنا.',
+  nftMayHoldMore: 'ربما تملك هنا رموز NFT أكثر مما عثر عليه Kamui.',
+  nftCollectionUnread:
+    'لم يتمكن Kamui من قراءة هذه المجموعة، لذا لا يستطيع أن يقول ما تملكه فيها. حاول مرة أخرى بعد بضع دقائق.',
+  nftUnnamed: 'مجموعة بلا اسم',
+  nftSend: 'إرسال',
+  nftSendOne: (name: string, id: string) => `إرسال ${name} ${id}`,
+  nftIdNotListed: 'معرّف رمز NFT غير ظاهر في القائمة',
+  nftFind: 'البحث عنه',
+  nftIdNotWhole: 'معرّف رمز NFT عدد صحيح.',
+  nftReadingOne: 'جارٍ قراءة رمز NFT…',
+  nftNotHeld: 'لا يملك حسابك رمز NFT هذا.',
+  nftSendHeading: 'إرسال رمز NFT',
+  nftRowCollection: 'المجموعة',
+  nftRowId: 'المعرّف',
+  nftRowAmount: 'الكمية',
+  nftRowFrom: 'من',
+  nftRowFee: 'الرسوم',
+  nftFeePaid: 'يدفعها Kamui',
+  nftRecipient: 'إرسال إلى (عنوان Starknet)',
+  nftAmountHeld: (held: string) => `الكمية (تملك ${held})`,
+  nftAmountOfHeld: (amount: string, held: string) => `${amount} من أصل ${held} تملكها`,
+  nftReview: 'مراجعة',
+  nftAmountWrong: (held: string) => `يجب أن تكون الكمية عددًا صحيحًا من 1 إلى ${held}.`,
+  nftCheckingAddress: 'جارٍ التحقق من العنوان…',
+  nftNotAnAddress: 'هذا ليس عنوان Starknet. يبدأ العنوان بـ 0x.',
+  nftAddressTypo: 'في هذا العنوان خطأ في الكتابة: حروفه الكبيرة لا تطابق بقيته. انسخه مرة أخرى.',
+  nftToYourself: 'هذا حسابك أنت. رمز NFT موجود فيه بالفعل.',
+  nftToCollection: 'هذا عنوان مجموعة NFT، لا عنوان شخص. أي رمز NFT يُرسل إليه سيضيع.',
+  nftToNobody:
+    'لا يوجد حساب على هذا العنوان في هذه الشبكة، لذا قد يضيع رمز NFT. تحقق من العنوان. إذا كانت محفظة جديدة، فعلى صاحبها أن يستخدمها مرة واحدة أولًا.',
+  nftApproveHeading: 'أتريد إرسال رمز NFT هذا؟',
+  nftApproveWarning: 'سيغادر حسابك نهائيًا: لا يستطيع إعادته إلا من يستلمه. قارن العنوان كاملًا بالعنوان الذي أُعطي لك.',
+  nftNotAnAccount:
+    'لا يفيد هذا العنوان بأنه حساب. إذا كان لتطبيق أو لرمز مميز، فقد يعلق رمز NFT هناك إلى الأبد. لا توافق إلا إذا كنت متأكدًا.',
+  nftSending: 'جارٍ إرسال رمز NFT…',
+  nftStillHere: 'تمت المعاملة، لكن المجموعة لا تزال تقول إن رمز NFT في حسابك. أعد تحميل الصفحة قبل أن تحاول مرة أخرى.',
+  nftSent: (name: string, id: string) => `أُرسل ${name} ${id}.`,
+  nftSentSome: (amount: string, name: string, id: string) => `أُرسلت ${amount} من ${name} ${id}.`,
+  nftChange: 'تغيير',
 };

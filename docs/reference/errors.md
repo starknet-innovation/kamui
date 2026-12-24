@@ -173,6 +173,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `SWEEP_FROM_CURRENT_CLASS` | 400 | A sweep from an account that already runs the current class | no |
 | `SWEEP_RECIPIENT` | 400 | A sweep's recipient is not this user's own address under the current class, for an audience this backend serves | no |
 | `SWEEP_RECIPIENT_NOT_DEPLOYED` | 400 | The user's new account is not deployed yet: create it first | no |
+| `NFT_COLLECTION` | 400 | An NFT transfer from a contract the operator does not list in `NFT_COLLECTIONS`, or lists under the other token standard | no |
 | `UPGRADES_DISABLED` | 403 | `propose_upgrade` or an execution, and the operator lists no class to upgrade to (`KAMUI_UPGRADE_CLASS_HASHES`). `cancel_upgrade` is paid for all the same | no |
 | `UPGRADE_CLASS_NOT_ALLOWED` | 400 | `propose_upgrade` names a class the operator does not list | no |
 | `UPGRADE_NOT_LISTED` | 400 | The move from the class the account runs now to the new one is not on the network's class list | no |
