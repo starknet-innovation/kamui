@@ -2,7 +2,7 @@
 
 `@starknetfoundation/kamui-expo` lets an Expo or React Native app use a Kamui session: the user approves it once in the keychain, in the phone's own browser, and the app then signs its calls itself.
 
-**Not published to npm, not audited, and tried only in an Android emulator and an iPhone simulator, never on a real phone. On iOS a malicious app can ask for approval in your app's name: read [Security](#security) first.** See [What was tested](#what-was-tested).
+**Not published to npm, not audited, and tried only in an Android emulator and an iPhone simulator, never on a real phone. Read [Security](#security) first.** See [What was tested](#what-was-tested).
 
 ## What a user can do on a phone today
 
@@ -77,7 +77,9 @@ The sponsor credential stays on your server. Anything in an app can be read by i
 **The way in.** The start page lends your domain's name to a request. If it did so for anyone, a link could ask your users, in your name, to approve a session key that somebody else holds. So it only serves requests that carry a header, which a link on a web page or in a message cannot do:
 
 - On Android the browser sends the header only after it has checked, through `assetlinks.json`, that the app belongs to the domain.
-- On iOS any installed app can add a header. So a malicious app on the same iPhone can bring its own request to the approval page, and in the simulator it did. That page looks the same as for your app, with your domain and app name. The only sign is the question iOS asks first, which names the app that opened the browser. If the user approves, the malicious app's key gets a session on their account, within the scope and limits they approved. The answer does not come back to that app, but the account can be found on chain from the key. The package does not prevent this.
+- On iOS any installed app can add a header, so the header must hold a proof. The first time, the start page does not open the keychain. It sets a random cookie in the browser and sends the same value to the return address, which iOS hands to the app tied to the domain and to no other. The app stores it and makes its request again with it. An app that is not yours never receives the value, and a value obtained on another phone does not match this browser's cookie. The user sees the iOS question twice that first time, and once after that, until they clear Safari's data. There is nothing for you to set up.
+
+This does not protect against code on your own domain that reads the return address, a phone whose system is compromised, or an app that draws its own imitation of the keychain.
 
 **The way back.** The answer holds the account's address, or for the other requests a transaction hash, a signature or a signed transaction. It never holds a key. It returns through https only, not a custom scheme, which any app could register. On iOS only the browser session your app opened can deliver it, and any other link to the return address opens in the browser. On Android a verified App Link does, and the fallback button on the return page names your package. The app accepts one answer, at the exact address, carrying the random id of the request it is waiting for: any other link is never taken as the answer. On Android such a link still closes the keychain and ends the wait with `CLOSED`; the user then connects again.
 
@@ -89,7 +91,7 @@ The sponsor credential stays on your server. Anything in an app can be read by i
 - On Android, Chrome may show the return page with a "Back to" button instead of switching to the app: it opens apps only after a recent tap.
 - On Android the keychain opens on top of your app, in the same task. Opening the app from its launcher icon closes the keychain and ends the call with `CLOSED`; coming back through Recents does not.
 - On Android, minimising the keychain's tab to its small window also ends the call with `CLOSED`, but the tab lives on. If the user restores it and approves, the app ignores the answer. The account then has a session whose key the app no longer holds, until it expires or the user revokes it.
-- A browser that strips the header or the referrer makes every request fail. There is no fallback that skips the check.
+- A browser that strips the header, the referrer or, on iOS, the cookie makes every request fail. There is no fallback that skips the check.
 
 ## What was tested
 
@@ -97,5 +99,5 @@ The sponsor credential stays on your server. Anything in an app can be read by i
 - In Chromium, set to look like a phone: start page, the real keychain page, a passkey sign-in with no proof, approval and return, against a fake chain (`keychain/tests/expo-app.spec.ts`).
 - By hand: the example bundles for iOS and Android with Metro, `expo prebuild` writes the expected native settings, and connecting and signing give the same bytes in Hermes 0.13 as in Node.
 - In an Android 16 emulator with Chrome 133 and 159: a release build of the example, against the real keychain page and a fake chain, with a simulated passkey and the return link marked as verified by hand. Connecting, session calls and resuming after a restart worked. Chrome sent the header after reading `assetlinks.json`. Forged return links, the start page opened from a plain link, and another app sending the header itself were all refused. With a wrong certificate in `assetlinks.json`, `connect()` failed with `BROWSER_FAILED`. Leaving the keychain and coming back through Recents, then approving, worked. Each case was run a few times at most.
-- In an iPhone simulator with iOS 27.0: a debug build, against the same keychain page and fake chain, with a simulated passkey. Connecting, session calls and resuming after a restart worked, and the header arrived. Forged return links opened in Safari and did not disturb a waiting `connect()`. The start page opened from a plain link was refused. Another app sending the header itself was **not** refused, as described under Security. Most cases were run once. The test host was local, so the app used Apple's developer mode for associated domains, which this package's plugin does not set.
+- In an iPhone simulator with iOS 27.0: a debug build, against the same keychain page and fake chain, with a simulated passkey. Connecting, session calls and resuming after a restart worked, and the header arrived. Forged return links opened in Safari and did not disturb a waiting `connect()`. The start page opened from a plain link was refused. Another app sending the header itself was **not** refused: the proof described under Security was added after that, and has not been run there yet. Most cases were run once. The test host was local, so the app used Apple's developer mode for associated domains, which this package's plugin does not set.
 - **Not tested:** any real phone; a release build on iOS; Apple's own check of the associated domain; browsers other than Chrome on Android; synced passkeys inside the browser session; Android's own check of the return link; the hosted keychain; signing speed on a phone.

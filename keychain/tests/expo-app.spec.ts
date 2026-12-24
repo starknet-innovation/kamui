@@ -2,6 +2,7 @@
 // the way back. The browser says it is a phone and holds a passkey added on a computer. What stands
 // in for the phone is the test: it opens the start page with the header the app sends, and reads
 // the address the app would take over.
+import { createServer } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { popupRedirectUri, beginConnect, finishConnect, type KeyValueStore } from '../../sdk/src';
 import { kamuiAppPages } from '../../expo/kamui-expo/src/server';
@@ -13,6 +14,7 @@ const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc'
 const pages = kamuiAppPages({
   keychainUrl: KEYCHAIN,
   appName: 'Example Game',
+  ios: { appId: 'TEAM.example.game' },
   android: { packageName: 'example.game', sha256CertFingerprints: ['AA'] },
 });
 
@@ -39,17 +41,37 @@ const startUrl = (store: KeyValueStore) =>
     store,
   );
 
-/** Serves the app's pages. `fromApp` adds the header, as the phone's system does for the app alone. */
-async function serveApp(page: Page, fromApp: boolean) {
+/** What the app's domain answers. `added` is what the phone's system adds to the request. */
+const answer = (url: string, added: Record<string, string>, cookie = '') =>
+  // Not the browser's other headers: the computer's own `sec-ch-ua-platform` would say it is no phone.
+  pages(new Request(url, { headers: { cookie, ...added } }))!;
+
+async function serveApp(page: Page, added: Record<string, string>) {
   await page.context().route(`${APP}/**`, async (route) => {
-    const headers = fromApp ? { 'x-kamui-app': '1' } : undefined;
-    const response = pages(new Request(route.request().url(), { headers }))!;
+    const response = answer(route.request().url(), added);
     await route.fulfill({
       status: response.status,
       headers: Object.fromEntries(response.headers),
       body: await response.text(),
     });
   });
+}
+
+/** The same from a real server, for cookies and redirects, while `run` runs. */
+async function withAppServer(added: Record<string, string>, run: () => Promise<void>) {
+  const server = createServer(async (request, reply) => {
+    const { pathname } = new URL(request.url!, APP);
+    if (!pathname.startsWith('/kamui/')) return void reply.writeHead(404).end();
+    const response = answer(`${APP}${request.url}`, added, request.headers.cookie);
+    reply.writeHead(response.status, Object.fromEntries(response.headers)).end(await response.text());
+  });
+  await new Promise<void>((resolve) => server.listen(Number(new URL(APP).port), 'localhost', resolve));
+  try {
+    await run();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 }
 
 test.describe('a phone app', () => {
@@ -92,7 +114,7 @@ test.describe('a phone app', () => {
         configurable: true,
       });
     });
-    await serveApp(page, true);
+    await serveApp(page, { 'x-kamui-app': '1', 'sec-ch-ua-platform': '"Android"' });
     const store = memoryStore();
     await page.goto(startUrl(store));
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
@@ -115,9 +137,37 @@ test.describe('a phone app', () => {
 
   test('a link to the start page from anywhere else goes no further', async ({ page }) => {
     await installFakes(page.context(), newWorld());
-    await serveApp(page, false);
+    await serveApp(page, {});
     await page.goto(startUrl(memoryStore()));
     await expect(page.getByText('This page opens from the Example Game app.')).toBeVisible();
     expect(new URL(page.url()).origin).toBe(APP);
+  });
+
+  test('iOS: only the app that receives the return address gets to the keychain', async ({ page }) => {
+    await installFakes(page.context(), newWorld());
+    const added = { 'x-kamui-app': '1' };
+    const url = startUrl(memoryStore());
+    const open = async () => {
+      await page.goto('about:blank');
+      await page.goto(url);
+    };
+    await withAppServer(added, async () => {
+      // Any app can come this far. The request is dropped, and the proof is in the address.
+      await open();
+      await expect(page.getByText('Almost done.')).toBeVisible();
+      expect(new URL(page.url()).origin).toBe(APP);
+      const proof = new URL(page.url()).hash.replace('#kamui-app=', '');
+      expect(proof).toMatch(/^[0-9a-f]{64}$/);
+
+      // An app that was not handed the address, with a proof from another phone.
+      added['x-kamui-app'] = 'cd'.repeat(32);
+      await open();
+      await expect(page.getByText('Almost done.')).toBeVisible();
+
+      added['x-kamui-app'] = proof;
+      await open();
+      await page.waitForURL(`${KEYCHAIN}/**`);
+      await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
+    });
   });
 });

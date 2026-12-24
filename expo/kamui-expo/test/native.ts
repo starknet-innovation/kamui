@@ -12,6 +12,8 @@ export const phone = {
   links: new Set<(event: { url: string }) => void>(),
   dismissed: 0,
   openings: [] as { url: string; redirectUrl: string; options: Record<string, any> }[],
+  /** The browser at the start page: an answer of its own, or null to go on to the keychain. */
+  arrive: (() => null) as (url: string, headers: Record<string, string>) => AuthResult | null,
   /** What the user and the keychain do with an opened address. */
   browse: (async () => ({ type: 'cancel' })) as (url: string, headers: Record<string, string>) => Promise<AuthResult>,
   reset() {
@@ -20,6 +22,7 @@ export const phone = {
       version: '18.0',
       dismissed: 0,
       openings: [],
+      arrive: () => null,
       browse: async () => ({ type: 'cancel' }),
     });
     phone.storage.clear();
@@ -62,8 +65,11 @@ mock.module('expo-secure-store', () => ({
 
 mock.module('expo-web-browser', () => ({
   openAuthSessionAsync(url: string, redirectUrl: string, options: Record<string, any>) {
+    const headers = options.additionalHeaderFields ?? {};
+    const answer = phone.arrive(url, headers);
+    if (answer) return Promise.resolve(answer);
     phone.openings.push({ url, redirectUrl, options });
-    return phone.browse(url, options.additionalHeaderFields ?? {});
+    return phone.browse(url, headers);
   },
   dismissAuthSession: () => void phone.dismissed++,
 }));

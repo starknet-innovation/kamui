@@ -8,14 +8,15 @@
 //
 // It plugs into the SDK's popup mode, whose browser is replaceable: the SDK builds the request,
 // keeps it (with the new session key) in memory, and accepts one answer carrying its random id.
-import type { PopupEnvironment } from '@starknetfoundation/kamui-sdk';
+import type { KeyValueStore, PopupEnvironment } from '@starknetfoundation/kamui-sdk';
 import * as WebBrowser from 'expo-web-browser';
 import { Linking, Platform } from 'react-native';
 import { KamuiExpoError } from './errors.js';
-import { APP_HEADER, RETURN_PATH } from './paths.js';
+import { APP_HEADER, PROOF, PROOF_FRAGMENT, RETURN_PATH } from './paths.js';
 
 // `popupRedirectUri` in the SDK adds this to the address the keychain returns to.
 const RETURN_SEARCH = '?kamui_popup=1';
+const PROOF_KEY = 'kamui.app';
 
 /**
  * The answer in `url`, or null when it is not exactly the return address. The system matches it
@@ -32,6 +33,13 @@ export function answerFragment(url: string, origin: string): string | null {
   return url === exact && parsed.hash.startsWith('#kamui=') ? parsed.hash : null;
 }
 
+/** iOS: the proof the start page sent instead of opening the keychain, or null. */
+export function proofIn(url: string, origin: string): string | null {
+  const start = `${origin}${RETURN_PATH}${PROOF_FRAGMENT}`;
+  const proof = url.startsWith(start) ? url.slice(start.length) : '';
+  return PROOF.test(proof) ? proof : null;
+}
+
 function assertSupported(): void {
   if (Platform.OS === 'android') return;
   if (Platform.OS !== 'ios') throw new KamuiExpoError('UNSUPPORTED_OS', 'kamui: only iOS and Android are supported');
@@ -41,10 +49,38 @@ function assertSupported(): void {
   }
 }
 
+/** Opens `url` and resolves with the address the browser came back with, or null if it did not. */
+async function visit(url: string, origin: string, proof: string): Promise<string | null> {
+  const result = await WebBrowser.openAuthSessionAsync(url, `${origin}${RETURN_PATH}`, {
+    additionalHeaderFields: { [APP_HEADER]: proof },
+    preferUniversalLinks: true,
+    // Android: the browser goes on top of the app, not beside it. Beside it, the app could come
+    // to the front, which Expo reads as "closed", with the approval still open to the user.
+    createTask: false,
+  });
+  return result.type === 'success' ? result.url : null;
+}
+
+/**
+ * The visit to the keychain. On iOS, the first time and after the browser's data was cleared, the
+ * start page answers with a proof, which only this app receives, and the request is made again.
+ */
+async function trip(url: string, origin: string, store: KeyValueStore, cancelled: () => boolean) {
+  if (Platform.OS === 'android') return visit(url, origin, '1');
+  const first = await visit(url, origin, store.getItem(PROOF_KEY) ?? '1');
+  const proof = first && proofIn(first, origin);
+  if (!proof) return first;
+  store.setItem(PROOF_KEY, proof);
+  if (cancelled()) return null;
+  const second = await visit(url, origin, proof);
+  if (second && proofIn(second, origin)) throw new Error('the browser does not keep the cookie of the start page');
+  return second;
+}
+
 /** The SDK's popup environment on a phone, and why its last trip failed if the browser did. */
 export type NativeBrowser = { environment: PopupEnvironment; takeFailure(): KamuiExpoError | null };
 
-export function nativeBrowser(origin: string): NativeBrowser {
+export function nativeBrowser(origin: string, store: KeyValueStore): NativeBrowser {
   const listeners = new Set<(data: unknown) => void>();
   let failure: KamuiExpoError | null = null;
 
@@ -58,17 +94,11 @@ export function nativeBrowser(origin: string): NativeBrowser {
     origin,
     open(url) {
       failure = null;
-      const session = { closed: false };
+      const session = { closed: false, cancelled: false };
       const run = async () => {
         assertSupported();
-        const result = await WebBrowser.openAuthSessionAsync(url, `${origin}${RETURN_PATH}`, {
-          additionalHeaderFields: { [APP_HEADER]: '1' },
-          preferUniversalLinks: true,
-          // Android: the browser goes on top of the app, not beside it. Beside it, the app could come
-          // to the front, which Expo reads as "closed", with the approval still open to the user.
-          createTask: false,
-        });
-        if (result.type === 'success') deliver(result.url);
+        const answer = await trip(url, origin, store, () => session.cancelled);
+        if (answer) deliver(answer);
       };
       run()
         .catch((cause: unknown) => {
@@ -89,6 +119,7 @@ export function nativeBrowser(origin: string): NativeBrowser {
           return session.closed;
         },
         close() {
+          session.cancelled = true;
           // Android has no way to close a Custom Tab; there the app is simply back in front.
           if (!session.closed && Platform.OS === 'ios') WebBrowser.dismissAuthSession();
         },

@@ -59,7 +59,8 @@ export class KamuiExpoWallet extends KamuiWallet {
     const origin = originOf(domain);
     const redirectUri = `${origin}${RETURN_PATH}`;
     const startUrl = `${origin}${START_PATH}`;
-    const browser = nativeBrowser(origin);
+    const store = options.store ?? secureStore();
+    const browser = nativeBrowser(origin, store);
     const popup: PopupOptions = {
       environment: browser.environment,
       fallback: 'none',
@@ -69,7 +70,7 @@ export class KamuiExpoWallet extends KamuiWallet {
     };
     super({
       ...options,
-      store: options.store ?? secureStore(),
+      store,
       // The SDK appends /connect or /execute, and the start page passes it on to the keychain.
       keychainUrl: startUrl,
       mode: 'popup',

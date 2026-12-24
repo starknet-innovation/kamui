@@ -1,6 +1,6 @@
 // The pages and files an app serves on its own domain, as one function from a Request to a
 // Response (Bun, Deno, Workers, Next.js route handlers). It keeps nothing and reads no secret.
-import { APP_HEADER, RETURN_PATH, START_PATH } from './paths.js';
+import { APP_HEADER, PROOF, PROOF_FRAGMENT, RETURN_PATH, START_PATH } from './paths.js';
 
 export type AppPagesOptions = {
   /** `https://sepolia.kamui.page` or `https://keychain.kamui.page`. */
@@ -69,12 +69,48 @@ const json = (value: unknown) =>
 
 const KINDS = ['connect', 'execute', 'sign'];
 
+// `__Host-`: no other subdomain can set it, so nobody can plant a proof of their own.
+const PROOF_COOKIE = '__Host-kamui-app';
+
+/** The proof this browser holds, or null. */
+function heldProof(request: Request): string | null {
+  for (const pair of (request.headers.get('cookie') ?? '').split(';')) {
+    const [name, value = ''] = pair.trim().split('=');
+    if (name === PROOF_COOKIE && PROOF.test(value)) return value;
+  }
+  return null;
+}
+
+/**
+ * Gives this browser a proof, and sends the same one to the return address, which iOS hands to
+ * the app tied to this domain and to no other. An app that is not gets nothing: the user sees the
+ * return page. One made on another phone does not help it either, as this browser holds another.
+ */
+function pair(request: Request): Response {
+  const proof =
+    heldProof(request) ??
+    Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return new Response(null, {
+    status: 302,
+    headers: {
+      // A fragment: it reaches no server and no log.
+      location: `${RETURN_PATH}${PROOF_FRAGMENT}${proof}`,
+      'set-cookie': `${PROOF_COOKIE}=${proof}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000`,
+      'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
+    },
+  });
+}
+
 /**
  * Answers the requests that belong to Kamui, and null for every other: serve those as you did.
  *
  * The start page passes a request on to the keychain under this domain's name. Were it to do so
  * for anyone, a link could ask your users, in your name, to approve a session key that somebody
- * else holds. So it only serves a request that carries APP_HEADER.
+ * else holds, or a transaction. So it only serves the app itself:
+ *
+ *   - An Android browser sends APP_HEADER only for the app that assetlinks.json names.
+ *   - iOS sends it for any app, so there it must hold the proof of `pair`.
  */
 export function kamuiAppPages(options: AppPagesOptions): (request: Request) => Response | null {
   const keychain = new URL(options.keychainUrl);
@@ -84,7 +120,13 @@ export function kamuiAppPages(options: AppPagesOptions): (request: Request) => R
   const { appName, ios, android } = options;
 
   const start = (request: Request, kind: string): Response => {
-    if (request.headers.get(APP_HEADER) !== '1') {
+    const header = request.headers.get(APP_HEADER);
+    // Set by the browser itself: iOS lets no app add a header that starts with `sec-`, so an app
+    // there cannot pass for one on Android.
+    const isAndroid = android !== undefined && request.headers.get('sec-ch-ua-platform') === '"Android"';
+    if (header !== null && !isAndroid && ios) {
+      if (!PROOF.test(header) || header !== heldProof(request)) return pair(request);
+    } else if (header === null || !isAndroid) {
       return page(403, appName, `This page opens from the ${appName} app. If you followed a link here, close it.`);
     }
     // `replace`: going back from the keychain should not land here and bounce forward again.

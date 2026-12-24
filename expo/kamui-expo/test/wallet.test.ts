@@ -13,12 +13,42 @@ import { kamuiAppPages } from '../src/server';
 import { phone } from './native';
 
 const { KamuiExpoWallet } = await import('../src/index');
-const { answerFragment } = await import('../src/browser');
+const { answerFragment, proofIn } = await import('../src/browser');
 
 const ORIGIN = 'https://mygame.example';
 const GAME = '0x111';
 const CHAIN = '0x534e5f5345504f4c4941';
-const pages = kamuiAppPages({ keychainUrl: 'https://sepolia.kamui.page', appName: 'My game' });
+const pages = kamuiAppPages({
+  keychainUrl: 'https://sepolia.kamui.page',
+  appName: 'My game',
+  ios: { appId: 'TEAM.example.mygame' },
+  android: { packageName: 'example.mygame', sha256CertFingerprints: ['AA:BB'] },
+});
+
+/** The phone's browser, with its cookies, asking for a start page as `headers` say. */
+function browserOnPhone() {
+  const jar = { cookie: '', pairings: 0 };
+  const visit = (url: string, headers: Record<string, string>) => {
+    const sent: Record<string, string> = { ...headers };
+    if (jar.cookie) sent.cookie = jar.cookie;
+    if (phone.os === 'android') sent['sec-ch-ua-platform'] = '"Android"';
+    const response = pages(new Request(url.split('#')[0]!, { headers: sent }))!;
+    const cookie = response.headers.get('set-cookie');
+    if (cookie) jar.cookie = cookie.split(';')[0]!;
+    return response;
+  };
+  const arrive = (url: string, headers: Record<string, string>) => {
+    const response = visit(url, headers);
+    if (response.status !== 302) {
+      if (response.status !== 200) throw new Error('refused by the start page');
+      return null;
+    }
+    jar.pairings++;
+    return { type: 'success', url: `${ORIGIN}${response.headers.get('location')}` };
+  };
+  return { jar, visit, arrive };
+}
+let browser = browserOnPhone();
 
 /** An account with a live session and every nonce free. */
 const provider = {
@@ -39,8 +69,7 @@ const wallet = (options = {}) =>
 /** What the start page hands to the keychain. Throws where either would refuse. */
 function keychainReads(url: string, headers: Record<string, string>) {
   const { pathname, hash } = new URL(url);
-  const response = pages(new Request(url.split('#')[0]!, { headers }));
-  if (response?.status !== 200) throw new Error('refused by the start page');
+  if (browser.visit(url, headers).status !== 200) throw new Error('refused by the start page');
   if (pathname.endsWith('/connect')) return parseConnectRequest(hash, `${ORIGIN}/`)!;
   if (pathname.endsWith('/execute')) return parseExecuteRequest(hash, `${ORIGIN}/`)!;
   return parseSignMessageRequest(hash, `${ORIGIN}/`)!;
@@ -56,7 +85,11 @@ const replyWith = (reply: Reply) => async (url: string, headers: Record<string, 
   url: answerUrl(url, headers, reply),
 });
 
-beforeEach(() => phone.reset());
+beforeEach(() => {
+  phone.reset();
+  browser = browserOnPhone();
+  phone.arrive = browser.arrive;
+});
 
 test('connects through the start page and keeps the session in secure storage', async () => {
   phone.browse = replyWith(connected);
@@ -80,11 +113,11 @@ test('connects through the start page and keeps the session in secure storage', 
 
 test('writes no key to the phone before the user has approved', async () => {
   phone.browse = async () => {
-    expect(phone.storage.size).toBe(0);
+    expect([...phone.storage.keys()].filter((key) => key.includes('connection'))).toEqual([]);
     return { type: 'cancel' };
   };
   await expect(wallet().connect()).rejects.toMatchObject({ code: 'CLOSED' });
-  expect(phone.storage.size).toBe(0);
+  expect([...phone.storage.keys()].filter((key) => key.includes('connection'))).toEqual([]);
 });
 
 test('signs session calls without the browser, each with its own nonce', async () => {
@@ -102,6 +135,38 @@ test('signs session calls without the browser, each with its own nonce', async (
   expect(sent.map(BigInt)).toEqual([0x1000n, 0x1001n]);
   expect(phone.openings).toHaveLength(1);
   await expect(app.execute({ ...ping, entrypoint: 'burn' })).rejects.toMatchObject({ code: 'OUT_OF_SCOPE' });
+});
+
+test('iOS: proves the app to its domain once, and again when the browser forgot', async () => {
+  phone.browse = replyWith(connected);
+  const app = wallet();
+  await app.connect();
+  expect(browser.jar.pairings).toBe(1);
+  await app.renew();
+  expect(browser.jar.pairings).toBe(1);
+
+  browser.jar.cookie = '';
+  await app.renew();
+  expect(browser.jar.pairings).toBe(2);
+  expect(phone.openings).toHaveLength(3);
+});
+
+test('iOS: says so when the browser keeps no cookie, and does not go round in circles', async () => {
+  phone.arrive = (url, headers) => {
+    browser.jar.cookie = '';
+    return browser.arrive(url, headers);
+  };
+  await expect(wallet().connect()).rejects.toMatchObject({ code: 'BROWSER_FAILED' });
+  expect(browser.jar.pairings).toBe(2);
+  expect(phone.openings).toHaveLength(0);
+});
+
+test('Android: goes straight to the keychain', async () => {
+  phone.os = 'android';
+  phone.version = 35;
+  phone.browse = replyWith(connected);
+  await wallet().connect();
+  expect(browser.jar.pairings).toBe(0);
 });
 
 test('renews under the same key', async () => {
@@ -171,6 +236,19 @@ test('Android: a forged link does not answer, nor use up the request', async () 
     return { type: 'dismiss' };
   };
   expect((await wallet().connect()).account).toBe('0xacc');
+});
+
+test('only the exact return address carries a proof', () => {
+  const proof = 'ab'.repeat(32);
+  expect(proofIn(`${ORIGIN}/kamui/return#kamui-app=${proof}`, ORIGIN)).toBe(proof);
+  for (const url of [
+    `https://evil.example/kamui/return#kamui-app=${proof}`,
+    `${ORIGIN}/kamui/return?x=1#kamui-app=${proof}`,
+    `${ORIGIN}/kamui/return#kamui-app=${proof}0`,
+    `${ORIGIN}/kamui/return#kamui=${proof}`,
+  ]) {
+    expect(proofIn(url, ORIGIN)).toBeNull();
+  }
 });
 
 test('only the exact return address carries an answer', () => {
