@@ -214,7 +214,7 @@ async function signInWithPasskey(resume: Resume) {
   // Acquire the lock after the gesture-sensitive authenticator ceremony, but before reading
   // or writing the vault so an OAuth callback can't commit between the two.
   const account = { account: found.account, chainId, classHash };
-  if (await withSignInLock(() => storePasskey(found, match, account))) await askToKeepStorage();
+  if (await withSignInLock(() => storePasskey(found, match, account))) askToKeepStorage();
   await resume();
 }
 
@@ -266,7 +266,7 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
     await rememberSignIn(account);
     await ownChange(account, { addedKey: device.publicKey });
     noteDone(t.earlierSignInFinished);
-    await askToKeepStorage();
+    askToKeepStorage();
     return 'signed-in';
   }
   return t.signInInterrupted(signInServices());
@@ -710,7 +710,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   await rememberSignIn({ ...record, account: login.account });
   await followed();
   noteDone(doneMessage(Boolean(movingFrom), login.existed), transaction);
-  await askToKeepStorage();
+  askToKeepStorage();
   status('');
 }
 

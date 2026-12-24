@@ -12,7 +12,7 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
-import { noteAlso } from './ui';
+import { noteAlsoLater } from './ui';
 import { t } from './i18n';
 import type { KnownSignIn } from './returning';
 import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
@@ -513,15 +513,20 @@ export async function forget(): Promise<void> {
 
 /**
  * Asks the browser to keep this site's storage, now that this device holds a key worth keeping.
- * Browsers decide on their own rules (Chrome often says no without asking, Firefox may ask); a
- * browser that says no, or cannot be asked, gets one line under the success line saying what
- * removes the key. Called once per sign-in, after `noteDone`.
+ * Browsers decide on their own rules: Chrome answers without asking, Firefox asks the user and
+ * answers only when they press Allow or Block, which may be never. So nothing waits for the
+ * answer. A browser that says no, or cannot be asked, gets one line under the success line saying
+ * what removes the key. Called once per sign-in, after `noteDone`.
  */
-export async function askToKeepStorage(): Promise<void> {
-  let kept = false;
-  try {
-    const storage = navigator.storage;
-    kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
-  } catch { /* not available here: the hint says so */ }
-  if (!kept) noteAlso(t.storageHint);
+export function askToKeepStorage(): void {
+  const noteAlso = noteAlsoLater();
+  const ask = async () => {
+    let kept = false;
+    try {
+      const storage = navigator.storage;
+      kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
+    } catch { /* not available here: the hint says so */ }
+    if (!kept) noteAlso(t.storageHint);
+  };
+  void ask();
 }

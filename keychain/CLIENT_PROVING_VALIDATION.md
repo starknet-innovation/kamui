@@ -33,6 +33,15 @@ The pin moved from v1.0.2 to [v1.1.2](https://github.com/starknet-innovation/sni
 
 One run each, and other tests ran during the v2.0.0 one, so the times are not a comparison. With the browser and the keychain server limited to 5 GB together and no swap, v2.0.0 ran out of memory and the tab crashed, and v2.0.1 finished the same proof with a peak of 3.80 GB. That limit is a stand-in for a small computer, not a test on one. Not tested here: Kamui's own `prove_jwt` with this release, a real sign-in, a proof sent to a network, and a computer with 8 GB.
 
+### Firefox 162, 24 December 2026
+
+The keychain's own prover code made Kamui's `prove_jwt` proof with v2.0.1 in the released Firefox 162.0.2 (headless, a new profile, a Mac with 36 GB), for a deployed Sepolia test account whose tokens a throwaway issuer signs.
+
+- Three proofs finished, in 147 to 161 s, with 3,368,288,256 bytes of Wasm linear memory. In one more run Firefox closed after 134 s of proving, with no crash report and other tests running on the same computer; the cause was not found.
+- For one of them, a simulated `recover` on Sepolia was accepted with its proof facts, and reverted without them and with a changed message. A simulation does not verify the proof itself, and nothing was sent.
+
+Not tested: a real Google sign-in in Firefox, a Firefox proof sent to a network, and a computer with less memory.
+
 ## Real Worker proof
 
 [Recorded public runtime measurements](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/client-proving-runtime-2026-11-12.json) came from the opt-in [runtime test](tests/prover-runtime.spec.ts) against the keychain's actual pinned asset server and CSP. It executes upstream's public balance capture offline, then proves in real Workers. It does not use a JWT, device key, remote prover or paid transaction.

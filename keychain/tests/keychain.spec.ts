@@ -280,6 +280,21 @@ test.describe('signing in', () => {
     await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
   });
 
+  test('a browser that asks the user whether to keep the storage does not hold up the sign-in', async ({ page, context }) => {
+    await setup(context);
+    // Firefox answers only when the user presses Allow or Block in its own prompt.
+    await context.addInitScript(() => {
+      navigator.storage.persisted = async () => false;
+      navigator.storage.persist = () => new Promise((resolve) => { (window as any).answerPersist = resolve; });
+    });
+    await signIn(page);
+    await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
+    // A refusal, whenever it comes, is still said on the page.
+    await page.evaluate(() => (window as any).answerPersist(false));
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toBeVisible();
+  });
+
   test('a device whose key was removed elsewhere is asked to sign in again', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);

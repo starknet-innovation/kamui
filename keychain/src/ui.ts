@@ -102,9 +102,13 @@ export function noteDone(text: string, transaction?: { hash: string; chainId: st
   done = node;
 }
 
-/** A line under the success line, for something worth knowing with it (a hint, not a failure). */
-export function noteAlso(text: string) {
-  done?.append(el('p', text, 'note'));
+/**
+ * Adds a line under the success line set last, for something worth knowing with it (a hint, not a
+ * failure). The line may come after a page has taken the success line and shows it.
+ */
+export function noteAlsoLater(): (text: string) => void {
+  const node = done;
+  return (text) => node?.append(el('p', text, 'note'));
 }
 
 export function takeDone(): Node | null {

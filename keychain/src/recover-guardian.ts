@@ -293,7 +293,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
     await clearPendingGuardianRecovery();
     await ownChange(record, transaction ? { transaction } : { addedKey: record.device.publicKey });
     noteDone(t.recoveryComplete, transaction ? { hash: transaction, chainId: record.chainId } : undefined);
-    await askToKeepStorage();
+    askToKeepStorage();
     await resume();
   };
   switch (state.phase) {
