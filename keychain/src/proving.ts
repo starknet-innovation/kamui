@@ -11,6 +11,7 @@ import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, 
 export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: { bytes: number; sha256: string } }> = {
   'v1.1.2': { header: V2_HEADER, wasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } },
   'v2.0.0': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69461373, sha256: '06a75c9c7b45fcdaebf46bbb5a2bcf8f99f1e6202d34b061e83657c7d4351116' } },
+  'v2.0.1': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' } },
 };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.

@@ -93,6 +93,7 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
 export const PROVERS = {
   'v1.1.2': { dir: 'prover', assets: '/prover/v1.1.2/' },
   'v2.0.0': { dir: 'prover/v2.0.0', assets: '/prover/v2.0.0/' },
+  'v2.0.1': { dir: 'prover/v2.0.1', assets: '/prover/v2.0.1/' },
 } as const;
 export type ProverName = keyof typeof PROVERS;
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';

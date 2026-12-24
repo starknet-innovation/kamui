@@ -19,6 +19,20 @@ The pin moved from v1.0.2 to [v1.1.2](https://github.com/starknet-innovation/sni
 - Keychain browser suite: Firefox and WebKit pass. Installed Chrome has 19 failures (frame, guardians, keychain, passkey, popup, storage-loss specs) that are the same set on `main` at the same base, plus intermittent ones that pass on rerun; none is in the proving specs.
 - Live Google recovery on Sepolia with this commit's bundle, unmodified (10 December 2026). A local pepper, API and keychain were pointed at the rehearsal contracts: registry `0x7652fd…e761`, KamuiAccount class `0x416c07…3c5e` (scarb 2.22.0, Sierra 1.10.0) and executor `0xd17ddd…e67`. A Google sign-in in installed Chrome with no stored device key proved in the browser (proof 230,689 bytes, 9 facts). The relayer then submitted `recover` for account `0x6c2bd403…d718`: tx `0x13d24df094f7cfb3aef2e87e6eaed3364f3c83f4cffa28d4f6e629f558d0dda`, `SUCCEEDED`, `ACCEPTED_ON_L2` in block 19446103, fee 1.548 STRK. The recovery job reported `succeeded`. An earlier sign-in from a browser that still held the rehearsal's device key skipped proving, as designed for an existing owner.
 
+## v2.0.1, 24 December 2026
+
+[v2.0.1](https://github.com/starknet-innovation/snip-36-prover-wasm/releases/tag/v2.0.1) (commit `90cc0db85363a9646db4b25c1d8a79d09531000f`) changes how the prover module of v2.0.0 reserves memory. The executor, Workers, transport and profile files are byte-identical to v2.0.0.
+
+- Every downloaded release asset matched the release's SHA256SUMS, and the served JavaScript is the tag's `web/` sources.
+- The keychain server served the release to bundled Chromium 159 on a 4-core Linux machine with 16 GB, and its Workers executed and proved upstream's three public captures. All three v2.0.1 proofs have the SHA-256 upstream records for the unmodified native prover (for example `96a2e7bdb96a...` for the balance capture), and v2.0.0 made the same balance proof.
+
+| Balance capture | Wasm linear memory | Chromium, all processes (PSS, sampled every 0.5 s) | Recursive proving |
+|---|---|---|---|
+| v2.0.0 | 4,919,984,128 bytes | 5.85 GB | 257 s |
+| v2.0.1 | 3,338,469,376 bytes | 3.74 GB | 225 s |
+
+One run each, and other tests ran during the v2.0.0 one, so the times are not a comparison. With the browser and the keychain server limited to 5 GB together and no swap, v2.0.0 ran out of memory and the tab crashed, and v2.0.1 finished the same proof with a peak of 3.80 GB. That limit is a stand-in for a small computer, not a test on one. Not tested here: Kamui's own `prove_jwt` with this release, a real sign-in, a proof sent to a network, and a computer with 8 GB.
+
 ## Real Worker proof
 
 [Recorded public runtime measurements](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/client-proving-runtime-2026-11-12.json) came from the opt-in [runtime test](tests/prover-runtime.spec.ts) against the keychain's actual pinned asset server and CSP. It executes upstream's public balance capture offline, then proves in real Workers. It does not use a JWT, device key, remote prover or paid transaction.

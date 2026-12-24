@@ -1,0 +1,63 @@
+{
+  "repository": "https://github.com/starknet-innovation/snip-36-prover-wasm",
+  "commit": "90cc0db85363a9646db4b25c1d8a79d09531000f",
+  "release": "v2.0.1",
+  "files": {
+    "public-run-controller.mjs": {
+      "bytes": 3359,
+      "sha256": "62def219017a0abdd44424f1325eda1420b99a65224c318d40e8562faf355728"
+    },
+    "public-execution-worker.mjs": {
+      "bytes": 3666,
+      "sha256": "b9cfc85b776690b30a8c5c8a400636e494d5d3587a7665a2e98914677d6d0a1e"
+    },
+    "public-prover-worker.mjs": {
+      "bytes": 2728,
+      "sha256": "4c2bef3f6f86e8a62166135536957bfb5905acf74dda3f7ada6faaa8729afde1"
+    },
+    "prover-profile.mjs": {
+      "bytes": 1139,
+      "sha256": "46ab11bcbbc1fcc1a69b18283f77f08349bbb003f373b934d69db28e4dad2aeb"
+    },
+    "prover-builds.mjs": {
+      "bytes": 4114,
+      "sha256": "3c947a0d773947183fa6a197ed3942d7687463b3e8a7b113dff8bcbcd5eed0de"
+    },
+    "sequencer-memory64.mjs": {
+      "bytes": 4280,
+      "sha256": "83968189498d96a64adbc3697d23c4f2e1c66a3cc448662c455236cbe47bfb8b"
+    },
+    "anchored-rpc.mjs": {
+      "bytes": 23346,
+      "sha256": "2545c315caf57c933ff7379cd08cc178f8269a4c3a0deb44e5fe0bc736983a38"
+    },
+    "rpc-retry.mjs": {
+      "bytes": 1140,
+      "sha256": "10ee0ae17d8acaf509c63232a61b2977364fbdb3e1b59d8debe7546398d27159"
+    },
+    "public-pipeline.mjs": {
+      "bytes": 4564,
+      "sha256": "4f79c59590fcd7117098731b43768a42f928496f1320bfb9fb3af96f34a6ce21"
+    },
+    "auth/browser_virtual_os.js": {
+      "bytes": 21962,
+      "sha256": "3beb533bbb376a86006f2e2db203ab62c68e70df848ad0d06ce6f6e735b163fc"
+    },
+    "auth/browser_virtual_os_bg.wasm": {
+      "bytes": 25711899,
+      "sha256": "bcc6d15ff7fb806fae42545f62e2b953083992325ed36db4de68c536cdf42609"
+    },
+    "sequencer-prover.wasm": {
+      "bytes": 69420332,
+      "sha256": "ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0"
+    },
+    "LICENSE": {
+      "bytes": 11355,
+      "sha256": "05e1539b5cb907bbf65999a55b29a87a35520672b67845dda6aa66625aabef80"
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "bytes": 3642,
+      "sha256": "3fbf997e0d1af40987fd742450c9a470a6e82499b842458288ac8736879f9ff7"
+    }
+  }
+}
