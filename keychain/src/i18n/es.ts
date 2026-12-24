@@ -96,6 +96,9 @@ export const es: Strings = {
   capKamuiPaid: 'Kamui ya pagó todas las transacciones que puede por ahora. Vuelve a intentarlo en una hora.',
   capAccountPaid:
     'Kamui ya pagó todas las transacciones de tu cuenta que permite por ahora. Vuelve a intentarlo en una hora.',
+  capNftPaid: 'No se envió nada. Kamui ya pagó todos los envíos de NFT que puede por hoy. Vuelve a intentarlo mañana.',
+  capAccountNftPaid:
+    'No se envió nada. Kamui ya pagó todos los envíos de NFT de tu cuenta que permite en un día. Vuelve a intentarlo mañana.',
   capDeploy: 'Kamui ya creó todas las cuentas que puede por ahora. Vuelve a intentarlo en una hora.',
   deployDisabled: 'Kamui no está creando cuentas nuevas en este momento. Vuelve a intentarlo más tarde.',
   keyNotInRegistry:

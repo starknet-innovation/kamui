@@ -190,6 +190,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `WALLET_CHAIN_MISMATCH` | 503 | The node's chain id is not the configured one | no |
 | `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`, except that only `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` and `SIGNED_FEE_BOUNDS_REQUIRED` no; the other two no at the estimate, yes when the send was refused |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds | no |
+| `NFT_FUNDING_CAP`, `ACCOUNT_NFT_FUNDING_CAP` | 429 | The NFT transfers paid for in the period are used up, in all or for this account (`operations.nft`, a day by default), with `retry-after`. Other wallet operations are not affected | no |
 | `WALLET_SUBMISSION_UNCERTAIN` | 502 | The relayer or paymaster answered without a valid hash, or the node failed after the debit | yes |
 | `RPC_ERROR` | 502 | A node failure before the debit | no |
 

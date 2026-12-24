@@ -125,13 +125,15 @@ type PaidWalletCall = {
   debitId: string;
   /** The external service that sends it instead of the relayer, when one is configured. */
   external?: () => Promise<SponsorResult>;
+  /** An NFT transfer: paid from its own budget (sponsor/funding.ts). */
+  nft?: boolean;
   /** Pure and repeated up to the send: the request may still be sent now. */
   assertOpen: () => void;
   /** Everything read from the chain before the estimate. */
   check: () => Promise<void>;
 };
 
-async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,external,assertOpen,check}: PaidWalletCall): Promise<SponsorResult> {
+async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,external,nft,assertOpen,check}: PaidWalletCall): Promise<SponsorResult> {
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
   let debited=false;
   try {
@@ -153,7 +155,7 @@ async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,ex
     const relayerNonce=external?undefined:await nextRelayerNonce(ctx.relayer);
     await beforeRelayerSend(ctx.relayer,relayerNonce,async()=>{
       assertOpen();
-      await ctx.funding!.debit({kind:'wallet',account,maxFee:maxFee(estimate),id:debitId,external:Boolean(external)});
+      await ctx.funding!.debit({kind:'wallet',account,maxFee:maxFee(estimate),id:debitId,external:Boolean(external),nft});
       debited=true;
       await ctx.assertPaidAvailable?.();
       assertOpen();
@@ -189,7 +191,7 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   if (parsed.nft) assertListedNft(parsed.nft,ctx.nftCollections);
   const {account,calldata}=parsed.request, paymaster=ctx.paymaster;
   return payWalletCall(ctx,{
-    account,debitId:parsed.debitId,
+    account,debitId:parsed.debitId,nft:Boolean(parsed.nft),
     call:{contractAddress:account,entrypoint:'execute_from_outside_v2',calldata},
     ...(paymaster?{external:()=>paymaster.execute(account,parsed.execution)}:{}),
     assertOpen:()=>assertWindow(parsed.execution,now()),

@@ -166,7 +166,7 @@ describe('moving funds to the new account (a sweep)',()=>{
   });
 });
 
-test('an NFT transfer from a listed collection is paid within the wallet limits and counted apart; any other is refused before any RPC',async()=>{
+test('an NFT transfer from a listed collection is paid and counted apart; any other is refused before any RPC',async()=>{
   resetMetrics();
   const {ctx,seen}=context();
   const send=(contractAddress:string):Call=>({contractAddress,entrypoint:'transfer_from',calldata:[account,'0x9','0x7','0x0']});
@@ -179,6 +179,19 @@ test('an NFT transfer from a listed collection is paid within the wallet limits 
   expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);
   expect(metrics.sponsor.get({budget:'wallet_nft',decision:'sponsored'})).toBe(1);
   expect(metrics.sponsor.get({budget:'wallet',decision:'sponsored'})).toBe(0);
+  forgetRelayerNonce(ctx.relayer);
+});
+
+test('once an account has used up its NFT sends, another is refused before the send and a device change is still paid',async()=>{
+  const {ctx,seen}=context();const {funding,memory}=durableMemory();
+  ctx.funding=funding;ctx.nftCollections=[{address:'0x721',standard:'erc721'}];
+  const transfer:Call={contractAddress:'0x721',entrypoint:'transfer_from',calldata:[account,'0x9','0x7','0x0']};
+  for(const nonce of ['0x71','0x72','0x73']) await sponsorWalletManagement(signed([transfer],nonce),ctx);
+  expect(await rejects(sponsorWalletManagement(signed([transfer],'0x74'),ctx))).toBe('429 ACCOUNT_NFT_FUNDING_CAP');
+  expect(seen.sent).toBe(3);
+  await sponsorWalletManagement(signed(undefined,'0x75'),ctx);
+  expect(seen.sent).toBe(4);
+  expect(memory.used('wallet',3_600_000)).toBe(4);
   forgetRelayerNonce(ctx.relayer);
 });
 

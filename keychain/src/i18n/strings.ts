@@ -92,6 +92,8 @@ export type Strings = {
   outOfDate: string;
   capKamuiPaid: string;
   capAccountPaid: string;
+  capNftPaid: string;
+  capAccountNftPaid: string;
   capDeploy: string;
   deployDisabled: string;
   keyNotInRegistry: string;

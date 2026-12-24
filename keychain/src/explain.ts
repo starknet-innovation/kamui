@@ -45,6 +45,8 @@ const CODES: Record<string, () => string> = {
   SPONSOR_CAP: () => t.capKamuiPaid,
   FUNDING_CAP: () => t.capKamuiPaid,
   ACCOUNT_FUNDING_CAP: () => t.capAccountPaid,
+  NFT_FUNDING_CAP: () => t.capNftPaid,
+  ACCOUNT_NFT_FUNDING_CAP: () => t.capAccountNftPaid,
   ACCOUNT_BUDGET_SPENT: () => t.capAccountPaid,
   DEPLOY_CAP: () => t.capDeploy,
   DEPLOY_DISABLED: () => t.deployDisabled,

@@ -99,6 +99,9 @@ export const en: Strings = {
   capKamuiPaid: 'Kamui has paid for as many transactions as it can for now. Try again in an hour.',
   capAccountPaid:
     'Kamui has paid for as many transactions from your account as it allows for now. Try again in an hour.',
+  capNftPaid: 'Nothing was sent. Kamui has paid to send as many NFTs as it can today. Try again tomorrow.',
+  capAccountNftPaid:
+    'Nothing was sent. Kamui has paid to send as many NFTs from your account as it allows in a day. Try again tomorrow.',
   capDeploy: 'Kamui has created as many accounts as it can for now. Try again in an hour.',
   deployDisabled: 'Kamui is not creating new accounts right now. Try again later.',
   keyNotInRegistry:

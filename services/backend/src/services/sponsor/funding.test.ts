@@ -203,6 +203,91 @@ describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
   });
 });
 
+/** NFT transfers have their own budget; the same rules in memory and in PostgreSQL. */
+describe('the NFT budget', () => {
+  const open = (over: Partial<FundingPolicy['operations']> = {}): FundingPolicy => ({ ...policy(), operations: { ...policy().operations, wallet: bound(), ...over } });
+  const nft = (account: string, over: Record<string, unknown> = {}) => ({ kind: 'wallet' as const, nft: true, account, maxFee: 10n, ...over });
+  const device = (account: string) => ({ kind: 'wallet' as const, account, maxFee: 10n });
+  const eachStore = (name: string, p: () => FundingPolicy, work: (funding: MemoryFunding | PostgresFunding, tick: (ms: number) => void) => Promise<void>) => {
+    test(`${name} (memory)`, async () => {
+      let now = 1_000_000;
+      await work(new MemoryFunding(p(), { now: () => now }), (ms) => { now += ms; });
+    });
+    test.skipIf(!url)(`${name} (PostgreSQL)`, async () => {
+      let now = 1_000_000;
+      await withDatabase((sql) => work(new PostgresFunding(sql, p(), () => now), (ms) => { now += ms; }));
+    });
+  };
+
+  eachStore('a spent NFT budget stops NFTs alone, for the account and then for everyone', () => open({ nft: bound({ txPerPeriod: 3, perAccountPerPeriod: 2 }) }), async (funding, tick) => {
+    await funding.debit(nft('0x1'));
+    tick(60_000);
+    await funding.debit(nft('0x1'));
+    expect(await refusal(funding.debit(nft('0x1')))).toEqual(['ACCOUNT_NFT_FUNDING_CAP', 429, 3600 - 60]);
+    await funding.debit(nft('0x2'));
+    expect(await refusal(funding.debit(nft('0x3')))).toEqual(['NFT_FUNDING_CAP', 429, 3600 - 60]);
+    // The same account still changes its devices, and signs in.
+    await funding.debit(device('0x1'));
+    await funding.debit({ kind: 'recovery', account: '0x1', maxFee: 10n });
+    tick(3_600_000);
+    await funding.debit(nft('0x1'));
+  });
+
+  eachStore('NFT transfers use up no shared count or fee sum, and the shared ones none of theirs', () => {
+    const one = { txPerPeriod: 2, perAccountPerPeriod: 2, maxFeePerPeriod: 20n, perAccountMaxFeePerPeriod: 20n };
+    return { ...open({ wallet: bound(one), nft: bound(one) }), global: bound(one) };
+  }, async (funding) => {
+    for (let i = 0; i < 2; i++) await funding.debit(nft('0x1'));
+    for (let i = 0; i < 2; i++) await funding.debit(device('0x1'));
+    await expect(funding.debit(device('0x1'))).rejects.toThrow('FUNDING_CAP');
+    expect((await refusal(funding.debit(nft('0x1'))))[0]).toBe('NFT_FUNDING_CAP');
+  });
+
+  eachStore('the other way round: spent shared budgets leave the NFT budget', () => ({ ...open(), global: bound({ txPerPeriod: 1 }) }), async (funding) => {
+    await funding.debit(device('0x1'));
+    await expect(funding.debit(device('0x2'))).rejects.toThrow('FUNDING_CAP');
+    await funding.debit(nft('0x2'));
+  });
+
+  eachStore('without a setting the defaults hold: 3 a day for one account, 10 in all', open, async (funding, tick) => {
+    for (const account of ['0x1', '0x2', '0x3']) for (let i = 0; i < 3; i++) await funding.debit(nft(account));
+    expect(await refusal(funding.debit(nft('0x1')))).toEqual(['ACCOUNT_NFT_FUNDING_CAP', 429, 86_400]);
+    await funding.debit(nft('0x4'));
+    expect(await refusal(funding.debit(nft('0x5')))).toEqual(['NFT_FUNDING_CAP', 429, 86_400]);
+    tick(86_400_000);
+    await funding.debit(nft('0x5'));
+  });
+
+  eachStore('one nonce is paid once whatever it paid for, and a release frees it', open, async (funding) => {
+    await funding.debit(nft('0x1', { id: '0x77' }));
+    await expect(funding.debit({ ...device('0x1'), id: '0x77' })).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+    await funding.release({ kind: 'wallet', id: '0x77' });
+    await funding.debit({ ...device('0x1'), id: '0x77' });
+  });
+
+  eachStore('the NFT setting alone can be closed, and never opens what the wallet bounds close', () => open({ nft: bound({ txPerPeriod: 0 }) }), async (funding) => {
+    await expect(funding.debit(nft('0x1'))).rejects.toThrow('FUNDING_DISABLED');
+    await funding.debit(device('0x1'));
+    await expect(new MemoryFunding(policy()).debit(nft('0x1'))).rejects.toThrow('FUNDING_DISABLED');
+    await expect(funding.debit({ kind: 'recovery', nft: true, account: '0x1', maxFee: 1n })).rejects.toThrow('FUNDING_DEBIT_INVALID');
+  });
+
+  eachStore('the wallet fee ceiling holds for an NFT transfer too', () => open({ wallet: bound({ maxFeePerTx: 5n }), nft: bound() }), async (funding) => {
+    const previous = setLogSink(() => {});
+    try { await expect(funding.debit(nft('0x1', { maxFee: 6n }))).rejects.toThrow('FUNDING_FEE_CEILING'); }
+    finally { setLogSink(previous); }
+    await funding.debit(nft('0x1', { maxFee: 5n }));
+  });
+
+  test('the policy file: absent means the defaults, present is read, malformed is refused', () => {
+    const json = (nftLimit?: unknown) => JSON.parse(JSON.stringify({ ...open(), apps: {}, operations: { ...open().operations, nft: nftLimit } }, (_, v) => (typeof v === 'bigint' ? v.toString() : v)));
+    expect(parseFundingPolicy(json()).operations.nft).toBeUndefined();
+    expect(parseFundingPolicy(json(bound({ txPerPeriod: 7 }))).operations.nft).toEqual(bound({ txPerPeriod: 7 }));
+    expect(() => parseFundingPolicy(json({ txPerPeriod: 7 }))).toThrow('FUNDING_POLICY_INVALID');
+    expect(() => parseFundingPolicy(json(null))).toThrow('FUNDING_POLICY_INVALID');
+  });
+});
+
 describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable database)', () => {
   test('new database starts paused and schema reinitialization preserves the operator decision', async () => {
     await withDatabase(async sql => {

@@ -27,7 +27,8 @@ export type FundingApp = FundingLimit & { credentialHash: string; preset?: strin
 export type FundingAnonymous = FundingLimit & { preset?: string };
 export type FundingPolicy = {
   global: FundingLimit;
-  operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit };
+  /** `nft`: the separate budget of NFT transfers; DEFAULT_NFT_LIMIT when absent. */
+  operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit; nft?: FundingLimit };
   apps: Record<string, FundingApp>;
   /** Optional anonymous sponsor budget for local development/tests only; never accepted in FUNDING_POLICY_FILE. */
   anonymous?: FundingAnonymous;
@@ -40,8 +41,28 @@ export type SponsorRule = {
   limit: FundingLimit;
   preset?: string;
 };
+/**
+ * What the relayer pays for NFT transfers when the policy does not say: 3 a day for one account
+ * and 10 in all, 1 STRK each at most. Used only while the global and wallet bounds are open.
+ */
+export const DEFAULT_NFT_LIMIT: FundingLimit = {
+  periodSeconds: 86_400,
+  txPerPeriod: 10,
+  perAccountPerPeriod: 3,
+  maxFeePerTx: DEFAULT_MAX_FEE_PER_TX,
+  maxFeePerPeriod: 10n * DEFAULT_MAX_FEE_PER_TX,
+  perAccountMaxFeePerPeriod: 3n * DEFAULT_MAX_FEE_PER_TX,
+};
+/**
+ * The `app` value of a `wallet` debit that paid for an NFT transfer; an app's own value is a
+ * 64-digit hash. Marked here and not as a kind of its own, so the schema version stays and an
+ * older API can still be put back. Such a debit counts against the NFT bound and no other.
+ */
+const NFT_BUDGET = 'nft';
 export type FundingDebit = {
   kind: FundingKind;
+  /** A `wallet` debit for an NFT transfer: counted in the NFT budget and in no other. */
+  nft?: boolean;
   account: string;
   maxFee: bigint;
   /** Deterministic signed hash where available; duplicate debits refuse another send. */
@@ -171,7 +192,7 @@ export function parseFundingPolicy(v: any): FundingPolicy {
     if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(entry.preset))) return failPolicy();
     apps[key] = { ...limit(entry), credentialHash: entry.credentialHash, ...(entry.preset !== undefined ? { preset: entry.preset } : {}) };
   }
-  return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
+  return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet), ...(v.operations.nft === undefined ? {} : { nft: limit(v.operations.nft) }) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
 }
 export function loadFundingPolicy(path?: string): FundingPolicy {
   if (!path) return disabledFundingPolicy();
@@ -237,7 +258,7 @@ const releasable = (request: Pick<FundingDebit, 'kind' | 'id'>): string => {
   return storedDebitId(request.kind, request.id);
 };
 
-function assertWithinFeeCeiling(kind: FundingKind, scope: 'global' | 'operation' | 'app', maxFee: bigint, maxFeePerTx: bigint): void {
+function assertWithinFeeCeiling(kind: FundingKind, scope: FundingScope, maxFee: bigint, maxFeePerTx: bigint): void {
   if (maxFee > maxFeePerTx) {
     // Fee figures and the limit's scope only (no account, app key or request), so a policy can be sized.
     log('warn', 'funding_fee_ceiling', { kind, scope, max_fee_fri: maxFee.toString(), max_fee_per_tx_fri: maxFeePerTx.toString() });
@@ -248,6 +269,40 @@ function assertWithinFeeCeiling(kind: FundingKind, scope: 'global' | 'operation'
 /** The same test `debit` makes before it counts anything: a zero in any field refuses with FUNDING_DISABLED. */
 const boundOpen = (bound: FundingLimit | undefined): boolean =>
   !!bound && !!bound.txPerPeriod && !!bound.perAccountPerPeriod && !!bound.maxFeePerTx && !!bound.maxFeePerPeriod && !!bound.perAccountMaxFeePerPeriod;
+
+type FundingScope = 'global' | 'operation' | 'nft' | 'app';
+/** A bound that must be open and whose fee ceiling holds; `counted` when the debit also uses it up. */
+type FundingCheck = { bound: FundingLimit; scope: FundingScope; counted: boolean };
+
+/** The bounds of a debit, in the order they are checked. An NFT transfer uses up its own bound only. */
+function fundingChecks(policy: FundingPolicy, request: FundingDebit, appBound: FundingLimit | undefined): FundingCheck[] {
+  if (request.nft && request.kind !== 'wallet') throw new Error('FUNDING_DEBIT_INVALID');
+  const counted = !request.nft;
+  return [
+    { bound: policy.global, scope: 'global', counted },
+    { bound: policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, scope: 'operation', counted },
+    ...(request.nft ? [{ bound: policy.operations.nft ?? DEFAULT_NFT_LIMIT, scope: 'nft' as const, counted: true }] : []),
+    ...(request.kind === 'sponsor' ? [{ bound: appBound!, scope: 'app' as const, counted: true }] : []),
+  ];
+}
+
+function assertBoundAllows(request: FundingDebit, { bound, scope }: FundingCheck): void {
+  if (!boundOpen(bound)) throw new HttpError(403, 'FUNDING_DISABLED');
+  assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
+}
+
+/** Refuses a debit that no longer fits in what the bound allows for the period, in all or for the account. */
+function assertBoundHasRoom(request: FundingDebit, { bound, scope }: FundingCheck, usage: WindowUsage, now: number): void {
+  const nft = scope === 'nft';
+  if (usage.n >= bound.txPerPeriod || usage.fee + request.maxFee > bound.maxFeePerPeriod) {
+    const wait = capRetryAfterSeconds(usage.oldest, bound.periodSeconds, now);
+    throw nft ? new HttpError(429, 'NFT_FUNDING_CAP', wait) : new HttpError(429, 'FUNDING_CAP', wait);
+  }
+  if (usage.accountN >= bound.perAccountPerPeriod || usage.accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) {
+    const wait = capRetryAfterSeconds(usage.accountOldest, bound.periodSeconds, now);
+    throw nft ? new HttpError(429, 'ACCOUNT_NFT_FUNDING_CAP', wait) : new HttpError(429, 'ACCOUNT_FUNDING_CAP', wait);
+  }
+}
 
 function walletEnabled(policy: FundingPolicy): boolean {
   return boundOpen(policy.global) && boundOpen(policy.operations.wallet);
@@ -313,7 +368,7 @@ export class PostgresFunding implements FundingController {
     if (request.kind === 'sponsor') this.authorizeApp(request.appKey, request.credential);
     if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
     const account = '0x' + BigInt(request.account).toString(16);
-    const app = request.kind === 'sponsor' ? digest(request.appKey!) : null;
+    const app = request.kind === 'sponsor' ? digest(request.appKey!) : request.nft ? NFT_BUDGET : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
     const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();
@@ -403,23 +458,22 @@ export class PostgresFunding implements FundingController {
     const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
     if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
     if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
-    const check = async (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
-      if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
-      assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
-      const cutoff = now - bound.periodSeconds * 1000;
-      const [counts] = scope === 'global'
-        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff}`
-        : scope === 'operation'
-        ? await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND kind = ${request.kind}`
-        : await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND app = ${app}`;
-      const oldest = (value: string | null) => (value === null ? null : Number(value));
-      if (BigInt(counts.n) >= BigInt(bound.txPerPeriod) || BigInt(counts.fee) + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest(counts.oldest), bound.periodSeconds, now));
-      if (BigInt(counts.account_n) >= BigInt(bound.perAccountPerPeriod) || BigInt(counts.account_fee) + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(oldest(counts.account_oldest), bound.periodSeconds, now));
-    };
-    await check(this.policy.global, 'global');
-    await check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
-    if (request.kind === 'sponsor') await check(this.policy.apps[request.appKey!]!, 'app');
+    for (const check of fundingChecks(this.policy, request, this.policy.apps[request.appKey ?? ''])) {
+      assertBoundAllows(request, check);
+      if (check.counted) assertBoundHasRoom(request, check, await this.usage(tx, check, request.kind, account, app, now), now);
+    }
     await tx`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES (${id}, ${request.kind}, ${account}, ${app}, ${request.maxFee.toString()}, ${now}, ${request.external ?? false})`;
+  }
+
+  /** Count, fees and oldest debit counted against a bound, in all and for one account. */
+  private async usage(tx: SQL, { bound, scope }: FundingCheck, kind: FundingKind, account: string, app: string | null, now: number): Promise<WindowUsage> {
+    const cutoff = now - bound.periodSeconds * 1000;
+    const counted = scope === 'global' ? tx`app IS DISTINCT FROM ${NFT_BUDGET}`
+      : scope === 'operation' ? tx`kind = ${kind} AND app IS DISTINCT FROM ${NFT_BUDGET}`
+      : tx`app = ${app}`;
+    const [row] = await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND ${counted}`;
+    const oldest = (value: string | null) => (value === null ? null : Number(value));
+    return { n: Number(row.n), fee: BigInt(row.fee), oldest: oldest(row.oldest), accountN: Number(row.account_n), accountFee: BigInt(row.account_fee), accountOldest: oldest(row.account_oldest) };
   }
 
   async setPaused(paused: boolean): Promise<void> {
@@ -452,15 +506,13 @@ type MemoryDebitRecord = {
   external: boolean;
 };
 
-type FundingScope = 'global' | 'operation' | 'app';
 type WindowUsage = { n: number; fee: bigint; oldest: number | null; accountN: number; accountFee: bigint; accountOldest: number | null };
 
 /** Whether a debit is inside the window and counts against a bound of this scope. */
 function countsInScope(d: MemoryDebitRecord, cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null): boolean {
   if (d.createdAt <= cutoff) return false;
-  if (scope === 'operation' && d.kind !== kind) return false;
-  if (scope === 'app' && d.app !== app) return false;
-  return true;
+  if (scope === 'app' || scope === 'nft') return d.app === app;
+  return d.app !== NFT_BUDGET && (scope === 'global' || d.kind === kind);
 }
 
 /** Count, fees and oldest debit counted against a bound of this scope, in all and for one account. */
@@ -541,7 +593,7 @@ export class MemoryFunding implements FundingController {
     if (request.kind === 'sponsor') this.authorizeApp(request.appKey, request.credential);
     if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
     const account = '0x' + BigInt(request.account).toString(16);
-    const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : null;
+    const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : request.nft ? NFT_BUDGET : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
     const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();
@@ -595,19 +647,10 @@ export class MemoryFunding implements FundingController {
   private debitSync(request: FundingDebit, id: string, account: string, app: string | null, now: number): void {
     if (this.paused) throw new HttpError(503, 'SPENDING_PAUSED');
     if (this.debitIds.has(id)) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
-    const check = (bound: FundingLimit, scope: 'global' | 'operation' | 'app') => {
-      if (!bound.txPerPeriod || !bound.perAccountPerPeriod || !bound.maxFeePerTx || !bound.maxFeePerPeriod || !bound.perAccountMaxFeePerPeriod) throw new HttpError(403, 'FUNDING_DISABLED');
-      assertWithinFeeCeiling(request.kind, scope, request.maxFee, bound.maxFeePerTx);
-      const cutoff = now - bound.periodSeconds * 1000;
-      const { n, fee, oldest, accountN, accountFee, accountOldest } = windowUsage(this.debits, cutoff, scope, request.kind, app, account);
-      if (n >= bound.txPerPeriod || fee + request.maxFee > bound.maxFeePerPeriod) throw new HttpError(429, 'FUNDING_CAP', capRetryAfterSeconds(oldest, bound.periodSeconds, now));
-      if (accountN >= bound.perAccountPerPeriod || accountFee + request.maxFee > bound.perAccountMaxFeePerPeriod) throw new HttpError(429, 'ACCOUNT_FUNDING_CAP', capRetryAfterSeconds(accountOldest, bound.periodSeconds, now));
-    };
-    check(this.policy.global, 'global');
-    check(this.policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, 'operation');
-    if (request.kind === 'sponsor') {
-      const appBound = request.appKey ? this.policy.apps[request.appKey]! : this.policy.anonymous!;
-      check(appBound, 'app');
+    for (const check of fundingChecks(this.policy, request, request.appKey ? this.policy.apps[request.appKey] : this.policy.anonymous)) {
+      assertBoundAllows(request, check);
+      const cutoff = now - check.bound.periodSeconds * 1000;
+      if (check.counted) assertBoundHasRoom(request, check, windowUsage(this.debits, cutoff, check.scope, request.kind, app, account), now);
     }
     this.debitIds.add(id);
     this.debits.push({ id, kind: request.kind, account, app, fee: request.maxFee, createdAt: now, external: request.external ?? false });

@@ -55,6 +55,8 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   FUNDING_FEE_CEILING: never('This call costs more than Kamui pays for one transaction.', 'Split the work into smaller calls, or ask for a higher per-transaction ceiling.'),
   FUNDING_CAP: later('The sponsorship budget for this period is spent.', 'Wait for the period to roll over (`retryAfterMs`), or ask for a larger budget.'),
   ACCOUNT_FUNDING_CAP: later('This account\'s sponsored budget for the period is spent.', 'Wait for the period to roll over, or let the user pay for the call.'),
+  NFT_FUNDING_CAP: later('The budget for sending NFTs is spent for this period.', 'Wait for the period to roll over (`retryAfterMs`). NFT transfers have their own budget, so nothing else is held up.'),
+  ACCOUNT_NFT_FUNDING_CAP: later('This account\'s budget for sending NFTs is spent for this period.', 'Wait for the period to roll over (`retryAfterMs`).'),
   FUNDING_DISABLED: never('Sponsorship is off for this kind of work.', 'A funding bound is zero (global, sponsor or app). Ask the Kamui team.'),
   SPENDING_PAUSED: later('Sponsorship is paused.', 'The operator paused all paid work. Retry later.'),
   EXTERNAL_SPENDING_CONTROLS_REQUIRED: never('Sponsorship through the external paymaster is not enabled.', 'An operator setting. Ask the Kamui team.'),

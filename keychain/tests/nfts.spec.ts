@@ -180,6 +180,27 @@ test('a collection that takes the transfer and moves nothing is not reported as 
   await expect(page.getByText('Sent Art 7.', { exact: false })).toHaveCount(0);
 });
 
+test('when the NFT sends Kamui pays for are used up, the page says so and the NFT stays', async ({ page, context }) => {
+  const world = nftWorld();
+  await installFakes(context, world);
+  await openNfts(page);
+  await review(page, 'Art 7', FRIEND);
+  for (const [code, message] of [
+    ['ACCOUNT_NFT_FUNDING_CAP', 'as many NFTs from your account as it allows in a day. Try again tomorrow.'],
+    ['NFT_FUNDING_CAP', 'as many NFTs as it can today. Try again tomorrow.'],
+  ] as const) {
+    world.sponsorError = code;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByText(message, { exact: false })).toBeVisible(signingIn);
+  }
+  expect(world.sponsorRequests).toHaveLength(0);
+  expect(world.collections!.get(ART)!.holdings.get(OWNER)!.has(7n)).toBe(true);
+  // Nothing went out, so the same approval works once there is room again.
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByText('Sent Art 7.', { exact: false })).toBeVisible(signingIn);
+  expect(world.sponsorRequests).toHaveLength(1);
+});
+
 test('when Kamui pays no fees, NFTs are shown without a way to send them', async ({ page, context }) => {
   const world = nftWorld();
   world.walletChangesPaid = false;
