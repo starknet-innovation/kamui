@@ -3,8 +3,9 @@
 import { describe, expect, test } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { CallData, byteArray, type Call } from 'starknet';
+import { DISCORD_CERTS, DISCORD_ISS, limbs4096 } from '@kamui/shared/discord';
 import { JWKS_STRICT_MAX_BYTES, fetchJwksStrict } from '../../jwk/verification';
-import { KEY_SET_SELECTOR, modulusLimbs } from '../../jwk/modulus';
+import { KEY_SET_SELECTOR, modulusHash, modulusLimbs } from '../../jwk/modulus';
 import { ozEthPublicKeyCalldata } from '../../kms/gcp-kms-signer';
 import type { Secp256k1Kms } from '../../kms/gcp-kms';
 import { setLogSink } from '../../log';
@@ -50,8 +51,18 @@ const setKeyCall = (kid: string, limbs = LIMBS, variant = 0, registry = MAINNET_
   contractAddress: registry, entrypoint: 'set_key', calldata: CallData.compile([variant, byteArray.byteArrayFromString(kid), ...limbs]),
 });
 
-/** The mainnet registry, the key-writer account and Google, in memory. */
-function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint } = {}) {
+// An odd 4096-bit number stands in for a Discord modulus: nothing here verifies a signature.
+const DISCORD_N = (1n << 4095n) | (BigInt('0x' + Buffer.from(TEST_JWK.n, 'base64url').toString('hex')) << 1000n) | 1n;
+const n4096 = (n: bigint) => Buffer.from(n.toString(16).padStart(1024, '0'), 'hex').toString('base64url');
+const DISCORD_LIMBS = limbs4096(DISCORD_N);
+const DISCORD_CONFIG: MainnetRotatorConfig = parseMainnetEnv({ ...ENV, ROTATOR_DISCORD_KEYS: 'on' });
+const setKey4096Call = (kid: string, limbs = DISCORD_LIMBS, variant = 2): Call => ({
+  contractAddress: MAINNET_REGISTRY_PIN, entrypoint: 'set_key_4096', calldata: CallData.compile([variant, byteArray.byteArrayFromString(kid), limbs]),
+});
+
+/** The mainnet registry, the key-writer account and an issuer, in memory. One issuer per test: kids share one map. */
+function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint; config?: MainnetRotatorConfig } = {}) {
+  const config = opts.config ?? CONFIG;
   const storage = new Map<string, bigint[]>(Object.entries(initial));
   const roles = new Map<string, boolean>([[KEY_WRITER_ROLE, true], [DEFAULT_ADMIN_ROLE, false], [REVOKER_ROLE, false]]);
   const chain = { classHash: JWK_REGISTRY_DEPLOYED_CLASS, publicKey: PUBLIC_KEY };
@@ -63,11 +74,11 @@ function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint } 
     callContract: async ({ entrypoint, calldata }: { contractAddress: string; entrypoint: string; calldata: string[] }) => {
       if (entrypoint === 'has_role') return [[...roles].some(([role, held]) => held && BigInt(role) === BigInt(calldata[0]!)) ? '0x1' : '0x0'];
       if (entrypoint === 'get_public_key') return ozEthPublicKeyCalldata(chain.publicKey);
-      if (entrypoint === 'get_key') {
+      if (entrypoint === 'get_key' || entrypoint === 'get_key_hash_4096') {
         const kid = byteArray.stringFromByteArray({ data: [], pending_word: calldata[calldata.length - 2]!, pending_word_len: Number(calldata[calldata.length - 1]) });
         const key = storage.get(kid);
         if (!key) throw new Error("execution failed: 'UNKNOWN_KID'");
-        return key.map((limb) => '0x' + limb.toString(16));
+        return (entrypoint === 'get_key' ? key : [modulusHash(key)]).map((limb) => '0x' + limb.toString(16));
       }
       throw new Error('unexpected call ' + entrypoint);
     },
@@ -86,7 +97,7 @@ function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint } 
       executed.push(details);
       for (const call of calls) {
         const data = call.calldata as string[];
-        storage.set(byteArray.stringFromByteArray({ data: [], pending_word: data[2]!, pending_word_len: Number(data[3]) }), data.slice(4).map(BigInt));
+        storage.set(byteArray.stringFromByteArray({ data: [], pending_word: data[2]!, pending_word_len: Number(data[3]) }), data.slice(call.entrypoint === 'set_key_4096' ? 5 : 4).map(BigInt));
       }
       return { transaction_hash: '0xabc' };
     },
@@ -95,8 +106,8 @@ function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint } 
     registryContractAddress: CONFIG.registry,
     fromBlock: CONFIG.fromBlock,
     provider,
-    registryOwner: keyWriterSubmitter({ account, provider: provider as never, config: CONFIG }),
-    mainnet: { registry: CONFIG.registry },
+    registryOwner: keyWriterSubmitter({ account, provider: provider as never, config }),
+    mainnet: { registry: config.registry, discordKeys: config.discordKeys },
   };
   const publish = (keys: unknown[]) => {
     ctx.fetchJwks = async (iss) => ({ iss, keys: keys as never, headers: new Headers({ 'cache-control': 'max-age=600' }) });
@@ -250,12 +261,13 @@ describe('Google keys on mainnet', () => {
     expect(lines.find((l) => l.event === 'registry_updated')).toMatchObject({ added: 1, replaced: 0, removed: 0 });
   });
 
-  test('a non-Google issuer is refused before anything is read', async () => {
+  test('another issuer is refused before anything is read, Discord too while it is off', async () => {
     const { ctx, sent, publish } = mainnet();
     publish([jwk('kid-1')]);
     let reads = 0;
     ctx.provider.getEvents = async () => { reads += 1; return { events: [] }; };
     await expect(syncOnce(ctx, APPLE)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
+    await expect(syncOnce(ctx, DISCORD_ISS)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
     expect(reads).toBe(0);
     expect(sent).toHaveLength(0);
   });
@@ -346,6 +358,101 @@ describe('Google keys on mainnet', () => {
   });
 });
 
+describe("Discord's keys, with ROTATOR_DISCORD_KEYS=on", () => {
+  const discord = (initial: Record<string, bigint[]> = {}, fee?: bigint) => mainnet(initial, { fee, config: DISCORD_CONFIG });
+
+  test('off unless the setting is exactly `on`; any other value is refused', () => {
+    expect(CONFIG.discordKeys).toBe(false);
+    expect(parseMainnetEnv({ ...ENV, ROTATOR_DISCORD_KEYS: '' }).discordKeys).toBe(false);
+    expect(DISCORD_CONFIG.discordKeys).toBe(true);
+    for (const value of ['ON', 'true', 'off', ' on']) expect(() => parseMainnetEnv({ ...ENV, ROTATOR_DISCORD_KEYS: value })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_DISCORD_KEYS');
+  });
+
+  test('a new kid produces exactly one set_key_4096 call, and the next sync sends nothing', async () => {
+    const { ctx, sent, publish } = discord();
+    publish([jwk('kid-1', n4096(DISCORD_N))]);
+    await syncOnce(ctx, DISCORD_ISS);
+    await syncOnce(ctx, DISCORD_ISS);
+    expect(sent).toEqual([[setKey4096Call('kid-1')]]);
+  });
+
+  test('Google still goes through set_key, and Apple stays refused', async () => {
+    const { ctx, sent, publish } = discord();
+    publish([jwk('kid-1')]);
+    await syncOnce(ctx, GOOGLE);
+    expect(sent).toEqual([[setKeyCall('kid-1')]]);
+    await expect(syncOnce(ctx, APPLE)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
+  });
+
+  test('a key the contract cannot use is logged and left out; the good one still goes', async () => {
+    const { ctx, sent, publish } = discord();
+    const n = n4096(DISCORD_N);
+    publish([
+      jwk('rsa-2048'), jwk('even', n4096(DISCORD_N - 1n)), jwk('top-bit', n4096(DISCORD_N ^ (1n << 4095n))), jwk('padded', n + '='),
+      jwk('alg', n, { alg: 'RS512' }), jwk('exp', n, { e: 'AQAC' }), jwk('has space', n), jwk('dup', n), jwk('dup', n), jwk('good', n),
+    ]);
+    const lines = await logged(() => syncOnce(ctx, DISCORD_ISS));
+    expect(sent).toEqual([[setKey4096Call('good')]]);
+    const reasons = Object.fromEntries(lines.filter((l) => l.event === 'issuer_key_ineligible').map((l) => [l.kid, l.reason]));
+    expect(reasons).toEqual({ 'rsa-2048': 'modulus', even: 'modulus', 'top-bit': 'modulus', padded: 'modulus', alg: 'not_rs256_sig', exp: 'exponent', 'has space': 'kid', dup: 'duplicate_kid' });
+  });
+
+  test('a kid held with different material is not overwritten', async () => {
+    const { ctx, sent, publish } = discord({ 'kid-1': limbs4096(DISCORD_N - 2n) });
+    publish([jwk('kid-1', n4096(DISCORD_N))]);
+    const lines = await logged(() => syncOnce(ctx, DISCORD_ISS));
+    expect(sent).toHaveLength(0);
+    expect(lines.find((l) => l.event === 'key_material_changed_not_replaced')).toMatchObject({ level: 'error', iss: DISCORD_ISS, kid: 'kid-1' });
+  });
+
+  test('a registry class without the 4096-bit store fails the sync and nothing is sent', async () => {
+    const { ctx, sent, publish, provider } = discord();
+    provider.callContract = async () => { throw new Error('Requested entry point does not exist in the contract'); };
+    publish([jwk('kid-1', n4096(DISCORD_N))]);
+    await expect(syncOnce(ctx, DISCORD_ISS)).rejects.toThrow();
+    expect(sent).toHaveLength(0);
+  });
+
+  test('the fee cap holds', async () => {
+    const { ctx, sent, publish } = discord({}, 4n * STRK);
+    publish([jwk('kid-1', n4096(DISCORD_N))]);
+    await logged(async () => { await expect(syncOnce(ctx, DISCORD_ISS)).rejects.toThrow('ROTATOR_FEE_ABOVE_CAP'); });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('the guard takes set_key_4096 for Discord only, and only when it is on', () => {
+    const R = MAINNET_REGISTRY_PIN, good = setKey4096Call('kid-1');
+    expect(() => assertKeyWriterCalls([good, setKeyCall('kid-2')], R, true)).not.toThrow();
+    const data = good.calldata as string[];
+    const refused: Call[] = [
+      setKey4096Call('kid-1', DISCORD_LIMBS, 0), // Google under the Discord entrypoint
+      setKey4096Call('kid-1', DISCORD_LIMBS, 1),
+      { ...good, entrypoint: 'set_key' },
+      setKeyCall('kid-1', LIMBS, 2), // Discord under Google's entrypoint
+      setKey4096Call('kid-1', LIMBS), // 24 limbs
+      setKey4096Call('kid-1', [...DISCORD_LIMBS, 0n]),
+      setKey4096Call('kid-1', limbs4096(DISCORD_N - 1n)), // even
+      setKey4096Call('kid-1', limbs4096(DISCORD_N ^ (1n << 4095n))), // 4095 bits
+      { ...good, calldata: data.slice(0, -1) },
+      { ...good, calldata: [...data, '0x0'] },
+      { ...good, contractAddress: '0x1234' },
+      { contractAddress: R, entrypoint: 'remove_key', calldata: CallData.compile([2, byteArray.byteArrayFromString('kid-1')]) },
+    ];
+    for (const call of refused) expect(() => assertKeyWriterCalls([call], R, true)).toThrow('ROTATOR_CALL_FORBIDDEN');
+    expect(() => assertKeyWriterCalls([good], R)).toThrow('ROTATOR_CALL_FORBIDDEN');
+  });
+
+  test('the signer from startup signs a Discord key only when it is on', async () => {
+    const { provider } = mainnet();
+    const bounds = { l1_gas: { max_amount: 0n, max_price_per_unit: 0n }, l2_gas: { max_amount: 1_000_000n, max_price_per_unit: 1n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 0n } };
+    const details = { resourceBounds: bounds, tip: 0n, chainId: SN_MAIN_CHAIN_ID, version: '0x3', nonce: 0, walletAddress: ACCOUNT, cairoVersion: '1', paymasterData: [], accountDeploymentData: [], nonceDataAvailabilityMode: 'L1', feeDataAvailabilityMode: 'L1' } as never;
+    const start = (env: Record<string, string>) => mainnetStartup({ env, provider: provider as never, kms: fakeKms(), retryMs: 0 });
+    // The fake KMS refuses to sign, so reaching it means the guard let the call through.
+    await expect((await start({ ...ENV, ROTATOR_DISCORD_KEYS: 'on' })).signer.signTransaction([setKey4096Call('kid-1')], details)).rejects.toThrow('not in these tests');
+    await expect((await start(ENV)).signer.signTransaction([setKey4096Call('kid-1')], details)).rejects.toThrow('ROTATOR_CALL_FORBIDDEN');
+  });
+});
+
 describe('the call guard', () => {
   const R = MAINNET_REGISTRY_PIN;
   test('accepts set_key(Google, kid, odd 2048-bit modulus) on the pinned registry', () => {
@@ -405,7 +512,13 @@ describe('the strict JWKS fetch', () => {
     expect(seen).toEqual([{ url: CERTS, redirect: 'error' }]);
   });
 
-  test('only Google', async () => {
+  test('fetches Discord from exactly its own URL', async () => {
+    const seen: string[] = [];
+    await fetchJwksStrict(DISCORD_ISS, async (url: string) => { seen.push(url); return new Response(body); });
+    expect(seen).toEqual([DISCORD_CERTS]);
+  });
+
+  test('no other issuer', async () => {
     await expect(fetchJwksStrict(APPLE, async () => new Response(body))).rejects.toThrow('WRONG_ISSUER');
   });
 

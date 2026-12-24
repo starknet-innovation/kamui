@@ -65,8 +65,9 @@ export type IneligibleKey = { kid: string; reason: 'not_rs256_sig' | 'exponent' 
  * - `n` canonical unpadded base64url of exactly 256 bytes, its top bit set (2048 bits) and odd;
  * - a kid of 1..256 printable ASCII bytes without spaces;
  * - a kid published more than once is refused altogether, whatever its copies say.
+ * For Discord the modulus is 4096 bits instead (`discordModulus`), with the same other checks.
  */
-export function strictEligibleKeys(keys: Jwk[]): { eligible: Map<string, bigint[]>; ineligible: IneligibleKey[] } {
+export function strictEligibleKeys(keys: Jwk[], iss?: string): { eligible: Map<string, bigint[]>; ineligible: IneligibleKey[] } {
   const eligible = new Map<string, bigint[]>();
   const ineligible: IneligibleKey[] = [];
   const count = new Map<string, number>();
@@ -78,12 +79,24 @@ export function strictEligibleKeys(keys: Jwk[]): { eligible: Map<string, bigint[
     if (count.get(kid) !== 1) { reject('duplicate_kid'); continue; }
     if (k.kty !== 'RSA' || k.alg !== 'RS256' || k.use !== 'sig') { reject('not_rs256_sig'); continue; }
     if (k.e !== 'AQAB') { reject('exponent'); continue; }
-    if (typeof k.n !== 'string' || !/^[A-Za-z0-9_-]+$/.test(k.n)) { reject('modulus'); continue; }
-    const bytes = Buffer.from(k.n, 'base64url');
-    if (bytes.toString('base64url') !== k.n || bytes.length !== 256 || (bytes[0]! & 0x80) === 0 || (bytes[255]! & 1) === 0) { reject('modulus'); continue; }
-    eligible.set(kid, modulusLimbs(k.n));
+    const limbs = iss === DISCORD_ISS ? strictLimbs4096(k) : strictLimbs2048(k.n);
+    if (!limbs) { reject('modulus'); continue; }
+    eligible.set(kid, limbs);
   }
   return { eligible, ineligible };
+}
+
+function strictLimbs4096(key: Jwk): bigint[] | null {
+  const n = discordModulus(key);
+  return n === null ? null : limbs4096(n);
+}
+
+/** Limbs of an odd modulus of exactly 2048 bits in canonical unpadded base64url, or null. */
+function strictLimbs2048(n: unknown): bigint[] | null {
+  if (typeof n !== 'string' || !/^[A-Za-z0-9_-]+$/.test(n)) return null;
+  const bytes = Buffer.from(n, 'base64url');
+  const valid = bytes.toString('base64url') === n && bytes.length === 256 && (bytes[0]! & 0x80) !== 0 && (bytes[255]! & 1) === 1;
+  return valid ? modulusLimbs(n) : null;
 }
 
 /** Consecutive Cairo ByteArrays as they appear in event data: [len, ...words, pending_word, pending_word_len]... */

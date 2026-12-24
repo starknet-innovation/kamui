@@ -43,18 +43,18 @@ function keySet(body: unknown): Jwk[] {
   return keys as Jwk[];
 }
 
-/** Google's key set is about 2 KiB; anything near this size is not one. */
+/** Google's and Discord's key sets are about 2 KiB; anything near this size is not one. */
 export const JWKS_STRICT_MAX_BYTES = 64 * 1024;
 
 /**
- * Kamui: the mainnet rotator's fetch. Google only, from exactly its certs URL, with
+ * Kamui: the mainnet rotator's fetch. Google or Discord, from exactly the issuer's certs URL, with
  * `redirect: 'error'` (a redirect, or any 3xx that reaches us, is refused), a body capped at
  * `maxBytes` while it streams (a larger Content-Length is refused before reading), and the same
  * deadline as `fetchJwks`. Errors are fixed codes (`JWKS_*`) and never quote the response.
  */
 export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeoutMs = JWKS_TIMEOUT_MS, maxBytes = JWKS_STRICT_MAX_BYTES } = {}): Promise<IssuerJwks> {
-  const google = ISSUERS[0];
-  if (iss !== google.iss) throw new Error('WRONG_ISSUER');
+  const issuer = ISSUERS.find((i) => i.iss === iss);
+  if (!issuer || (iss !== ISSUERS[0].iss && iss !== DISCORD_ISS)) throw new Error('WRONG_ISSUER');
   // One deadline for the request and the whole body: a server that sends headers and then stalls
   // must not hang the rotator. On expiry the request is aborted (which errors a real body stream)
   // and the race rejects even if `send` ignores the signal.
@@ -65,9 +65,9 @@ export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeou
   });
   const work = async (): Promise<IssuerJwks> => {
     let res: Response;
-    try { res = await send(google.certs, { redirect: 'error', headers: { accept: 'application/json' }, signal: controller.signal }); }
+    try { res = await send(issuer.certs, { redirect: 'error', headers: { accept: 'application/json' }, signal: controller.signal }); }
     catch { throw new Error('JWKS_FETCH_FAILED'); }
-    if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== google.certs)) throw new Error('JWKS_REDIRECT_REFUSED');
+    if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && res.url !== issuer.certs)) throw new Error('JWKS_REDIRECT_REFUSED');
     if (!res.ok) throw new Error('JWKS_FETCH_FAILED');
     let body: unknown;
     try { body = await readLimitedJson(res, maxBytes); }
