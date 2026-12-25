@@ -157,7 +157,7 @@ jobs:
       - name: Browser tests for the prover with threads
         if: matrix.shard == 1
         env:
-          KEYCHAIN_PROVER: v2.1.0
+          KEYCHAIN_PROVER: v2.2.0
         run: bun run test --project=chrome threads.spec.ts popup.spec.ts measure.spec.ts
 
       # On its own server: the others do not offer Discord.

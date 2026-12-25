@@ -22,6 +22,11 @@ export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: WasmPin
     wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' },
     threads: { bytes: 65270888, sha256: '3898072c1e8adc1c53cb7be7758dff8f018737b1de8c9d775f4bd3f776eb67cb' },
   },
+  'v2.2.0': {
+    header: V2_HEADER_9EC459A7,
+    wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' },
+    threads: { bytes: 71082880, sha256: '39a33efb08377d4466d70b0bfdd214179b5699334ecc744dd3cd2b27e3a9af76' },
+  },
 };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.

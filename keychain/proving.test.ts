@@ -129,43 +129,43 @@ describe('which module a browser proves with', () => {
   const phone = { userAgentData: { mobile: true, platform: 'Android' }, deviceMemory: 8 };
 
   test('threads need a release that has them, an isolated page and Chromium', () => {
-    const { wasm, threads } = PROVER_PROFILES['v2.1.0'];
+    const { wasm, threads } = PROVER_PROFILES['v2.2.0'];
     browser(desktop);
-    expect(pinnedBuild('v2.1.0')).toEqual({ build: 'threads', expectedWasm: threads! });
+    expect(pinnedBuild('v2.2.0')).toEqual({ build: 'threads', expectedWasm: threads! });
     for (const name of ['v1.1.2', 'v2.0.0', 'v2.0.1'] as const) {
       expect(pinnedBuild(name)).toEqual({ build: 'standard', expectedWasm: PROVER_PROFILES[name].wasm });
     }
     browser(desktop, { isolated: false });
-    expect(pinnedBuild('v2.1.0')).toEqual({ build: 'standard', expectedWasm: wasm });
+    expect(pinnedBuild('v2.2.0')).toEqual({ build: 'standard', expectedWasm: wasm });
     browser({});
-    expect(pinnedBuild('v2.1.0')).toEqual({ build: 'standard', expectedWasm: wasm });
+    expect(pinnedBuild('v2.2.0')).toEqual({ build: 'standard', expectedWasm: wasm });
   });
 
   test('a phone needs threads and 8 GB; without threads the rules are the ones of every release', () => {
     browser(phone, { memory64: false });
-    expect(provingSupported('v2.1.0')).toBe(true);
+    expect(provingSupported('v2.2.0')).toBe(true);
     expect(provingSupported('v2.0.1')).toBe(false);
     browser(phone);
     expect(provingSupported('v2.0.1')).toBe(false);
     for (const deviceMemory of [4, undefined]) {
       browser({ ...phone, deviceMemory });
-      expect(provingSupported('v2.1.0')).toBe(false);
+      expect(provingSupported('v2.2.0')).toBe(false);
       browser({ userAgentData: { mobile: false, platform: 'Android' }, deviceMemory });
-      expect(provingSupported('v2.1.0')).toBe(false);
+      expect(provingSupported('v2.2.0')).toBe(false);
     }
     browser(phone, { isolated: false });
-    expect(provingSupported('v2.1.0')).toBe(false);
+    expect(provingSupported('v2.2.0')).toBe(false);
     // Safari, on a phone or a computer: no client hints, no memory64.
     browser({}, { memory64: false });
-    expect(provingSupported('v2.1.0')).toBe(false);
+    expect(provingSupported('v2.2.0')).toBe(false);
     browser(desktop, { isolated: false });
-    expect(provingSupported('v2.1.0')).toBe(true);
+    expect(provingSupported('v2.2.0')).toBe(true);
     browser(desktop, { isolated: false, memory64: false });
-    expect(provingSupported('v2.1.0')).toBe(false);
+    expect(provingSupported('v2.2.0')).toBe(false);
   });
 
   test('only a release with threads isolates the page', () => {
     for (const name of ['v1.1.2', 'v2.0.0', 'v2.0.1'] as const) expect(isolationHeaders(name)).toEqual({});
-    expect(isolationHeaders('v2.1.0')).toEqual({ 'document-isolation-policy': 'isolate-and-require-corp' });
+    for (const name of ['v2.1.0', 'v2.2.0'] as const) expect(isolationHeaders(name)).toEqual({ 'document-isolation-policy': 'isolate-and-require-corp' });
   });
 });

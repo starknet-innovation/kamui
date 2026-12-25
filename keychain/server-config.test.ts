@@ -113,7 +113,7 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
 }, 10_000);
 
 // The page, its Workers and everything a Worker loads: one response without the header and threads fail.
-test.each([['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: Document-Isolation-Policy on every response is %s', async (prover, policy) => {
+test.each([['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: Document-Isolation-Policy on every response is %s', async (prover, policy) => {
   const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
   const port = reservation.port!;
   reservation.stop(true);
