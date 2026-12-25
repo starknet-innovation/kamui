@@ -16,9 +16,11 @@ const base = (iss: string, aud: string): [string, string][] => [
   ['email_verified', 'true'],
 ];
 const G = base('https://accounts.google.com', '"app"'),
-  D = base('https://discord.com', '["app"]');
+  D = base('https://discord.com', '["app"]'),
+  // As Facebook writes it.
+  F = base('https://www.facebook.com', '"app"').map(([k, v]): [string, string] => [k, v.replaceAll('/', '\\/')]);
 const write = (f: [string, string][]) => `{${f.map(([k, v]) => `"${k}":${v}`).join(',')}}`;
-const accepted = new Set<string>([write(G), write(D), write([...G].reverse()), write([...D].reverse())]);
+const accepted = new Set<string>([write(G), write(D), write([...G].reverse()), write([...D].reverse()), write(F), write([...F].reverse())]);
 const cases = new Set<string>(accepted);
 const values = [
   '""',
@@ -49,7 +51,7 @@ const values = [
   '"1"',
   '"\\\\"',
 ];
-for (const from of [G, D])
+for (const from of [G, D, F])
   for (let i = 0; i < from.length; i++) {
     const [name] = from[i]!;
     for (const v of values) {
@@ -70,7 +72,7 @@ for (const from of [G, D])
     ])
       cases.add(write(from.map((f, j) => (j === i ? [other, f[1]] : f))));
   }
-for (const from of [G, D]) {
+for (const from of [G, D, F]) {
   const s = write(from);
   for (const x of [
     s.replaceAll(':', ': '),

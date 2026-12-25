@@ -46,7 +46,6 @@ fn bytes(from: Array<u8>) -> ByteArray {
 fn an_escape_in_any_claim_the_contract_reads_is_refused() {
     let at = parser();
     let bad: Array<ByteArray> = array![
-        claims("https:\\/\\/discord.com", "1", "2", "0x3", ""),
         claims("https:\\u002f\\u002fdiscord.com", "1", "2", "0x3", ""),
         claims("https://discord.com\\\\", "1", "2", "0x3", ""),
         claims("https://discord.com\\", "1", "2", "0x3", ""), // escapes the closing quote
@@ -61,6 +60,23 @@ fn an_escape_in_any_claim_the_contract_reads_is_refused() {
     }
     // The text ends inside the escape.
     assert_eq!(result(at, "{\"iss\":\"https:\\"), 'BAD_PAYLOAD');
+}
+
+/// JSON gives both spellings one meaning, and Facebook uses the escaped one.
+#[test]
+fn an_escaped_slash_in_iss_reads_as_a_slash_and_nothing_else_does() {
+    let at = parser();
+    assert_eq!(result(at, claims("https:\\/\\/discord.com", "1", "2", "0x3", "")), DISCORD);
+    assert_eq!(result(at, claims("https:\\//discord.com", "1", "2", "0x3", "")), DISCORD);
+    let twice = claims(iss(), "1", "2", "0x3", ",\"iss\":\"https:\\/\\/discord.com\"");
+    let bad: Array<ByteArray> = array![
+        twice, claims("https:\\\\/discord.com", "1", "2", "0x3", ""),
+        claims("https:\\/\\/discord.com\\\"", "1", "2", "0x3", ""),
+        claims("https:\\n//discord.com", "1", "2", "0x3", ""),
+    ];
+    for json in bad {
+        assert_eq!(result(at, json), 'BAD_PAYLOAD');
+    }
 }
 
 #[test]

@@ -48,7 +48,7 @@ pub fn extract_payload(json: ByteArray) -> JwtPayload {
         }
         if byte(s, i) == '"' {
             i += 1;
-            let value = read_string(s, ref i, wanted);
+            let value = read_string(s, ref i, wanted, key == 'iss');
             if key == 'iss' {
                 assert(iss.is_none(), 'BAD_PAYLOAD');
                 iss = Some(value);
@@ -111,7 +111,10 @@ pub fn extract_payload(json: ByteArray) -> JwtPayload {
     }
 }
 
-fn read_string(s: Span<u8>, ref i: usize, collect: bool) -> ByteArray {
+/// Kamui: Facebook writes its `iss` with escaped slashes, `https:\/\/www.facebook.com`. JSON gives
+/// `\/` and `/` the same meaning, so with `slash` the first is read as the second. Every other
+/// escape in a claim the contract reads is refused.
+fn read_string(s: Span<u8>, ref i: usize, collect: bool, slash: bool) -> ByteArray {
     let mut out: ByteArray = Default::default();
     loop {
         let b = byte(s, i);
@@ -120,7 +123,10 @@ fn read_string(s: Span<u8>, ref i: usize, collect: bool) -> ByteArray {
             break;
         }
         if b == '\\' {
-            assert(!collect, 'BAD_PAYLOAD');
+            if collect {
+                assert(slash && byte(s, i) == '/', 'BAD_PAYLOAD');
+                out.append_byte('/');
+            }
             // Skip the escaped byte. A `\uXXXX` escape leaves four plain hex bytes behind it,
             // which read as ordinary characters.
             i += 1;

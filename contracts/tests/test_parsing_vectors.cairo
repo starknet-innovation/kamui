@@ -1,4 +1,4 @@
-//! Written by scripts/parsing-vectors.ts, 1198 payloads. Do not edit by hand.
+//! Written by scripts/parsing-vectors.ts, 1768 payloads. Do not edit by hand.
 //! `sdk` is 0 where the SDK refuses the payload.
 use starknet::ContractAddress;
 use super::test_aud::{IParseSafeDispatcher, IParseSafeDispatcherTrait, parser};
@@ -37,6 +37,18 @@ fn contract_and_sdk_read_the_same_identity_0() {
         at,
         "{\"email_verified\":true,\"at_hash\":\"x\",\"nonce\":\"0x1\",\"exp\":2,\"iat\":1,\"sub\":\"1234567890123456789\",\"aud\":[\"app\"],\"iss\":\"https://discord.com\"}",
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
+        true,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        true,
+    );
+    check(
+        at,
+        "{\"email_verified\":true,\"at_hash\":\"x\",\"nonce\":\"0x1\",\"exp\":2,\"iat\":1,\"sub\":\"1234567890123456789\",\"aud\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
         true,
     );
     check(
@@ -243,6 +255,11 @@ fn contract_and_sdk_read_the_same_identity_0() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_1() {
+    let at = parser();
     check(
         at,
         "{\"iss\":1.5,\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -255,11 +272,6 @@ fn contract_and_sdk_read_the_same_identity_0() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_1() {
-    let at = parser();
     check(
         at,
         "{\"iss\":1e3,\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -488,6 +500,11 @@ fn contract_and_sdk_read_the_same_identity_1() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_2() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"0X1\"}",
@@ -500,11 +517,6 @@ fn contract_and_sdk_read_the_same_identity_1() {
         0x307e6e75bc5c0131d536107281bdf9f9313370073daa948ae46d805059d518,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_2() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"1\",\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -733,6 +745,11 @@ fn contract_and_sdk_read_the_same_identity_2() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_3() {
+    let at = parser();
     check(
         at,
         "{\"aud\":1,\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -745,11 +762,6 @@ fn contract_and_sdk_read_the_same_identity_2() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_3() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":-1,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -978,6 +990,11 @@ fn contract_and_sdk_read_the_same_identity_3() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_4() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"a}b\"}",
@@ -990,11 +1007,6 @@ fn contract_and_sdk_read_the_same_identity_3() {
         0x5bea5a03c8aeb7bd4ac2095996e412231740da89454fccd39e498a5e0512d9,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_4() {
-    let at = parser();
     check(
         at,
         "{\"aud\":\"0x01\",\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -1223,6 +1235,11 @@ fn contract_and_sdk_read_the_same_identity_4() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_5() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":[[\"app\"]],\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -1235,11 +1252,6 @@ fn contract_and_sdk_read_the_same_identity_4() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_5() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":[[\"app\"]]}",
@@ -1468,6 +1480,11 @@ fn contract_and_sdk_read_the_same_identity_5() {
         0x25febe27c338a68d4fa5ec44c40e2156a400f997673006d2e2381cc09dd73a1,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_6() {
+    let at = parser();
     check(
         at,
         "{\"sub\":\"a,b\",\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -1480,11 +1497,6 @@ fn contract_and_sdk_read_the_same_identity_5() {
         0x25febe27c338a68d4fa5ec44c40e2156a400f997673006d2e2381cc09dd73a1,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_6() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"a:b\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -1713,6 +1725,11 @@ fn contract_and_sdk_read_the_same_identity_6() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_7() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":[\"app\",\"other\"]}",
@@ -1725,11 +1742,6 @@ fn contract_and_sdk_read_the_same_identity_6() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_7() {
-    let at = parser();
     check(
         at,
         "{\"iat\":[\"app\",],\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -1958,6 +1970,11 @@ fn contract_and_sdk_read_the_same_identity_7() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_8() {
+    let at = parser();
     check(
         at,
         "{\"iat\":\"ap\\/p\",\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -1970,11 +1987,6 @@ fn contract_and_sdk_read_the_same_identity_7() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_8() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\" app\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -2203,6 +2215,11 @@ fn contract_and_sdk_read_the_same_identity_8() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_9() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"other\"}",
@@ -2215,11 +2232,6 @@ fn contract_and_sdk_read_the_same_identity_8() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_9() {
-    let at = parser();
     check(
         at,
         "{\"exp\":[\"app\"],\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -2448,6 +2460,11 @@ fn contract_and_sdk_read_the_same_identity_9() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_10() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"a\\\"b\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -2460,11 +2477,6 @@ fn contract_and_sdk_read_the_same_identity_9() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_10() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"a\\\"b\"}",
@@ -2693,6 +2705,11 @@ fn contract_and_sdk_read_the_same_identity_10() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_11() {
+    let at = parser();
     check(
         at,
         "{\"nonce\":\"\",\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -2705,11 +2722,6 @@ fn contract_and_sdk_read_the_same_identity_10() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_11() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"app\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -2938,6 +2950,11 @@ fn contract_and_sdk_read_the_same_identity_11() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_12() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":01}",
@@ -2950,11 +2967,6 @@ fn contract_and_sdk_read_the_same_identity_11() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_12() {
-    let at = parser();
     check(
         at,
         "{\"nonce\":null,\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -3183,6 +3195,11 @@ fn contract_and_sdk_read_the_same_identity_12() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_13() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"at_hash\":\"x\",\"email_verified\":true}",
@@ -3195,11 +3212,6 @@ fn contract_and_sdk_read_the_same_identity_12() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_13() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\" nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -3428,6 +3440,11 @@ fn contract_and_sdk_read_the_same_identity_13() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_14() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"app\"}",
@@ -3440,11 +3457,6 @@ fn contract_and_sdk_read_the_same_identity_13() {
         0x5ce9de87e4517d241c796941b8c9eaac5785a66dd01d9b560193ccf620ccf22,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_14() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://accounts.google.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":[\"app\"]}",
@@ -3673,6 +3685,11 @@ fn contract_and_sdk_read_the_same_identity_14() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_15() {
+    let at = parser();
     check(
         at,
         "{\"iss\":[\"app\"],\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -3685,11 +3702,6 @@ fn contract_and_sdk_read_the_same_identity_14() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_15() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":[\"app\"]}",
@@ -3918,6 +3930,11 @@ fn contract_and_sdk_read_the_same_identity_15() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_16() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"a\\\"b\",\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -3930,11 +3947,6 @@ fn contract_and_sdk_read_the_same_identity_15() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_16() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"\\u0061pp\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4163,6 +4175,11 @@ fn contract_and_sdk_read_the_same_identity_16() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_17() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"\"}",
@@ -4175,11 +4192,6 @@ fn contract_and_sdk_read_the_same_identity_16() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_17() {
-    let at = parser();
     check(
         at,
         "{\"aud\":\"app\",\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4408,6 +4420,11 @@ fn contract_and_sdk_read_the_same_identity_17() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_18() {
+    let at = parser();
     check(
         at,
         "{\"aud\":null,\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4420,11 +4437,6 @@ fn contract_and_sdk_read_the_same_identity_17() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_18() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":true,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4653,6 +4665,11 @@ fn contract_and_sdk_read_the_same_identity_18() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_19() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\" aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4665,11 +4682,6 @@ fn contract_and_sdk_read_the_same_identity_18() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_19() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"x\\\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4898,6 +4910,11 @@ fn contract_and_sdk_read_the_same_identity_19() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_20() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":1e3,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -4910,11 +4927,6 @@ fn contract_and_sdk_read_the_same_identity_19() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_20() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":1e3}",
@@ -5143,6 +5155,11 @@ fn contract_and_sdk_read_the_same_identity_20() {
         0x150fcbcb307fec14826ad2024d9497ab1882325f080af377a897f6c58d36894,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_21() {
+    let at = parser();
     check(
         at,
         "{\"sub\":\"1\",\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -5155,11 +5172,6 @@ fn contract_and_sdk_read_the_same_identity_20() {
         0x150fcbcb307fec14826ad2024d9497ab1882325f080af377a897f6c58d36894,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_21() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"\\\\\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -5388,6 +5400,11 @@ fn contract_and_sdk_read_the_same_identity_21() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_22() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":-1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -5400,11 +5417,6 @@ fn contract_and_sdk_read_the_same_identity_21() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_22() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":-1}",
@@ -5633,6 +5645,11 @@ fn contract_and_sdk_read_the_same_identity_22() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_23() {
+    let at = parser();
     check(
         at,
         "{\"iat\":\"0x01\",\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -5645,11 +5662,6 @@ fn contract_and_sdk_read_the_same_identity_22() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_23() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":\"0X1\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -5878,6 +5890,11 @@ fn contract_and_sdk_read_the_same_identity_23() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_24() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":[[\"app\"]]}",
@@ -5890,11 +5907,6 @@ fn contract_and_sdk_read_the_same_identity_23() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_24() {
-    let at = parser();
     check(
         at,
         "{\"exp\":{\"a\":\"b\"},\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -6123,6 +6135,11 @@ fn contract_and_sdk_read_the_same_identity_24() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_25() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"a:b\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -6135,11 +6152,6 @@ fn contract_and_sdk_read_the_same_identity_24() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_25() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"a:b\"}",
@@ -6368,6 +6380,11 @@ fn contract_and_sdk_read_the_same_identity_25() {
         0x0,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_26() {
+    let at = parser();
     check(
         at,
         "{\"nonce\":[\"app\",],\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -6380,11 +6397,6 @@ fn contract_and_sdk_read_the_same_identity_25() {
         0x0,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_26() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":[],\"at_hash\":\"x\",\"email_verified\":true}",
@@ -6613,6 +6625,11 @@ fn contract_and_sdk_read_the_same_identity_26() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_27() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"ap\\/p\"}",
@@ -6625,11 +6642,6 @@ fn contract_and_sdk_read_the_same_identity_26() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_27() {
-    let at = parser();
     check(
         at,
         "{\"nonce\":\" app\",\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
@@ -6858,6 +6870,11 @@ fn contract_and_sdk_read_the_same_identity_27() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_28() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":1,\"email_verified\":true}",
@@ -6870,11 +6887,6 @@ fn contract_and_sdk_read_the_same_identity_27() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_28() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":1.5,\"email_verified\":true}",
@@ -7103,6 +7115,11 @@ fn contract_and_sdk_read_the_same_identity_28() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_29() {
+    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"\\u0061pp\"}",
@@ -7115,11 +7132,6 @@ fn contract_and_sdk_read_the_same_identity_28() {
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
         false,
     );
-}
-
-#[test]
-fn contract_and_sdk_read_the_same_identity_29() {
-    let at = parser();
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\" app\"}",
@@ -7202,6 +7214,3418 @@ fn contract_and_sdk_read_the_same_identity_29() {
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"\\u0065mail_verified\":true}",
         0x5ffc43b29d55d5430d80af30f910a09a6c5de5906b9cb6338e26d74811ee513,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"app\"}",
+        0x155e3503e511c63632b7e83a4fb3ed13f006e742bbd0918cd3b73131e844a79,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"other\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"other\"}",
+        0x5661f1ca0203c3d7c88f6992a00c06151e0c6b494850ae9053f5726cb7fa6aa,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":[\"app\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":[\"app\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":[\"app\",\"other\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":[\"app\",\"other\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":[\"app\",],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":[],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":[]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":[[\"app\"]],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":[[\"app\"]]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":{\"a\":\"b\"},\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":{\"a\":\"b\"}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":-1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":-1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":1.5,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":1.5}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_30() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":1e3,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":1e3}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":01,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":null,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":null}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":true,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"a\\\"b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"a\\\"b\"}",
+        0x788575492725f1d3b0a644f20f6e9ed3681a669c0e4cb10f53d3b4cd35362,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"\\u0061pp\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"\\u0061pp\"}",
+        0x155e3503e511c63632b7e83a4fb3ed13f006e742bbd0918cd3b73131e844a79,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"ap\\/p\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"ap\\/p\"}",
+        0x577798fa2531c9c0cab02c1d74868d4ce85b403c97d00aba510c52b6b8f3669,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\" app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\" app\"}",
+        0x7328a21287f9845d867fb89065e3d2cbfa64383260644b3b7481c251a226d0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"a,b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"a,b\"}",
+        0x19229a20bbd85b3ab1769f0a10c1d6f3925aef918120ae3bbcd8632778daed1,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"a:b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"a:b\"}",
+        0x7e405f4e48af1197447090ed42c6310da493329323855ae9eb1eb9a30defc35,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"a}b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"a}b\"}",
+        0x57fd06b088ef33f792d16fe31cb648628d4a4051202f80586cee429b4915d00,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"0x01\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"0x01\"}",
+        0x207c408fcfb86391dd5b5412e6a0b7f21572f69fc28f6d1023456c28cbf0e5d,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"0X1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"0X1\"}",
+        0x629e647279509def3a87dfaf6cb87b071c1f37d031e7b962ecf7045bcef1bac,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"1\"}",
+        0x307e6e75bc5c0131d536107281bdf9f9313370073daa948ae46d805059d518,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"\\\\\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iss\":\"\\\\\"}",
+        0x184b93d81fa2a7c949b340c919b2c9b6b908b707e6d8dca48c6209bb55fcac1,
+        false,
+    );
+    check(
+        at,
+        "{\"ISS\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\" iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss \":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"x\\\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"\\u0069ss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"app\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_31() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"other\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x5c8b81f24204005ec4126d6ef1b41d653dc640c75c7b376be3417bb9a42b804,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"other\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"other\"}",
+        0x5c8b81f24204005ec4126d6ef1b41d653dc640c75c7b376be3417bb9a42b804,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":[\"app\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":[\"app\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":[\"app\",\"other\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":[\"app\",\"other\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":[\"app\",\"other\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":[\"app\",],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":[\"app\",],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":[],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":[],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":[]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":[[\"app\"]],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":[[\"app\"]],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":[[\"app\"]]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":{\"a\":\"b\"},\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":{\"a\":\"b\"},\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":{\"a\":\"b\"}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":1,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":-1,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":-1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":-1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":1.5,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":1.5,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":1.5}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":1e3,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":1e3,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":1e3}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":01,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":01,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":null,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":null,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":null}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":true,\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_32() {
+    let at = parser();
+    check(
+        at,
+        "{\"aud\":true,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"a\\\"b\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x2ae8e2be146d3483a2b80ebcd5a8a31d2a1e0e89fb2a775efbe73a0047395c4,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"a\\\"b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"a\\\"b\"}",
+        0x2ae8e2be146d3483a2b80ebcd5a8a31d2a1e0e89fb2a775efbe73a0047395c4,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"\\u0061pp\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"\\u0061pp\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"\\u0061pp\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"ap\\/p\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x2d7236fcf07de2a43b48727cedf24427326a78ce99254907f194da329bfeea9,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"ap\\/p\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"ap\\/p\"}",
+        0x2d7236fcf07de2a43b48727cedf24427326a78ce99254907f194da329bfeea9,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\" app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x7f5be89cac12a4e96c533f6e9a6d2d4c546b6fcc94a61a54e2a38f18a3c5413,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\" app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\" app\"}",
+        0x7f5be89cac12a4e96c533f6e9a6d2d4c546b6fcc94a61a54e2a38f18a3c5413,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"a,b\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x7e9b6b754960b7d511ca042d0a3e740f08eff9848a2c5814e4a6922b4f8d52c,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"a,b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"a,b\"}",
+        0x7e9b6b754960b7d511ca042d0a3e740f08eff9848a2c5814e4a6922b4f8d52c,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"a:b\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x1614ff638e0e84b667be67486311feca9c610f9a04356aa74ba055c8d62a2dc,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"a:b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"a:b\"}",
+        0x1614ff638e0e84b667be67486311feca9c610f9a04356aa74ba055c8d62a2dc,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"a}b\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x7c47c51ef93e972b33a883f250455956dd5903ff4292c79f77a19d7860f44,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"a}b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"a}b\"}",
+        0x7c47c51ef93e972b33a883f250455956dd5903ff4292c79f77a19d7860f44,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"0x01\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x6f346535de17ca3941a483b298e2c90b036439c4f90814a3cc5fa079cd056d5,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"0x01\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"0x01\"}",
+        0x6f346535de17ca3941a483b298e2c90b036439c4f90814a3cc5fa079cd056d5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"0X1\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x8fa66ced567b1e964c59f5a6c8f66bf54df14f5cfe053afadad6b028dc7e3f,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"0X1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"0X1\"}",
+        0x8fa66ced567b1e964c59f5a6c8f66bf54df14f5cfe053afadad6b028dc7e3f,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"1\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x5aee54c922b90ceef08a4042bed565313005ccc51bd645dd844f17d7ba828f4,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"1\"}",
+        0x5aee54c922b90ceef08a4042bed565313005ccc51bd645dd844f17d7ba828f4,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"\\\\\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x2849b14a01f92322a22d0b0cc6263f6d2b66038e52e3e52442f70c1b8dcc5ca,
+        false,
+    );
+    check(
+        at,
+        "{\"aud\":\"\\\\\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"aud\":\"\\\\\"}",
+        0x2849b14a01f92322a22d0b0cc6263f6d2b66038e52e3e52442f70c1b8dcc5ca,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"AUD\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\" aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud \":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"x\\\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_33() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"\\u0061ud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"app\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x45dcb36f0719126a6b4fa5fd547debc5a862a5a5d04e5df271e5ff4c227bb7f,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"app\"}",
+        0x45dcb36f0719126a6b4fa5fd547debc5a862a5a5d04e5df271e5ff4c227bb7f,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"other\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x128aa446213e4818023f5de2253a961aaf04aa41048b878639723f541bcf51b,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"other\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"other\"}",
+        0x128aa446213e4818023f5de2253a961aaf04aa41048b878639723f541bcf51b,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":[\"app\"],\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":[\"app\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":[\"app\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":[\"app\",\"other\"],\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":[\"app\",\"other\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":[\"app\",\"other\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":[\"app\",],\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":[\"app\",],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":[],\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":[],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":[]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":[[\"app\"]],\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":[[\"app\"]],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":[[\"app\"]]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":{\"a\":\"b\"},\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":{\"a\":\"b\"},\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":{\"a\":\"b\"}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":1,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":-1,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":-1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":-1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":1.5,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":1.5,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":1.5}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":1e3,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":1e3,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":1e3}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_34() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":01,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":01,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":null,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":null,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":null}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":true,\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":true,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"a\\\"b\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0xa8b88c22316e8a8cfcdeb9ca8e1124339c242a6702700f14338cd90f00cc33,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"a\\\"b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"a\\\"b\"}",
+        0xa8b88c22316e8a8cfcdeb9ca8e1124339c242a6702700f14338cd90f00cc33,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"\\u0061pp\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x45dcb36f0719126a6b4fa5fd547debc5a862a5a5d04e5df271e5ff4c227bb7f,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"\\u0061pp\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"\\u0061pp\"}",
+        0x45dcb36f0719126a6b4fa5fd547debc5a862a5a5d04e5df271e5ff4c227bb7f,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"ap\\/p\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x5f4516f1e7cd306c707599bd547daa28c099f3ca035cd5ed9c79e3c892bc84d,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"ap\\/p\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"ap\\/p\"}",
+        0x5f4516f1e7cd306c707599bd547daa28c099f3ca035cd5ed9c79e3c892bc84d,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\" app\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x1fad4a260d720d270db2c903fdf187a8808d01a6d342dfcc51ee381709efe41,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\" app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\" app\"}",
+        0x1fad4a260d720d270db2c903fdf187a8808d01a6d342dfcc51ee381709efe41,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"a,b\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x3f268fb8a7cd202ac514c45cd41fc1abdf83621fd9cf0ff639d37cba7b8d7e,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"a,b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"a,b\"}",
+        0x3f268fb8a7cd202ac514c45cd41fc1abdf83621fd9cf0ff639d37cba7b8d7e,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"a:b\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x59bc621f1267ccde22ea9bf79b9f04879ac05d5d35afb16db17b2d02a7b0874,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"a:b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"a:b\"}",
+        0x59bc621f1267ccde22ea9bf79b9f04879ac05d5d35afb16db17b2d02a7b0874,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"a}b\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x51dbbde9bdea570df9bfc6d2db38789dcc7885501202d9dc8e467c6904702d6,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"a}b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"a}b\"}",
+        0x51dbbde9bdea570df9bfc6d2db38789dcc7885501202d9dc8e467c6904702d6,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"0x01\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x3ad20b998c4b76f1950c2a92def3e6fcaa435d3f664a5319d17f03d73b7fe6d,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"0x01\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"0x01\"}",
+        0x3ad20b998c4b76f1950c2a92def3e6fcaa435d3f664a5319d17f03d73b7fe6d,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"0X1\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x62a2902688b5d4f1a5f85280f406726f4e72778a13cfe4479ca1850798c2251,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"0X1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"0X1\"}",
+        0x62a2902688b5d4f1a5f85280f406726f4e72778a13cfe4479ca1850798c2251,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x96d6b5697ac0dcafb3c3c750287dfa99f400e508d205923554a6d5a3786164,
+        false,
+    );
+    check(
+        at,
+        "{\"sub\":\"1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"1\"}",
+        0x96d6b5697ac0dcafb3c3c750287dfa99f400e508d205923554a6d5a3786164,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"\\\\\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x15c493cf83af938cee192971ab5209a3bcc89debd1fd9f7641812709d533205,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_35() {
+    let at = parser();
+    check(
+        at,
+        "{\"sub\":\"\\\\\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"sub\":\"\\\\\"}",
+        0x15c493cf83af938cee192971ab5209a3bcc89debd1fd9f7641812709d533205,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"SUB\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\" sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub \":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"x\\\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"\\u0073ub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"app\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"app\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"other\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"other\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"other\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":[\"app\"],\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":[\"app\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":[\"app\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":[\"app\",\"other\"],\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":[\"app\",\"other\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":[\"app\",\"other\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":[\"app\",],\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":[\"app\",],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":[],\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":[],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":[]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":[[\"app\"]],\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":[[\"app\"]],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":[[\"app\"]]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":{\"a\":\"b\"},\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":{\"a\":\"b\"},\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":{\"a\":\"b\"}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":1}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":-1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":-1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":-1}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_36() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1.5,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":1.5,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":1.5}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1e3,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":1e3,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":1e3}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":01,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":01,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":null,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":null,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":null}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":true,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":true,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"a\\\"b\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"a\\\"b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"a\\\"b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"\\u0061pp\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"\\u0061pp\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"\\u0061pp\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"ap\\/p\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"ap\\/p\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"ap\\/p\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\" app\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\" app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\" app\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"a,b\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"a,b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"a,b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"a:b\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"a:b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"a:b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"a}b\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"a}b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"a}b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"0x01\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"0x01\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"0x01\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"0X1\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_37() {
+    let at = parser();
+    check(
+        at,
+        "{\"iat\":\"0X1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"0X1\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"1\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"1\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":\"\\\\\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iat\":\"\\\\\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"iat\":\"\\\\\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"IAT\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\" iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat \":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"x\\\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"\\u0069at\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"app\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"app\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"other\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"other\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"other\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":[\"app\"],\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":[\"app\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":[\"app\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":[\"app\",\"other\"],\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":[\"app\",\"other\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":[\"app\",\"other\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":[\"app\",],\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":[\"app\",],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":[],\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":[],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":[]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":[[\"app\"]],\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":[[\"app\"]],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":[[\"app\"]]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":{\"a\":\"b\"},\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":{\"a\":\"b\"},\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_38() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":{\"a\":\"b\"}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":1,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":1}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":-1,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":-1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":-1}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":1.5,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":1.5,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":1.5}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":1e3,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":1e3,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":1e3}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":01,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":01,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":null,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":null,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":null}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":true,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":true,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"a\\\"b\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"a\\\"b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"a\\\"b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"\\u0061pp\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"\\u0061pp\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"\\u0061pp\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"ap\\/p\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"ap\\/p\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"ap\\/p\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\" app\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\" app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\" app\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"a,b\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"a,b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"a,b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"a:b\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"a:b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"a:b\"}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_39() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"a}b\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"a}b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"a}b\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"0x01\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"0x01\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"0x01\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"0X1\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"0X1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"0X1\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"1\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"1\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":\"\\\\\",\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"exp\":\"\\\\\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"exp\":\"\\\\\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"EXP\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\" exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp \":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"x\\\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"\\u0065xp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"\"}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"app\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"app\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"other\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"other\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"other\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":[\"app\"],\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":[\"app\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":[\"app\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":[\"app\",\"other\"],\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":[\"app\",\"other\"],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":[\"app\",\"other\"]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":[\"app\",],\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":[\"app\",],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":[],\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_40() {
+    let at = parser();
+    check(
+        at,
+        "{\"nonce\":[],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":[]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":[[\"app\"]],\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":[[\"app\"]],\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":[[\"app\"]]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":{\"a\":\"b\"},\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":{\"a\":\"b\"},\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":{\"a\":\"b\"}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":1,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":-1,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":-1,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":-1}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":1.5,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":1.5,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":1.5}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":1e3,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":1e3,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":1e3}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":01,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":01,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":null,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":null,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":null}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":true,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":true,\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"a\\\"b\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"a\\\"b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"a\\\"b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"\\u0061pp\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"\\u0061pp\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"\\u0061pp\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"ap\\/p\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"ap\\/p\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"ap\\/p\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\" app\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\" app\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_41() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\" app\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"a,b\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"a,b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"a,b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"a:b\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"a:b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"a:b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"a}b\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"a}b\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"a}b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x01\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"0x01\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"0x01\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0X1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"0X1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"0X1\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"1\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"1\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"\\\\\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"nonce\":\"\\\\\",\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"nonce\":\"\\\\\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"NONCE\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\" nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce \":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"x\\\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"\\u006eonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"app\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"other\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":[\"app\"],\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":[\"app\",\"other\"],\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":[\"app\",],\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":[],\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":[[\"app\"]],\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":{\"a\":\"b\"},\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":1,\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":-1,\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":1.5,\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_42() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":1e3,\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":01,\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":null,\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":true,\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"a\\\"b\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"\\u0061pp\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"ap\\/p\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\" app\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"a,b\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"a:b\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"a}b\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"0x01\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"0X1\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"1\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"\\\\\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"AT_HASH\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\" at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash \":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"x\\\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"\\u0061t_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"app\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"other\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":[\"app\"]}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":[\"app\",\"other\"]}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":[\"app\",]}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":[]}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":[[\"app\"]]}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":{\"a\":\"b\"}}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":1}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":-1}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":1.5}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":1e3}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":01}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":null}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"a\\\"b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"\\u0061pp\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"ap\\/p\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\" app\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_43() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"a,b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"a:b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"a}b\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"0x01\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"0X1\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"1\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":\"\\\\\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\"}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"EMAIL_VERIFIED\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\" email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified \":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"x\\\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"\\u0065mail_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
         false,
     );
     check(
@@ -7335,6 +10759,77 @@ fn contract_and_sdk_read_the_same_identity_29() {
     check(
         at,
         "{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}{\"iss\":\"https://discord.com\",\"aud\":[\"app\"],\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\": \"https: \\/\\/www.facebook.com\",\"aud\": \"app\",\"sub\": \"1234567890123456789\",\"iat\": 1,\"exp\": 2,\"nonce\": \"0x1\",\"at_hash\": \"x\",\"email_verified\": true}",
+        0x1e5b9cdfa577ef2c51e52034d1cf512b1888a63cb0d4c518e622e3bb00b3481,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\", \"aud\":\"app\", \"sub\":\"1234567890123456789\", \"iat\":1, \"exp\":2, \"nonce\":\"0x1\", \"at_hash\":\"x\", \"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        " {\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+}
+
+#[test]
+fn contract_and_sdk_read_the_same_identity_44() {
+    let at = parser();
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true} ",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}x",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "[{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}]",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"a\":{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}}",
+        0x0,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true,\"z\":{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}}",
+        0x627eabb6d64df2e8fb2ab8b49b8f3fd10166201524d745206bea796302a3cd5,
+        false,
+    );
+    check(
+        at,
+        "{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}{\"iss\":\"https:\\/\\/www.facebook.com\",\"aud\":\"app\",\"sub\":\"1234567890123456789\",\"iat\":1,\"exp\":2,\"nonce\":\"0x1\",\"at_hash\":\"x\",\"email_verified\":true}",
         0x0,
         false,
     );

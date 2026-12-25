@@ -9,7 +9,7 @@ import { KEY_SET_SELECTOR, modulusHash, modulusLimbs } from '../../jwk/modulus';
 import { ozEthPublicKeyCalldata } from '../../kms/gcp-kms-signer';
 import type { Secp256k1Kms } from '../../kms/gcp-kms';
 import { setLogSink } from '../../log';
-import { DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASSES_NOW, JWK_REGISTRY_DEPLOYED_CLASS, KEY_WRITER_ROLE, NEXT_JWK_REGISTRY_CLASS, REVOKER_ROLE } from '../../scripts/mainnet-registry-plan';
+import { DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASSES_NOW, JWK_REGISTRY_DEPLOYED_CLASS, JWK_REGISTRY_DISCORD_CLASS, KEY_WRITER_ROLE, NEXT_JWK_REGISTRY_CLASS, REVOKER_ROLE } from '../../scripts/mainnet-registry-plan';
 import { TEST_JWK } from '../../test-fixtures';
 import { syncOnce, type Ctx } from './jwk-rotator';
 import {
@@ -141,7 +141,7 @@ describe('pins', () => {
     expect(JWK_REGISTRY_DEPLOYED_CLASS).toBe('0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558');
     expect(NEXT_JWK_REGISTRY_CLASS).toMatch(/^0x[1-9a-f][0-9a-f]{0,63}$/);
     expect(NEXT_JWK_REGISTRY_CLASS).not.toBe(JWK_REGISTRY_DEPLOYED_CLASS);
-    expect(MAINNET_PINS.registryClasses).toEqual([JWK_REGISTRY_DEPLOYED_CLASS, NEXT_JWK_REGISTRY_CLASS]);
+    expect(MAINNET_PINS.registryClasses).toEqual([JWK_REGISTRY_DEPLOYED_CLASS, JWK_REGISTRY_DISCORD_CLASS, NEXT_JWK_REGISTRY_CLASS]);
   });
 });
 

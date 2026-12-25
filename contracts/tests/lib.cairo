@@ -7,6 +7,7 @@ pub mod test_aud;
 pub mod test_class_list;
 pub mod test_combinations;
 pub mod test_constructor;
+pub mod test_facebook;
 pub mod test_guardians;
 pub mod test_interface_id;
 pub mod test_keep_sessions;

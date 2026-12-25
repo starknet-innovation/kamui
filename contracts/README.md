@@ -65,10 +65,10 @@ What it costs:
 
 ## Login tokens
 
-- The registry holds keys for three issuers: Google, Apple and Discord. Each issuer has one RSA key size, fixed in `src/jwt/types.cairo`: 4096 bits for Discord, 2048 for the others. The issuer named in the token decides the check, never the caller.
+- The registry holds keys for four issuers: Google, Apple, Discord and, in the class this source builds, Facebook. Each issuer has one RSA key size, fixed in `src/jwt/types.cairo`: 4096 bits for Discord, 2048 for the others. The issuer named in the token decides the check, never the caller.
 - A 2048-bit key is stored whole. For a 4096-bit key the registry stores the Poseidon hash of its 43 limbs, and the caller sends the limbs in front of the hint.
-- `aud` is a string, or a list of exactly one string. No escape is accepted in a claim the contract reads.
-- A token makes a proof until its `exp`. A token issued at or before the last change of the owners makes none (`STALE_IAT`).
+- `aud` is a string, or a list of exactly one string. No escape is accepted in a claim the contract reads, with one exception in version 2: `\/` in `iss` reads as `/`, because Facebook writes its issuer as `https:\/\/www.facebook.com`.
+- A token makes a proof until its `exp`, and in version 2 for at most one hour after its `iat` (`TOKEN_TOO_OLD`): Facebook's tokens live 90 days. A token issued at or before the last change of the owners makes none (`STALE_IAT`).
 
 ## Upgrades
 
@@ -166,7 +166,7 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 ## Not done
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
-- Room to grow: the compiled account is 78,340 felts of the 81,920 a Starknet class may have (75,273 in version 1).
+- Room to grow: the compiled account is 78,651 felts of the 81,920 a Starknet class may have (75,273 in version 1).
 - On a live network: anything of version 2, including the waiting period and the upgrade to it. Of version 1: an upgrade, a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## First Sepolia runs (November 2026, earlier classes)

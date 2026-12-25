@@ -17,6 +17,10 @@ pub const SOCIAL_COMPONENT_ID: felt252 =
 /// PROVING_TIMEOUT_MS). Revisit if either network's block time drops well below 1.2 s.
 pub const PROOF_VALIDITY_BLOCKS: u64 = 1000;
 
+/// Kamui: seconds after its `iat` for which a sign-in token can be proved, whatever its `exp`. One
+/// hour is the life of a Google token.
+pub const MAX_TOKEN_AGE: u64 = 3600;
+
 /// Unix seconds of how much a recovery can be delayed, so
 /// the affected party has a chance to cancel.
 /// Fixed at 7 days.
@@ -170,9 +174,9 @@ pub mod SocialComponent {
     use super::{
         FINALIZE_WINDOW, ILoginDelay, IPendingOverrideRecovery, ISocialRecoverable,
         JWK_REGISTRY_ADDRESS, LOGIN_DELAY_NOTICE, LoginDelay, LoginDelayRequestedEvent,
-        MAX_LOGIN_DELAY, MIN_LOGIN_DELAY, PROOF_VALIDITY_BLOCKS, PendingOverrideRecovery,
-        PendingOverrideRecoveryCanceledEvent, PendingOverrideRecoveryEvent, RECOVERY_DELAY,
-        RecoveredEvent, RecoveryTarget, SOCIAL_COMPONENT_ID,
+        MAX_LOGIN_DELAY, MAX_TOKEN_AGE, MIN_LOGIN_DELAY, PROOF_VALIDITY_BLOCKS,
+        PendingOverrideRecovery, PendingOverrideRecoveryCanceledEvent, PendingOverrideRecoveryEvent,
+        RECOVERY_DELAY, RecoveredEvent, RecoveryTarget, SOCIAL_COMPONENT_ID,
     };
 
 
@@ -245,6 +249,9 @@ pub mod SocialComponent {
             assert(jwt_payload.exp > get_block_timestamp(), 'TOKEN_EXPIRED');
             assert(jwt_payload.nonce == nonce, 'NONCE_MISMATCH');
             assert(jwt_payload.iat > last_recovery, 'STALE_IAT');
+            // Kamui: `exp` is the issuer's choice and can be far off: Facebook's tokens live 90
+            // days. A token that leaks must not open the account for that long.
+            assert(jwt_payload.iat + MAX_TOKEN_AGE >= get_block_timestamp(), 'TOKEN_TOO_OLD');
 
             let mut is_override = false;
             let identity = self.Social_identity.read();
