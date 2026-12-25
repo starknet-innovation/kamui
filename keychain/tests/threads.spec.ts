@@ -147,7 +147,7 @@ test('a phone with 8 GB signs in, without memory64, and is told what to expect',
     WebAssembly.validate = (module) => (module as Uint8Array).at(-2) !== 4 && validate(module);
   });
   await page.goto('/');
-  await expect(page.getByText('for about two to three minutes: close other tabs and apps first')).toBeVisible();
+  await expect(page.getByText('for about one to three minutes: close other tabs and apps first')).toBeVisible();
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
   expect(made.recoverRequests.length).toBeGreaterThan(0);
@@ -165,7 +165,7 @@ test('while a phone proves, the page asks to keep the screen on, and cancelling 
   await controller(context, PROVING);
   await signIn(page);
   await expect(page.getByText('Keep this page open and the screen on')).toBeVisible(signingIn);
-  await expect(page.getByText('usually about two to three minutes on a phone')).toBeVisible();
+  await expect(page.getByText('usually about one to three minutes on a phone')).toBeVisible();
   expect(await mark(page)).toBe('1');
   await page.getByRole('button', { name: 'Cancel the sign-in' }).click();
   await expect(page.getByRole('alert')).toContainText('You stopped the sign-in before it finished');

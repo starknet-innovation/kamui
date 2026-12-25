@@ -78,11 +78,11 @@ export function onPhone(): boolean {
   return Number(maxTouchPoints) > 0 && /Android|iPhone|iPad|iPod|Macintosh/.test(String(userAgent));
 }
 /**
- * How many threads the threaded module gets on a computer: up to eight, one per core. By itself it
- * takes four at most, which stays the rule on a phone. Measured in CLIENT_PROVING.md.
+ * How many threads the threaded module gets: up to eight, one per core. By itself it takes four at
+ * most. Measured on a computer and a phone in CLIENT_PROVING.md.
  */
 export function provingThreads(prover: ProverName): { threads?: number } {
-  if (proverBuild(prover) !== 'threads' || onPhone()) return {};
+  if (proverBuild(prover) !== 'threads') return {};
   return { threads: Math.min(8, Math.max(2, globalThis.navigator?.hardwareConcurrency || 2)) };
 }
 /**

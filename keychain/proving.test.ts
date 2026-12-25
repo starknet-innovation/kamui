@@ -146,14 +146,14 @@ describe('which module a browser proves with', () => {
     expect(pinnedBuild('v2.2.0')).toEqual({ build: 'threads', expectedWasm: threads! });
   });
 
-  test('a computer proves with up to eight threads, and a phone with what the release chooses', () => {
+  test('it proves with one thread per core, up to eight, on a phone too', () => {
     for (const [cores, threads] of [[undefined, 2], [1, 2], [4, 4], [8, 8], [14, 8]] as const) {
       browser({ ...safari, hardwareConcurrency: cores });
       expect(provingThreads('v2.2.0')).toEqual({ threads });
       expect(provingThreads('v2.0.1')).toEqual({});
     }
-    browser({ ...phone, hardwareConcurrency: 8 });
-    expect(provingThreads('v2.2.0')).toEqual({});
+    browser({ ...phone, hardwareConcurrency: 7 });
+    expect(provingThreads('v2.2.0')).toEqual({ threads: 7 });
   });
 
   test('a phone needs threads and 8 GB; without threads the rules are the ones of every release', () => {
