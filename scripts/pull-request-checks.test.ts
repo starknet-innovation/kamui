@@ -42,7 +42,11 @@ test('passes only when every expected workflow succeeded', () => {
   }
   // One that was not expected counts as well.
   expect(judge(['a'], [run('a', 'success'), run('b', 'failure')]).state).toBe('failed');
-  // Only the newest run of a workflow counts.
+  // The same commit in another pull request: neither result hides the other.
+  expect(judge(['a'], [run('a', 'success', 2), run('a', 'failure', 1)]).state).toBe('failed');
+  expect(judge(['a'], [run('a', 'success', 2), run('a', null, 1)]).state).toBe('waiting');
+  // A cancelled run counts only when nothing newer replaced it.
+  expect(judge(['a'], [run('a', 'cancelled', 2), run('a', 'success', 1)]).state).toBe('failed');
   expect(judge(['a'], [run('a', 'success', 2), run('a', 'cancelled', 1)]).state).toBe('passed');
 });
 

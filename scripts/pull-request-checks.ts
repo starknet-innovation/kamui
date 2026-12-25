@@ -48,14 +48,19 @@ export function startsFor(yaml: string, files: string[]): boolean {
   return filter.paths ? matchesPaths(filter.paths as string[], files) : true;
 }
 
-/** Judges the newest run of each workflow, those that were not expected included. */
+/**
+ * Judges every run of the commit, those that were not expected included. GitHub lists runs by commit,
+ * so a second pull request with the same head has its runs here too, and nothing tells them apart.
+ * They must all succeed: a pass of one never hides a failure of the other. Only a cancelled run is
+ * ignored, once a newer one of the same workflow exists.
+ */
 export function judge(expected: string[], runs: Run[]): Verdict {
-  const newest = new Map<string, Run>();
-  for (const run of runs) {
-    if (run.path !== SELF && run.id > (newest.get(run.path)?.id ?? 0)) newest.set(run.path, run);
-  }
-  const missing = expected.filter((path) => !newest.has(path));
-  const all = [...newest.values()];
+  const all = runs.filter(
+    (run) =>
+      run.path !== SELF &&
+      !(run.conclusion === 'cancelled' && runs.some((other) => other.path === run.path && other.id > run.id)),
+  );
+  const missing = expected.filter((path) => !all.some((run) => run.path === path));
   const running = all.filter((run) => run.status !== 'completed').map((run) => run.path);
   const failed = all.filter((run) => run.status === 'completed' && run.conclusion !== 'success');
   if (failed.length) return { state: 'failed', missing, running, failed };
