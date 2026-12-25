@@ -52,7 +52,8 @@ Version 2 only, and off until an owner turns it on. Without it, a login on a new
 
 - `set_login_delay(delay)` asks for 1 to 7 days, or 0 for none. Never more than the seven days of an override recovery, which would otherwise be the faster way in. `get_login_delay` returns the period in force and the one asked for.
 - Every change takes effect after 48 hours, or after the period in force if that is longer. Turning it off is therefore never faster than waiting for the login itself, and turning it on does not let someone with an unlocked device shut out the login at once. A second request starts that time again. Asking for the period in force drops the request, and so does any change of the owners. A period in force survives a change of owners.
-- With a period in force, `recover` stores the login instead of adding its device. `get_pending_override_recovery` shows it, with `get_login_delay().pending_is_login` true. When the time is up anyone can send `finalize_override_recovery`, for seven days. Any owner can cancel, which also refuses every login proof made until then (`PROOF_USED`).
+- With a period in force, `recover` stores the login instead of adding its device. `get_pending_override_recovery` shows it, with `get_login_delay().pending_is_login` true. When the time is up anyone can send `finalize_override_recovery`, for seven days. Any owner can cancel, which also refuses every login proof made until then (`PROOF_USED`). Once the period has ended, cancelling an override recovery refuses no login proof, as without a period: remove or add an owner to refuse them all.
+- A key that is already an owner or a guardian is refused at once, so it never takes the place of a login that waits.
 - The first login of an account never waits: only an owner can ask for a period.
 - A user who lost the only device signs in on a new one and waits. Nobody is left to cancel, so the period costs time and never access. A login that was not finished in time starts again.
 
@@ -166,7 +167,7 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 ## Not done
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
-- Room to grow: the compiled account is 78,651 felts of the 81,920 a Starknet class may have (75,273 in version 1).
+- Room to grow: the compiled account is 78,886 felts of the 81,920 a Starknet class may have (75,273 in version 1).
 - On a live network: anything of version 2, including the waiting period and the upgrade to it. Of version 1: an upgrade, a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## First Sepolia runs (November 2026, earlier classes)

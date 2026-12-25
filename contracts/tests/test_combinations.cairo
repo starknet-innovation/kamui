@@ -44,6 +44,7 @@ use starknet::{ClassHash, ContractAddress, SyscallResultTrait};
 use super::test_guardians::{
     add_stark_guardian, g1, g2, guardians, initiated, new_device, setup_guardians, warp,
 };
+use super::test_override_replay::attacker;
 use super::test_rsa4096::{
     NEW_KEY, TOKEN_NOW, deploy_account, deploy_owned, discord_aud, discord_identity, facts_of, keys,
     prove as prove_4096, token as token_4096,
@@ -211,7 +212,7 @@ fn guardian_and_override_recoveries_and_a_spent_session_cross_an_upgrade_togethe
     let (t0, _, _) = initiated(env);
     let valid_until = add_spending_session(env);
     assert!(session_sends(env, array![transfer(env, 100)].span(), 0, valid_until).is_ok());
-    let thief: felt252 = 0x777;
+    let thief = attacker().public_key;
     let facts = recovery_facts_at(env.account, thief, 10, true);
     assert_eq!(recover_error(env.account, thief, facts, 11), 'OK');
     let names = array![

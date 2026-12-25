@@ -128,6 +128,9 @@ pub trait RecoveryTarget<TContractState> {
     /// The value a recovery proof is bound to (the `current_pubkey` slot of the proven message).
     /// Must change whenever the account's keys change, so a proof cannot be replayed.
     fn recovery_anchor(self: @TContractState) -> felt252;
+    /// Reverts when `apply_recovery` could never add `new_pubkey`: it is an owner or a guardian, or
+    /// not a key. A recovery that waits is refused then, and does not replace one that can finish.
+    fn assert_can_recover(self: @TContractState, new_pubkey: felt252);
     /// Gives `new_pubkey` access to the account. Called once the proof has been checked.
     fn apply_recovery(ref self: TContractState, new_pubkey: felt252, signature: Span<felt252>);
 }
@@ -330,6 +333,7 @@ pub mod SocialComponent {
             };
 
             if delay != 0 {
+                self.get_contract().assert_can_recover(new_pubkey);
                 // Kamui: each proof that waits needs a base block later than this limit.
                 assert(
                     facts.base_block_number > self.Social_override_after_block.read(), 'PROOF_USED',

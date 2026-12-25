@@ -307,7 +307,7 @@ export function ownersChanged(world: World, change: { what: 'added' | 'removed';
 }
 
 /** Version 2 of the account class on Sepolia (contracts/account-classes-v2.txt); playwright.config.ts serves it. */
-export const CLASS_V2 = '0x4be940c43237f2bc4a963378e4fbafaf9cdbee13bf7202a6f9e87729f0ef5ba';
+export const CLASS_V2 = '0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7';
 /** The account runs version 2 of the class, with this waiting period. */
 export function runVersion2(world: World, delay = 0) {
   Object.assign(world, { reportedClass: CLASS_V2, classVersion: 2, loginDelay: { delay } });

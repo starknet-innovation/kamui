@@ -207,6 +207,10 @@ pub mod KamuiAccountV2 {
             self.owners.anchor()
         }
 
+        fn assert_can_recover(self: @ContractState, new_pubkey: felt252) {
+            self.owners.assert_recoverable_owner(new_pubkey);
+        }
+
         fn apply_recovery(ref self: ContractState, new_pubkey: felt252, signature: Span<felt252>) {
             self.owners.add_recovered_owner(new_pubkey, signature);
         }

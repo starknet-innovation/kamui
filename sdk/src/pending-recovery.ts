@@ -60,11 +60,11 @@ export const PENDING_RECOVERY_CLASSES: Readonly<Record<string, { registry: strin
     layout: SOCIAL_V2,
   },
   // Version 2 of it (contracts/account-classes-v2.txt): mainnet, then Sepolia.
-  '0x4b1cfd8ac5338b3217e639cb6741e8b0874b60460be4b0fdd90e9943a4a6bb5': {
+  '0x1903ad27aebecafa5e6fb377e5b5532aa9b074fde8a1c082d123df7f57f683c': {
     registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
     layout: SOCIAL_V2_WITH_LOGINS,
   },
-  '0x4be940c43237f2bc4a963378e4fbafaf9cdbee13bf7202a6f9e87729f0ef5ba': {
+  '0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7': {
     registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
     layout: SOCIAL_V2_WITH_LOGINS,
   },

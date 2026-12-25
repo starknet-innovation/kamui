@@ -523,6 +523,21 @@ pub mod OwnersComponent {
             self._add(KIND_STARK, array![new_owner].span(), signature, true, true, false);
         }
 
+        /// Reverts when `add_recovered_owner` could never add this key.
+        fn assert_recoverable_owner(self: @ComponentState<TContractState>, new_owner: felt252) {
+            assert(
+                self.validate_kind_pubkey(KIND_STARK, array![new_owner].span()),
+                Errors::INVALID_PUBKEY,
+            );
+            assert(!self.is_owner_key(new_owner), Errors::ALREADY_OWNER);
+            assert(
+                !OwnersHooksTrait::owner_reserved_elsewhere(
+                    self, KIND_STARK, array![new_owner].span(),
+                ),
+                Errors::IS_GUARDIAN,
+            );
+        }
+
         /// Adds an owner of any kind whose right to join was established by the caller (a
         /// guardian recovery). No acceptance signature; the key is still validated. Replaces
         /// the oldest key if the set is full.

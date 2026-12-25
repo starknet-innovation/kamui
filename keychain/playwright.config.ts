@@ -64,7 +64,7 @@ export default defineConfig({
       KAMUI_ACCOUNT_CLASS_HASH: '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8',
       // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts),
       // and version 2 of the class, for tests/waiting-period.spec.ts (CLASS_V2 there).
-      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0,0x4be940c43237f2bc4a963378e4fbafaf9cdbee13bf7202a6f9e87729f0ef5ba',
+      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0,0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7',
       // tests/nfts.spec.ts. Generic, so that no other setting can win over it.
       NFT_COLLECTIONS: 'erc721:0x721a,erc1155:0x1155a',
       // /api is answered by the tests before it reaches this address.

@@ -15,7 +15,7 @@ use openzeppelin_interfaces::src9::{ISRC9_V2Dispatcher, ISRC9_V2DispatcherTrait}
 use snforge_std::signature::KeyPair;
 use snforge_std::{
     load, start_cheat_block_number, start_cheat_block_timestamp_global, start_cheat_caller_address,
-    start_cheat_proof_facts, stop_cheat_caller_address,
+    start_cheat_proof_facts, stop_cheat_caller_address, store,
 };
 use starknet::account::Call;
 use super::test_guardians::{guardians, initiated, new_device, setup_guardians, warp};
@@ -56,8 +56,13 @@ fn with_delay(delay: u64) -> Env {
 
 /// A login proof for `key` based at `base`, sent one block later by a relayer.
 pub fn try_login(env: Env, key: KeyPair<felt252, felt252>, base: u64) -> felt252 {
+    try_recover(env, key, base, false)
+}
+
+/// The same, or an override recovery.
+fn try_recover(env: Env, key: KeyPair<felt252, felt252>, base: u64, is_override: bool) -> felt252 {
     start_cheat_proof_facts(
-        env.account, recovery_facts_at(env.account, key.public_key, base, false),
+        env.account, recovery_facts_at(env.account, key.public_key, base, is_override),
     );
     start_cheat_block_number(env.account, base + 1);
     stop_cheat_caller_address(env.account);
@@ -393,6 +398,48 @@ fn with_no_period_a_cancelled_override_changes_nothing_for_logins() {
     assert_eq!(try_login(env, new_device(), 100), 'OK');
 }
 
+/// The period ends while the login waits, and the owner cancels it after that.
+#[test]
+fn a_login_cancelled_after_the_period_ended_takes_its_spare_proofs_with_it() {
+    let env = with_delay(3 * DAY);
+    assert_eq!(set_error(env, 0), 'OK');
+    warp(3 * DAY - 10);
+    assert_eq!(try_login(env, attacker(), 100), 'OK');
+    warp(10);
+    assert_eq!(delays(env).get_login_delay().delay, 0);
+    start_cheat_block_number(env.account, 105);
+    cancel(env);
+    // Made after the one that waited and before the cancel, never sent.
+    assert_eq!(try_login(env, attacker(), 103), 'PROOF_USED');
+    assert!(!is_attacker_in(env));
+}
+
+/// A login with an older proof would otherwise move the limit back, and the override's proof could
+/// queue again.
+#[test]
+fn a_login_does_not_make_an_override_proof_usable_again() {
+    let env = with_delay(3 * DAY);
+    let proof = recovery_facts_at(env.account, attacker().public_key, 101, true);
+    assert_eq!(try_submit(env, proof, 102, 'relayer'), 'OK');
+    assert_eq!(try_login(env, new_device(), 100), 'PROOF_USED');
+    assert_eq!(try_submit(env, proof, 103, 'relayer'), 'PROOF_USED');
+}
+
+/// Neither could ever finish, so neither takes the place of a login that can.
+#[test]
+fn a_key_that_cannot_be_added_does_not_replace_a_login_that_waits() {
+    let env = with_delay(3 * DAY);
+    let start = now();
+    assert_eq!(try_login(env, attacker(), 100), 'OK');
+    warp(3 * DAY - 1);
+    assert_eq!(try_login(env, owner_key(), 200), 'Owners: already an owner');
+    assert_eq!(try_recover(env, owner_key(), 201, true), 'Owners: already an owner');
+    assert_eq!(ready_at(env), start + 3 * DAY);
+    warp(1);
+    assert_eq!(try_finalize(env), 'OK');
+    assert!(is_attacker_in(env));
+}
+
 /// A login that waits keeps its date when the period is shortened or turned off meanwhile.
 #[test]
 fn a_shorter_period_does_not_speed_up_a_login_that_waits() {
@@ -490,6 +537,23 @@ fn the_state_check_of_an_upgrade_covers_it() {
     assert!(asked != before);
     assert_eq!(set_error(env, 0), 'OK');
     assert_eq!(upgrades(env).login_state(), before);
+}
+
+/// Each stored field on its own: a later class that lost one would be noticed.
+#[test]
+fn the_state_check_of_an_upgrade_covers_every_field() {
+    let env = setup();
+    let before = upgrades(env).login_state();
+    for field in array![
+        selector!("Social_login_delay"), selector!("Social_login_delay_next"),
+        selector!("Social_login_delay_at"), selector!("Social_pending_is_login"),
+        selector!("Social_login_after_block"),
+    ] {
+        store(env.account, field, array![1].span());
+        assert!(upgrades(env).login_state() != before);
+        store(env.account, field, array![0].span());
+        assert_eq!(upgrades(env).login_state(), before);
+    }
 }
 
 #[test]

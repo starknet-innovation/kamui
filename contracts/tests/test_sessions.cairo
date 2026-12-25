@@ -529,7 +529,8 @@ fn blocked_selectors() -> Array<felt252> {
         selector!("add_owner"), selector!("remove_owner"), selector!("__validate__"),
         selector!("__validate_declare__"), selector!("__validate_deploy__"), selector!("recover"),
         selector!("prove_jwt"), selector!("finalize_override_recovery"),
-        selector!("cancel_override_recovery"),
+        selector!("cancel_override_recovery"), selector!("set_login_delay"),
+        selector!("add_owner_keep_sessions"), selector!("add_owner_of_kind"),
     ]
 }
 
