@@ -31,6 +31,17 @@ bun run src/scripts/sponsor-apps.ts token <app key> credentialHash=... # lost or
 
 `sponsor-apps.ts` is the one operator command that does not take the writer lease. It writes those two tables only, each change under the ledger's advisory lock, and a debit reads the app again under that lock: a budget cut or a replaced token holds from the next debit on. It refuses while the restore gate is blocked. The app's owner makes the token and hands over its digest, so the script neither sees nor prints one. The preset name is not checked against the folder: an unknown one is paid for nothing (`403 CALL_NOT_SPONSORED`).
 
+### Apps that register themselves
+
+With `SPONSOR_APPS_SIGNUP=true` as well (off by default; startup refuses it without `SPONSOR_APPS`) two more routes answer, both in `src/services/sponsor/signup.ts`:
+
+- `POST /apps/signup {account, name, timestamp, nonce, signature}` returns `{ appKey, token }`;
+- `POST /apps/token/reset {account, appKey, timestamp, nonce, signature}` returns `{ token }`, and every earlier token stops at once.
+
+`account` is any deployed Starknet account. It signs SNIP-12 typed data and is asked with `is_valid_signature`; each message is accepted once, within 300 seconds of its time. For a Kamui account only an owner's signature counts, never a session key's.
+
+Signing up proves control of an address and nothing more, so the app starts with every limit at zero. An operator gives it a budget with `set`, which refuses an app that has an owner and no `totalMaxFee` (`SPONSOR_APP_TOTAL_REQUIRED`). On mainnet such an app is paid for nothing until it also has a preset. One account can register five apps. `list` shows each app's `owner`.
+
 The tables are created at startup whether or not the setting is on, and an older API ignores them. A restored database can bring back a token that was rotated out, or a budget that was cut: before `ready`, compare `list` with the last known state and replace the tokens of any app that rotated since the backup.
 
 ## Owner-authorized wallet maintenance

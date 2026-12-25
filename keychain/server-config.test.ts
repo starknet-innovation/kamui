@@ -149,7 +149,7 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
   expect(apiProxyAllowed('/relay', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'GET')).toBe(false);
-  for (const path of ['/sponsor', '/apps/usage', '/apps/token/rotate']) {
+  for (const path of ['/sponsor', '/apps/usage', '/apps/token/rotate', '/apps/signup', '/apps/token/reset']) {
     expect(apiProxyAllowed(path, 'POST')).toBe(true);
     expect(apiProxyAllowed(path, 'GET')).toBe(false);
   }

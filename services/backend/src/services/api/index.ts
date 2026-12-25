@@ -242,6 +242,7 @@ async function main(): Promise<void> {
     ctx,
     // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
     sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env), nftCollections: nftCollections(chain, process.env), upgradeTargets: upgradeClasses },
+    appSignup: storage.appSignup,
     registry: { provider, classHash: ctx.classHash, knownClassHashes: ctx.knownClassHashes, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

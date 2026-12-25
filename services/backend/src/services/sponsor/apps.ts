@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS sponsor_apps (
   app_key TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   preset TEXT,
+  owner TEXT,
   limits TEXT NOT NULL,
   total_max_fee NUMERIC(80,0),
   ends_at BIGINT,
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS sponsor_apps (
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sponsor_apps_owner ON sponsor_apps(owner);
 CREATE TABLE IF NOT EXISTS sponsor_app_tokens (
   hash TEXT PRIMARY KEY,
   app_key TEXT NOT NULL REFERENCES sponsor_apps(app_key),
@@ -48,6 +50,8 @@ export type StoredApp = {
   appKey: string;
   name: string;
   preset?: string;
+  /** The Starknet account that registered the app (signup.ts); null for one the operator added. */
+  owner: string | null;
   limit: FundingLimit;
   suspended: boolean;
   grant: Grant;
@@ -62,6 +66,7 @@ const appFrom = (row: any): StoredApp => ({
   appKey: row.app_key,
   name: row.name,
   ...(row.preset === null ? {} : { preset: row.preset }),
+  owner: row.owner,
   limit: parseFundingLimit(JSON.parse(row.limits)),
   suspended: row.suspended,
   grant: {
@@ -116,6 +121,8 @@ export async function activeTokens(sql: SQL, appKey: string, now: number): Promi
   }));
 }
 
+const newToken = () => `kamui_${randomBytes(32).toString('base64url')}`;
+
 export function parseGraceSeconds(value: unknown): number {
   if (value === undefined) return DEFAULT_TOKEN_GRACE_SECONDS;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > MAX_TOKEN_GRACE_SECONDS) {
@@ -136,7 +143,7 @@ export async function rotateStoredToken(
   graceSeconds: number,
   now: number,
 ): Promise<{ token: string; previousExpiresAt: number }> {
-  const token = `kamui_${randomBytes(32).toString('base64url')}`;
+  const token = newToken();
   const previousExpiresAt = now + graceSeconds * 1000;
   await sql.begin(async (tx) => {
     await accountingLock(tx);
@@ -146,6 +153,60 @@ export async function rotateStoredToken(
     await tx`INSERT INTO sponsor_app_tokens (hash, app_key, created_at) VALUES (${digest(token)}, ${appKey}, ${now})`;
   });
   return { token, previousExpiresAt };
+}
+
+// --- Apps their owners register (signup.ts) ------------------------------------------------------
+
+export const MAX_APPS_PER_OWNER = 5;
+export const isAppName = (name: unknown): name is string =>
+  typeof name === 'string' && name.length > 0 && name.length <= 60 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
+
+/** What a new app may spend until an operator gives it a budget: nothing. */
+const NO_BUDGET: FundingLimit = {
+  periodSeconds: 3_600,
+  txPerPeriod: 0,
+  perAccountPerPeriod: 0,
+  maxFeePerTx: 0n,
+  maxFeePerPeriod: 0n,
+  perAccountMaxFeePerPeriod: 0n,
+};
+
+/** Adds an app for `owner`, whose signature the caller has checked. It is paid for nothing yet. */
+export async function registerOwnedApp(
+  sql: SQL,
+  owner: string,
+  name: string,
+  now: number,
+): Promise<{ appKey: string; token: string }> {
+  const appKey = `app_${randomBytes(12).toString('base64url')}`;
+  const token = newToken();
+  await sql.begin(async (tx) => {
+    await accountingLock(tx);
+    const [row] = await tx`SELECT COUNT(*) AS n FROM sponsor_apps WHERE owner = ${owner}`;
+    if (Number(row.n) >= MAX_APPS_PER_OWNER) throw new HttpError(409, 'APP_LIMIT_REACHED');
+    await tx`INSERT INTO sponsor_apps (app_key, name, owner, limits, created_at, updated_at)
+      VALUES (${appKey}, ${name}, ${owner}, ${limitText(NO_BUDGET)}, ${now}, ${now})`;
+    await tx`INSERT INTO sponsor_app_tokens (hash, app_key, created_at) VALUES (${digest(token)}, ${appKey}, ${now})`;
+  });
+  return { appKey, token };
+}
+
+/** For a lost or stolen token: a new one for the app's owner, and every other stops working now. */
+export async function resetOwnedToken(
+  sql: SQL,
+  owner: string,
+  appKey: string,
+  now: number,
+): Promise<{ token: string }> {
+  const token = newToken();
+  await sql.begin(async (tx) => {
+    await accountingLock(tx);
+    // One answer for another owner's app and for no app, so a key cannot be probed.
+    if ((await readStoredApp(tx, appKey))?.owner !== owner) throw new HttpError(403, 'APP_OWNER_REQUIRED');
+    await tx`DELETE FROM sponsor_app_tokens WHERE app_key = ${appKey}`;
+    await tx`INSERT INTO sponsor_app_tokens (hash, app_key, created_at) VALUES (${digest(token)}, ${appKey}, ${now})`;
+  });
+  return { token };
 }
 
 // --- Operator changes (scripts/sponsor-apps.ts) -------------------------------------------------
@@ -161,8 +222,7 @@ export type AppChange = {
   endsAt?: number | null;
 };
 
-const checkedName = (name: string): string =>
-  name.length > 0 && name.length <= 60 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) ? name : failPolicy();
+const checkedName = (name: string): string => (isAppName(name) ? name : failPolicy());
 const checkedPreset = (preset: string | null | undefined): string | null =>
   preset === undefined || preset === null ? null : PRESET_NAME.test(preset) ? preset : failPolicy();
 
@@ -202,13 +262,15 @@ export async function updateStoredApp(sql: SQL, appKey: string, change: AppChang
     await accountingLock(tx);
     const app = await readStoredApp(tx, appKey);
     if (!app) throw new Error('SPONSOR_APP_UNKNOWN');
-    const limits = limitText(parseFundingLimit({ ...JSON.parse(limitText(app.limit)), ...change.limit }));
+    const limit = parseFundingLimit({ ...JSON.parse(limitText(app.limit)), ...change.limit });
     const name = checkedName(change.name ?? app.name);
     const preset = checkedPreset(change.preset === undefined ? app.preset : change.preset);
     const total =
       change.totalMaxFee === undefined ? (app.grant.totalMaxFee?.toString() ?? null) : checkedTotal(change.totalMaxFee);
     const end = change.endsAt === undefined ? app.grant.endsAt : checkedEnd(change.endsAt);
-    await tx`UPDATE sponsor_apps SET name = ${name}, preset = ${preset}, limits = ${limits}, total_max_fee = ${total}, ends_at = ${end},
+    // Nobody vouched for an app that registered itself: it never gets a budget without a total.
+    if (app.owner !== null && limit.txPerPeriod > 0 && total === null) throw new Error('SPONSOR_APP_TOTAL_REQUIRED');
+    await tx`UPDATE sponsor_apps SET name = ${name}, preset = ${preset}, limits = ${limitText(limit)}, total_max_fee = ${total}, ends_at = ${end},
       suspended = ${change.suspended ?? app.suspended}, updated_at = ${now} WHERE app_key = ${appKey}`;
   });
 }

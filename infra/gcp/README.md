@@ -40,6 +40,7 @@ One instance (min = max = 1), CPU always allocated, ingress `internal`, reached 
 | `DATABASE_CA_FILE` | `/etc/kamui/db-ca/server-ca.pem`: the Cloud SQL instance's server CA certificate(s), PEM, mounted read-only. Required on GCP; see "Cloud SQL TLS". |
 | `FUNDING_POLICY_FILE` | `/etc/kamui/funding/funding-policy.json` (Secret Manager volume) |
 | `SPONSOR_APPS` | Optional; unset (off). `true` also serves the apps kept in the database, with their usage and token routes (`services/backend/FUNDING.md`, "Apps in the database"). Any value other than `true`, `false` or empty stops startup. |
+| `SPONSOR_APPS_SIGNUP` | Optional; unset (off). `true` also lets a Starknet account register an app, which has no budget until an operator sets one. Needs `SPONSOR_APPS=true`; without it startup stops. |
 | `RESTORE_GATE_FILE` | `/gate/restore-gate.json` (GCS bucket `kamui-restore-gate-<net>` mounted read-only at `/gate`) |
 | `CHAIN_ID` | `SN_SEPOLIA` or `SN_MAIN` |
 | `RELAYER_ADDRESS`, `KAMUI_ACCOUNT_CLASS_HASH`, `<CHAIN>_REGISTRY_ADDRESS` | Public chain values. Mainnet class: `0x3d42ef387d26be1c300c9590a17b3941ee5fe3389bd868ceb3334385401edc7`, and `SN_MAIN_REGISTRY_ADDRESS` its registry `0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403`. Neither has a default: set both. |

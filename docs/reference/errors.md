@@ -113,9 +113,12 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `SPONSOR_DISABLED` | 403 | Your app's budget is zero | Ask the Kamui team | no |
 | `APP_GRANT_SPENT` | 403 | The total granted to your app is used up, counted at the signed maximum fee. Waiting does not bring it back | Ask the Kamui team for more, or [use your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster) | no |
 | `APP_GRANT_ENDED` | 403 | Your app's grant is past its end date | Ask the Kamui team to extend it | no |
-| `APPS_NOT_AVAILABLE` | 404 | `/apps/usage` and `/apps/token/rotate` are not turned on for this deployment | Ask the Kamui team | no |
+| `APPS_NOT_AVAILABLE` | 404 | The `/apps` route is not turned on for this deployment | Ask the Kamui team | no |
 | `APP_MANAGED_BY_OPERATOR` | 409 | `/apps/token/rotate`: your app is registered in the operator's file, where a token cannot be replaced by a request | Ask the Kamui team for a new token | no |
 | `BAD_GRACE_SECONDS` | 400 | `/apps/token/rotate`: `graceSeconds` is not a whole number from 0 to 86400 | Fix the field, or leave it out for one hour | no |
+| `APP_LIMIT_REACHED` | 409 | `/apps/signup`: the account has registered five apps already | Use one of them, or ask the Kamui team | no |
+| `APP_OWNER_REQUIRED` | 403 | `/apps/token/reset`: no app with this key was registered by this account | Sign with the account that registered the app | no |
+| `BAD_APP_KEY` | 400 | `/apps/token/reset`: `appKey` is malformed | Send the key that sign-up returned | no |
 | `CALL_NOT_SPONSORED` | 403 | Your app's [preset](/guide/presets) does not mark one of the calls as sponsored on this network | Pay for it yourself, or ask for the method to be marked sponsored | no |
 | `PRESETS_UNAVAILABLE` | 503 | Your app's budget names a preset but the backend has no registry for this network; an operator problem | Retry later | no |
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The most the transaction can cost is above the per-transaction ceiling (your app's, or a global or operation bound) | Split the work into smaller calls, or ask for a higher ceiling | no |

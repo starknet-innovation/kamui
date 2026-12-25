@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { accountingLock, APP_KEY, digest, failPolicy, FRI_MAX, type FundingLimit, isCredentialHash, parseFundingLimit as limit, PRESET_NAME } from './accounting';
-import { activeTokens, assertGrantAllows, authorizeStoredApp, readStoredApp, rotateStoredToken, spentByApp, type StoredApp, type StoredToken } from './apps';
+import { activeTokens, assertGrantAllows, authorizeStoredApp, readStoredApp, registerOwnedApp, resetOwnedToken, rotateStoredToken, spentByApp, type StoredApp, type StoredToken } from './apps';
 
 export { APP_KEY, type FundingLimit } from './accounting';
 
@@ -35,6 +35,8 @@ export type SponsorRule = {
   name: string;
   limit: FundingLimit;
   preset?: string;
+  /** The app registered itself (signup.ts): on mainnet it is paid for nothing until it has a preset. */
+  selfRegistered?: boolean;
 };
 /**
  * What the relayer pays for NFT transfers when the policy does not say: 3 a day for one account
@@ -114,6 +116,10 @@ export interface FundingController {
   appUsage?(appKey: string | null, credential: string | null): Promise<AppUsage>;
   /** A new sponsor token for a stored app (`/apps/token/rotate`). */
   rotateAppToken?(appKey: string | null, credential: string | null, graceSeconds: number): Promise<{ token: string; previousExpiresAt: number }>;
+  /** Adds an app without a budget for an owner whose signature was checked (`/apps/signup`, signup.ts). */
+  registerApp?(owner: string, name: string): Promise<{ appKey: string; token: string }>;
+  /** A new token for the owner's app; every earlier one stops now (`/apps/token/reset`). */
+  resetAppToken?(owner: string, appKey: string): Promise<{ token: string }>;
   /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
   hasSponsorEnabled?(): boolean;
   /** Whether the policy pays for owner management calls (`/wallet/sponsor`): global and wallet bounds all non-zero. Ignores a pause. */
@@ -376,7 +382,7 @@ export class PostgresFunding implements FundingController {
 
   sponsorRule(appKey: string | null | undefined): SponsorRule | null | Promise<SponsorRule | null> {
     if (!this.isStoredKey(appKey)) return resolveAppRule(this.policy, appKey, false);
-    return readStoredApp(this.sql, appKey).then(app => app && { name: budgetLabel(appKey), limit: storedLimit(app), preset: app.preset });
+    return readStoredApp(this.sql, appKey).then(app => app && { name: budgetLabel(appKey), limit: storedLimit(app), preset: app.preset, selfRegistered: app.owner !== null });
   }
 
   hasSponsorEnabled(): boolean {
@@ -423,6 +429,16 @@ export class PostgresFunding implements FundingController {
     await this.authorizeApp(appKey, credential);
     if (!this.isStoredKey(appKey)) throw new HttpError(409, 'APP_MANAGED_BY_OPERATOR');
     return rotateStoredToken(this.sql, appKey, credential!, graceSeconds, this.now());
+  }
+
+  async registerApp(owner: string, name: string): Promise<{ appKey: string; token: string }> {
+    if (!this.options.storedApps) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+    return registerOwnedApp(this.sql, owner, name, this.now());
+  }
+
+  async resetAppToken(owner: string, appKey: string): Promise<{ token: string }> {
+    if (!this.options.storedApps) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+    return resetOwnedToken(this.sql, owner, appKey, this.now());
   }
 
   hasWalletEnabled(): boolean {

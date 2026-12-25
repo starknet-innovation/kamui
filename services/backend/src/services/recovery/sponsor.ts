@@ -23,7 +23,7 @@
 // account and the SNIP-9 nonce, so the same request sent twice inside its window is paid for
 // and broadcast once (the second answer is 409 SPONSOR_NONCE_IN_FLIGHT), as /wallet/sponsor
 // does with its own tag.
-import { RpcError, hash } from 'starknet';
+import { RpcError, constants, hash } from 'starknet';
 import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
@@ -154,7 +154,7 @@ function sponsorRefusal(e: unknown): RelayerRefusal | null {
   return e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
 }
 
-async function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null) {
+async function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null, onAccepted?: () => void) {
   try {
     await ctx.funding.authorizeApp(appKey, credential);
   } catch (e) {
@@ -172,6 +172,13 @@ async function authorizeSponsorship(req: SponsorRequest, appKey: string | null, 
   if (rule && rule.limit.txPerPeriod === 0) {
     decide('disabled');
     throw new HttpError(403, 'SPONSOR_DISABLED');
+  }
+  onAccepted?.();
+  // Without a preset the budget pays for any call to any contract. Nobody vouched for an app that
+  // registered itself, so on mainnet it needs one.
+  if (rule?.selfRegistered && !rule.preset && ctx.chainId === constants.StarknetChainId.SN_MAIN) {
+    decide('refused_not_sponsored');
+    throw new HttpError(403, 'CALL_NOT_SPONSORED');
   }
   if (rule) {
     try {
@@ -318,11 +325,12 @@ async function submitSponsorship(
   }
 }
 
-export async function sponsorOutsideExecution(body: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null): Promise<SponsorResult> {
+/** `onAccepted` runs once the credential holds and its app has a budget, whatever becomes of the call. */
+export async function sponsorOutsideExecution(body: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null, onAccepted?: () => void): Promise<SponsorResult> {
   const req = parseSponsorRequest(body);
   const nonce = sponsorNonce(req.calldata);
   await ctx.assertPaidAvailable?.();
-  const approval = await authorizeSponsorship(req, appKey, ctx, credential);
+  const approval = await authorizeSponsorship(req, appKey, ctx, credential, onAccepted);
   await checkAccountClass(req.account, ctx);
 
   const { decide, budgetName } = approval;

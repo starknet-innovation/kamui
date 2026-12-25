@@ -42,7 +42,7 @@ Why: the client picks the pepper it sends, and the pepper decides which account 
 
 Every POST route goes through the same wrapper (`src/services/api/app.ts`):
 
-1. **Rate limits**, before the body is read: attempts per minute per client, then for everyone. Defaults: recover 6 / 60, poll 120 / 6000, relay 10 / 120, deploy 6 / 60, sponsor 30 / 600, registry 60 / 1200 (`RATE_LIMITS`). A refusal is `429 RATE_LIMITED`. These bound attempts; the hourly caps and budgets behind them bound spending.
+1. **Rate limits**, before the body is read: attempts per minute per client, then for everyone. Defaults: recover 6 / 60, poll 120 / 6000, relay 10 / 120, deploy 6 / 60, sponsor 30 / 600, registry 60 / 1200, apps 30 / 300, signup 5 / 60 (`RATE_LIMITS`). A `/sponsor` request with a credential accepted in the last ten minutes, of an app that has a budget, is counted per app instead of per client: sponsorapp 300 / 1200. A refusal is `429 RATE_LIMITED`. These bound attempts; the hourly caps and budgets behind them bound spending.
 2. **The handler**, which checks everything it can from the request alone before calling anything.
 3. **Deadlines** on every outbound call: issuer keys 5 s, pepper service 10 s, each RPC request 30 s (`RPC_TIMEOUT_MS`; `RPC_FALLBACK_URL` names an optional second node), health probes 3 s.
 
