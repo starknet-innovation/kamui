@@ -114,6 +114,7 @@ export const PROVERS = {
   'v2.0.1': { dir: 'prover/v2.0.1', assets: '/prover/v2.0.1/' },
   'v2.1.0': { dir: 'prover/v2.1.0', assets: '/prover/v2.1.0/', threads: true },
   'v2.2.0': { dir: 'prover/v2.2.0', assets: '/prover/v2.2.0/', threads: true },
+  'v2.3.0': { dir: 'prover/v2.3.0', assets: '/prover/v2.3.0/', threads: true },
 } as const;
 export type ProverName = keyof typeof PROVERS;
 

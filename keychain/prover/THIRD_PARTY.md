@@ -12,6 +12,7 @@ Copied unchanged from https://github.com/starknet-innovation/snip-36-prover-wasm
 | `v2.0.1/` | v2.0.1 | `90cc0db85363a9646db4b25c1d8a79d09531000f` |
 | `v2.1.0/` | v2.1.0 | `160c81bcc925741f0568c82f6d47724692dd0f98` |
 | `v2.2.0/` | v2.2.0 | `24c514b9c7728947cccd14c192c4b7191bc83f36` |
+| `v2.3.0/` | v2.3.0 | `8bd787d0c1e23c8a17de7da5d165010c54480219` |
 
 Each directory's `manifest.json` lists the copied files with their SHA-256. Each keeps the release's
 `LICENSE` and `THIRD_PARTY_NOTICES.md`, which names what the Wasm modules are built from.
