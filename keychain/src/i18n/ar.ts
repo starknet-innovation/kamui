@@ -50,8 +50,6 @@ export const ar: Strings = {
   startAgain: 'البدء من جديد',
   reload: 'إعادة التحميل',
   googleOrApple: 'Google أو Apple',
-  googleOrDiscord: 'Google أو Discord',
-  googleAppleOrDiscord: 'Google أو Apple أو Discord',
 
   // time.ts
   now: 'الآن',
@@ -405,6 +403,8 @@ export const ar: Strings = {
   continueWithGoogle: 'المتابعة عبر Google',
   continueWithApple: 'المتابعة عبر Apple',
   continueWithDiscord: 'المتابعة عبر Discord',
+  continueWithFacebook: 'المتابعة عبر Facebook',
+  continueWithTwitch: 'المتابعة عبر Twitch',
   firstSignInNote:
     'يستغرق أول تسجيل دخول على جهاز بضع دقائق، وينهي كل جلسة لدى مواقعك على كل جهاز. يتطلب متصفح Chromium حديثًا على كمبيوتر، ويُنصح بذاكرة 8 GB.',
   firstSignInNotePhone:

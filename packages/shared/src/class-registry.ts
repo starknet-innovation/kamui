@@ -13,7 +13,7 @@
  * prove against a registry that has no key for it (UNKNOWN_KID), after the account may already
  * have been deployed and paid for. No issuers listed means none.
  */
-export type Issuer = 'google' | 'apple' | 'discord';
+export type Issuer = 'google' | 'apple' | 'discord' | 'facebook' | 'twitch';
 export type ClassRegistry = { registry: string; production: boolean; executor?: string; issuers?: readonly Issuer[]; note: string };
 
 export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> = {
@@ -113,6 +113,8 @@ const ISSUER_SETTINGS: Readonly<Record<Issuer, string>> = {
   google: 'AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID',
   apple: 'AUTHORIZED_APPLE_RECOVERY_CLIENT_ID',
   discord: 'AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID',
+  facebook: 'AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID',
+  twitch: 'AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID',
 };
 
 /**

@@ -47,6 +47,10 @@ export function setLocale(locale: string) {
 /** The language of the active table. */
 export const currentLocale = () => active;
 
+/** Names as a choice: "Google, Apple or Discord". British English, as the tables write it: no comma before "or". */
+export const anyOf = (names: readonly string[]) =>
+  new Intl.ListFormat(active === 'en' ? 'en-GB' : active, { type: 'disjunction' }).format(names);
+
 const RIGHT_TO_LEFT = new Set(['ar', 'he', 'fa', 'ur']);
 
 /** The direction a language is written in: right to left for Arabic, Hebrew, Persian and Urdu, in any region. */

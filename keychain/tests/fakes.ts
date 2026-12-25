@@ -24,6 +24,12 @@ export const APPLE_CLAIMS = { iss: 'https://appleid.apple.com', aud: 'test-apple
 /** Discord is offered only in the run of tests/discord.spec.ts (KAMUI_TEST_DISCORD in playwright.config.ts). */
 export const DISCORD_CLAIMS = { iss: 'https://discord.com', aud: 'test-discord-client', sub: 'discord-user-1' };
 export const DISCORD_ACCOUNT = accountAddressFromLogin(CLASS_HASH, DISCORD_CLAIMS, PEPPER);
+/** Facebook too, in the same run: tests/facebook.spec.ts. */
+export const FACEBOOK_CLAIMS = { iss: 'https://www.facebook.com', aud: '1111111111111111', sub: '122000000000000001' };
+export const FACEBOOK_ACCOUNT = accountAddressFromLogin(CLASS_HASH, FACEBOOK_CLAIMS, PEPPER);
+/** And Twitch: tests/twitch.spec.ts. */
+export const TWITCH_CLAIMS = { iss: 'https://id.twitch.tv/oauth2', aud: 'test-twitch-client', sub: '713936733' };
+export const TWITCH_ACCOUNT = accountAddressFromLogin(CLASS_HASH, TWITCH_CLAIMS, PEPPER);
 export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, PEPPER);
 /** A class the test server still serves but no longer creates (KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts). */
 export const LEGACY_CLASS_HASH = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
@@ -319,7 +325,7 @@ export function token(nonce: string, claims: { iss: string; aud: string | string
 }
 
 /** The fake chain has one account's state, reachable at the Google, the Apple and the legacy-class address. */
-const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, DISCORD_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
+const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, DISCORD_ACCOUNT) || same(contract, FACEBOOK_ACCOUNT) || same(contract, TWITCH_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
 /** Whether the account at `contract` exists on the fake chain. */
 /**
  * Whether a contract exists: the legacy account by its own flag; the Google and Apple accounts and
@@ -515,7 +521,7 @@ function spendingPolicy(world: World, calldata: string[]): string[] {
 
 /** The account's view entry points, by selector. The third argument is the address called: the Google and Apple accounts share one owner state and differ in identity; the legacy-class account has its own Stark owners and anchor. */
 const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: string) => string[]][] = [
-  ['identity', (_world, _calldata, contract) => [identity(same(contract, DISCORD_ACCOUNT) ? DISCORD_CLAIMS : same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
+  ['identity', (_world, _calldata, contract) => [identity(same(contract, TWITCH_ACCOUNT) ? TWITCH_CLAIMS : same(contract, FACEBOOK_ACCOUNT) ? FACEBOOK_CLAIMS : same(contract, DISCORD_ACCOUNT) ? DISCORD_CLAIMS : same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
   ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
   ['get_owners', (world, _calldata, contract) => {

@@ -2244,6 +2244,22 @@ test.describe('signing in with Apple', () => {
     expect(page.url()).toBe(`${KEYCHAIN}/`);
   });
 
+  test('the Apple button is black or white, no smaller than the Google one', async ({ page, context }) => {
+    await setup(context);
+    for (const [theme, background, color] of [['light', 'rgb(0, 0, 0)', 'rgb(255, 255, 255)'], ['dark', 'rgb(255, 255, 255)', 'rgb(0, 0, 0)']] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto('/');
+      const apple = page.getByRole('button', { name: 'Continue with Apple' });
+      await expect(apple).toHaveCSS('background-color', background);
+      await expect(apple).toHaveCSS('background-image', 'none');
+      await expect(apple).toHaveCSS('color', color);
+      const [a, g] = await Promise.all([apple.boundingBox(), page.getByRole('button', { name: 'Continue with Google' }).boundingBox()]);
+      // Firefox lays out in fractions of a pixel.
+      expect(a!.width).toBeCloseTo(g!.width, 1);
+      expect(a!.height).toBeCloseTo(g!.height, 1);
+    }
+  });
+
   test('the recovery file of an Apple account holds Apple as its issuer, and signs in with Apple', async ({ page, context }) => {
     const world = await setup(context);
     await page.goto('/');

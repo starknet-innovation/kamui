@@ -16,7 +16,7 @@ import { startMovingLogin, startPreviousLogin } from './login';
 import { signingFor } from './owner';
 import { ownerSubmission } from './owner-submission';
 import { amountText, tokenCell } from './tokens';
-import { ask, button, copyable, el, noteDone, short, status, table } from './ui';
+import { ask, button, copyable, el, noteDone, short, signInButton, status, table } from './ui';
 import { finishMoving, loadPrevious, markMoved, type AccountRecord } from './vault';
 import { ltr, textNodes } from './bidi';
 import { t } from './i18n';
@@ -66,7 +66,7 @@ function legacyAccountSteps(record: AccountRecord, resume: Resume): Node[] {
     };
     const actions = el('p');
     actions.append(button(t.continueWithGoogle, start('google'), true));
-    if (config.appleClientId) actions.append(' ', button(t.continueWithApple, start('apple'), true));
+    if (config.appleClientId) actions.append(' ', signInButton('apple', t.continueWithApple, start('apple')));
     create.append(actions, el('p', t.moveSignInTakes, 'note'));
   }
   list.append(create, step(false, t.moveFunds), step(false, `${t.moveProtect} ${t.movePartsStay}`));
@@ -106,7 +106,7 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
       };
       const actions = el('p');
       actions.append(button(t.continueWithGoogle, start('google'), true));
-      if (config.appleClientId) actions.append(' ', button(t.continueWithApple, start('apple'), true));
+      if (config.appleClientId) actions.append(' ', signInButton('apple', t.continueWithApple, start('apple')));
       nodes.push(el('p', t.signInToPrevious, 'note'), actions);
     }
     nodes.push(

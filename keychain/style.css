@@ -101,6 +101,11 @@ button.primary {
   box-shadow: var(--k-glow);
 }
 button.primary:hover { box-shadow: var(--k-glow), 0 0 0 1px rgba(255, 255, 255, 0.18) inset; }
+/* Apple's Human Interface Guidelines: black on a light page, white on a dark one, no other colour. */
+button.primary.via-apple:not(:disabled) { background: #fff; color: #000; border-color: #000; box-shadow: none; }
+@supports (color: light-dark(#000, #fff)) {
+  button.primary.via-apple:not(:disabled) { background: light-dark(#000, #fff); color: light-dark(#fff, #000); }
+}
 button:disabled { color: var(--k-mute); background: var(--k-surface-2); border-color: var(--k-line); cursor: default; transform: none; box-shadow: none; }
 
 table { border-collapse: collapse; width: 100%; margin: 8px 0; }

@@ -149,8 +149,10 @@ export function loadConfig(env: Env) {
     [ISSUERS[0].iss]: list(env.GOOGLE_AUDIENCES),
     [ISSUERS[1].iss]: list(env.APPLE_AUDIENCES),
     [ISSUERS[2].iss]: list(env.DISCORD_AUDIENCES),
+    [ISSUERS[3].iss]: list(env.FACEBOOK_AUDIENCES),
+    [ISSUERS[4].iss]: list(env.TWITCH_AUDIENCES),
   };
-  if (Object.values(audiences).every((a) => a.length === 0)) throw new Error('Set GOOGLE_AUDIENCES, APPLE_AUDIENCES or DISCORD_AUDIENCES');
+  if (Object.values(audiences).every((a) => a.length === 0)) throw new Error('Set GOOGLE_AUDIENCES, APPLE_AUDIENCES, DISCORD_AUDIENCES, FACEBOOK_AUDIENCES or TWITCH_AUDIENCES');
   return {
     port: number(env, 'PORT', 8787),
     audiences,

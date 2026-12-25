@@ -35,8 +35,6 @@ export const en: Strings = {
   startAgain: 'Start again',
   reload: 'Reload',
   googleOrApple: 'Google or Apple',
-  googleOrDiscord: 'Google or Discord',
-  googleAppleOrDiscord: 'Google, Apple or Discord',
 
   // time.ts: moments, periods and counts. Counted words take the count (for agreement) and its digits.
   now: 'now',
@@ -407,6 +405,8 @@ export const en: Strings = {
   continueWithGoogle: 'Continue with Google',
   continueWithApple: 'Continue with Apple',
   continueWithDiscord: 'Continue with Discord',
+  continueWithFacebook: 'Continue with Facebook',
+  continueWithTwitch: 'Continue with Twitch',
   firstSignInNote:
     'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.',
   firstSignInNotePhone:

@@ -30,6 +30,8 @@ import { openBackendStorage, recoveryBinding } from '../../storage/backend-stora
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { DISCORD_ISS } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { sweepTokens, upgradeTargets, type AccountClasses } from '@kamui/shared/account-classes';
 import { nftCollections } from '@kamui/shared/nft-collections';
 import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
@@ -101,6 +103,8 @@ function exitOnMainnetClassRefusal(chain: string, classes: AccountClasses) {
   const issuerSetting = mainnetIssuerRefusal(classes.current, {
     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID,
     AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID,
+    AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID,
+    AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID,
   });
   if (issuerSetting) { log('error', 'class_issuer_unavailable', { setting: issuerSetting, chain }); process.exit(1); }
 }
@@ -122,22 +126,28 @@ function upgradeTargetsOrExit(chain: string, classes: AccountClasses): string[] 
 }
 
 /** The client id a login token must be for, by issuer. Google's is required. */
-function audiences(discordClient: string | undefined): Record<string, string> {
+function audiences(): Record<string, string> {
   const appleClient = process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID;
+  const discordClient = process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID;
+  const facebookClient = process.env.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID;
+  const twitchClient = process.env.AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID;
   return {
     'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
     ...(appleClient ? { 'https://appleid.apple.com': appleClient } : {}),
     ...(discordClient ? { [DISCORD_ISS]: discordClient } : {}),
+    ...(facebookClient ? { [FACEBOOK_ISS]: facebookClient } : {}),
+    ...(twitchClient ? { [TWITCH_ISS]: twitchClient } : {}),
   };
 }
 
 /**
- * The registry asked before an account is deployed. With Discord on it is always asked: one without
- * a store for its keys refuses the read, so no account is deployed that could never sign in.
+ * The registry asked before an account is deployed. With Discord, Facebook or Twitch on it is always asked:
+ * one that does not hold the token's key means no account is deployed that could never sign in.
  */
-function registryToAsk(chain: string, classes: AccountClasses, discordClient: string | undefined): string | undefined {
+function registryToAsk(chain: string, classes: AccountClasses): string | undefined {
   if (chain === 'SN_MAIN') return mainnetClassRegistry(classes.current)?.registry;
-  return discordClient ? env(`${chain}_REGISTRY_ADDRESS`) : undefined;
+  const { AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discord, AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: facebook, AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: twitch } = process.env;
+  return discord || facebook || twitch ? env(`${chain}_REGISTRY_ADDRESS`) : undefined;
 }
 
 async function main(): Promise<void> {
@@ -178,7 +188,6 @@ async function main(): Promise<void> {
   // Kamui: in process. Replace with a shared implementation when the api is replicated.
   const limiter = new MemoryLimiter();
 
-  const discordClient = process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID;
   const ctx: RecoverContext = {
     provider,
     // A definitive proof rejection only settles the intent when no other endpoint got the send.
@@ -188,8 +197,8 @@ async function main(): Promise<void> {
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: classes.current,
     knownClassHashes: classes.known,
-    audiences: audiences(discordClient),
-    registryAddress: registryToAsk(chain, classes, discordClient),
+    audiences: audiences(),
+    registryAddress: registryToAsk(chain, classes),
     deploysPerHour: number('DEPLOYS_PER_HOUR', 30),
     pepper: pepperSettings(chain, process.env.PEPPER_SERVICE_URL),
     jwks: new JwksCache(),
@@ -203,7 +212,7 @@ async function main(): Promise<void> {
     // Only fixed codes: driver errors can carry the URL. TLS refusals carry a TLS code, no secrets.
     const message = e instanceof Error ? e.message : '';
     const code = e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' && /^[A-Z_]{3,60}$/.test(e.code) ? e.code : undefined;
-    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|SQLITE_JOURNAL_MODE_BUSY|SQLITE_JOURNAL_MODE_UNCHANGED)$/.test(message) ? message : code });
+    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|SPONSOR_APPS_INVALID|SQLITE_JOURNAL_MODE_BUSY|SQLITE_JOURNAL_MODE_UNCHANGED)$/.test(message) ? message : code });
     process.exit(1);
   });
   const { store, recoveryJobs } = storage;
@@ -242,6 +251,7 @@ async function main(): Promise<void> {
     ctx,
     // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
     sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env), nftCollections: nftCollections(chain, process.env), upgradeTargets: upgradeClasses },
+    appSignup: storage.appSignup,
     registry: { provider, classHash: ctx.classHash, knownClassHashes: ctx.knownClassHashes, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),
