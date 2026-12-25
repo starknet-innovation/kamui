@@ -7,8 +7,9 @@
 // What it may do there, and nothing else: `set_key(Google, kid, modulus)` on the pinned registry,
 // for a kid Google publishes and the registry's storage lacks. Never `remove_key`, never a role or
 // upgrade function, never a replacement (the registry refuses one too: KEY_EXISTS). With
-// ROTATOR_APPLE_KEYS=on, also `set_key(Apple, kid, modulus)`, and with ROTATOR_DISCORD_KEYS=on,
-// also `set_key_4096(Discord, kid, modulus)`, by the same rules. A kid whose
+// ROTATOR_APPLE_KEYS=on, also `set_key(Apple, kid, modulus)`, with ROTATOR_FACEBOOK_KEYS=on, also
+// `set_key(Facebook, kid, modulus)`, and with ROTATOR_DISCORD_KEYS=on, also
+// `set_key_4096(Discord, kid, modulus)`, by the same rules. A kid whose
 // stored material differs from the issuer's, and a kid it no longer publishes, are logged and left
 // to the watcher and the REVOKER_ROLE holder.
 //
@@ -21,7 +22,7 @@
 // `KeyWriterSigner` wraps it: the call guard and the fee cap are checked again on every hash it
 // is asked to sign, fee estimates included.
 //
-// Env (all required on SN_MAIN except the last three; nothing is read from deployments.env):
+// Env (all required on SN_MAIN except the last four; nothing is read from deployments.env):
 //   CHAIN_ID                     SN_MAIN, explicitly (env.ts checks the node agrees before signing)
 //   RPC_URL                      the mainnet node (env.ts; RPC_FALLBACK_URL optional)
 //   ROTATOR_KMS_KEY_VERSION      full Cloud KMS key *version* name (EC_SIGN_SECP256K1_SHA256, HSM)
@@ -35,10 +36,13 @@
 //   ROTATOR_APPLE_KEYS           `on` also writes Apple's keys. Every reviewed registry class takes them
 //   ROTATOR_DISCORD_KEYS         `on` also writes Discord's keys. Only once the registry runs a class
 //                                with `set_key_4096`; before that, every Discord sync fails
+//   ROTATOR_FACEBOOK_KEYS        `on` also writes Facebook's keys. Only once the registry runs a class
+//                                that knows the issuer; before that, every Facebook sync fails
 // OWNER_PRIVATE_KEY must be unset on SN_MAIN: a raw key is refused.
 import type { Call, InvocationsSignerDetails, RpcProvider, Signature, SignerInterface } from 'starknet';
 import { CallData } from 'starknet';
 import { DISCORD_ISS, LIMBS_4096 } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
 import { ISSUERS } from '../../jwk/verification';
 import { GCP_KEY_VERSION, gcpSecp256k1Kms, type Secp256k1Kms } from '../../kms/gcp-kms';
 import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
@@ -52,6 +56,7 @@ import {
 export const GOOGLE = ISSUERS[0];
 export const APPLE = ISSUERS.find((i) => i.iss === 'https://appleid.apple.com')!;
 export const DISCORD = ISSUERS.find((i) => i.iss === DISCORD_ISS)!;
+export const FACEBOOK = ISSUERS.find((i) => i.iss === FACEBOOK_ISS)!;
 const STRK = 10n ** 18n;
 export const DEFAULT_MAX_FEE_FRI = 3n * STRK;
 /** The operator tooling's hard ceiling (infra/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
@@ -91,12 +96,14 @@ export function keyWriterPins(chain: string, env: Record<string, string | undefi
 
 const CHAIN_IDS: Record<KeyWriterChain, string> = { SN_MAIN: SN_MAIN_CHAIN_ID, SN_SEPOLIA: SN_SEPOLIA_CHAIN_ID };
 
-/** The issuers whose keys may be written next to Google's. Neither, unless its setting is `on`. */
+/** The issuers whose keys may be written next to Google's. None, unless its setting is `on`. */
 export type ExtraIssuers = {
   /** ROTATOR_APPLE_KEYS=on */
   appleKeys?: boolean;
   /** ROTATOR_DISCORD_KEYS=on */
   discordKeys?: boolean;
+  /** ROTATOR_FACEBOOK_KEYS=on */
+  facebookKeys?: boolean;
 };
 
 export type MainnetRotatorConfig = {
@@ -161,8 +168,9 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   };
   const appleKeys = on('ROTATOR_APPLE_KEYS');
   const discordKeys = on('ROTATOR_DISCORD_KEYS');
+  const facebookKeys = on('ROTATOR_FACEBOOK_KEYS');
 
-  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee, appleKeys, discordKeys };
+  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee, appleKeys, discordKeys, facebookKeys };
 }
 
 type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
@@ -194,8 +202,8 @@ function forbidden(): never { throw new Error('ROTATOR_CALL_FORBIDDEN'); }
 /**
  * The last check before anything is signed or sent: every call is `set_key` on the pinned
  * registry with the Google variant, a printable-ASCII kid ByteArray and 24 u96 limbs of an odd
- * 2048-bit modulus, and nothing more. With `appleKeys`, the Apple variant too. With `discordKeys`, also `set_key_4096` with the Discord
- * variant, such a kid and 43 limbs of an odd 4096-bit modulus. Anything else throws
+ * 2048-bit modulus, and nothing more. With `appleKeys` or `facebookKeys`, that issuer's variant too.
+ * With `discordKeys`, also `set_key_4096` with the Discord variant, such a kid and 43 limbs of an odd 4096-bit modulus. Anything else throws
  * ROTATOR_CALL_FORBIDDEN.
  */
 export function assertKeyWriterCalls(calls: Call[], registry: string, extra: ExtraIssuers = {}): void {
@@ -212,7 +220,8 @@ function assertKeyWriterCall(call: Call, registry: string, extra: ExtraIssuers):
   try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
   let i = 0;
   const next = () => (i < data.length ? data[i++]! : forbidden());
-  const variants = discord ? [DISCORD.variant] : extra.appleKeys ? [GOOGLE.variant, APPLE.variant] : [GOOGLE.variant];
+  const with2048: number[] = [GOOGLE.variant, ...(extra.appleKeys ? [APPLE.variant] : []), ...(extra.facebookKeys ? [FACEBOOK.variant] : [])];
+  const variants = discord ? [DISCORD.variant] : with2048;
   const variant = next();
   if (!variants.some((allowed) => variant === BigInt(allowed))) forbidden();
   assertKidByteArray(next);

@@ -107,7 +107,7 @@ function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint; c
     fromBlock: CONFIG.fromBlock,
     provider,
     registryOwner: keyWriterSubmitter({ account, provider: provider as never, config }),
-    mainnet: { registry: config.registry, appleKeys: config.appleKeys, discordKeys: config.discordKeys },
+    mainnet: { registry: config.registry, appleKeys: config.appleKeys, discordKeys: config.discordKeys, facebookKeys: config.facebookKeys },
   };
   const publish = (keys: unknown[]) => {
     ctx.fetchJwks = async (iss) => ({ iss, keys: keys as never, headers: new Headers({ 'cache-control': 'max-age=600' }) });
@@ -403,6 +403,34 @@ describe("Apple's keys, with ROTATOR_APPLE_KEYS=on", () => {
   });
 });
 
+describe("Facebook's keys, with ROTATOR_FACEBOOK_KEYS=on", () => {
+  const FACEBOOK_CONFIG = parseMainnetEnv({ ...ENV, ROTATOR_FACEBOOK_KEYS: 'on' });
+  const FACEBOOK = 'https://www.facebook.com';
+
+  test('off unless the setting is exactly `on`, and then one more loop', () => {
+    expect(CONFIG.facebookKeys).toBe(false);
+    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_FACEBOOK_KEYS: 'true' })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_FACEBOOK_KEYS');
+    expect(keyWriterIssuers(FACEBOOK_CONFIG)).toEqual([GOOGLE, FACEBOOK]);
+  });
+
+  test('a new kid is written under Facebook, once; Apple stays refused', async () => {
+    const { ctx, sent, publish } = mainnet({}, { config: FACEBOOK_CONFIG });
+    publish([jwk('kid-1')]);
+    await syncOnce(ctx, FACEBOOK);
+    await syncOnce(ctx, FACEBOOK);
+    expect(sent).toEqual([[setKeyCall('kid-1', LIMBS, 3)]]);
+    await expect(syncOnce(ctx, APPLE)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
+  });
+
+  test('the guard takes the Facebook variant only when it is on, and nothing else with it', () => {
+    const R = MAINNET_REGISTRY_PIN;
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, 3)], R, { facebookKeys: true })).not.toThrow();
+    for (const call of [setKeyCall('kid-1', LIMBS, 1), setKeyCall('kid-1', LIMBS, 2), setKeyCall('kid-1', LIMBS, 4), setKey4096Call('kid-1', DISCORD_LIMBS, 3)])
+      expect(() => assertKeyWriterCalls([call], R, { facebookKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, 3)], R, { appleKeys: true, discordKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
+  });
+});
+
 describe("Discord's keys, with ROTATOR_DISCORD_KEYS=on", () => {
   const discord = (initial: Record<string, bigint[]> = {}, fee?: bigint) => mainnet(initial, { fee, config: DISCORD_CONFIG });
 
@@ -571,7 +599,7 @@ describe('the strict JWKS fetch', () => {
   });
 
   test('no other issuer', async () => {
-    await expect(fetchJwksStrict('https://www.facebook.com', async () => new Response(body))).rejects.toThrow('WRONG_ISSUER');
+    await expect(fetchJwksStrict('https://issuer.example', async () => new Response(body))).rejects.toThrow('WRONG_ISSUER');
   });
 
   test('a redirect is refused, whether fetch throws on it or returns it', async () => {

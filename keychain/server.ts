@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
-// DISCORD_CLIENT_ID (environment only, optional) offers Discord.
+// DISCORD_CLIENT_ID and FACEBOOK_CLIENT_ID (environment only, optional) offer Discord and Facebook.
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 // KEYCHAIN_PROVER picks the pinned prover release (server-config.ts); unset is v1.1.2.
@@ -77,10 +77,12 @@ const PROVER_ASSETS = PROVERS[prover].assets;
 const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
 // Off unless set: the class and its registry must know Discord's 4096-bit keys.
 const discordClientId = process.env.DISCORD_CLIENT_ID ?? '';
+// Off unless set: the class must read Facebook's `iss` and the registry must hold its keys.
+const facebookClientId = process.env.FACEBOOK_CLIENT_ID ?? '';
 // On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
 // Apple button on a Google-only class would start sign-ins that can never prove.
 if (chain.chain === 'SN_MAIN' && chain.browserProving) {
-  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId });
+  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId, AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: facebookClientId });
   if (setting) throw new Error(`CLASS_ISSUER_UNAVAILABLE ${setting}`);
 }
 // Public values only. The environment wins over the backend's files, which is how the browser
@@ -101,8 +103,9 @@ const config = {
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId,
-  // The same for "Continue with Discord".
+  // The same for "Continue with Discord" and "Continue with Facebook".
   discordClientId,
+  facebookClientId,
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.

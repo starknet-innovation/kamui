@@ -4,7 +4,8 @@
 //
 //   playwright test                     all three browsers
 //   playwright test --project=chrome    one of them
-//   KAMUI_TEST_DISCORD=1 playwright test   tests/discord.spec.ts, on a server that offers Discord
+//   KAMUI_TEST_DISCORD=1 playwright test   tests/discord.spec.ts and tests/facebook.spec.ts, on a
+//                                          server that offers both
 //
 // Chrome is the installed one. Firefox and WebKit are Playwright's own builds:
 //   playwright install firefox webkit
@@ -15,9 +16,11 @@ import { fileURLToPath } from 'node:url';
 const BUN = process.env.BUN ?? 'bun';
 const discord = process.env.KAMUI_TEST_DISCORD === '1';
 
+const ONLY_OFFERED = ['**/discord.spec.ts', '**/facebook.spec.ts'];
+
 export default defineConfig({
   testDir: './tests',
-  ...(discord ? { testMatch: '**/discord.spec.ts' } : { testIgnore: '**/discord.spec.ts' }),
+  ...(discord ? { testMatch: ONLY_OFFERED } : { testIgnore: ONLY_OFFERED }),
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,
@@ -52,6 +55,7 @@ export default defineConfig({
       GOOGLE_CLIENT_ID: 'test-client',
       APPLE_CLIENT_ID: 'test-apple-client',
       DISCORD_CLIENT_ID: discord ? 'test-discord-client' : '',
+      FACEBOOK_CLIENT_ID: discord ? '1111111111111111' : '',
       RPC_URL: 'http://localhost:5184',
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',

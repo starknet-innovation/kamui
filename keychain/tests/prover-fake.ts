@@ -4,7 +4,7 @@ import { identity } from '../../sdk/src/address';
 import { PROVERS, proverSetting } from '../server-config';
 import { PROVER_PROFILES } from '../src/proving';
 import { recoveryMessage, V2_PROGRAM, V2_SEPOLIA_CONFIG } from '../../sdk/src/client-proving';
-import { APPLE_ACCOUNT, APPLE_CLAIMS, CLAIMS, DISCORD_ACCOUNT, DISCORD_CLAIMS, KEYCHAIN, PEPPER, anchorOf, type World } from './fakes';
+import { APPLE_ACCOUNT, APPLE_CLAIMS, CLAIMS, DISCORD_ACCOUNT, DISCORD_CLAIMS, FACEBOOK_ACCOUNT, FACEBOOK_CLAIMS, KEYCHAIN, PEPPER, anchorOf, type World } from './fakes';
 import { shortStringFelt } from '../../sdk/src/utils';
 
 /** The release the server under test serves, its path, and the header of its proofs. */
@@ -33,7 +33,7 @@ export async function installProverFake(context: BrowserContext, world: World) {
     const r = route.request().postDataJSON();
     const key = r.transaction.calldata.at(-3);
     const account = r.transaction.calldata[1];
-    const claims = BigInt(account) === BigInt(DISCORD_ACCOUNT) ? DISCORD_CLAIMS : BigInt(account) === BigInt(APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS;
+    const claims = BigInt(account) === BigInt(FACEBOOK_ACCOUNT) ? FACEBOOK_CLAIMS : BigInt(account) === BigInt(DISCORD_ACCOUNT) ? DISCORD_CLAIMS : BigInt(account) === BigInt(APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS;
     const message = recoveryMessage(account, identity(claims, PEPPER), key, '0x' + anchorOf(world, account).toString(16));
     const facts = [V2_PROGRAM, shortStringFelt('VIRTUAL_SNOS0'), '0x1', '0x2', V2_SEPOLIA_CONFIG, '0x1', message];
     return route.fulfill({ json: { kind: 'proof', proof: Array.from(Buffer.from(PROVER_HEADER + '00', 'hex')), output_preimage: ['0x1', '0x8', ...facts] } });

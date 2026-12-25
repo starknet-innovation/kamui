@@ -1,4 +1,5 @@
 import { DISCORD_CERTS, DISCORD_ISS, discordModulus, tokenAudience } from '@kamui/shared/discord';
+import { FACEBOOK_CERTS, FACEBOOK_ISS } from '@kamui/shared/facebook';
 import { HttpError } from '../http';
 import { metrics } from '../metrics';
 import { fetchWithTimeout, type Fetch } from '../net';
@@ -10,6 +11,7 @@ export const ISSUERS = [
   { iss: 'https://appleid.apple.com', variant: 1, certs: 'https://appleid.apple.com/auth/keys' },
   // Kamui: signs with RSA-4096 (jwk/modulus.ts) and names its audience in a list.
   { iss: DISCORD_ISS, variant: 2, certs: DISCORD_CERTS },
+  { iss: FACEBOOK_ISS, variant: 3, certs: FACEBOOK_CERTS },
 ] as const;
 
 export type Jwk = {

@@ -509,3 +509,27 @@ describe('Discord login', () => {
     await expect(exchangeDiscordCode(query, login, client, redirect, answering({}))).rejects.toThrow('no id_token');
   });
 });
+
+describe('Facebook login', () => {
+  const login = beginLogin('facebook', newKeyPair().publicKey);
+  const claims = { ...baseClaims(login.nonce), iss: 'https://www.facebook.com' };
+
+  test('asks for the token itself, and for nothing beyond openid', () => {
+    const { origin, pathname, searchParams } = new URL(authUrl(login, '123', 'http://localhost:5173/callback'));
+    expect(origin + pathname).toBe('https://www.facebook.com/dialog/oauth');
+    expect(Object.fromEntries(searchParams)).toEqual({ client_id: '123', redirect_uri: 'http://localhost:5173/callback', nonce: login.nonce, state: login.state, response_type: 'id_token', scope: 'openid' });
+  });
+
+  test('reads the token from the fragment, with its escaped slashes as slashes', () => {
+    const payload = JSON.stringify(claims).replaceAll('/', '\\/');
+    const token = `h.${Buffer.from(payload).toString('base64url')}.s`;
+    expect(parseLoginRedirect(`#id_token=${token}&state=${login.state}`, login)?.claims.iss).toBe('https://www.facebook.com');
+  });
+
+  test('reads a cancelled sign-in from the query, for Facebook only', () => {
+    const query = '?error_reason=user_denied&error=access_denied';
+    expect(() => parseLoginRedirect('#_=_', login, query)).toThrow('facebook answered access_denied');
+    expect(parseLoginRedirect('#_=_', login)).toBeNull();
+    expect(parseLoginRedirect('', beginLogin('google', newKeyPair().publicKey), query)).toBeNull();
+  });
+});

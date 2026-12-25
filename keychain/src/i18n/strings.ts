@@ -33,8 +33,6 @@ export type Strings = {
   startAgain: string;
   reload: string;
   googleOrApple: string;
-  googleOrDiscord: string;
-  googleAppleOrDiscord: string;
 
   // time.ts: moments, periods and counts. Counted words take the count (for agreement) and its digits.
   now: string;
@@ -310,6 +308,7 @@ export type Strings = {
   continueWithGoogle: string;
   continueWithApple: string;
   continueWithDiscord: string;
+  continueWithFacebook: string;
   firstSignInNote: string;
   firstSignInNotePhone: string;
   storageCanDisappear: string;

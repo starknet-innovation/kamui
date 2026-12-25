@@ -160,8 +160,8 @@ jobs:
           KEYCHAIN_PROVER: v2.2.0
         run: bun run test --project=chrome threads.spec.ts popup.spec.ts measure.spec.ts
 
-      # On its own server: the others do not offer Discord.
-      - name: Browser tests for Discord sign-in
+      # On its own server: the others do not offer Discord and Facebook.
+      - name: Browser tests for Discord and Facebook sign-in
         if: matrix.shard == 1
         env:
           KAMUI_TEST_DISCORD: '1'
