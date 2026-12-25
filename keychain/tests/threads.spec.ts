@@ -67,7 +67,8 @@ test('the page is isolated and proves with the pinned threaded module', async ({
   await signIn(page);
   await expect(page.locator('#status')).toHaveText(/Verifying your sign-in in this browser/, signingIn);
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
-  expect(await started(page)).toEqual({ build: 'threads', expectedWasm: WASM.threads });
+  const threads = await page.evaluate(() => Math.min(8, Math.max(2, navigator.hardwareConcurrency)));
+  expect(await started(page)).toEqual({ build: 'threads', expectedWasm: WASM.threads, threads });
 });
 
 test('in Firefox and Safari only the page that proves is isolated', async ({ page, context }) => {

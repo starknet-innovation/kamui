@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, proverSetting, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, proverSetting, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting, encoded } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -141,6 +141,13 @@ test.each([['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-requi
       expect(response.headers.get('cross-origin-opener-policy')).toBe(policy && path === '/callback' ? 'same-origin' : null);
       expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     }
+    // The page's script is compressed at start, the prover's Wasm when the image is built.
+    for (const acceptEncoding of ['gzip, br', 'gzip', 'br;q=0']) {
+      const script = await fetch(`http://127.0.0.1:${port}/main.js`, { headers: { 'accept-encoding': acceptEncoding } });
+      expect((await script.text()).length).toBeGreaterThan(1_000_000);
+      expect(script.headers.get('vary')).toBe('accept-encoding');
+      expect(script.headers.get('content-encoding')).toBe(acceptEncoding === 'gzip, br' ? 'br' : null);
+    }
     const chromium = await fetch(`http://127.0.0.1:${port}/callback`, { headers: { 'sec-ch-ua': '"Chromium";v="159"' } });
     await chromium.body?.cancel();
     expect(chromium.headers.get('document-isolation-policy')).toBe(policy);
@@ -150,6 +157,18 @@ test.each([['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-requi
     await child.exited;
   }
 }, 10_000);
+
+test('a compressed copy goes only to a browser that takes Brotli', () => {
+  const raw = new Uint8Array([1]), br = new Uint8Array([2]);
+  const asking = (value?: string) => new Headers(value === undefined ? {} : { 'accept-encoding': value });
+  for (const value of ['br', 'gzip, deflate, br, zstd', 'gzip;q=0.5, br;q=0.9']) {
+    expect(encoded({ raw, br }, asking(value))).toEqual({ bytes: br, headers: { 'content-encoding': 'br', vary: 'accept-encoding' } });
+  }
+  for (const value of [undefined, '', 'gzip', 'br;q=0', 'br; q=0.0', 'brotli']) {
+    expect(encoded({ raw, br }, asking(value))).toEqual({ bytes: raw, headers: { vary: 'accept-encoding' } });
+  }
+  expect(encoded({ raw }, asking('br'))).toEqual({ bytes: raw, headers: {} });
+});
 
 test('public proxy admits only reviewed API methods and exact paths', async () => {
   const { apiProxyAllowed, publicHttpsUrl } = await import('./server-config');

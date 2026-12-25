@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 // Local server for the keychain. Development only.
 //
 //   bun run server.ts        http://localhost:5173
@@ -15,7 +16,7 @@ import { createHash } from 'node:crypto';
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, encoded, type Asset, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -158,7 +159,15 @@ if (production) void (async () => {
   }
 })();
 
-const proverFiles = new Map<string, Uint8Array>();
+const proverFiles = new Map<string, Asset>();
+/** The compressed copy of a pinned file (scripts/compress-assets.ts), if it unpacks to exactly that file. */
+async function compressedCopy(path: string, raw: Uint8Array): Promise<Uint8Array | undefined> {
+  const br = Bun.file(path);
+  if (!raw.length || !(await br.exists())) return undefined;
+  const bytes = await br.bytes();
+  if (!brotliDecompressSync(bytes, { maxOutputLength: raw.length }).equals(raw)) throw new Error('COMPRESSED_PROVER_ASSET_CHANGED');
+  return bytes;
+}
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
 // the assets are never served, so neither the manifest nor any asset is read (no ~100 MB held,
@@ -171,17 +180,20 @@ if (chain.browserProving) {
     const file = Bun.file(`${proverDir}/${path}`);
     const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
     if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
-    proverFiles.set(`${PROVER_ASSETS}${path}`, new Uint8Array(data));
+    const raw = new Uint8Array(data);
+    proverFiles.set(`${PROVER_ASSETS}${path}`, { raw, br: await compressedCopy(`${proverDir}/${path}.br`, raw) });
   }
 }
 config.proverReady = proverReady;
 if (production && chain.browserProving && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
+/** A public file and its compressed copy, made once at start. */
+const compressed = (raw: Uint8Array): Asset => ({ raw, br: brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }) });
 /** A browser script of this keychain: built with the image in production, on startup otherwise. */
-async function browserScript(name: string): Promise<string> {
-  if (production) return Bun.file(`${import.meta.dir}/dist/${name}.js`).text();
+async function browserScript(name: string): Promise<Asset> {
+  if (production) return compressed(await Bun.file(`${import.meta.dir}/dist/${name}.js`).bytes());
   const build = await Bun.build({ entrypoints: [`${import.meta.dir}/src/${name}.ts`], target: 'browser' });
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
-  return build.outputs[0]!.text();
+  return compressed(new Uint8Array(await build.outputs[0]!.arrayBuffer()));
 }
 // The page's script, and the Worker for the execution step of the login proof.
 const scripts = new Map([['/main.js', await browserScript('main')], ['/execution-worker.js', await browserScript('execution-worker')]]);
@@ -219,7 +231,7 @@ const security: Record<string, string> = {
   ...(hsts ? { 'strict-transport-security': hsts } : {}),
   ...isolationHeaders(prover),
 };
-const respond = (body: string, type: string, more: Record<string, string> = {}) => new Response(body, { headers: { 'content-type': type, ...security, ...more } });
+const respond = (body: string | Uint8Array<ArrayBuffer>, type: string, more: Record<string, string> = {}) => new Response(body, { headers: { 'content-type': type, ...security, ...more } });
 /** Every answer carries the security headers, an unknown path included: a 404 is a page of this origin too. */
 const notFound = () => new Response('not found', { status: 404, headers: security });
 
@@ -259,10 +271,14 @@ Bun.serve({
       // Streamed in 1 MiB chunks without a Content-Length: Cloud Run refuses a fixed-length
       // response over 32 MiB, and the sequencer prover is ~77 MB. The bytes are the hash-checked
       // ones loaded above.
-      return new Response(chunked(file), { headers: { ...security, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
+      const { bytes, headers } = encoded(file, request.headers);
+      return new Response(chunked(bytes), { headers: { ...security, ...headers, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
     }
     const script = scripts.get(url.pathname);
-    if (script) return respond(script, 'text/javascript');
+    if (script) {
+      const { bytes, headers } = encoded(script, request.headers);
+      return respond(bytes as Uint8Array<ArrayBuffer>, 'text/javascript', headers);
+    }
     if (url.pathname === '/style.css') return respond(style, 'text/css');
     if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
     // Theme deployments can replace a font at the same URL, so keep the default no-store.

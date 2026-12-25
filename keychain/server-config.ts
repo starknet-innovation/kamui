@@ -135,6 +135,21 @@ export const isolationHeaders = (prover: ProverName): Record<string, string> =>
  */
 export const callbackHeaders = (prover: ProverName, path: string, request: Headers): Record<string, string> =>
   hasThreads(prover) && path === '/callback' && !request.has('sec-ch-ua') ? { 'cross-origin-opener-policy': 'same-origin' } : {};
+/** Whether the browser takes Brotli. Browsers ask for it over https, and on localhost. */
+export const takesBrotli = (request: Headers): boolean =>
+  (request.get('accept-encoding') ?? '').split(',').some((item) => {
+    const [name, ...parameters] = item.split(';').map((part) => part.trim());
+    return name === 'br' && !parameters.some((parameter) => /^q=0(\.0*)?$/.test(parameter));
+  });
+/** A file to send: as it is, or compressed when there is such a copy and the browser takes it. */
+export type Asset = { raw: Uint8Array; br?: Uint8Array };
+export const encoded = ({ raw, br }: Asset, request: Headers): { bytes: Uint8Array; headers: Record<string, string> } => {
+  if (!br) return { bytes: raw, headers: {} };
+  return takesBrotli(request)
+    ? { bytes: br, headers: { 'content-encoding': 'br', vary: 'accept-encoding' } }
+    : { bytes: raw, headers: { vary: 'accept-encoding' } };
+};
+
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';
 
 /** KEYCHAIN_PROVER: the release to prove with. Unset or empty is the default; an unknown name stops the server. */

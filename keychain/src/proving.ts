@@ -78,6 +78,14 @@ export function onPhone(): boolean {
   return Number(maxTouchPoints) > 0 && /Android|iPhone|iPad|iPod|Macintosh/.test(String(userAgent));
 }
 /**
+ * How many threads the threaded module gets on a computer: up to eight, one per core. By itself it
+ * takes four at most, which stays the rule on a phone. Measured in CLIENT_PROVING.md.
+ */
+export function provingThreads(prover: ProverName): { threads?: number } {
+  if (proverBuild(prover) !== 'threads' || onPhone()) return {};
+  return { threads: Math.min(8, Math.max(2, globalThis.navigator?.hardwareConcurrency || 2)) };
+}
+/**
  * Whether this browser can make the login proof with `prover`.
  *
  * The standard module needs a Worker, WebAssembly memory64, and not a phone. It is measured on
@@ -347,7 +355,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
         });
         check();
         args.onStatus(t.statusLoadingVerifier);
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, pinnedBuild(args.prover));
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { ...pinnedBuild(args.prover), ...provingThreads(args.prover) });
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);

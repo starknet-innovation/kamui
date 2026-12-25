@@ -20,7 +20,7 @@ COPY keychain/server-config.ts ./keychain/server-config.ts
 COPY keychain/scripts ./keychain/scripts
 COPY keychain/prover ./keychain/prover
 WORKDIR /workspace/keychain
-RUN bun scripts/prover-assets.ts --check && bun scripts/build-production.ts
+RUN bun scripts/prover-assets.ts --check && bun scripts/compress-assets.ts && bun scripts/build-production.ts
 
 FROM ${BUN_IMAGE}
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=5173

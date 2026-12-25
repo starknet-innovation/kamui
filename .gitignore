@@ -15,6 +15,7 @@ target/
 
 # Pinned SNIP-36 release binaries: install with keychain/scripts/prover-assets.ts.
 keychain/prover/**/*.wasm
+keychain/prover/**/*.wasm.br
 # Mainnet evidence run: holds the test account seed
 contracts/scripts/mainnet-proof.state*.json
 

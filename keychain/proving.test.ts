@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RpcError, RpcProvider } from 'starknet';
-import { assertBrowserProvingSupported, createVirtualTransaction, pinnedBuild, PROVER_PROFILES, provingSupported, readAtNewBlock } from './src/proving';
+import { assertBrowserProvingSupported, createVirtualTransaction, pinnedBuild, PROVER_PROFILES, provingSupported, provingThreads, readAtNewBlock } from './src/proving';
 import { hasThreads, isolationHeaders, MAINNET_PROVER_RPC, PROVERS, proverSetting, type ProverName, SEPOLIA_PROVER_RPC } from './server-config';
 
 const args = ['0x123', '0x456', ['0x1'], '0x0'] as const;
@@ -144,6 +144,16 @@ describe('which module a browser proves with', () => {
     expect(pinnedBuild('v2.2.0')).toEqual({ build: 'standard', expectedWasm: wasm });
     browser(safari);
     expect(pinnedBuild('v2.2.0')).toEqual({ build: 'threads', expectedWasm: threads! });
+  });
+
+  test('a computer proves with up to eight threads, and a phone with what the release chooses', () => {
+    for (const [cores, threads] of [[undefined, 2], [1, 2], [4, 4], [8, 8], [14, 8]] as const) {
+      browser({ ...safari, hardwareConcurrency: cores });
+      expect(provingThreads('v2.2.0')).toEqual({ threads });
+      expect(provingThreads('v2.0.1')).toEqual({});
+    }
+    browser({ ...phone, hardwareConcurrency: 8 });
+    expect(provingThreads('v2.2.0')).toEqual({});
   });
 
   test('a phone needs threads and 8 GB; without threads the rules are the ones of every release', () => {
