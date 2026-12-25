@@ -60,6 +60,16 @@ pub trait IOwnerKinds<TContractState> {
     fn get_verifier_class(self: @TContractState, kind: felt252) -> ClassHash;
 }
 
+#[starknet::interface]
+pub trait IKeepSessions<TContractState> {
+    /// `add_owner_of_kind` that leaves the sessions as they are. Account only: the owner that signs
+    /// this call chooses it. Everything else an owner change ends still ends. Logins, recoveries
+    /// and removals have no such choice.
+    fn add_owner_keep_sessions(
+        ref self: TContractState, kind: felt252, pubkey: Array<felt252>, acceptance: Array<felt252>,
+    );
+}
+
 /// What a key signs to become an owner: OpenZeppelin's `accept_ownership` message, with the
 /// owner set anchor where OpenZeppelin puts the current owner.
 pub fn new_owner_message_hash(account: starknet::ContractAddress, anchor: felt252) -> felt252 {
@@ -94,7 +104,7 @@ pub mod OwnersComponent {
         KIND_STARK_SNIP12, KIND_WEBAUTHN_P256, owner_commitment,
     };
     use super::{
-        IOwnerKinds, IOwners, MAX_OWNERS, MAX_PUBKEY_FELTS, OWNER_ENVELOPE_MAX_LEN,
+        IKeepSessions, IOwnerKinds, IOwners, MAX_OWNERS, MAX_PUBKEY_FELTS, OWNER_ENVELOPE_MAX_LEN,
         OWNER_ENVELOPE_MIN_LEN, OWNER_ENVELOPE_TAG, is_on_stark_curve, new_owner_message_hash,
     };
 
@@ -161,7 +171,8 @@ pub mod OwnersComponent {
     /// What the embedding account tells the owner set.
     pub trait OwnersHooksTrait<TContractState> {
         /// Called after every change of the owner set: a key added, removed or replaced.
-        fn after_owners_changed(ref self: ComponentState<TContractState>);
+        /// `keep_sessions` only when an owner added a key and asked for it.
+        fn after_owners_changed(ref self: ComponentState<TContractState>, keep_sessions: bool);
         /// Whether `(kind, pubkey)` is taken by something outside the owner set (a guardian), so
         /// it cannot become an owner through any path.
         fn owner_reserved_elsewhere(
@@ -233,7 +244,7 @@ pub mod OwnersComponent {
             ref self: ComponentState<TContractState>, new_owner: felt252, signature: Span<felt252>,
         ) {
             self.assert_only_self();
-            self._add(KIND_STARK, array![new_owner].span(), signature, true, false);
+            self._add(KIND_STARK, array![new_owner].span(), signature, true, false, false);
         }
 
         fn remove_owner(ref self: ComponentState<TContractState>, owner: felt252) {
@@ -256,7 +267,7 @@ pub mod OwnersComponent {
             self._clear_slot(found);
             self._changed('removed', owner);
             self.emit(OwnerRemoved { owner });
-            OwnersHooksTrait::after_owners_changed(ref self);
+            OwnersHooksTrait::after_owners_changed(ref self, false);
         }
     }
 
@@ -274,7 +285,7 @@ pub mod OwnersComponent {
             acceptance: Array<felt252>,
         ) {
             self.assert_only_self();
-            self._add(kind, pubkey.span(), acceptance.span(), true, false);
+            self._add(kind, pubkey.span(), acceptance.span(), true, false, false);
         }
 
         fn get_owner_at(
@@ -288,6 +299,24 @@ pub mod OwnersComponent {
 
         fn get_verifier_class(self: @ComponentState<TContractState>, kind: felt252) -> ClassHash {
             builtin_verifier_class(kind)
+        }
+    }
+
+    #[embeddable_as(KeepSessionsImpl)]
+    impl KeepSessions<
+        TContractState,
+        +HasComponent<TContractState>,
+        +OwnersHooksTrait<TContractState>,
+        +Drop<TContractState>,
+    > of IKeepSessions<ComponentState<TContractState>> {
+        fn add_owner_keep_sessions(
+            ref self: ComponentState<TContractState>,
+            kind: felt252,
+            pubkey: Array<felt252>,
+            acceptance: Array<felt252>,
+        ) {
+            self.assert_only_self();
+            self._add(kind, pubkey.span(), acceptance.span(), true, false, true);
         }
     }
 
@@ -491,7 +520,7 @@ pub mod OwnersComponent {
         fn add_recovered_owner(
             ref self: ComponentState<TContractState>, new_owner: felt252, signature: Span<felt252>,
         ) {
-            self._add(KIND_STARK, array![new_owner].span(), signature, true, true);
+            self._add(KIND_STARK, array![new_owner].span(), signature, true, true, false);
         }
 
         /// Adds an owner of any kind whose right to join was established by the caller (a
@@ -500,7 +529,7 @@ pub mod OwnersComponent {
         fn add_recovered_owner_of_kind(
             ref self: ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
         ) {
-            self._add(kind, pubkey, array![].span(), false, true);
+            self._add(kind, pubkey, array![].span(), false, true, false);
         }
 
         /// The key or commitment that `(kind, pubkey)` is stored under.
@@ -521,6 +550,7 @@ pub mod OwnersComponent {
             acceptance: Span<felt252>,
             require_acceptance: bool,
             replace_oldest_if_full: bool,
+            keep_sessions: bool,
         ) {
             assert(is_supported_kind(kind), Errors::UNKNOWN_KIND);
             assert(pubkey.len() > 0 && pubkey.len() <= MAX_PUBKEY_FELTS, Errors::PUBKEY_TOO_LONG);
@@ -576,7 +606,7 @@ pub mod OwnersComponent {
             }
             self.emit(OwnerAdded { owner: new_owner });
             self.emit(OwnerKind { owner: new_owner, kind, slot: target });
-            OwnersHooksTrait::after_owners_changed(ref self);
+            OwnersHooksTrait::after_owners_changed(ref self, keep_sessions);
         }
 
         fn _write_slot(

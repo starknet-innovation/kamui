@@ -80,3 +80,8 @@ jobs:
       - name: snforge test
         working-directory: contracts
         run: snforge test
+
+      # From the frozen version 1 of the account class, with its real bytecode.
+      - name: upgrade from version 1
+        working-directory: contracts
+        run: scripts/test-upgrade-from-v1.sh

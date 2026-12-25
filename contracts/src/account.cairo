@@ -10,6 +10,10 @@
 //! guardian recoveries, guardian proposals and upgrade proposals end too, and a login token issued
 //! before the change makes no new proof.
 //!
+//! Version 2 of the class. It adds two choices, both off by default: a waiting period before a
+//! login adds a device (`set_login_delay`), and an owner that adds a key can keep the sessions
+//! (`add_owner_keep_sessions`). Version 1 is commit 433aad6.
+//!
 //! An owner can move the account to a later class that the version list allows
 //! (`src/upgrade.cairo`). Not audited.
 
@@ -53,6 +57,8 @@ pub mod KamuiAccount {
     #[abi(embed_v0)]
     impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
     #[abi(embed_v0)]
+    impl KeepSessionsImpl = OwnersComponent::KeepSessionsImpl<ContractState>;
+    #[abi(embed_v0)]
     impl PendingOpsImpl = PendingOpsComponent::PendingOpsImpl<ContractState>;
     #[abi(embed_v0)]
     impl GuardiansImpl = GuardiansComponent::GuardiansImpl<ContractState>;
@@ -73,6 +79,8 @@ pub mod KamuiAccount {
     #[abi(embed_v0)]
     impl PendingOverrideRecoveryImpl =
         SocialComponent::PendingOverrideRecoveryImpl<ContractState>;
+    #[abi(embed_v0)]
+    impl LoginDelayImpl = SocialComponent::LoginDelayImpl<ContractState>;
 
     #[abi(embed_v0)]
     impl AccountUpgradeImpl =
@@ -148,13 +156,17 @@ pub mod KamuiAccount {
     }
 
     impl OwnersHooks of OwnersComponent::OwnersHooksTrait<ContractState> {
-        fn after_owners_changed(ref self: OwnersComponent::ComponentState<ContractState>) {
+        fn after_owners_changed(
+            ref self: OwnersComponent::ComponentState<ContractState>, keep_sessions: bool,
+        ) {
             let mut contract = self.get_contract_mut();
             // A pending override was proven against the previous owner set.
             contract.social.on_key_changed();
             // Sessions do not survive a change of owners: a new login may mean an old key is
-            // compromised.
-            contract.session.bump_session_epoch();
+            // compromised. An owner that adds a key can choose otherwise.
+            if !keep_sessions {
+                contract.session.bump_session_epoch();
+            }
             // A pending guardian recovery was approved against the previous owner set.
             contract.guardians.on_owners_changed();
             // Every pending proposal (guardians, threshold, upgrade) was made by the previous owner
@@ -173,7 +185,7 @@ pub mod KamuiAccount {
 
     impl Upgrades of UpgradeConfig<ContractState> {
         fn version() -> u32 {
-            1
+            2
         }
 
         /// Every upgrade cuts off login proofs made by the old class's `prove_jwt`. An override
@@ -187,6 +199,7 @@ pub mod KamuiAccount {
             self.social.login_state()
         }
 
+        /// Nothing to do: what version 2 added is zero in an account of version 1, and zero is off.
         fn migrate(ref self: ContractState, from_version: u32, data: Span<felt252>) {}
     }
 

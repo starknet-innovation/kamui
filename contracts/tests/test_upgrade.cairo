@@ -212,7 +212,7 @@ fn everything_survives_an_upgrade_in_place() {
 
     assert_eq!(get_class_hash(env.account), v2);
     let (from, stored) = IV2StateDispatcher { contract_address: env.account }.v2_state();
-    assert_eq!((from, stored), (1, 'note'));
+    assert_eq!((from, stored), (2, 'note'));
     // Owners.
     assert_eq!(owners(env.account).get_owners(), array![owner_key().public_key]);
     assert_eq!(owners(env.account).get_owners_anchor(), anchor);

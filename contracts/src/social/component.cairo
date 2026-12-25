@@ -26,6 +26,16 @@ pub const RECOVERY_DELAY: u64 = 604800;
 /// After that the pending record is dead and a new proof is needed. Fixed at 7 days.
 pub const FINALIZE_WINDOW: u64 = 604800;
 
+/// Kamui: the waiting period an owner may choose for a login on a new device, in seconds: 0 (none,
+/// the default) or anything between these two. Never longer than `RECOVERY_DELAY`: a login through
+/// another registered app, which waits that long, would otherwise be the faster way in.
+pub const MIN_LOGIN_DELAY: u64 = 86400;
+pub const MAX_LOGIN_DELAY: u64 = RECOVERY_DELAY;
+
+/// Kamui: a new waiting period takes effect after this long, or after the period it replaces if
+/// that is longer.
+pub const LOGIN_DELAY_NOTICE: u64 = 172800;
+
 /// The JwkRegistry this class trusts for its issuer keys and audiences, pinned per network: a
 /// Scarb feature picks it, so a mainnet build and a Sepolia build are two class hashes and a
 /// build for one network can never verify against the other's registry (see Scarb.toml).
@@ -85,6 +95,29 @@ pub struct PendingOverrideRecovery {
     pub live: bool,
 }
 
+/// Kamui: a waiting period for logins on a new device, off until an owner turns it on.
+#[starknet::interface]
+pub trait ILoginDelay<T> {
+    /// Account only. Asks for a waiting period of `delay` seconds, 0 for none. It takes effect
+    /// after `LOGIN_DELAY_NOTICE`, or after the period in force if that is longer, whether it goes
+    /// up or down. A second request replaces the first and starts that time again. Asking for the
+    /// period in force drops the request. Any change of the owners drops it too.
+    fn set_login_delay(ref self: T, delay: u64);
+    fn get_login_delay(self: @T) -> LoginDelay;
+}
+
+#[derive(Drop, Copy, Serde, PartialEq, Debug)]
+pub struct LoginDelay {
+    /// The waiting period in force, in seconds. 0: a login adds its device at once.
+    pub delay: u64,
+    /// The one asked for, and the Unix second it takes effect. Both 0 when there is no request.
+    pub next_delay: u64,
+    pub next_at: u64,
+    /// Whether the recovery `get_pending_override_recovery` reports is a login that waits, and not
+    /// one through another registered app.
+    pub pending_is_login: bool,
+}
+
 /// Kamui change to upstream: how the component reaches the account's keys. Upstream calls
 /// `get_public_key` and `set_public_key` on the account; Kamui has an owner set instead.
 pub trait RecoveryTarget<TContractState> {
@@ -109,6 +142,15 @@ pub struct PendingOverrideRecoveryEvent {
 #[derive(Drop, Debug, PartialEq, starknet::Event)]
 pub struct PendingOverrideRecoveryCanceledEvent {}
 
+/// Kamui: `next_delay` takes effect at `next_at`. Both 0: a request was dropped, by an owner or by
+/// a change of the owners.
+#[derive(Drop, Debug, PartialEq, starknet::Event)]
+pub struct LoginDelayRequestedEvent {
+    pub delay: u64,
+    pub next_delay: u64,
+    pub next_at: u64,
+}
+
 #[starknet::component]
 pub mod SocialComponent {
     use SRC5Component::InternalTrait;
@@ -126,14 +168,16 @@ pub mod SocialComponent {
     use crate::jwt::verification::{verify_and_extract, verify_recovery_aud};
     use crate::social::proof_facts::ProofFactsVerificationTrait;
     use super::{
-        FINALIZE_WINDOW, IPendingOverrideRecovery, ISocialRecoverable, JWK_REGISTRY_ADDRESS,
-        PROOF_VALIDITY_BLOCKS, PendingOverrideRecovery, PendingOverrideRecoveryCanceledEvent,
-        PendingOverrideRecoveryEvent, RECOVERY_DELAY, RecoveredEvent, RecoveryTarget,
-        SOCIAL_COMPONENT_ID,
+        FINALIZE_WINDOW, ILoginDelay, IPendingOverrideRecovery, ISocialRecoverable,
+        JWK_REGISTRY_ADDRESS, LOGIN_DELAY_NOTICE, LoginDelay, LoginDelayRequestedEvent,
+        MAX_LOGIN_DELAY, MIN_LOGIN_DELAY, PROOF_VALIDITY_BLOCKS, PendingOverrideRecovery,
+        PendingOverrideRecoveryCanceledEvent, PendingOverrideRecoveryEvent, RECOVERY_DELAY,
+        RecoveredEvent, RecoveryTarget, SOCIAL_COMPONENT_ID,
     };
 
 
-    /// Kamui: every name has the prefix `Social_`, and the last two are new.
+    /// Kamui: every name has the prefix `Social_`, and those from `Social_proofs_after_block` on
+    /// are new. Those from `Social_login_delay` on came with version 2 of the account class.
     #[storage]
     pub struct Storage {
         Social_original_aud: ByteArray,
@@ -152,6 +196,18 @@ pub mod SocialComponent {
         /// Override proofs based at or before this block are refused. Moves to the base block of
         /// every override proof that queues, and to the current block when an owner cancels one.
         Social_override_after_block: u64,
+        /// The waiting period for logins, and the one that replaces it at `Social_login_delay_at`
+        /// (0: none does). Read them through `login_delay`: nobody has to send a transaction when
+        /// that time comes.
+        Social_login_delay: u64,
+        Social_login_delay_next: u64,
+        Social_login_delay_at: u64,
+        /// The pending recovery is a login that waits.
+        Social_pending_is_login: bool,
+        /// Login proofs based at or before this block are refused. Moves to the base block of every
+        /// login that waits, and to the current block when an owner cancels one: without it a
+        /// cancelled proof could be sent again once the waiting period is off.
+        Social_login_after_block: u64,
     }
 
     #[event]
@@ -160,6 +216,7 @@ pub mod SocialComponent {
         Recovered: RecoveredEvent,
         PendingOverrideRecovery: PendingOverrideRecoveryEvent,
         PendingOverrideRecoveryCanceled: PendingOverrideRecoveryCanceledEvent,
+        LoginDelayRequested: LoginDelayRequestedEvent,
     }
 
     #[embeddable_as(SocialRecoverableImpl)]
@@ -254,17 +311,32 @@ pub mod SocialComponent {
                 'UPGRADED_SINCE_PROOF',
             );
 
-            if is_override {
-                // Kamui: each override proof needs a base block later than this limit.
+            // Kamui: a login waits too when the owners chose so. There is no waiting period before
+            // the first login: only an owner can ask for one.
+            let delay = if is_override {
+                RECOVERY_DELAY
+            } else {
+                assert(
+                    facts.base_block_number > self.Social_login_after_block.read(), 'PROOF_USED',
+                );
+                login_delay(@self)
+            };
+
+            if delay != 0 {
+                // Kamui: each proof that waits needs a base block later than this limit.
                 assert(
                     facts.base_block_number > self.Social_override_after_block.read(), 'PROOF_USED',
                 );
                 self.Social_override_after_block.write(facts.base_block_number);
-                let ready_at = get_block_timestamp() + RECOVERY_DELAY;
+                if !is_override {
+                    self.Social_login_after_block.write(facts.base_block_number);
+                }
+                let ready_at = get_block_timestamp() + delay;
                 self
                     .Social_pending_recovery
                     .write(poseidon_hash_span([new_pubkey, current_pubkey].span()));
                 self.Social_pending_ready_at.write(ready_at);
+                self.Social_pending_is_login.write(!is_override);
                 self.Social_pending_revocation_count.write(registry().revocation_count());
                 self.emit(PendingOverrideRecoveryEvent { new_pubkey, ready_at });
             } else {
@@ -315,6 +387,11 @@ pub mod SocialComponent {
             // cancelled.
             assert(self.Social_pending_recovery.read() != 0, 'NO_PENDING_RECOVERY');
 
+            // Kamui: with a waiting period in force, cancelling an override refuses the login
+            // proofs made so far too: one may be meant for the moment the period ends.
+            if self.Social_pending_is_login.read() || login_delay(@self) != 0 {
+                self.Social_login_after_block.write(get_block_number());
+            }
             clear_pending(ref self);
             // Kamui: from here an override proof needs a later base block, and `prove_jwt` a token
             // issued later.
@@ -340,6 +417,54 @@ pub mod SocialComponent {
         }
     }
 
+    #[embeddable_as(LoginDelayImpl)]
+    impl LoginDelays<
+        TContractState, +HasComponent<TContractState>, +Drop<TContractState>,
+    > of ILoginDelay<ComponentState<TContractState>> {
+        fn set_login_delay(ref self: ComponentState<TContractState>, delay: u64) {
+            assert(get_caller_address() == get_contract_address(), 'Account: unauthorized');
+            assert(
+                delay == 0 || (delay >= MIN_LOGIN_DELAY && delay <= MAX_LOGIN_DELAY),
+                'LOGIN_DELAY_OUT_OF_RANGE',
+            );
+            settle_login_delay(ref self);
+            let current = self.Social_login_delay.read();
+            if delay == current {
+                assert(self.Social_login_delay_at.read() != 0, 'LOGIN_DELAY_UNCHANGED');
+                drop_login_delay_request(ref self);
+                return;
+            }
+            let wait = if current > LOGIN_DELAY_NOTICE {
+                current
+            } else {
+                LOGIN_DELAY_NOTICE
+            };
+            let next_at = get_block_timestamp() + wait;
+            self.Social_login_delay_next.write(delay);
+            self.Social_login_delay_at.write(next_at);
+            self.emit(LoginDelayRequestedEvent { delay: current, next_delay: delay, next_at });
+        }
+
+        fn get_login_delay(self: @ComponentState<TContractState>) -> LoginDelay {
+            let next_at = self.Social_login_delay_at.read();
+            let waits = next_at > get_block_timestamp();
+            LoginDelay {
+                delay: login_delay(self),
+                next_delay: if waits {
+                    self.Social_login_delay_next.read()
+                } else {
+                    0
+                },
+                next_at: if waits {
+                    next_at
+                } else {
+                    0
+                },
+                pending_is_login: self.Social_pending_is_login.read(),
+            }
+        }
+    }
+
     #[generate_trait]
     pub impl InternalSocialComponentImpl<
         TContractState,
@@ -359,7 +484,8 @@ pub mod SocialComponent {
 
         /// Kamui: everything this component stores except `identity`, which has its own view: one
         /// hash for the state check of an upgrade. A later class must hash the same values in this
-        /// order.
+        /// order. The values that came with version 2 are left out while they are all zero, as they
+        /// are in an account that comes from version 1: both classes must then give the same hash.
         fn login_state(self: @ComponentState<TContractState>) -> felt252 {
             let mut parts: Array<felt252> = array![
                 self.Social_last_recovery.read().into(), self.Social_pending_recovery.read(),
@@ -369,6 +495,15 @@ pub mod SocialComponent {
                 self.Social_override_after_block.read().into(),
             ];
             self.Social_original_aud.read().serialize(ref parts);
+            let added: Array<felt252> = array![
+                self.Social_login_delay.read().into(), self.Social_login_delay_next.read().into(),
+                self.Social_login_delay_at.read().into(),
+                self.Social_pending_is_login.read().into(),
+                self.Social_login_after_block.read().into(),
+            ];
+            if added.span() != array![0, 0, 0, 0, 0].span() {
+                parts.append_span(added.span());
+            }
             poseidon_hash_span(parts.span())
         }
 
@@ -387,6 +522,12 @@ pub mod SocialComponent {
             if self.Social_pending_recovery.read() != 0 {
                 clear_pending(ref self);
                 self.emit(PendingOverrideRecoveryCanceledEvent {});
+            }
+            // Kamui: a waiting period in force stays. One that was only asked for was asked by the
+            // previous owner set.
+            settle_login_delay(ref self);
+            if self.Social_login_delay_at.read() != 0 {
+                drop_login_delay_request(ref self);
             }
         }
     }
@@ -411,5 +552,39 @@ pub mod SocialComponent {
     ) {
         self.Social_pending_recovery.write(0);
         self.Social_pending_ready_at.write(0);
+        self.Social_pending_is_login.write(false);
+    }
+
+    /// Kamui: the waiting period in force now.
+    fn login_delay<TContractState, +HasComponent<TContractState>>(
+        self: @ComponentState<TContractState>,
+    ) -> u64 {
+        let next_at = self.Social_login_delay_at.read();
+        if next_at != 0 && get_block_timestamp() >= next_at {
+            self.Social_login_delay_next.read()
+        } else {
+            self.Social_login_delay.read()
+        }
+    }
+
+    /// Kamui: stores a period whose time has come as the one in force. Changes no answer.
+    fn settle_login_delay<TContractState, +HasComponent<TContractState>>(
+        ref self: ComponentState<TContractState>,
+    ) {
+        let next_at = self.Social_login_delay_at.read();
+        if next_at != 0 && get_block_timestamp() >= next_at {
+            self.Social_login_delay.write(self.Social_login_delay_next.read());
+            self.Social_login_delay_next.write(0);
+            self.Social_login_delay_at.write(0);
+        }
+    }
+
+    fn drop_login_delay_request<TContractState, +HasComponent<TContractState>>(
+        ref self: ComponentState<TContractState>,
+    ) {
+        self.Social_login_delay_next.write(0);
+        self.Social_login_delay_at.write(0);
+        let delay = self.Social_login_delay.read();
+        self.emit(LoginDelayRequestedEvent { delay, next_delay: 0, next_at: 0 });
     }
 }

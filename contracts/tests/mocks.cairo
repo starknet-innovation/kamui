@@ -73,6 +73,8 @@ pub mod DevAccount {
     #[abi(embed_v0)]
     impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
     #[abi(embed_v0)]
+    impl KeepSessionsImpl = OwnersComponent::KeepSessionsImpl<ContractState>;
+    #[abi(embed_v0)]
     impl PendingOpsImpl = PendingOpsComponent::PendingOpsImpl<ContractState>;
     #[abi(embed_v0)]
     impl GuardiansImpl = GuardiansComponent::GuardiansImpl<ContractState>;
@@ -143,9 +145,13 @@ pub mod DevAccount {
     }
 
     impl OwnersHooks of OwnersComponent::OwnersHooksTrait<ContractState> {
-        fn after_owners_changed(ref self: OwnersComponent::ComponentState<ContractState>) {
+        fn after_owners_changed(
+            ref self: OwnersComponent::ComponentState<ContractState>, keep_sessions: bool,
+        ) {
             let mut contract = self.get_contract_mut();
-            contract.session.bump_session_epoch();
+            if !keep_sessions {
+                contract.session.bump_session_epoch();
+            }
             contract.guardians.on_owners_changed();
             contract.pending.on_owners_changed();
         }

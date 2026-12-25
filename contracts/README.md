@@ -19,6 +19,7 @@ This source is the next account class, which is not deployed. The class live on 
 | `src/core.cairo` | `KamuiCoreComponent`: `__validate__`, `__execute__`, `is_valid_signature` and Kamui's own SNIP-9 `execute_from_outside_v2`, for owner and session signatures. |
 | `src/session/` | `SessionKeyComponent` and `SpendingPolicyComponent` (Part H), written from SNIP-41 (starknet-io/SNIPs PR 180 at `ae0970c`). The choices they make where the SNIP is open are listed at the top of `component.cairo` and `spending.cairo`. |
 | `src/jwt/`, `src/social/` | From keep-starknet-strange/social-account (MIT), with changes, and `src/jwt/rsa4096.cairo`, which is new. `THIRD_PARTY.md` lists what changed in each file. |
+| `account-classes-v2.txt`, `next-account-classes.txt` | Class hashes of versions 2 and 1 of the account, mainnet then Sepolia. Version 2 is what this source builds. Version 1 is frozen at commit `433aad6`: its hashes never change. |
 | `tests/mocks.cairo`, `tests/account_v2.cairo` | Test contracts, which `scarb build` does not compile. `DevAccount` is the same core, owners and sessions with a first owner key set at deployment, for devnets. `KamuiAccountV2` is a made-up later class for the upgrade tests. |
 
 ## One class per network
@@ -38,10 +39,29 @@ compile. A build for one network can never verify a login against the other's re
 - A login on a new device (`recover`, or a finalized override) adds that device's key. Existing keys keep working.
 - If the set is full (5 keys), a recovery replaces the oldest key, so a user who lost every device can still get back in. An owner adding a key by hand gets an error instead.
 - An owner can remove a key, but not the last one.
-- Every change of the owner set (a login on a new device, a key added or removed by an owner) revokes every session and drops any pending override recovery (plan D5). It also makes every login token issued before it useless for a new proof (`STALE_IAT`), and ends every pending proposal, upgrades included. Sessions have to be approved again afterwards.
+- Every change of the owner set (a login on a new device, a key added or removed by an owner) revokes every session, with the one exception below, and drops any pending override recovery (plan D5). It also makes every login token issued before it useless for a new proof (`STALE_IAT`), and ends every pending proposal, upgrades included. Sessions have to be approved again afterwards.
+- `add_owner_keep_sessions` (version 2) is `add_owner_of_kind` without the end of the sessions: the owner that signs the call chooses it. Everything else a change of owners ends still ends. Logins, recoveries and removals have no such choice.
 - Recovery proofs and new-owner signatures are bound to an anchor that changes with every change of the set, so a proof cannot be replayed to bring back a removed key.
 - An override recovery (a login through another registered app) waits seven days and can then be finished for seven days. `get_pending_override_recovery` returns it. `cancel_override_recovery` needs one that is stored, live or not (`NO_PENDING_RECOVERY`).
+- A login can wait too, see [Waiting period for logins](#waiting-period-for-logins). It uses the same record, so only one of the two waits at a time, and the later one replaces the earlier.
 - An override proof queues only if its base block is later than that of the last one that queued and than the block of the last cancel (`PROOF_USED`). A cancel also makes login tokens issued before it useless for a new proof.
+
+## Waiting period for logins
+
+Version 2 only, and off until an owner turns it on. Without it, a login on a new device adds that device at once.
+
+- `set_login_delay(delay)` asks for 1 to 7 days, or 0 for none. Never more than the seven days of an override recovery, which would otherwise be the faster way in. `get_login_delay` returns the period in force and the one asked for.
+- Every change takes effect after 48 hours, or after the period in force if that is longer. Turning it off is therefore never faster than waiting for the login itself, and turning it on does not let someone with an unlocked device shut out the login at once. A second request starts that time again. Asking for the period in force drops the request, and so does any change of the owners. A period in force survives a change of owners.
+- With a period in force, `recover` stores the login instead of adding its device. `get_pending_override_recovery` shows it, with `get_login_delay().pending_is_login` true. When the time is up anyone can send `finalize_override_recovery`, for seven days. Any owner can cancel, which also refuses every login proof made until then (`PROOF_USED`).
+- The first login of an account never waits: only an owner can ask for a period.
+- A user who lost the only device signs in on a new one and waits. Nobody is left to cancel, so the period costs time and never access. A login that was not finished in time starts again.
+
+What it costs:
+
+- An owner key can cancel every login that waits. A thief who has one could already undo a recovery, by removing the device it added; with a period in force the thief has days to do it instead of having to be faster. Guardian recoveries can be cancelled by an owner too, as before.
+- Any removal of a key or an audience from the registry ends every login that waits, as it does for override recoveries. The user signs in again and waits again.
+- Someone with the user's sign-in account can replace the login that waits by another, which starts the time again.
+- Asking for a period and then adding a device within the 48 hours drops the request. Ask again afterwards.
 
 ## Login tokens
 
@@ -106,7 +126,9 @@ snforge test
 
 The tests also run for the Sepolia class: `snforge test --no-default-features --features sepolia`.
 
-The tests cover sessions and outside execution, upgrades and the version list, 4096-bit keys, login tokens made stale by an owner change, owners, recovery and registry revocations, spending policies, the registry and its administrator, the signer kinds and verifier classes (`tests/test_signers.cairo`, with fixtures a JavaScript signer produced in `scripts/gen-*-fixture.mjs`), guardians, and upstream's own tests (`tests/upstream_*.cairo` run against `KamuiAccount`, and the unit tests in `src/jwt`). CI runs `scarb fmt --check`, `scarb build` and `snforge test`.
+`scripts/test-upgrade-from-v1.sh [mainnet|sepolia]` builds the frozen version 1 from its commit and upgrades accounts of it to the class of this source: address, owners, guardians, sessions with what they spent, recoveries that wait, used nonces and tokens. A plain `snforge test` lists those tests as ignored.
+
+The tests cover sessions and outside execution, upgrades and the version list, 4096-bit keys, login tokens made stale by an owner change, owners, recovery and registry revocations, spending policies, the registry and its administrator, the signer kinds and verifier classes (`tests/test_signers.cairo`, with fixtures a JavaScript signer produced in `scripts/gen-*-fixture.mjs`), guardians, and upstream's own tests (`tests/upstream_*.cairo` run against `KamuiAccount`, and the unit tests in `src/jwt`). CI runs `scarb fmt --check`, `scarb build`, `snforge test` and the upgrade from version 1.
 
 ## Devnet profile
 
@@ -144,7 +166,8 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 ## Not done
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
-- On a live network: anything of this class, an upgrade, a login with a Discord token, a recovery on a full owner set, and override recovery.
+- Room to grow: the compiled account is 78,340 felts of the 81,920 a Starknet class may have (75,273 in version 1).
+- On a live network: anything of version 2, including the waiting period and the upgrade to it. Of version 1: an upgrade, a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## First Sepolia runs (November 2026, earlier classes)
 

@@ -61,12 +61,13 @@ fn the_next_registry_class_is_the_one_the_services_accept() {
 }
 
 /// The same for the account classes, which the SDK reads by class hash: the first line is the
-/// mainnet class, the second the Sepolia one.
+/// mainnet class, the second the Sepolia one. `next-account-classes.txt` has the same two lines for
+/// version 1, which is frozen (commit 433aad6): this source does not build it any more.
 #[test]
-fn the_next_account_class_is_the_one_the_sdk_reads() {
+fn the_account_class_is_the_one_the_sdk_reads() {
     let account: felt252 = (*declare("KamuiAccount").unwrap_syscall().contract_class().class_hash)
         .into();
-    let hashes = read_txt(@FileTrait::new("next-account-classes.txt"));
+    let hashes = read_txt(@FileTrait::new("account-classes-v2.txt"));
     let sepolia: ContractAddress = 0x1703c326749ecdaa0cbcd96e9fab2a5d2e9af0b0217a7628e979602d4e15649
         .try_into()
         .unwrap();

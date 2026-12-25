@@ -63,11 +63,15 @@ pub fn deploy_registry() -> IJwkRegistryDispatcher {
 }
 
 pub fn setup() -> Env {
+    setup_class("KamuiAccount")
+}
+
+pub fn setup_class(name: ByteArray) -> Env {
     start_cheat_block_timestamp_global(NOW);
     deploy_registry();
     // The production account: deployed from (aud, identity) with no owner. The first owner key
     // arrives the way it does in production, through `recover`, with cheated proof facts.
-    let account_class = declare("KamuiAccount").unwrap_syscall().contract_class();
+    let account_class = declare(name).unwrap_syscall().contract_class();
     let mut calldata = array![];
     let aud: ByteArray = "aud";
     aud.serialize(ref calldata);

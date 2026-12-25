@@ -1,5 +1,5 @@
-//! Test-only contracts for upgrades. First a next account class: the same account plus one field
-//! and one view.
+//! Test-only contracts for upgrades. First a made-up later class, version 3: the same account plus
+//! one field and one view.
 
 #[starknet::contract(account)]
 pub mod KamuiAccountV2 {
@@ -43,6 +43,8 @@ pub mod KamuiAccountV2 {
     #[abi(embed_v0)]
     impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
     #[abi(embed_v0)]
+    impl KeepSessionsImpl = OwnersComponent::KeepSessionsImpl<ContractState>;
+    #[abi(embed_v0)]
     impl PendingOpsImpl = PendingOpsComponent::PendingOpsImpl<ContractState>;
     #[abi(embed_v0)]
     impl GuardiansImpl = GuardiansComponent::GuardiansImpl<ContractState>;
@@ -63,6 +65,8 @@ pub mod KamuiAccountV2 {
     #[abi(embed_v0)]
     impl PendingOverrideRecoveryImpl =
         SocialComponent::PendingOverrideRecoveryImpl<ContractState>;
+    #[abi(embed_v0)]
+    impl LoginDelayImpl = SocialComponent::LoginDelayImpl<ContractState>;
 
     #[abi(embed_v0)]
     impl AccountUpgradeImpl =
@@ -140,13 +144,17 @@ pub mod KamuiAccountV2 {
     }
 
     impl OwnersHooks of OwnersComponent::OwnersHooksTrait<ContractState> {
-        fn after_owners_changed(ref self: OwnersComponent::ComponentState<ContractState>) {
+        fn after_owners_changed(
+            ref self: OwnersComponent::ComponentState<ContractState>, keep_sessions: bool,
+        ) {
             let mut contract = self.get_contract_mut();
             // A pending override was proven against the previous owner set.
             contract.social.on_key_changed();
             // Sessions do not survive a change of owners: a new login may mean an old key is
-            // compromised.
-            contract.session.bump_session_epoch();
+            // compromised. An owner that adds a key can choose otherwise.
+            if !keep_sessions {
+                contract.session.bump_session_epoch();
+            }
             // A pending guardian recovery was approved against the previous owner set.
             contract.guardians.on_owners_changed();
             // Every pending proposal was made by the previous owner set.
@@ -164,7 +172,7 @@ pub mod KamuiAccountV2 {
 
     impl Upgrades of UpgradeConfig<ContractState> {
         fn version() -> u32 {
-            2
+            3
         }
 
         /// Every upgrade cuts off login proofs made by the old class's `prove_jwt`.

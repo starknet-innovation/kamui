@@ -115,6 +115,7 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         // Owner set
         || selector == selector!("add_owner")
         || selector == selector!("add_owner_of_kind")
+        || selector == selector!("add_owner_keep_sessions")
         || selector == selector!("remove_owner")
         // Verifier registry (kept blocked for parity with SDK's BLOCKED_ENTRYPOINTS, which still
         // protects accounts on the previous class)
@@ -150,4 +151,5 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         || selector == selector!("prove_jwt")
         || selector == selector!("finalize_override_recovery")
         || selector == selector!("cancel_override_recovery")
+        || selector == selector!("set_login_delay")
 }
