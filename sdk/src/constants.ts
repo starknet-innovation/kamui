@@ -37,6 +37,7 @@ export const BLOCKED_ENTRYPOINTS = [
   'revoke_all_sessions',
   'add_owner',
   'add_owner_of_kind',
+  'add_owner_keep_sessions',
   'remove_owner',
   'propose_verifier_class',
   'execute_verifier_class',
@@ -66,6 +67,7 @@ export const BLOCKED_ENTRYPOINTS = [
   'prove_jwt',
   'finalize_override_recovery',
   'cancel_override_recovery',
+  'set_login_delay',
 ] as const;
 
 /**

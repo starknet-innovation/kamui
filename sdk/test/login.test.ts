@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { RpcError, ec, hash } from 'starknet';
 import {
+  KamuiReader,
   accountAddressFromLogin,
   authUrl,
   beginLogin,
@@ -18,6 +19,7 @@ import {
   newOwnerMessageHash,
   parseLoginRedirect,
   pepperFromFile,
+  waitingLogin,
   type LoginAttempt,
   type RecoverRequest,
 } from '../src';
@@ -36,7 +38,7 @@ function fakeToken(claims: Record<string, unknown>): string {
 const baseClaims = (nonce: string) => ({ iss: GOOGLE, aud: AUD, sub: SUB, nonce, iat: 1_800_000_000, exp: 1_800_003_600 });
 
 /** A chain with one optional account: its owners and anchor. */
-function fakeChain(state: { deployed: boolean; owners: string[]; anchor: string; ownerSlots?: boolean }) {
+function fakeChain(state: { deployed: boolean; owners: string[]; anchor: string; ownerSlots?: boolean; views?: Record<string, string[]> }) {
   const waited: string[] = [];
   const provider = {
     async getClassHashAt() {
@@ -50,6 +52,8 @@ function fakeChain(state: { deployed: boolean; owners: string[]; anchor: string;
         if (state.ownerSlots === false) throw new RpcError({ code: 21, message: 'Requested entry point does not exist in the contract' }, 'starknet_call', {});
         return ['0x0', '0x0'];
       }
+      if (state.views?.[entrypoint]) return state.views[entrypoint];
+      if (entrypoint === 'get_login_delay') throw new RpcError({ code: 21, message: 'Requested entry point does not exist in the contract' }, 'starknet_call', {});
       throw new Error(`unexpected call ${entrypoint}`);
     },
     async waitForTransaction(txHash: string) {
@@ -257,6 +261,51 @@ describe('completing a login', () => {
     await expect(
       completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper, ownerReadIntervalMs: 0 }),
     ).rejects.toThrow(/not an owner/);
+  });
+
+  describe('on an account whose owners set a waiting period', () => {
+    const READY = 1_800_100_000;
+    /** The views of version 2 while the login of `key` waits at anchor 0x777. */
+    const waits = (key: string, over: Record<string, string[]> = {}) => ({
+      get_login_delay: ['0x15180', '0x0', '0x0', '0x1'],
+      get_pending_override_recovery: [`0x${READY.toString(16)}`, hash.computePoseidonHashOnElements([key, '0x777']), '0x1'],
+      ...over,
+    });
+    const none = { get_login_delay: ['0x15180', '0x0', '0x0', '0x0'], get_pending_override_recovery: ['0x0', '0x0', '0x0'] };
+    const setup = (views: Record<string, string[]>) => {
+      const { device, attempt, idToken, account, pepper } = signedIn();
+      const chain = fakeChain({ deployed: true, owners: ['0x111'], anchor: '0x777', views });
+      const requests: RecoverRequest[] = [];
+      const backend = { recover: async (request: RecoverRequest) => { requests.push(request); chain.state.views = waits(device.publicKey); return { transaction_hash: '0xabc' }; } };
+      return { device, account, chain, requests, run: () => completeLogin({ provider: chain.provider, backend, chainId: SEPOLIA, classHash: CLASS_HASH, idToken, attempt, device, pepper, ownerReadIntervalMs: 0 }) };
+    };
+    const waiting = { readyAt: READY, endsAt: READY + 604_800 };
+
+    test('the login waits, and says until when', async () => {
+      const { run, account, requests } = setup(none);
+      expect(await run()).toMatchObject({ account, status: 'waiting', waiting, existed: true, transactionHash: '0xabc' });
+      expect(requests).toHaveLength(1);
+    });
+
+    test('signing in again with the same key proves nothing and starts nothing again', async () => {
+      const { run, requests } = setup(none);
+      await run();
+      const again = await run();
+      expect(again).toMatchObject({ status: 'waiting', waiting });
+      expect(again.transactionHash).toBeUndefined();
+      expect(requests).toHaveLength(1);
+    });
+
+    test('a login of another key, a recovery through another app and one that ran out are not this one', async () => {
+      const { device, chain } = setup(none);
+      const reader = new KamuiReader(chain.provider, '0x1');
+      const at = (views: Record<string, string[]>) => { chain.state.views = views; return waitingLogin(reader, device.publicKey); };
+      expect(await at(waits(device.publicKey))).toEqual(waiting);
+      expect(await at(waits('0xdef'))).toBeNull();
+      expect(await at(waits(device.publicKey, { get_login_delay: ['0x15180', '0x0', '0x0', '0x0'] }))).toBeNull();
+      expect(await at(waits(device.publicKey, { get_pending_override_recovery: ['0x1', hash.computePoseidonHashOnElements([device.publicKey, '0x777']), '0x0'] }))).toBeNull();
+      expect(await at({})).toBeNull();
+    });
   });
 
   test('waits for a node that is a block behind the one that gave the receipt', async () => {

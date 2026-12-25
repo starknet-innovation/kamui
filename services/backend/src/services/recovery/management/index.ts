@@ -1,6 +1,6 @@
 import { hash } from 'starknet';
 import { addGuardian, guardianThreshold, removeGuardian } from './guardians';
-import { addOwner, addOwnerOfKind } from './owners';
+import { addOwner, addOwnerOfKind, loginDelay } from './owners';
 import { DEFAULT_SESSION_CEILINGS, session, type SessionCeilings } from './sessions';
 import { CONTRACT_BOUND, bad, empty, executionOf, singleId } from './shapes';
 import { removeSpendingPolicy, setSpendingPolicy } from './spending';
@@ -22,6 +22,7 @@ const validators: Record<string, Validator> = {
   remove_spending_policy: removeSpendingPolicy,
   add_owner: addOwner,
   add_owner_of_kind: addOwnerOfKind,
+  add_owner_keep_sessions: addOwnerOfKind,
   remove_owner: singleId,
   propose_verifier_class: verifierClass,
   execute_verifier_class: executionOf(verifierClass),
@@ -35,6 +36,7 @@ const validators: Record<string, Validator> = {
   cancel_guardians_op: singleId,
   cancel_guardian_recovery: empty,
   cancel_override_recovery: empty,
+  set_login_delay: loginDelay,
 };
 
 const bySelector = new Map(Object.entries(validators).map(([name, validate]) => [hash.getSelectorFromName(name), validate]));

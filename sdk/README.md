@@ -178,7 +178,7 @@ bun test                              # everything; no network, the devnet tests
 
 # needs Docker and the built contracts
 docker run --rm -p 127.0.0.1:5050:5050 shardlabs/starknet-devnet-rs:latest --seed 0
-(cd ../contracts && scarb build)
+(cd ../contracts && scarb build && scarb build --test)
 bun test test/devnet.test.ts
 ```
 

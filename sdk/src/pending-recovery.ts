@@ -17,7 +17,7 @@ export const PENDING_RECOVERY_TIMEOUT_MS = 3_000;
  * SocialComponent has no getter for a pending override, so it is read as storage. The component
  * is embedded flat (`#[substorage(v0)]`): a scalar lives at `sn_keccak(name)`.
  */
-type Layout = { pending: string; readyAt: string; revocationCount: string };
+type Layout = { pending: string; readyAt: string; revocationCount: string; isLogin?: string };
 const SOCIAL_V1: Layout = {
   pending: 'pending_recovery',
   readyAt: 'pending_ready_at',
@@ -30,6 +30,9 @@ const SOCIAL_V2: Layout = {
   readyAt: 'Social_pending_ready_at',
   revocationCount: 'Social_pending_revocation_count',
 };
+
+/** Version 2 has logins that wait in the same record, for a period the owners chose. */
+const SOCIAL_V2_WITH_LOGINS: Layout = { ...SOCIAL_V2, isLogin: 'Social_pending_is_login' };
 
 /**
  * The classes whose storage names are known, with the JWK registry compiled into each: the
@@ -56,6 +59,15 @@ export const PENDING_RECOVERY_CLASSES: Readonly<Record<string, { registry: strin
     registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
     layout: SOCIAL_V2,
   },
+  // Version 2 of it (contracts/account-classes-v2.txt): mainnet, then Sepolia.
+  '0x7f0cf955379e6610aac41733398b993bacc94d6e62ea6d7fe6259e3cc17b7ce': {
+    registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
+    layout: SOCIAL_V2_WITH_LOGINS,
+  },
+  '0x59d7c295da96ed865a36351b732ecc1dbe490000e7e77e19971a7651d6bd2a3': {
+    registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
+    layout: SOCIAL_V2_WITH_LOGINS,
+  },
   // Sepolia, the hosted class.
   '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8': {
     registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
@@ -72,13 +84,21 @@ export const socialStorageName = (classHash: string, name: string): string => {
 /** Times are Unix seconds on the chain's clock. `ready` means it can be completed in the next block. */
 export type RecoveryPhase =
   | { state: 'none' }
-  | { state: 'waiting' | 'ready'; startedAt: number; readyAt: number; endsAt: number };
+  | {
+      state: 'waiting' | 'ready';
+      /** Null for a login that waits: its period is the owners' choice, and is not stored with it. */
+      startedAt: number | null;
+      readyAt: number;
+      endsAt: number;
+    };
 
 export type PendingRecoveries =
   | { state: 'unknown' }
   | {
       state: 'known';
       override: RecoveryPhase;
+      /** `override` is a login of the account's own app that waits, and not one through another app. */
+      overrideIsLogin: boolean;
       guardians: RecoveryPhase;
       /** The kind of owner the guardians approved; '0x0' when none waits. */
       guardiansNewKind: string;
@@ -99,12 +119,12 @@ export type PendingRecoveries =
  * `readyAt` to `readyAt + RECOVERY_WINDOW_SECONDS`, both included. One that can no longer be
  * completed is 'none', whatever the account still stores.
  */
-export function recoveryPhase(live: boolean, readyAt: number, blockTime: number): RecoveryPhase {
+export function recoveryPhase(live: boolean, readyAt: number, blockTime: number, isLogin = false): RecoveryPhase {
   const endsAt = readyAt + RECOVERY_WINDOW_SECONDS;
   if (!live || blockTime > endsAt) return { state: 'none' };
   return {
     state: blockTime >= readyAt ? 'ready' : 'waiting',
-    startedAt: readyAt - RECOVERY_DELAY_SECONDS,
+    startedAt: isLogin ? null : readyAt - RECOVERY_DELAY_SECONDS,
     readyAt,
     endsAt,
   };
@@ -126,7 +146,7 @@ async function readOnce(provider: ProviderInterface, account: string, classHash:
     return BigInt(typeof answer === 'string' ? answer : answer.value);
   };
   // Started together, so a provider that batches (`batch: 0`) sends them as one request.
-  const [actualClass, pending, readyAt, storedCount, count, guardians, anchor] = await Promise.all([
+  const [actualClass, pending, readyAt, storedCount, count, guardians, anchor, isLogin] = await Promise.all([
     provider.getClassHashAt(account, at),
     stored(known.layout.pending),
     stored(known.layout.readyAt),
@@ -134,12 +154,14 @@ async function readOnce(provider: ProviderInterface, account: string, classHash:
     provider.callContract({ contractAddress: known.registry, entrypoint: 'revocation_count', calldata: [] }, at),
     reader.pendingGuardianRecovery(at),
     reader.ownersAnchor(at),
+    known.layout.isLogin ? stored(known.layout.isLogin).then((flag) => flag === 1n) : false,
   ]);
   if (!sameFelt(actualClass, classHash)) return UNKNOWN;
   const live = pending !== 0n && storedCount === BigInt(count[0]!);
   return {
     state: 'known',
-    override: recoveryPhase(live, Number(readyAt), block.timestamp),
+    override: recoveryPhase(live, Number(readyAt), block.timestamp, isLogin),
+    overrideIsLogin: isLogin,
     guardians: recoveryPhase(guardians.active, guardians.readyAt, block.timestamp),
     guardiansNewKind: guardians.newKind,
     overrideCommitment: toHex(pending),

@@ -15,6 +15,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
+import { waitingLogin, type WaitingLogin } from './login-delay.js';
 import { signNewOwner } from './owners.js';
 import { MAX_PEPPER, pepperFileMatchesLogin, type PepperFile } from './pepper.js';
 import { KamuiServiceError, serviceRefusal } from './service-error.js';
@@ -434,8 +435,13 @@ export type LoginResult = {
   /**
    * 'already-owner': this device's key was already an owner; nothing was sent.
    * 'added': the key was added by a recovery. Every session on the account was revoked.
+   * 'waiting': the account's owners set a waiting period for logins (login-delay.ts). This key
+   * becomes an owner once somebody sends `finishLoginCall` after `waiting.readyAt`, unless an
+   * owner cancels before. Keep the device key: signing in again with another one starts it again.
    */
-  status: 'already-owner' | 'added';
+  status: 'already-owner' | 'added' | 'waiting';
+  /** Only with 'waiting'. */
+  waiting?: WaitingLogin;
   /** Whether the account existed before this login. */
   existed: boolean;
   transactionHash?: string;
@@ -455,6 +461,9 @@ const OWNER_READS = 10;
  * proof: the recovery adapter deploys if needed, proves the token and submits `recover`,
  * which adds the device key. If the account already has the maximum number of owners, the
  * oldest key is replaced.
+ *
+ * On an account whose owners set a waiting period, the login waits instead: the result says
+ * 'waiting'. Called again for a key that already waits, it answers the same and proves nothing.
  *
  * The wait for the recovery transaction is bounded by `confirmTimeoutMs` (default
  * `DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS`): past it the login fails with `login: the recovery
@@ -500,6 +509,10 @@ export async function completeLogin(args: {
   if (existed && !(await reader.supportsOwnerSlots())) {
     throw new Error('login: this account runs an older Kamui account class that this app cannot use; nothing was proved or sent');
   }
+  if (existed) {
+    const waiting = await waitingLogin(reader, args.device.publicKey);
+    if (waiting) return { ...result, status: 'waiting', waiting, existed };
+  }
 
   // A fresh account has no owners and anchor 0. The signature is bound to the anchor, so it is
   // useless once the owners change; if they change before `recover` lands, the proof is refused
@@ -527,6 +540,8 @@ export async function completeLogin(args: {
   // one that gave the receipt.
   let owner = await reader.isOwner(args.device.publicKey);
   for (let read = 1; !owner && read < OWNER_READS; read++) {
+    const waiting = existed ? await waitingLogin(reader, args.device.publicKey) : null;
+    if (waiting) return { ...result, status: 'waiting', waiting, existed, transactionHash: transaction_hash };
     await new Promise((resolve) => setTimeout(resolve, args.ownerReadIntervalMs ?? 2000));
     owner = await reader.isOwner(args.device.publicKey);
   }

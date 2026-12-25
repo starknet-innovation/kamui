@@ -34,6 +34,16 @@ export function guardianRemovedAtStorageKey(commitment: string): string {
 /** An owner as the account stores it: its kind, its key as felts, and the slot it occupies. */
 export type OwnerRecord = { slot: number; kind: string; pubkey: string[] };
 
+/** The waiting period for logins (login-delay.ts). Times are Unix seconds. */
+export type LoginDelay = {
+  /** The period in force, in seconds. 0: a login adds its device at once. */
+  delay: number;
+  /** The one an owner asked for and when it takes effect, or null. */
+  next: { delay: number; at: number } | null;
+  /** Whether what waits in `pendingLogin` is a login, and not a recovery through another app. */
+  pendingIsLogin: boolean;
+};
+
 export type SessionData = {
   validUntil: number;
   maxCalls: number;
@@ -102,12 +112,16 @@ export class KamuiReader {
    * (code 21), matched by its typed code as in `isDeployed`. Any other failure is thrown.
    */
   async supportsOwnerSlots(): Promise<boolean> {
+    return (await this.callIfPresent('get_owner_at', 0, ['0x0'])) !== null;
+  }
+
+  /** The answer of a view, or null when the account's class does not have it. */
+  private async callIfPresent(entrypoint: string, expected: number, calldata: string[] = []): Promise<string[] | null> {
     try {
-      await this.call('get_owner_at', ['0x0']);
-      return true;
+      return await this.call(entrypoint, calldata, undefined, expected);
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'isType' in error &&
-          typeof error.isType === 'function' && error.isType('ENTRYPOINT_NOT_FOUND')) return false;
+          typeof error.isType === 'function' && error.isType('ENTRYPOINT_NOT_FOUND')) return null;
       throw error;
     }
   }
@@ -242,6 +256,20 @@ export class KamuiReader {
   /** Changes whenever the owners change. New-owner signatures and recovery proofs bind to it. */
   ownersAnchor(blockHash?: string): Promise<string> {
     return this.felt('get_owners_anchor', [], blockHash);
+  }
+
+  /** The waiting period for logins, or null on a class that has none. */
+  async loginDelay(): Promise<LoginDelay | null> {
+    const answer = await this.callIfPresent('get_login_delay', 4);
+    if (!answer) return null;
+    const [delay, nextDelay, nextAt, pendingIsLogin] = answer.map((felt) => Number(BigInt(felt)));
+    return { delay: delay!, next: nextAt ? { delay: nextDelay!, at: nextAt } : null, pendingIsLogin: pendingIsLogin === 1 };
+  }
+
+  /** The login that waits, or the recovery through another app: they share one record. `live` is false when nothing can be finished. */
+  async pendingLogin(): Promise<{ readyAt: number; commitment: string; live: boolean }> {
+    const [readyAt, commitment, live] = await this.call('get_pending_override_recovery', [], undefined, 3);
+    return { readyAt: Number(BigInt(readyAt!)), commitment: toHex(commitment!), live: BigInt(live!) === 1n };
   }
 
   identity(): Promise<string> {

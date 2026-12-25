@@ -4,7 +4,7 @@
 // funded as `recovery`; the account verifies every approval, so this service only checks shapes,
 // the account's class and a fee bound, and pays one attempt at a time per account, action and
 // recovery nonce (another attempt only once the chain shows the earlier one failed).
-import { RpcError, hash, type Account, type RpcProvider } from 'starknet';
+import { RpcError, hash, type Account, type Call, type RpcProvider } from 'starknet';
 import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
@@ -60,6 +60,27 @@ export function parseGuardianRecovery(body: GuardianRecoveryRequest, now: number
   return { account, action: body.action, call: initiateGuardianRecoveryCall(account, body.newKind!, newPubkey, expiresAt!, approvals), expiresAt: expiresAt as number | undefined };
 }
 
+/** The refusals a paid step has whatever it is, under each route's own names. */
+export const GUARDIAN_CODES = {
+  refused: () => new HttpError(400, 'GUARDIAN_REFUSED'),
+  pending: () => new HttpError(409, 'GUARDIAN_RELAY_PENDING'),
+  unreadable: () => new HttpError(503, 'GUARDIAN_STATE_UNREADABLE'),
+};
+export type StepCodes = typeof GUARDIAN_CODES;
+
+/**
+ * One recovery step the relayer pays for: the call, and what names the step, read from the chain.
+ * finish-login.ts has the other step of this kind.
+ */
+export type RecoveryStep = {
+  account: string;
+  call: Call;
+  /** When the step's approvals expire (unix seconds), null when they do not. */
+  expiresAt: number | null;
+  codes: StepCodes;
+  base(): Promise<string>;
+};
+
 export type GuardianRecoveryContext = Omit<WalletSponsorContext, 'provider' | 'relayer'> & {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract' | 'getTransactionReceipt' | 'getBlock' | 'invokeSignedTx'> & Partial<Pick<RpcProvider, 'getTransactionStatus'>>;
   /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
@@ -73,11 +94,11 @@ export type GuardianRecoveryContext = Omit<WalletSponsorContext, 'provider' | 'r
  * block that could still include it. Anything else, including a receipt not yet accepted, a
  * success, a missing receipt before expiry or an RPC error, leaves the step paid.
  */
-async function attemptFailed(provider: GuardianRecoveryContext['provider'], last: GuardianRelayAttempt): Promise<boolean> {
+async function attemptFailed(provider: GuardianRecoveryContext['provider'], last: GuardianRelayAttempt, codes: StepCodes): Promise<boolean> {
   let receipt;
   try { receipt = await provider.getTransactionReceipt(last.transactionHash); }
   catch (error) {
-    if (!(error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND'))) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
+    if (!(error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND'))) throw codes.unreadable();
     receipt = null;
   }
   if (receipt) {
@@ -90,14 +111,14 @@ async function attemptFailed(provider: GuardianRecoveryContext['provider'], last
   // inclusion can succeed. Finalization and clearing carry no expiry: those wait for the operator.
   if (last.expiresAt === null) return false;
   let block;
-  try { block = await provider.getBlock('latest'); } catch { throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE'); }
+  try { block = await provider.getBlock('latest'); } catch { throw codes.unreadable(); }
   return typeof block?.timestamp === 'number' && block.timestamp >= last.expiresAt;
 }
 
 /**
  * What an RPC error from the relayer's estimate or send answers on this route, or the error
  * itself when it is the node's failure and the wrapper answers RPC_ERROR. A contract refusal is
- * GUARDIAN_REFUSED for a contract or transaction execution error. The contract's reason is
+ * GUARDIAN_REFUSED (or LOGIN_REFUSED) for a contract or transaction execution error. The contract's reason is
  * kept private. Relayer failures, including validation of the sender, use the same codes as
  * the other sponsor routes.
  */
@@ -106,10 +127,10 @@ function sentNothing(error: unknown): boolean {
   return error instanceof RelayerSendAbsent || relayerSendOutcome(error) !== 'unknown';
 }
 
-function guardianRefusal(error: unknown): unknown {
+function stepRefusal(error: unknown, codes: StepCodes): unknown {
   const refusal = error instanceof RpcError ? relayerRefusal(error, 'recovery') : null;
   if (!refusal) return error;
-  return refusal.decision === 'reverted' ? new HttpError(400, 'GUARDIAN_REFUSED') : refusal.error;
+  return refusal.decision === 'reverted' ? codes.refused() : refusal.error;
 }
 
 type GuardianFunding = NonNullable<GuardianRecoveryContext['funding']>;
@@ -122,9 +143,22 @@ async function assertGuardianAccount(ctx: GuardianRecoveryContext, account: stri
 
 /**
  * The step's base id, the number of this attempt and its debit id, or GUARDIAN_RELAY_PENDING
+ * (or LOGIN_RELAY_PENDING)
  * while an earlier paid attempt of the same step may still succeed.
  */
-async function nextGuardianAttempt(ctx: GuardianRecoveryContext, funding: GuardianFunding, parsed: ReturnType<typeof parseGuardianRecovery>): Promise<{ base: string; attempt: number; debitId: string }> {
+async function nextAttempt(ctx: GuardianRecoveryContext, funding: GuardianFunding, step: RecoveryStep): Promise<{ base: string; attempt: number; debitId: string }> {
+  const base = await step.base();
+  const last = await funding.lastGuardianRelayAttempt!(base);
+  if (last && !(await attemptFailed(ctx.provider, last, step.codes))) throw step.codes.pending();
+  const attempt = last ? last.attempt + 1 : 0;
+  // Attempt 0 keeps the id debits had before attempts were numbered, so a step paid before
+  // this change is still refused by the ledger rather than paid twice.
+  const debitId = attempt === 0 ? base : hash.computePoseidonHashOnElements([base, '0x' + attempt.toString(16)]);
+  return { base, attempt, debitId };
+}
+
+/** The guardian step this request is. */
+async function guardianBase(ctx: GuardianRecoveryContext, parsed: ReturnType<typeof parseGuardianRecovery>): Promise<string> {
   // One paid attempt at a time per account, action and recovery nonce. The nonce moves with
   // every initiation, cancellation, finalization and clearing, so a step that happened is
   // refused by the account. A step whose paid transaction failed on chain without moving the
@@ -132,14 +166,7 @@ async function nextGuardianAttempt(ctx: GuardianRecoveryContext, funding: Guardi
   // again: no refund, but no step is locked for good by one failed transaction.
   const [nonce] = await ctx.provider.callContract({ contractAddress: parsed.account, entrypoint: 'get_recovery_nonce', calldata: [] });
   if (!nonce || !HEX.test(nonce)) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
-  const base = hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
-  const last = await funding.lastGuardianRelayAttempt!(base);
-  if (last && !(await attemptFailed(ctx.provider, last))) throw new HttpError(409, 'GUARDIAN_RELAY_PENDING');
-  const attempt = last ? last.attempt + 1 : 0;
-  // Attempt 0 keeps the id debits had before attempts were numbered, so a step paid before
-  // this change is still refused by the ledger rather than paid twice.
-  const debitId = attempt === 0 ? base : hash.computePoseidonHashOnElements([base, '0x' + attempt.toString(16)]);
-  return { base, attempt, debitId };
+  return hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
 }
 
 /** When nothing entered the pool (sentNothing), forgets the attempt and its debit; a failure is logged only. */
@@ -152,28 +179,33 @@ async function forgetRefusedAttempt(funding: GuardianFunding, error: unknown, at
 async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
   const now = ctx.now ?? (() => Math.floor(Date.now() / 1000));
   const parsed = parseGuardianRecovery(body, now());
+  return payRecoveryStep({ account: parsed.account, call: parsed.call, expiresAt: parsed.expiresAt ?? null, codes: GUARDIAN_CODES, base: () => guardianBase(ctx, parsed) }, ctx);
+}
+
+/** Sends one recovery step from the relayer, funded as `recovery`, one paid attempt at a time. */
+export async function payRecoveryStep(step: RecoveryStep, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
   const funding = ctx.funding;
   if (!funding || funding.durable === false || !funding.lastGuardianRelayAttempt || !funding.debitGuardianRelayAttempt) throw new HttpError(503, 'DURABLE_FUNDING_REQUIRED');
   return withRelayerLock(ctx.relayer as Account, async () => {
     await ctx.assertPaidAvailable?.();
-    await assertGuardianAccount(ctx, parsed.account);
-    const { base, attempt, debitId } = await nextGuardianAttempt(ctx, funding, parsed);
+    await assertGuardianAccount(ctx, step.account);
+    const { base, attempt, debitId } = await nextAttempt(ctx, funding, step);
     let estimate;
-    try { estimate = await estimateRelayerFee(ctx.relayer, parsed.call); }
-    catch (error) { throw guardianRefusal(error); }
+    try { estimate = await estimateRelayerFee(ctx.relayer, step.call); }
+    catch (error) { throw stepRefusal(error, step.codes); }
     requireSignedFeeBounds(estimate);
     // Sign in memory and record the transaction's hash with the debit, before broadcasting:
     // whatever happens to the answer, the next attempt is judged by this hash's receipt.
     // The nonce comes from the shared allocator, so a recovery that follows a sponsored send in
     // the same block does not repeat its nonce; reserved before the debit, handed back if nothing is sent.
     const relayerNonce = await nextRelayerNonce(ctx.relayer);
-    const signed = await beforeRelayerSend(ctx.relayer, relayerNonce, () => ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n, ...(relayerNonce === undefined ? {} : { nonce: relayerNonce }) }));
+    const signed = await beforeRelayerSend(ctx.relayer, relayerNonce, () => ctx.relayer.getSignedTransaction(step.call, { resourceBounds: estimate.resourceBounds, tip: 0n, ...(relayerNonce === undefined ? {} : { nonce: relayerNonce }) }));
     const transaction_hash = signedTransactionHash(signed, ctx.chainId);
     await beforeRelayerSend(ctx.relayer, relayerNonce, async () => {
       await ctx.assertPaidAvailable?.();
       await funding.debitGuardianRelayAttempt!(
-        { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
-        { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },
+        { kind: 'recovery', account: step.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
+        { base, attempt, transactionHash: transaction_hash, expiresAt: step.expiresAt },
       );
       await ctx.assertPaidAvailable?.();
     });
@@ -187,7 +219,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
       // A gateway UNEXPECTED_ERROR whose hash the chain does not know sent nothing (issue #143).
       const error = await settleFailedBroadcast(ctx.relayer, relayerNonce, ctx.provider, transaction_hash, thrown, ctx.poolProbe);
       await forgetRefusedAttempt(funding, error, { base, attempt, transactionHash: transaction_hash, expiresAt: null }, debitId);
-      throw guardianRefusal(error);
+      throw stepRefusal(error, step.codes);
     }
     if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
     return { transaction_hash };

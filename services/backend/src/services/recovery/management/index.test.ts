@@ -128,3 +128,13 @@ test('a session grant for any entry point the contract blocks is refused, whatev
     );
   }
 });
+
+test('the version 2 calls: a key added with the sessions kept, and a waiting period in range', () => {
+  const allowed = (name: string, data: bigint[]) => () =>
+    validateManagementCall(account, hash.getSelectorFromName(name), data.map(String), now);
+  expect(allowed('add_owner_keep_sessions', [1n, 1n, 5n, 2n, 6n, 7n])).not.toThrow();
+  expect(allowed('add_owner_keep_sessions', [1n, 1n, 5n, 2n, 6n])).toThrow('WALLET_CALL_NOT_ALLOWED');
+  for (const delay of [0n, 86_400n, 604_800n]) expect(allowed('set_login_delay', [delay])).not.toThrow();
+  for (const data of [[], [1n], [86_399n], [604_801n], [0n, 0n]])
+    expect(allowed('set_login_delay', data)).toThrow('WALLET_CALL_NOT_ALLOWED');
+});

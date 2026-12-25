@@ -140,6 +140,10 @@ describe('sessionEventTracker', () => {
     expect(track(ownerRemoved(), ownerAdded(), allRevoked())?.reason).toBe('owners-changed');
   });
 
+  test('a device added by an owner who kept the sessions ends nothing', () => {
+    expect(track(ownerAdded())).toBeNull();
+  });
+
   test('an owner event of another transaction does not explain the revocation', () => {
     expect(track(ownerAdded('0xb0'), allRevoked('0xb1'))?.reason).toBe('all-revoked');
   });

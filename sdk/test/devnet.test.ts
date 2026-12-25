@@ -2,7 +2,7 @@
 // (`DevAccount`) and the real `KamuiAccount` class for the address derivation.
 //
 //   docker run --rm -p 127.0.0.1:5050:5050 shardlabs/starknet-devnet-rs:latest --seed 0
-//   (cd ../contracts && scarb build)
+//   (cd ../contracts && scarb build && scarb build --test)
 //   bun test test/devnet.test.ts
 //
 // Skipped when no devnet answers on DEVNET_URL (default http://127.0.0.1:5050).
@@ -19,6 +19,7 @@ import {
   SRC9_V2_ID,
   accountAddress,
   addOwnerCall,
+  addOwnerKeepSessionsCall,
   addOwnerOfKindCall,
   createOwnerAccount,
   ownerKey,
@@ -93,10 +94,21 @@ describe.skipIf(!devnetUp)('devnet', () => {
   const owner: KeyPair = newKeyPair();
   const session = { ...newKeyPair(), validUntil: Math.floor(Date.now() / 1000) + 3600 };
 
-  const artifact = async (name: string) => ({
-    contract: json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.contract_class.json`).text()),
-    casm: json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.compiled_contract_class.json`).text()),
-  });
+  // `scarb build` leaves out the contracts of contracts/tests: `scarb build --test` writes those,
+  // without their compiled class, which snforge's compiler makes here.
+  const artifact = async (name: string) => {
+    const built = `${ARTIFACTS}/kamui_${name}`;
+    const forTests = `${ARTIFACTS}/kamui_tests_${name}.test.contract_class.json`;
+    if (await Bun.file(`${built}.contract_class.json`).exists()) {
+      return {
+        contract: json.parse(await Bun.file(`${built}.contract_class.json`).text()),
+        casm: json.parse(await Bun.file(`${built}.compiled_contract_class.json`).text()),
+      };
+    }
+    const compiler = Bun.spawnSync(['universal-sierra-compiler', 'compile-contract', '--sierra-path', forTests]);
+    if (!compiler.success) throw new Error(`universal-sierra-compiler: ${compiler.stderr.toString()}`);
+    return { contract: json.parse(await Bun.file(forTests).text()), casm: json.parse(compiler.stdout.toString()) };
+  };
   const declare = async (name: string) => {
     const { class_hash, transaction_hash } = await relayer.declareIfNot(await artifact(name));
     if (transaction_hash) await provider.waitForTransaction(transaction_hash);
@@ -370,6 +382,24 @@ describe.skipIf(!devnetUp)('devnet', () => {
     // The new range ends at the new `maxCalls`.
     expect(await refusal(sessionOutsideExecution({ chainId, account, calls: [ping()], session: renewed, nonce: num.toHex(base + 11n) }))).toBeNull();
     expect(await refusal(sessionOutsideExecution({ chainId, account, calls: [ping()], session: renewed, nonce: num.toHex(base + 12n) }))).toContain('Kamui: invalid session');
+  }, TIMEOUT);
+
+  test('an owner adds a key and keeps the session', async () => {
+    const renewed = { ...session, validUntil: session.validUntil + 3600 };
+    const authenticator = new SoftwarePasskeys();
+    const entry = await authenticator.enroll();
+    const passkey = passkeyOwnerSigner({ credentialId: entry.id, publicKey: entry.publicKey, rpId: RP_ID, origin: ORIGIN, credentials: authenticator });
+    const before = await count();
+    await asOwner([addOwnerKeepSessionsCall(account, passkey.kind, passkey.pubkey, await signNewOwnerWith(passkey, account, await reader.ownersAnchor()))]);
+    expect(await reader.ownerSlot(passkey.kind, passkey.pubkey)).not.toBeNull();
+    expect((await reader.session(session.publicKey)).exists).toBe(true);
+    const base = BigInt(await reader.sessionNonceBase(session.publicKey));
+    await relay(sessionOutsideExecution({ chainId, account, calls: [ping()], session: renewed, nonce: num.toHex(base + 5n) }));
+    expect(await count()).toBe(before + 1);
+    // Out again, which ends every session; the next test wants a live one.
+    await asOwner([removeOwnerOfKindCall(account, passkey.kind, passkey.pubkey)]);
+    expect((await reader.session(session.publicKey)).exists).toBe(false);
+    await asOwner(createSessionCalls(account, { ...sessionParams(), validUntil: renewed.validUntil, maxCalls: 12 }, [limit()]));
   }, TIMEOUT);
 
   test('an owner change kills the session', async () => {

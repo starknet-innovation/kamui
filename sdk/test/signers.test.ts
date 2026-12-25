@@ -11,6 +11,7 @@ import {
   OWNER_VALIDATE_GAS,
   P256_HALF_ORDER,
   P256_ORDER,
+  addOwnerKeepSessionsCall,
   addOwnerOfKindCall,
   approvalTypedData,
   be32,
@@ -130,6 +131,7 @@ describe('kinds and envelopes', () => {
   test('add_owner_of_kind calldata is kind, pubkey span, acceptance span; removal uses the listed key', () => {
     const call = addOwnerOfKindCall(ACCOUNT, OWNER_KINDS.WEBAUTHN_P256, fixturePubkeyFelts, ['0xa', '0xb']);
     expect(call.entrypoint).toBe('add_owner_of_kind');
+    expect(addOwnerKeepSessionsCall(ACCOUNT, OWNER_KINDS.WEBAUTHN_P256, fixturePubkeyFelts, ['0xa', '0xb'])).toEqual({ ...call, entrypoint: 'add_owner_keep_sessions' });
     expect(call.calldata).toEqual([OWNER_KINDS.WEBAUTHN_P256, '0x4', ...fixturePubkeyFelts, '0x2', '0xa', '0xb']);
     const removal = removeOwnerOfKindCall(ACCOUNT, OWNER_KINDS.WEBAUTHN_P256, fixturePubkeyFelts);
     expect(removal.entrypoint).toBe('remove_owner');

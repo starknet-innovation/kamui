@@ -61,6 +61,14 @@ export function addOwnerOfKindCall(account: string, kind: string, pubkey: readon
   };
 }
 
+/**
+ * `addOwnerOfKindCall` that leaves every session as it is. Only classes from version 2 on have it
+ * (`accountClassVersion`). For a user who chose to keep their sessions: the default ends them.
+ */
+export function addOwnerKeepSessionsCall(account: string, kind: string, pubkey: readonly string[], acceptance: readonly string[]): Call {
+  return { ...addOwnerOfKindCall(account, kind, pubkey, acceptance), entrypoint: 'add_owner_keep_sessions' };
+}
+
 /** Removes an owner of any kind, by the key the account lists it under (`ownerKey`). Never the last one. */
 export function removeOwnerOfKindCall(account: string, kind: string, pubkey: readonly string[]): Call {
   return removeOwnerCall(account, ownerKey(kind, pubkey));

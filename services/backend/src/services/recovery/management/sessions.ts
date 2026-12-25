@@ -18,6 +18,7 @@ const blockedScope = new Set(
     'revoke_all_sessions',
     'add_owner',
     'add_owner_of_kind',
+    'add_owner_keep_sessions',
     'remove_owner',
     'propose_verifier_class',
     'execute_verifier_class',
@@ -47,6 +48,7 @@ const blockedScope = new Set(
     'prove_jwt',
     'finalize_override_recovery',
     'cancel_override_recovery',
+    'set_login_delay',
   ].map((name) => BigInt(hash.getSelectorFromName(name)).toString()),
 );
 

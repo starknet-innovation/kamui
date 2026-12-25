@@ -28,6 +28,7 @@ type Chain = {
   storedCount: number;
   count: number;
   guardians: { active: boolean; readyAt: number };
+  isLogin?: boolean;
 };
 
 /** A fake node: every read must name the block the first one answered. */
@@ -50,10 +51,13 @@ function node(changes: Partial<Chain> = {}, hooks: { fail?: () => boolean; delay
     if (hooks.fail?.()) throw new Error('the node did not answer');
     return answer;
   };
+  const { layout, registry } = PENDING_RECOVERY_CLASSES[chain.classHash] ?? PIN;
+  const slot = (name: string) => toHex(hash.starknetKeccak(name));
   const storage: Record<string, string> = {
-    [toHex(hash.starknetKeccak('pending_recovery'))]: chain.pending,
-    [toHex(hash.starknetKeccak('pending_ready_at'))]: toHex(chain.readyAt),
-    [toHex(hash.starknetKeccak('pending_revocation_count'))]: toHex(chain.storedCount),
+    [slot(layout.pending)]: chain.pending,
+    [slot(layout.readyAt)]: toHex(chain.readyAt),
+    [slot(layout.revocationCount)]: toHex(chain.storedCount),
+    [slot('Social_pending_is_login')]: chain.isLogin ? '0x1' : '0x0',
   };
   const provider = {
     getBlock: async (id: string) => {
@@ -67,7 +71,7 @@ function node(changes: Partial<Chain> = {}, hooks: { fail?: () => boolean; delay
       block: unknown,
     ) => {
       if (entrypoint === 'revocation_count') {
-        expect(sameFelt(contractAddress, PIN.registry)).toBe(true);
+        expect(sameFelt(contractAddress, registry)).toBe(true);
         return at(entrypoint, block, [toHex(chain.count)]);
       }
       if (entrypoint === 'get_owners_anchor') return at(entrypoint, block, ['0xa']);
@@ -90,6 +94,7 @@ describe('show and cancel a pending recovery', () => {
     expect(await read({})).toEqual({
       state: 'known',
       override: { state: 'none' },
+      overrideIsLogin: false,
       guardians: { state: 'none' },
       guardiansNewKind: '0x0',
       overrideCommitment: '0x0',
@@ -122,6 +127,17 @@ describe('show and cancel a pending recovery', () => {
       readyAt: READY_AT,
       endsAt: READY_AT + 7 * DAY,
     });
+  });
+
+  test('a login that waits is told apart, and its start is not guessed', async () => {
+    const [classHash] = Object.entries(PENDING_RECOVERY_CLASSES).find(([, { layout }]) => layout.isLogin)!;
+    for (const isLogin of [true, false]) {
+      const fake = node({ ...override, classHash, isLogin });
+      const answer = await readPendingRecoveries(fake.provider, ACCOUNT, classHash);
+      if (answer.state !== 'known') throw new Error('expected a known answer');
+      expect(answer.overrideIsLogin).toBe(isLogin);
+      expect(answer.override).toMatchObject({ state: 'waiting', readyAt: READY_AT, startedAt: isLogin ? null : READY_AT - 7 * DAY });
+    }
   });
 
   test('a revocation since it started ends an override, and leaves a guardian recovery alone', async () => {
@@ -219,16 +235,17 @@ describe('show and cancel a pending recovery', () => {
     expect(source).toContain(`FINALIZE_WINDOW: u64 = ${RECOVERY_WINDOW_SECONDS}`);
   });
 
-  test('the next class is in the table for both networks', () => {
-    const hashes = readFileSync(new URL('../../contracts/next-account-classes.txt', import.meta.url), 'utf8')
-      .trim()
-      .split('\n');
+  test.each(['next-account-classes.txt', 'account-classes-v2.txt'])('the classes of %s are in the table for both networks', (file) => {
+    const hashes = readFileSync(new URL(`../../contracts/${file}`, import.meta.url), 'utf8').trim().split('\n');
     const source = readFileSync(new URL('../../contracts/src/social/component.cairo', import.meta.url), 'utf8');
     expect(hashes).toHaveLength(2);
     for (const hash of hashes) {
       const { registry, layout } = PENDING_RECOVERY_CLASSES[hash]!;
       expect(source).toContain(registry);
       expect(layout.pending).toStartWith('Social_');
+      // Only version 2 has logins that wait.
+      expect(layout.isLogin).toBe(file === 'account-classes-v2.txt' ? 'Social_pending_is_login' : undefined);
+      if (layout.isLogin) expect(source).toContain(`${layout.isLogin}: bool`);
     }
   });
 
