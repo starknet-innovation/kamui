@@ -65,7 +65,7 @@ What it costs:
 
 ## Login tokens
 
-- The registry holds keys for four issuers: Google, Apple, Discord and, in the class this source builds, Facebook. Each issuer has one RSA key size, fixed in `src/jwt/types.cairo`: 4096 bits for Discord, 2048 for the others. The issuer named in the token decides the check, never the caller.
+- The registry holds keys for five issuers: Google, Apple, Discord and, in the class this source builds, Facebook and Twitch. Each issuer has one RSA key size, fixed in `src/jwt/types.cairo`: 4096 bits for Discord, 2048 for the others. The issuer named in the token decides the check, never the caller.
 - A 2048-bit key is stored whole. For a 4096-bit key the registry stores the Poseidon hash of its 43 limbs, and the caller sends the limbs in front of the hint.
 - `aud` is a string, or a list of exactly one string. No escape is accepted in a claim the contract reads, with one exception in version 2: `\/` in `iss` reads as `/`, because Facebook writes its issuer as `https:\/\/www.facebook.com`.
 - A token makes a proof until its `exp`, and in version 2 for at most one hour after its `iat` (`TOKEN_TOO_OLD`): Facebook's tokens live 90 days. A token issued at or before the last change of the owners makes none (`STALE_IAT`).

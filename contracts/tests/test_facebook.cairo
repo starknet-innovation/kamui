@@ -125,8 +125,10 @@ fn facebook_keys_have_2048_bits() {
 #[test]
 fn the_issuer_indexes_never_move() {
     let mut at: Array<felt252> = array![];
-    for issuer in array![Issuer::Google, Issuer::Apple, Issuer::Discord, Issuer::Facebook] {
+    for issuer in array![
+        Issuer::Google, Issuer::Apple, Issuer::Discord, Issuer::Facebook, Issuer::Twitch
+    ] {
         issuer.serialize(ref at);
     }
-    assert_eq!(at, array![0, 1, 2, 3]);
+    assert_eq!(at, array![0, 1, 2, 3, 4]);
 }

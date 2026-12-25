@@ -27,6 +27,7 @@ pub mod test_signers_secp256k1;
 pub mod test_spending;
 pub mod test_stale_tokens;
 pub mod test_tokens;
+pub mod test_twitch;
 pub mod test_upgrade;
 pub mod test_upgrade_from_v1;
 pub mod upstream_test_prove_jwt;

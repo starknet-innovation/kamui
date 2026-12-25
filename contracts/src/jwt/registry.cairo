@@ -706,8 +706,8 @@ mod tests {
     #[test]
     fn initialize_rejects_unknown_issuer_index() {
         let address = deploy_uninitialized();
-        // [len=1, variant=4 (no such issuer), aud "a"]
-        let calldata: Array<felt252> = array![1, 4, 0, 'a', 1];
+        // [len=1, variant=5 (no such issuer), aud "a"]
+        let calldata: Array<felt252> = array![1, 5, 0, 'a', 1];
         let result = call_contract_syscall(address, selector!("initialize"), calldata.span());
         assert!(result.is_err(), "unknown issuer accepted");
     }

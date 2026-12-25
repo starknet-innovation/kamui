@@ -27,7 +27,7 @@ Copied and modified (each change is marked `Kamui:` in the code):
 - `src/jwt.cairo`: `parsing` is public, and the new module `rsa4096`.
 - `src/jwt/parsing.cairo`: `aud` may be a list of exactly one string, and `\/` in `iss` reads as `/`.
 - `src/jwt/rsa.cairo`: `product` and `normalize` are visible to `rsa4096.cairo`. Nothing else.
-- `src/jwt/types.cairo`: the issuers Discord and Facebook, and `uses_rsa4096`.
+- `src/jwt/types.cairo`: the issuers Discord, Facebook and Twitch, and `uses_rsa4096`.
 - `src/jwt/verification.cairo`: sends the token of a 4096-bit issuer to `rsa4096.cairo`.
 - `src/jwt/registry.cairo`: a second map with its own calls for the hashes of 4096-bit keys; exposes `last_revocation_block`; `set_key` never overwrites a key
   (`KEY_EXISTS`); a separate `KEY_WRITER_ROLE`; and 48-hour delays on an upgrade, a new key writer

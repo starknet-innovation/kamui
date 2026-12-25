@@ -30,7 +30,7 @@ export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d
  * (2.22.0) produced it at that commit. Declared on mainnet on 15 December 2026 (step B0).
  */
 export const JWK_REGISTRY_DEPLOYED_CLASS = '0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558';
-/** The class with a store for Discord's 4096-bit keys and without Facebook. Its source is commit 433aad6. */
+/** The class with a store for Discord's 4096-bit keys and without Facebook and Twitch. Its source is commit 433aad6. */
 export const JWK_REGISTRY_DISCORD_CLASS = '0x1c8729c80a3687b418493267f795a458d99b1d1ba869ea1f8ea40c5ee59d7b8';
 /**
  * The class the registries are upgraded to next: what contracts/ builds now. The hash is written
