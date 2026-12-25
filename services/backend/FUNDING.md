@@ -29,7 +29,7 @@ bun run src/scripts/sponsor-apps.ts token <app key> credentialHash=... # lost or
 
 `totalMaxFee` and `endsAt` are the most the app may use over its whole life, counted at the signed maximum fee, and the time it stops. The rolling limits only slow a drain; the total ends it, so give every mainnet app both. The total counts every debit the app ever made, those from before the grant included. Past either one, `/sponsor` answers `403 APP_GRANT_SPENT` or `403 APP_GRANT_ENDED`.
 
-`sponsor-apps.ts` is the one operator command that does not take the writer lease. It writes those two tables only, each change under the ledger's advisory lock, and a debit reads the app again under that lock: a budget cut or a replaced token holds from the next debit on. It refuses while the restore gate is blocked. The app's owner makes the token and hands over its digest, so the script neither sees nor prints one. The preset name is not checked against the folder: an unknown one is paid for nothing (`403 CALL_NOT_SPONSORED`).
+`sponsor-apps.ts` is the one operator command that by default does not take the writer lease. It writes those two tables only, each change under the ledger's advisory lock, and a debit reads the app again under that lock: a budget cut or a replaced token holds from the next debit on. It refuses while the restore gate is blocked, except with `--api-stopped` (below). The app's owner makes the token and hands over its digest, so the script neither sees nor prints one. The preset name is not checked against the folder: an unknown one is paid for nothing (`403 CALL_NOT_SPONSORED`).
 
 ### Apps that register themselves
 
@@ -42,7 +42,15 @@ With `SPONSOR_APPS_SIGNUP=true` as well (off by default; startup refuses it with
 
 Signing up proves control of an address and nothing more, so the app starts with every limit at zero. An operator gives it a budget with `set`, which refuses an app that has an owner and no `totalMaxFee` (`SPONSOR_APP_TOTAL_REQUIRED`). On mainnet such an app is paid for nothing until it also has a preset. One account can register five apps. `list` shows each app's `owner`.
 
-The tables are created at startup whether or not the setting is on, and an older API ignores them. A restored database can bring back a token that was rotated out, or a budget that was cut: before `ready`, compare `list` with the last known state and replace the tokens of any app that rotated since the backup.
+The tables are created at startup whether or not the setting is on, and an older API ignores them. A restored database can bring back a token that was rotated out, or a budget that was cut: before `ready`, with the API stopped and the gate still blocked, compare the apps with the last known state, stop every app you cannot vouch for, and replace the tokens of any app that rotated since the backup:
+
+```sh
+bun run src/scripts/sponsor-apps.ts --api-stopped list
+bun run src/scripts/sponsor-apps.ts --api-stopped set <app key> suspended=true
+bun run src/scripts/sponsor-apps.ts --api-stopped token <app key> credentialHash=...
+```
+
+`--api-stopped` skips the restore gate and takes the writer lease instead, so it fails while an API runs.
 
 ## Owner-authorized wallet maintenance
 

@@ -134,23 +134,26 @@ export function parseGraceSeconds(value: unknown): number {
 /**
  * Makes a new token for the app that `credential` belongs to. Every other token stops working
  * after `graceSeconds`, or earlier if it already had less time left. The credential is checked
- * again under the lock, so of two rotations with one expired or replaced token only one passes.
+ * again under the lock, at the time it is then, so a token that expired or was replaced while the
+ * request waited makes no new one.
  */
 export async function rotateStoredToken(
   sql: SQL,
   appKey: string,
   credential: string,
   graceSeconds: number,
-  now: number,
+  clock: () => number,
 ): Promise<{ token: string; previousExpiresAt: number }> {
   const token = newToken();
-  const previousExpiresAt = now + graceSeconds * 1000;
-  await sql.begin(async (tx) => {
+  const previousExpiresAt = await sql.begin(async (tx) => {
     await accountingLock(tx);
+    const now = clock();
+    const end = now + graceSeconds * 1000;
     if (!(await authorizeStoredApp(tx, appKey, credential, now))) throw new HttpError(403, 'APP_AUTH_REQUIRED');
     await tx`DELETE FROM sponsor_app_tokens WHERE app_key = ${appKey} AND expires_at <= ${now}`;
-    await tx`UPDATE sponsor_app_tokens SET expires_at = LEAST(COALESCE(expires_at, ${previousExpiresAt}), ${previousExpiresAt}) WHERE app_key = ${appKey}`;
+    await tx`UPDATE sponsor_app_tokens SET expires_at = LEAST(COALESCE(expires_at, ${end}), ${end}) WHERE app_key = ${appKey}`;
     await tx`INSERT INTO sponsor_app_tokens (hash, app_key, created_at) VALUES (${digest(token)}, ${appKey}, ${now})`;
+    return end;
   });
   return { token, previousExpiresAt };
 }

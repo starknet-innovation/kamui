@@ -10,7 +10,7 @@ import { storedAppsEnabled } from '../../storage/backend-storage';
 import { acquirePostgresWriterLock, initializePostgres } from '../../storage/postgres';
 import { parseChange } from '../../scripts/sponsor-apps';
 import { buildApp } from '../api/app';
-import { digest, type FundingLimit } from './accounting';
+import { accountingLock, digest, type FundingLimit } from './accounting';
 import { createStoredApp, parseGraceSeconds, replaceStoredTokens, updateStoredApp } from './apps';
 import { type FundingPolicy, PostgresFunding } from './funding';
 
@@ -210,6 +210,44 @@ describe.skipIf(!url)('stored apps on PostgreSQL', () => {
       expect(await codeOf(() => funding.authorizeApp(KEY, 'TEST_ONLY_REPLACEMENT'))).toBe('ok');
     }));
 
+  test('a debit or a rotation that waited for the lock is judged by the time it gets it', () =>
+    withDatabase(async (sql, second) => {
+      let now = 1_800_000_000_000;
+      const funding = await setup(sql, () => now);
+      // Another connection holds the lock while the clock passes the end.
+      const whileLocked = async (work: () => Promise<string>, end: number) => {
+        const [held, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        const holder = second.begin(async (tx) => {
+          await accountingLock(tx);
+          held.resolve();
+          await release.promise;
+        });
+        await held.promise;
+        const waiting = work();
+        await Bun.sleep(100);
+        now = end;
+        release.resolve();
+        await holder;
+        return waiting;
+      };
+      await updateStoredApp(sql, KEY, { endsAt: now + 1000 });
+      expect(await whileLocked(() => debit(funding), now + 1000)).toBe('403 APP_GRANT_ENDED');
+      await updateStoredApp(sql, KEY, { endsAt: null });
+      await funding.rotateAppToken(KEY, TOKEN, 60);
+      expect(await whileLocked(() => codeOf(() => funding.rotateAppToken(KEY, TOKEN, 60)), now + 60_000)).toBe(
+        '403 APP_AUTH_REQUIRED',
+      );
+    }));
+
+  test('a debit is refused when the preset its calls were checked against has changed', () =>
+    withDatabase(async (sql) => {
+      const funding = await setup(sql);
+      await updateStoredApp(sql, KEY, { preset: 'strict' });
+      expect(await debit(funding, { preset: null })).toBe('503 RELAYER_BUSY');
+      expect(await debit(funding, { preset: 'strict' })).toBe('ok');
+      expect((await funding.appUsage(KEY, TOKEN)).calls.used).toBe(1);
+    }));
+
   test('two rotations at once with one token and no grace: one passes', () =>
     withDatabase(async (sql) => {
       const funding = await setup(sql);
@@ -290,6 +328,8 @@ describe.skipIf(!url)('stored apps on PostgreSQL', () => {
           const all = Object.entries(limits).map(([k, v]) => `${k}=${v}`);
           const created = await run(['create', KEY, 'name=Test game', `credentialHash=${digest(TOKEN)}`, ...all]);
           expect(created.body.apps[0]).toMatchObject({ appKey: KEY, limit: { txPerPeriod: 3, maxFeePerTx: '100' } });
+          const blocked = { RESTORE_GATE_FILE: '/nonexistent/gate.json' };
+          expect((await run(['--api-stopped', 'list'], blocked)).body).toContain('POSTGRES_WRITER_ALREADY_RUNNING');
           const [again, noLimits, noGate, changed] = await Promise.all([
             run(['create', KEY, 'name=x', `credentialHash=${digest('other')}`, ...all]),
             run(['create', 'another_app_test_001', 'name=x', `credentialHash=${digest('other')}`]),
@@ -303,6 +343,11 @@ describe.skipIf(!url)('stored apps on PostgreSQL', () => {
           expect(changed.body.apps[0].limit).toMatchObject({ txPerPeriod: 7, maxFeePerPeriod: '1000' });
           const funding = new PostgresFunding(sql, policy(), Date.now, { storedApps: true });
           expect((await funding.appUsage(KEY, TOKEN)).calls.limit).toBe(7);
+          // After a restore: the gate is blocked and the API stopped.
+          await lease.close();
+          const replaced = ['--api-stopped', 'token', KEY, `credentialHash=${digest('TEST_ONLY_AFTER_RESTORE')}`];
+          expect((await run(replaced, blocked)).exit).toBe(0);
+          expect(await codeOf(() => funding.authorizeApp(KEY, TOKEN))).toBe('403 APP_AUTH_REQUIRED');
         } finally {
           await lease.close();
         }

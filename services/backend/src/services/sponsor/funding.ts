@@ -66,6 +66,8 @@ export type FundingDebit = {
   id?: string;
   appKey?: string | null;
   credential?: string | null;
+  /** The preset the calls were checked against, or null for none; a stored app must still have it. */
+  preset?: string | null;
   external?: boolean;
 };
 /**
@@ -428,7 +430,7 @@ export class PostgresFunding implements FundingController {
     if (!this.options.storedApps) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
     await this.authorizeApp(appKey, credential);
     if (!this.isStoredKey(appKey)) throw new HttpError(409, 'APP_MANAGED_BY_OPERATOR');
-    return rotateStoredToken(this.sql, appKey, credential!, graceSeconds, this.now());
+    return rotateStoredToken(this.sql, appKey, credential!, graceSeconds, this.now);
   }
 
   async registerApp(owner: string, name: string): Promise<{ appKey: string; token: string }> {
@@ -454,10 +456,11 @@ export class PostgresFunding implements FundingController {
     const app = request.kind === 'sponsor' ? digest(request.appKey!) : request.nft ? NFT_BUDGET : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
     const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
-    const now = this.now();
-    if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
     await this.sql.begin(async tx => {
       await accountingLock(tx);
+      // Read under the lock: a grant or a token may end while the request waits for it.
+      const now = this.now();
+      if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
       await this.debitWithin(tx, request, id, account, app, now);
     });
   }
@@ -544,6 +547,8 @@ export class PostgresFunding implements FundingController {
     // A stored app is read again here, under the lock: a budget cut or a token replaced since the
     // request came in already holds for this debit.
     const stored = request.kind === 'sponsor' && this.isStoredKey(request.appKey) ? await this.storedAppFor(tx, request.appKey, request.credential) : null;
+    // The calls were checked against another preset: nothing is sent, and a retry is checked again.
+    if (stored && request.preset !== undefined && (stored.preset ?? null) !== request.preset) throw new HttpError(503, 'RELAYER_BUSY', 1);
     const appBound = stored ? storedLimit(stored) : this.policy.apps[request.appKey ?? ''];
     for (const check of fundingChecks(this.policy, request, appBound)) {
       assertBoundAllows(request, check);

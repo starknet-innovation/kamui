@@ -241,6 +241,7 @@ const DEBIT_DECISIONS: Record<string, string | undefined> = {
   FUNDING_DISABLED: 'disabled',
   APP_GRANT_ENDED: 'refused_grant',
   APP_GRANT_SPENT: 'refused_grant',
+  RELAYER_BUSY: 'refused_app_changed',
 };
 
 async function debitSponsor(funding: FundingController, request: FundingDebit, decide: Approval['decide']): Promise<void> {
@@ -316,7 +317,7 @@ async function submitSponsorship(
 ): Promise<SponsorResult> {
   const send = () => debitAndSend(ctx, approval, quote, {
     kind: 'sponsor', account: approval.account, appKey, credential,
-    maxFee: quote.fee, external: Boolean(ctx.paymaster), id: attempt,
+    maxFee: quote.fee, external: Boolean(ctx.paymaster), id: attempt, preset: approval.rule?.preset ?? null,
   });
   try {
     return ctx.paymaster ? await send() : await withRelayerLock(ctx.relayer, send);
