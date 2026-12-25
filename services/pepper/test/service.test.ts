@@ -424,6 +424,8 @@ describe('configuration', () => {
     expect(cfg.limits).toEqual({ ipBurst: 30, ipPerMinute: 30, subjectBurst: 30, subjectPerHour: 30 });
     expect(cfg.replay).toEqual({ maxUses: 2, maxEntries: 100_000 });
     expect(() => loadConfig({ PEPPER_KEY_HEX: env.PEPPER_KEY_HEX })).toThrow('AUDIENCES');
+    expect(loadConfig({ ...env, FACEBOOK_AUDIENCES: '123' }).audiences['https://www.facebook.com']).toEqual(['123']);
+    expect(loadConfig({ ...env, TWITCH_AUDIENCES: 'abc' }).audiences['https://id.twitch.tv/oauth2']).toEqual(['abc']);
   });
 
   test('reads the limit and replay settings, and refuses zero or fractional counts', () => {

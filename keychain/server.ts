@@ -9,14 +9,15 @@ import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
-// DISCORD_CLIENT_ID (environment only, optional) offers Discord.
+// DISCORD_CLIENT_ID, FACEBOOK_CLIENT_ID and TWITCH_CLIENT_ID (environment only, optional) offer
+// Discord, Facebook and Twitch.
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 // KEYCHAIN_PROVER picks the pinned prover release (server-config.ts); unset is v1.1.2.
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, encoded, type Asset, keychainLocales } from './server-config';
+import { keychainOrigin, apiProxyAllowed, sponsorTokenPosts, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, encoded, type Asset, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -78,10 +79,14 @@ const PROVER_ASSETS = PROVERS[prover].assets;
 const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
 // Off unless set: the class and its registry must know Discord's 4096-bit keys.
 const discordClientId = process.env.DISCORD_CLIENT_ID ?? '';
+// Off unless set: the class must read Facebook's `iss` and the registry must hold its keys.
+const facebookClientId = process.env.FACEBOOK_CLIENT_ID ?? '';
+// Off unless set: the registry must know the issuer and hold its key.
+const twitchClientId = process.env.TWITCH_CLIENT_ID ?? '';
 // On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
 // Apple button on a Google-only class would start sign-ins that can never prove.
 if (chain.chain === 'SN_MAIN' && chain.browserProving) {
-  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId });
+  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId, AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: facebookClientId, AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: twitchClientId });
   if (setting) throw new Error(`CLASS_ISSUER_UNAVAILABLE ${setting}`);
 }
 // Public values only. The environment wins over the backend's files, which is how the browser
@@ -102,8 +107,10 @@ const config = {
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId,
-  // The same for "Continue with Discord".
+  // The same for "Continue with Discord", "Continue with Facebook" and "Continue with Twitch".
   discordClientId,
+  facebookClientId,
+  twitchClientId,
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
@@ -246,9 +253,9 @@ function proxyHeaders(request: Request, clientAddress: string | undefined): Reco
   if (forwarded) headers['x-forwarded-for'] = forwarded;
   const appKey = request.headers.get('x-kamui-app-key');
   if (appKey) headers['x-kamui-app-key'] = appKey;
-  // Approved app servers may pass their own credential through this one route.
+  // Approved app servers may pass their own credential through their own routes.
   // Never load/inject a wallet credential or forward it to unrelated API routes.
-  if (request.method === 'POST' && new URL(request.url).pathname === '/api/sponsor') {
+  if (request.method === 'POST' && sponsorTokenPosts.has(new URL(request.url).pathname.slice('/api'.length))) {
     const sponsorToken = request.headers.get('x-kamui-sponsor-token');
     if (sponsorToken) headers['x-kamui-sponsor-token'] = sponsorToken;
   }

@@ -17,6 +17,7 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 | `POST /wallet/upgrade/execute` | `{account, opId, newClass, data?}` => `{transaction_hash}`. The relayer sends `execute_upgrade` for a proposal that is ready, under the same upgrade checks and the `wallet` limits; one paid attempt per proposal and clock hour. |
 | `POST /recovery/guardian` | The relayer sends one of the guardian recovery calls anyone may send: `initiate` with the guardians' approvals, `finalize` after the seven-day delay, `clear` for an expired one. Funded as `recovery`, one attempt at a time per account, action and recovery nonce (another, paid again, once the chain shows the last one failed; `409 GUARDIAN_RELAY_PENDING` until then); the account verifies the approvals. |
 | `POST /sponsor` | The relayer pays for an `execute_from_outside_v2` call on a Kamui account, out of a budget. The default Kamui relayer, or the optional AVNU transport (Sepolia by default; any other chain needs `PAYMASTER_MAINNET=enabled`, see `PAYMASTER.md`). |
+| `POST /apps/usage`, `POST /apps/token/rotate` | An app reads its own limits and usage, or replaces its sponsor token, with the credential it sends to `/sponsor`. `404 APPS_NOT_AVAILABLE` unless `SPONSOR_APPS=true` ([FUNDING.md](FUNDING.md), "Apps in the database"). |
 | `POST /registry/sessions`, `/list`, `/remove` | The session registry: which sessions an account approved, and for which site. |
 | `GET /health/api`, `/health/rotator`, `/live` | Health. `/live` depends on nothing. |
 | `GET /metrics` | Prometheus text, on its own port (9464). |
@@ -41,7 +42,7 @@ Why: the client picks the pepper it sends, and the pepper decides which account 
 
 Every POST route goes through the same wrapper (`src/services/api/app.ts`):
 
-1. **Rate limits**, before the body is read: attempts per minute per client, then for everyone. Defaults: recover 6 / 60, poll 120 / 6000, relay 10 / 120, deploy 6 / 60, sponsor 30 / 600, registry 60 / 1200 (`RATE_LIMITS`). A refusal is `429 RATE_LIMITED`. These bound attempts; the hourly caps and budgets behind them bound spending.
+1. **Rate limits**, before the body is read: attempts per minute per client, then for everyone. Defaults: recover 6 / 60, poll 120 / 6000, relay 10 / 120, deploy 6 / 60, sponsor 30 / 600, registry 60 / 1200, apps 30 / 300, signup 5 / 60 (`RATE_LIMITS`). A `/sponsor` request with a credential accepted in the last ten minutes, of an app that has a budget, is counted per app instead of per client: sponsorapp 300 / 1200. A refusal is `429 RATE_LIMITED`. These bound attempts; the hourly caps and budgets behind them bound spending.
 2. **The handler**, which checks everything it can from the request alone before calling anything.
 3. **Deadlines** on every outbound call: issuer keys 5 s, pepper service 10 s, each RPC request 30 s (`RPC_TIMEOUT_MS`; `RPC_FALLBACK_URL` names an optional second node), health probes 3 s.
 

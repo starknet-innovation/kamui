@@ -41,9 +41,11 @@ import { showGuardianRecovery } from './recover-guardian';
 import { ownChange } from './recovery-notice';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { DISCORD_ISS } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
+import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, signInButton, status } from './ui';
 import { elapsedWords, formatNumber } from './time';
 import { ltr, plainText, setText } from './bidi';
 import { t } from './i18n';
@@ -81,9 +83,11 @@ const ISSUERS: Record<LoginProvider, { name: string; iss: string }> = {
   google: { name: 'Google', iss: 'https://accounts.google.com' },
   apple: { name: 'Apple', iss: 'https://appleid.apple.com' },
   discord: { name: 'Discord', iss: DISCORD_ISS },
+  facebook: { name: 'Facebook', iss: FACEBOOK_ISS },
+  twitch: { name: 'Twitch', iss: TWITCH_ISS },
 };
 
-const clientIdOf = (provider: LoginProvider) => ({ google: config.googleClientId, apple: config.appleClientId, discord: config.discordClientId })[provider] ?? '';
+const clientIdOf = (provider: LoginProvider) => ({ google: config.googleClientId, apple: config.appleClientId, discord: config.discordClientId, facebook: config.facebookClientId, twitch: config.twitchClientId })[provider] ?? '';
 
 /**
  * What the tab keeps while the user is at the issuer. The recovery file itself is in the vault.
@@ -324,11 +328,13 @@ const CONTINUE_WITH: Record<LoginProvider, () => string> = {
   google: () => t.continueWithGoogle,
   apple: () => t.continueWithApple,
   discord: () => t.continueWithDiscord,
+  facebook: () => t.continueWithFacebook,
+  twitch: () => t.continueWithTwitch,
 };
 
 /** Google, and the services this server has a client id for. */
 const offeredProviders = (): LoginProvider[] =>
-  (['google', 'apple', 'discord'] as const).filter((via) => via === 'google' || clientIdOf(via));
+  (['google', 'apple', 'discord', 'facebook', 'twitch'] as const).filter((via) => via === 'google' || clientIdOf(via));
 
 export function showSignIn(resume: Resume, reason = '') {
   const pending = pendingRequest();
@@ -381,7 +387,7 @@ export function showSignIn(resume: Resume, reason = '') {
   if (offersSignIn()) {
     primary.append(
       el('p', t.continueToCreate(signInServices())),
-      ...offeredProviders().map((via) => button(CONTINUE_WITH[via](), signIn(via), true)),
+      ...offeredProviders().map((via) => signInButton(via, CONTINUE_WITH[via](), signIn(via))),
     );
     primary.append(
       el('p', provesOnPhone() ? t.firstSignInNotePhone : t.firstSignInNote, 'note'),
@@ -739,7 +745,7 @@ async function takeStoredAttempt() {
   const attempt = JSON.parse(stored) as StoredAttempt;
   const response = attempt.attempt.provider === 'discord'
     ? await exchangeDiscordCode(query, attempt.attempt, clientIdOf('discord'), config.redirectUri)
-    : parseLoginRedirect(fragment, attempt.attempt);
+    : parseLoginRedirect(fragment, attempt.attempt, query);
   if (!response) throw new Error(t.noSignInAnswer);
   return { ...attempt, device, file, response };
 }

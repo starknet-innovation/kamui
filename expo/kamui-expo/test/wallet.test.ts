@@ -218,6 +218,129 @@ test('Android: takes an answer that arrives after the browser looked closed', as
   expect(phone.links.size).toBe(0);
 });
 
+/** Android: the app is in front with the keychain in a small window. `approve` answers from there. */
+function minimised(reply: Reply = connected) {
+  phone.os = 'android';
+  phone.version = 35;
+  const approvals: (() => void)[] = [];
+  phone.browse = async (url, headers) => {
+    const link = answerUrl(url, headers, reply);
+    approvals.push(() => {
+      for (const listener of [...phone.links]) listener({ url: link });
+    });
+    return { type: 'dismiss' };
+  };
+  return approvals;
+}
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('Android: an approval in a minimised tab connects the wallet after CLOSED', async () => {
+  const approvals = minimised();
+  const app = wallet();
+  const accounts: unknown[] = [];
+  app.on('accountsChanged', (list: unknown) => accounts.push(list));
+  const first = app.connect();
+  expect(app.connect()).toBe(first);
+  await expect(first).rejects.toMatchObject({ code: 'CLOSED' });
+  expect(app.connection).toBeNull();
+
+  approvals[0]!();
+  await settled();
+  expect(app.connection?.account).toBe('0xacc');
+  expect(accounts).toEqual([['0xacc']]);
+  expect((await wallet().resume())?.session.privateKey).toBe(app.connection!.session.privateKey);
+  expect(phone.links.size).toBe(0);
+});
+
+test('Android: a new connect ends the wait for the minimised tab', async () => {
+  const approvals = minimised();
+  const app = wallet();
+  await expect(app.connect()).rejects.toMatchObject({ code: 'CLOSED' });
+  const again = app.connect();
+  await settled();
+  expect(phone.openings).toHaveLength(2);
+  approvals[0]!();
+  await settled();
+  expect(app.connection).toBeNull();
+  approvals[1]!();
+  expect((await again).account).toBe('0xacc');
+});
+
+test('Android: disconnect ends the wait too, and a late transaction does not count', async () => {
+  const approvals = minimised();
+  const app = wallet();
+  await expect(app.connect()).rejects.toMatchObject({ code: 'CLOSED' });
+  app.disconnect();
+  approvals[0]!();
+  await settled();
+  expect(app.connection).toBeNull();
+  expect(phone.links.size).toBe(0);
+
+  phone.browse = replyWith(connected);
+  await app.connect();
+  const late = minimised({ ok: true, transactionHash: '0xdef' });
+  const burn = [{ contractAddress: GAME, entrypoint: 'burn', calldata: [] }];
+  await expect(app.approveInKeychain(burn)).rejects.toMatchObject({ code: 'CLOSED' });
+  late[0]!();
+  await settled();
+  expect(app.lastApproved).toBeNull();
+}, 15_000);
+
+test('Android: a slow sponsor does not turn an approved transaction into CLOSED', async () => {
+  phone.browse = replyWith(connected);
+  const app = wallet({ sponsor: () => new Promise((resolve) => setTimeout(() => resolve('0xabc'), 2500)) });
+  await app.connect();
+  phone.os = 'android';
+  phone.version = 35;
+  // An owner-signed call, for the app to send: anyone may, one call, a two-felt signature.
+  const calldata = [
+    '0x414e595f43414c4c4552',
+    '0x1',
+    '0x0',
+    '0xffffffff',
+    '0x1',
+    GAME,
+    '0x1',
+    '0x0',
+    '0x2',
+    '0x1',
+    '0x1',
+  ];
+  phone.browse = replyWith({ ok: true, account: '0xacc', calldata });
+  const burn = [{ contractAddress: GAME, entrypoint: 'burn', calldata: [] }];
+  expect(await app.approveInKeychain(burn)).toEqual({ transactionHash: '0xabc' });
+}, 15_000);
+
+test('disconnect ends a connect under way, and the next connect opens the browser again', async () => {
+  let opened = () => {};
+  const open = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  phone.browse = () => {
+    opened();
+    return new Promise(() => {});
+  };
+  const app = wallet();
+  const first = app.connect();
+  await open;
+  app.disconnect();
+  phone.browse = replyWith(connected);
+  const second = app.connect();
+  await expect(first).rejects.toMatchObject({ code: 'ABORTED' });
+  expect((await second).account).toBe('0xacc');
+  expect(app.connection?.account).toBe('0xacc');
+});
+
+test('disconnect right after connect: the browser does not open', async () => {
+  phone.browse = replyWith(connected);
+  const app = wallet();
+  const first = app.connect();
+  app.disconnect();
+  await expect(first).rejects.toMatchObject({ code: 'ABORTED' });
+  expect(phone.openings).toHaveLength(0);
+  expect(app.connection).toBeNull();
+});
+
 test('Android: a forged link does not answer, nor use up the request', async () => {
   phone.os = 'android';
   phone.version = 35;

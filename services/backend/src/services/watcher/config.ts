@@ -1,4 +1,6 @@
 import { DISCORD_ISS } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { JWK_REGISTRY_CLASSES_NOW } from '../../scripts/mainnet-registry-plan';
 import type { WatcherDeps } from './types';
 
@@ -55,9 +57,9 @@ export function watcherConfig(chain: string, vars: Record<string, string | undef
     ...(classList === undefined ? {} : { classListAddress: normalizeFelt(classList) }),
     // Google is always checked, on every chain (mainnet included).
     publishedIssuers: apple === 'on' ? [GOOGLE_ISS, APPLE_ISS] : [GOOGLE_ISS],
-    publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS, DISCORD_ISS] : [DISCORD_ISS],
+    publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS, DISCORD_ISS, FACEBOOK_ISS, TWITCH_ISS] : [DISCORD_ISS, FACEBOOK_ISS, TWITCH_ISS],
     expectedClassHashes: classHashes?.map(normalizeFelt),
-    knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID), ...audiences(DISCORD_ISS, vars.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID)],
+    knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID), ...audiences(DISCORD_ISS, vars.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID), ...audiences(FACEBOOK_ISS, vars.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID), ...audiences(TWITCH_ISS, vars.AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID)],
     missingKeyGraceSeconds: Number(grace),
     headLagBlocks: Number(lag),
   };

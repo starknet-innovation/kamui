@@ -1,6 +1,9 @@
 // Show and cancel a pending recovery, as the pages do it: the boxes above the account page and
 // above the approval windows, the one click that cancels, and what is said afterwards. The rules
 // are in recovery-controller.ts, the read in sdk/src/pending-recovery.ts.
+import { DISCORD_ISS } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { hash } from 'starknet';
 import { cancelGuardianRecoveryCall, KamuiReader, sponsor } from '../../sdk/src';
 import {
@@ -174,6 +177,9 @@ function wasCompleted(account: string, kind: RecoveryKind, seen: KnownRecoveries
 function signInName(record: AccountRecord): string {
   const issuer = record.pepperFile?.iss;
   if (issuer === 'https://accounts.google.com') return 'Google';
+  if (issuer === DISCORD_ISS) return 'Discord';
+  if (issuer === FACEBOOK_ISS) return 'Facebook';
+  if (issuer === TWITCH_ISS) return 'Twitch';
   return issuer === 'https://appleid.apple.com' ? 'Apple' : t.googleOrApple;
 }
 

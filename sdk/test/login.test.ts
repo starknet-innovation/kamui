@@ -509,3 +509,40 @@ describe('Discord login', () => {
     await expect(exchangeDiscordCode(query, login, client, redirect, answering({}))).rejects.toThrow('no id_token');
   });
 });
+
+describe('Facebook login', () => {
+  const login = beginLogin('facebook', newKeyPair().publicKey);
+  const claims = { ...baseClaims(login.nonce), iss: 'https://www.facebook.com' };
+
+  test('asks for the token itself, and for nothing beyond openid', () => {
+    const { origin, pathname, searchParams } = new URL(authUrl(login, '123', 'http://localhost:5173/callback'));
+    expect(origin + pathname).toBe('https://www.facebook.com/dialog/oauth');
+    expect(Object.fromEntries(searchParams)).toEqual({ client_id: '123', redirect_uri: 'http://localhost:5173/callback', nonce: login.nonce, state: login.state, response_type: 'id_token', scope: 'openid' });
+  });
+
+  test('reads the token from the fragment, with its escaped slashes as slashes', () => {
+    const payload = JSON.stringify(claims).replaceAll('/', '\\/');
+    const token = `h.${Buffer.from(payload).toString('base64url')}.s`;
+    expect(parseLoginRedirect(`#id_token=${token}&state=${login.state}`, login)?.claims.iss).toBe('https://www.facebook.com');
+  });
+
+  test('reads a cancelled sign-in from the query, for Facebook only', () => {
+    const query = '?error_reason=user_denied&error=access_denied';
+    expect(() => parseLoginRedirect('#_=_', login, query)).toThrow('facebook answered access_denied');
+    expect(parseLoginRedirect('#_=_', login)).toBeNull();
+    expect(parseLoginRedirect('', beginLogin('google', newKeyPair().publicKey), query)).toBeNull();
+  });
+});
+
+describe('Twitch login', () => {
+  const login = beginLogin('twitch', newKeyPair().publicKey);
+
+  test('asks for the token itself, reads it from the fragment and a refusal from the query', () => {
+    const { origin, pathname, searchParams } = new URL(authUrl(login, 'abc', 'http://localhost:5173/callback'));
+    expect(origin + pathname).toBe('https://id.twitch.tv/oauth2/authorize');
+    expect(Object.fromEntries(searchParams)).toEqual({ client_id: 'abc', redirect_uri: 'http://localhost:5173/callback', nonce: login.nonce, state: login.state, response_type: 'id_token', scope: 'openid' });
+    const token = `h.${Buffer.from(JSON.stringify({ ...baseClaims(login.nonce), iss: 'https://id.twitch.tv/oauth2' })).toString('base64url')}.s`;
+    expect(parseLoginRedirect(`#id_token=${token}&state=${login.state}`, login)?.claims.iss).toBe('https://id.twitch.tv/oauth2');
+    expect(() => parseLoginRedirect('', login, '?error=access_denied')).toThrow('twitch answered access_denied');
+  });
+});

@@ -17,7 +17,7 @@ browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
 | App key, e.g. `my_game_sepolia_01` | Your server. It is public, but only the server needs it. |
 | Sponsor token | Your server's secrets. **Never** in browser code, config served to the browser, Git or screenshots. Kamui stores only its SHA-256. |
 
-There is no self-serve registration or dashboard yet. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
+Registering by yourself is [built but not turned on](#registering-your-app-yourself) on either hosted network yet, and there is no dashboard. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
 
 ## Your sponsor route
 
@@ -47,6 +47,47 @@ A server that holds the credential itself can call Kamui directly, see the [Node
 - Your app's budget, the account's budget and the global budget are not spent.
 
 The **account** is the authority over what the call may do: a call outside the session's scope or limits fails on chain no matter who submits it.
+
+## Registering your app yourself
+
+Off by default: a deployment that has not turned it on answers `404 APPS_NOT_AVAILABLE`, which is the case of both hosted networks as of 25 December 2026.
+
+A Starknet account you control, in any wallet and deployed on the network, signs a message. It sends no transaction and pays no fee. You get an app key and a sponsor token at once, and **the app is paid for nothing until the Kamui team gives it a budget**: until then `/sponsor` answers `403 SPONSOR_DISABLED`. On mainnet the app also needs a [preset](/guide/presets).
+
+<<< @/snippets/node/register-app.ts
+
+`registerApp` takes a starknet.js `Account`, or the account object of a connected wallet. Kamui's API answers no other site's page, so run it from a script or your server: in a browser, sign on the page and send the request from your server.
+
+Keep the account. It is the only one that can replace a lost or stolen token by itself: `resetToken` returns a new one, and every earlier token stops working at once. One account can register five apps.
+
+## Your usage and your token
+
+Two more routes answer your server about its own app, with the same two headers as `/sponsor`. They are off by default: a deployment that has not turned them on answers `404 APPS_NOT_AVAILABLE`, which is the case of both hosted networks as of 25 December 2026.
+
+`POST /api/apps/usage` with the body `{}` returns your limits and what is counted against them:
+
+```json
+{
+  "name": "My game", "preset": null, "suspended": false,
+  "periodSeconds": 3600,
+  "calls": { "used": 12, "limit": 1000 },
+  "maxFees": { "used": "3100000000000000000", "limit": "100000000000000000000" },
+  "perAccount": { "calls": 60, "maxFees": "10000000000000000000" },
+  "maxFeePerCall": "1000000000000000000",
+  "oldestLeavesAt": 1798200000000,
+  "last30Days": { "calls": 4021, "maxFees": "990000000000000000000" },
+  "grant": { "used": "2400000000000000000000", "total": "5000000000000000000000", "endsAt": 1806451200000 },
+  "tokens": [{ "createdAt": 1798000000000, "expiresAt": null }]
+}
+```
+
+Fees are in fri (10^18 fri is 1 STRK). They are the **signed maximum** of each transaction, which is what your budget counts, not the lower fee the network takes. The period slides: `oldestLeavesAt` is when the oldest call still counted leaves it, in milliseconds. `grant` is what your app may use over its whole life and when that ends, or `null` when neither is set. `tokens` lists the tokens that work now, and is empty when the operator keeps your app in a file.
+
+`POST /api/apps/token/rotate` with `{ "graceSeconds": 3600 }` returns a new token, once: `{ "token", "previousExpiresAt" }`. Every earlier token stops working after `graceSeconds` (0 to 86400, one hour when left out), so you can deploy the new one first. If the answer is lost, rotate again with the old token before it expires.
+
+If a token leaked, rotate with `graceSeconds: 0`. Whoever holds the token can rotate it too: if yours stops working, or you lost it, use [`resetToken`](#registering-your-app-yourself) with the account that registered the app, or ask the Kamui team to replace it.
+
+Call both from your server only. They need the sponsor token, which must never reach a browser.
 
 ## Paying with your own paymaster
 

@@ -70,6 +70,7 @@ export default defineConfig({
           { text: 'Starknet Start', link: '/examples/starknet-start' },
           { text: 'Svelte', link: '/examples/svelte' },
           { text: 'Node.js', link: '/examples/node' },
+          { text: 'Expo and React Native', link: '/examples/expo' },
           { text: 'Your own paymaster', link: '/examples/paymaster' },
         ],
       },

@@ -6,7 +6,7 @@ import type { ClassUpgrade } from '@kamui/shared/class-registry';
 import type { NftCollection } from '@kamui/shared/nft-collections';
 import type { ProverName } from '../server-config';
 import { explain } from './explain';
-import { applyLocale, availableLocales, t } from './i18n';
+import { anyOf, applyLocale, availableLocales, t } from './i18n';
 import { requestedLanguage } from './request';
 import { textNodes } from './bidi';
 
@@ -22,7 +22,7 @@ type Config = {
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;
-  jwkRegistry: string; googleClientId: string; appleClientId?: string; discordClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  jwkRegistry: string; googleClientId: string; appleClientId?: string; discordClientId?: string; facebookClientId?: string; twitchClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
   /**
    * Classes of accounts this keychain still serves but no longer creates. Absent in an older
    * server's answer: then none. Each says which registry and executor a Google or Apple sign-in
@@ -91,10 +91,8 @@ async function loadConfig(): Promise<Config> {
 export const config = await loadConfig();
 
 /** The sign-in services this site offers, for sentences that name them: "Google", "Google or Apple", "Google, Apple or Discord". */
-export const signInServices = () => {
-  if (config.appleClientId) return config.discordClientId ? t.googleAppleOrDiscord : t.googleOrApple;
-  return config.discordClientId ? t.googleOrDiscord : 'Google';
-};
+export const signInServices = () =>
+  anyOf(['Google', ...(config.appleClientId ? ['Apple'] : []), ...(config.discordClientId ? ['Discord'] : []), ...(config.facebookClientId ? ['Facebook'] : []), ...(config.twitchClientId ? ['Twitch'] : [])]);
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while
