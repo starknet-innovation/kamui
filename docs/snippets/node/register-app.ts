@@ -1,9 +1,8 @@
 // Registers an app with Kamui, or replaces a lost sponsor token. The app belongs to a Starknet
 // account of yours, which signs the request: no transaction and no fee.
-import type { TypedData } from 'starknet';
 
 /** A starknet.js `Account`, or the account object of a connected wallet. */
-export type AppOwner = { address: string; signMessage(data: TypedData): Promise<unknown> };
+export type AppOwner = { address: string; signMessage(data: ReturnType<typeof appRequest>): Promise<unknown> };
 
 export function appRequest(
   chainId: string,
@@ -11,7 +10,7 @@ export function appRequest(
   app: string,
   timestamp: number,
   nonce: string,
-): TypedData {
+) {
   const text = (name: string) => ({ name, type: 'shortstring' });
   return {
     types: {
@@ -24,7 +23,7 @@ export function appRequest(
       ],
     },
     primaryType: 'KamuiApp',
-    domain: { name: 'Kamui apps', version: '1', chainId, revision: '1' },
+    domain: { name: 'Kamui apps', version: '1', chainId, revision: '1' as const },
     message: { Action: action, App: app, Timestamp: timestamp, Nonce: nonce },
   };
 }
