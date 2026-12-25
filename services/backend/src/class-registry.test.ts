@@ -7,12 +7,17 @@ const TEST_REGISTRY = '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c301
 const FOUNDATION_CLASS = '0x3d42ef387d26be1c300c9590a17b3941ee5fe3389bd868ceb3334385401edc7';
 const FOUNDATION_REGISTRY = '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403';
 const FOUNDATION_EXECUTOR = '0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67';
+// contracts/next-account-classes.txt: version 1, the first class that can be upgraded.
+const UPGRADEABLE_CLASS = '0x706fed1f6ab5400d24a70c76d6f0123a457109fd9a5fb31a896f0c0416067e7';
 
-test('the proof class trusts the test registry and is not production; the Foundation class is the only production one', () => {
+test('the proof class trusts the test registry and is not production; the two Foundation classes are the production ones', () => {
   expect(mainnetClassRegistry(PROOF_CLASS)).toMatchObject({ registry: TEST_REGISTRY, production: false });
   expect(mainnetClassRegistry('0x' + PROOF_CLASS.slice(2).padStart(64, '0'))).toMatchObject({ registry: TEST_REGISTRY });
   expect(mainnetClassRegistry(FOUNDATION_CLASS)).toEqual({ registry: FOUNDATION_REGISTRY, production: true, executor: FOUNDATION_EXECUTOR, issuers: ['google'], note: expect.any(String) });
-  expect(Object.entries(SN_MAIN_CLASS_REGISTRIES).filter(([, entry]) => entry.production).map(([cls]) => cls)).toEqual([FOUNDATION_CLASS]);
+  expect(Object.entries(SN_MAIN_CLASS_REGISTRIES).filter(([, entry]) => entry.production).map(([cls]) => cls)).toEqual([FOUNDATION_CLASS, UPGRADEABLE_CLASS]);
+  // The same registry, executor and issuers: only the class differs.
+  const { note: _, ...foundation } = mainnetClassRegistry(FOUNDATION_CLASS)!;
+  expect(mainnetClassRegistry(UPGRADEABLE_CLASS)).toMatchObject(foundation);
   for (const unknown of [undefined, '', 'class', '0x1234']) expect(mainnetClassRegistry(unknown)).toBeNull();
 });
 

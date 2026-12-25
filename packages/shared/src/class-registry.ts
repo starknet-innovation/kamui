@@ -35,6 +35,15 @@ export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> =
     issuers: ['google'],
     note: 'Foundation class bound to the Foundation registry',
   },
+  // The first class that can be upgraded: version 1, frozen (contracts/next-account-classes.txt). Same
+  // registry and executor as the class above, so Google only.
+  '0x706fed1f6ab5400d24a70c76d6f0123a457109fd9a5fb31a896f0c0416067e7': {
+    registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
+    production: true,
+    executor: '0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67',
+    issuers: ['google'],
+    note: 'Upgradeable Foundation class bound to the Foundation registry',
+  },
 };
 
 /**
