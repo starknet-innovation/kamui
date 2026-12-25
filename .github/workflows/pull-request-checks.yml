@@ -1,0 +1,45 @@
+# One check that runs on every pull request and passes only when every other workflow that applies to
+# it passed. The others skip by path, so none of them can be a required check on its own: GitHub
+# keeps a required check pending when its workflow never starts. "all-checks" is the one to require.
+# Logic and tests: scripts/pull-request-checks.ts.
+#
+# CodeQL runs from the repository's settings, not from a file here, so it is not covered: a branch
+# rule has its own option for code scanning results.
+
+name: pull-request-checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read # the other workflows' results
+
+concurrency:
+  group: pull-request-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  all-checks:
+    runs-on: ubuntu-latest
+    # Longer than the slowest workflow (image builds and browser tests).
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its parents, for the list of changed files.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Test the script
+        run: bun test scripts/pull-request-checks.test.ts
+
+      - name: Wait for the workflows that apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bun scripts/pull-request-checks.ts

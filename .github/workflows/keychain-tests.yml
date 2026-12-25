@@ -2,8 +2,8 @@
 # can change what the keychain serves. The tests start the real keychain server and page and fake
 # everything outside it at the network level, so no secret or deployed service is needed.
 #
-# Only the Chromium project runs here. Firefox and WebKit are configured in playwright.config.ts
-# and can be run locally with `playwright test --project=firefox` / `--project=webkit`.
+# Chromium decides the result. Firefox and WebKit run on pull requests in "other-browsers", which
+# reports its failures without failing the workflow until both have proven stable there.
 #
 # On main these jobs run inside images.yml, which calls this file as a reusable workflow on every
 # push to main (jobs "keychain-tests / <job>" of the images run) and pushes the keychain image
@@ -171,6 +171,70 @@ jobs:
         if: failure()
         with:
           name: playwright-report-shard-${{ matrix.shard }}
+          path: |
+            keychain/playwright-report/
+            keychain/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Not on main: images.yml waits for this workflow there, and these must not delay a deploy.
+  other-browsers:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Not blocking yet. Remove this line to make both browsers count.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: keychain
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            keychain/prover/**/*.wasm
+          key: prover-wasm-${{ hashFiles('keychain/prover/**/manifest.json') }}
+
+      - name: Fetch pinned prover assets
+        run: bun scripts/prover-assets.ts
+
+      - name: Install the browser
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: bunx playwright install --with-deps "$BROWSER"
+
+      - name: Browser tests
+        env:
+          BROWSER: ${{ matrix.browser }}
+          SHARD: ${{ matrix.shard }}
+        run: bun run test --project="$BROWSER" --fully-parallel --workers=4 --shard="${SHARD}/2"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report-${{ matrix.browser }}-${{ matrix.shard }}
           path: |
             keychain/playwright-report/
             keychain/test-results/
