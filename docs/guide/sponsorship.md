@@ -17,7 +17,7 @@ browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
 | App key, e.g. `my_game_sepolia_01` | Your server. It is public, but only the server needs it. |
 | Sponsor token | Your server's secrets. **Never** in browser code, config served to the browser, Git or screenshots. Kamui stores only its SHA-256. |
 
-Registering by yourself is [built but not turned on](#registering-your-app-yourself) on either hosted network yet, and there is no dashboard. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
+On Sepolia you can also [register your app yourself](#registering-your-app-yourself): you get the key and the token at once, then ask the Kamui team for a budget in the same way. Mainnet does not have this yet, and there is no dashboard. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
 
 ## Your sponsor route
 
@@ -50,7 +50,7 @@ The **account** is the authority over what the call may do: a call outside the s
 
 ## Registering your app yourself
 
-Off by default: a deployment that has not turned it on answers `404 APPS_NOT_AVAILABLE`, which is the case of both hosted networks as of 25 December 2026.
+On Sepolia since 25 December 2026. Mainnet does not have it yet and answers `404 NOT_FOUND`. A deployment that has the code but not the setting answers `404 APPS_NOT_AVAILABLE`.
 
 A Starknet account you control, in any wallet and deployed on the network, signs a message. It sends no transaction and pays no fee. You get an app key and a sponsor token at once, and **the app is paid for nothing until the Kamui team gives it a budget**: until then `/sponsor` answers `403 SPONSOR_DISABLED`. On mainnet the app also needs a [preset](/guide/presets).
 
@@ -62,7 +62,7 @@ Keep the account. It is the only one that can replace a lost or stolen token by 
 
 ## Your usage and your token
 
-Two more routes answer your server about its own app, with the same two headers as `/sponsor`. They are off by default: a deployment that has not turned them on answers `404 APPS_NOT_AVAILABLE`, which is the case of both hosted networks as of 25 December 2026.
+Two more routes answer your server about its own app, with the same two headers as `/sponsor`. They are on Sepolia since 25 December 2026. Mainnet does not have them yet.
 
 `POST /api/apps/usage` with the body `{}` returns your limits and what is counted against them:
 
