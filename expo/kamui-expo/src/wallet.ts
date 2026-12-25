@@ -60,6 +60,7 @@ export class KamuiExpoWallet extends KamuiWallet {
   private asking: Promise<Connection> | null = null;
   /** Its visit to the keychain, once open. */
   private askingTrip: Trip | null = null;
+  private disconnects = 0;
   /** Android: ends the wait for a tab that may still be open, after `CLOSED`. */
   private dropKept: (() => Promise<void>) | null = null;
 
@@ -111,6 +112,7 @@ export class KamuiExpoWallet extends KamuiWallet {
   }
 
   override disconnect(): void {
+    this.disconnects++;
     super.disconnect();
     void this.dropKept?.();
     // The SDK no longer takes the answer to a request under way: end it, so that `connect` can start anew.
@@ -151,7 +153,12 @@ export class KamuiExpoWallet extends KamuiWallet {
    * told the user that it failed.
    */
   private async explained<T>(run: () => Promise<T>, keep = false): Promise<T> {
+    const { disconnects } = this;
     await this.dropKept?.();
+    // The SDK has not seen this request yet, so it cannot tell that `disconnect` came after it.
+    if (keep && disconnects !== this.disconnects) {
+      throw new KamuiExpoError('ABORTED', 'kamui: disconnected before the browser opened');
+    }
     const { browser } = this.trip;
     let answer: Promise<T> | undefined;
     const left = new Promise<never>((_, reject) => {

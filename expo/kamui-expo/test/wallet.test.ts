@@ -331,6 +331,16 @@ test('disconnect ends a connect under way, and the next connect opens the browse
   expect(app.connection?.account).toBe('0xacc');
 });
 
+test('disconnect right after connect: the browser does not open', async () => {
+  phone.browse = replyWith(connected);
+  const app = wallet();
+  const first = app.connect();
+  app.disconnect();
+  await expect(first).rejects.toMatchObject({ code: 'ABORTED' });
+  expect(phone.openings).toHaveLength(0);
+  expect(app.connection).toBeNull();
+});
+
 test('Android: a forged link does not answer, nor use up the request', async () => {
   phone.os = 'android';
   phone.version = 35;
