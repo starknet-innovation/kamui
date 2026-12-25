@@ -8,7 +8,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasThreads } from '../server-config';
 import { ACCOUNT, KEYCHAIN, installFakes, signingIn, newWorld, type World } from './fakes';
+import { PROVER } from './prover-fake';
 
 const APP = 'http://localhost:5199';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -132,6 +134,29 @@ test.describe('popup mode', () => {
     expect(result.value.account).toBe(ACCOUNT);
     expect(await page.evaluate(() => (window as any).neverReloaded)).toBe(true);
     // The app can no longer close the popup; the relay page closes itself.
+    await expect.poll(() => popup.isClosed()).toBe(true);
+  });
+
+  // The issuer keeps the link here, so what cuts it is the keychain: a release with threads isolates
+  // /callback, the page that proves, in a browser without Document-Isolation-Policy.
+  test('a first sign-in in the popup reaches the app, whatever the keychain does to the opener', async ({ page, context }) => {
+    await setup(context, page, { signedIn: false });
+    const popup = await start(page, 'connect', { pollMs: 50, closedGraceMs: 200 });
+    await popup.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(popup.getByRole('heading', { name: 'Connection request' })).toBeVisible(signingIn);
+
+    const cut = hasThreads(PROVER) && test.info().project.name !== 'chrome';
+    expect(await popup.evaluate(() => window.opener === null)).toBe(cut);
+    expect(await page.evaluate(() => (window as any).handle.closed)).toBe(cut);
+    // Longer than the app takes to give up on a popup that it believes closed.
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => 'outcome' in window)).toBe(false);
+
+    await popup.getByRole('button', { name: 'Approve' }).click();
+    const result = await outcome(page);
+    expect(result.ok).toBe(true);
+    expect(result.value.account).toBe(ACCOUNT);
+    expect(await page.evaluate(() => (window as any).neverReloaded)).toBe(true);
     await expect.poll(() => popup.isClosed()).toBe(true);
   });
 
