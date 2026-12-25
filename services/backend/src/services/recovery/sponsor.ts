@@ -154,15 +154,15 @@ function sponsorRefusal(e: unknown): RelayerRefusal | null {
   return e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
 }
 
-function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null) {
+async function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null) {
   try {
-    ctx.funding.authorizeApp(appKey, credential);
+    await ctx.funding.authorizeApp(appKey, credential);
   } catch (e) {
     if (e instanceof HttpError && e.message === 'UNKNOWN_APP_KEY') metrics.sponsor.inc({ budget: 'unknown', decision: 'unknown_app' });
     throw e;
   }
   const execution = ctx.paymaster?.prepare(req.calldata);
-  const rule = ctx.funding.sponsorRule ? ctx.funding.sponsorRule(appKey) : undefined;
+  const rule = ctx.funding.sponsorRule ? await ctx.funding.sponsorRule(appKey) : undefined;
   if (rule === null) {
     metrics.sponsor.inc({ budget: 'unknown', decision: 'unknown_app' });
     throw new HttpError(403, 'UNKNOWN_APP_KEY');
@@ -184,7 +184,7 @@ function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: S
   return { account: req.account, execution, rule, budgetName, decide };
 }
 
-type Approval = ReturnType<typeof authorizeSponsorship>;
+type Approval = Awaited<ReturnType<typeof authorizeSponsorship>>;
 
 async function checkAccountClass(account: string, ctx: SponsorContext): Promise<void> {
   await readServedClass(ctx.provider, account, ctx);
@@ -314,7 +314,7 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
   const req = parseSponsorRequest(body);
   const nonce = sponsorNonce(req.calldata);
   await ctx.assertPaidAvailable?.();
-  const approval = authorizeSponsorship(req, appKey, ctx, credential);
+  const approval = await authorizeSponsorship(req, appKey, ctx, credential);
   await checkAccountClass(req.account, ctx);
 
   const { decide, budgetName } = approval;

@@ -19,6 +19,12 @@ export function recoveryBinding(chainId: string, classes: Pick<AccountClasses, '
   return { current: `${chainId}:${classes.current}`, legacy: classes.legacy.map((classHash) => `${chainId}:${classHash}`) };
 }
 
+/** SPONSOR_APPS: `true` serves the apps kept in the database (sponsor/apps.ts). Anything but true, false or empty stops startup. */
+export function storedAppsEnabled(value: string | undefined): boolean {
+  if (value && !['true', 'false'].includes(value)) throw new Error('SPONSOR_APPS_INVALID');
+  return value === 'true';
+}
+
 export async function openBackendStorage(env: Record<string, string | undefined>, bound: string | RecoveryBinding, onLeaseLost: () => void) {
   const { current: binding, legacy: legacyBindings } = typeof bound === 'string' ? { current: bound, legacy: [] } : bound;
   const backend = storageBackend(env);
@@ -42,7 +48,7 @@ export async function openBackendStorage(env: Record<string, string | undefined>
     await initializePostgres(sql);
     const recoveryJobs = await PostgresRecoveryJobs.create(sql, { binding, legacyBindings });
     const fundingPolicy = loadFundingPolicy(env.FUNDING_POLICY_FILE);
-    const funding = new PostgresFunding(sql, fundingPolicy);
+    const funding = new PostgresFunding(sql, fundingPolicy, Date.now, { storedApps: storedAppsEnabled(env.SPONSOR_APPS) });
     return { backend, funding, fundingPolicy, store: new PostgresRegistryStore(sql) as RegistryStorage, recoveryJobs: recoveryJobs as RecoveryJobsService,
       async close() { await lease.close(); } };
   } catch (error) {

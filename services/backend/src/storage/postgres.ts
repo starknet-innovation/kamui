@@ -2,6 +2,7 @@
 import { SQL } from 'bun';
 import { readFileSync } from 'node:fs';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL } from '../services/sponsor/funding';
+import { SPONSOR_APPS_SCHEMA_SQL } from '../services/sponsor/apps';
 import { REGISTRY_SCHEMA_SQL } from '../services/registry/postgres-store';
 import { RECOVERY_POSTGRES_SCHEMA } from '../services/recovery/postgres-store';
 
@@ -146,6 +147,7 @@ export async function initializePostgres(sql: SQL, _binding?: string): Promise<v
     await tx.unsafe(REGISTRY_SCHEMA_SQL);
     await tx.unsafe(RECOVERY_POSTGRES_SCHEMA);
     await tx.unsafe(FUNDING_SCHEMA_SQL);
+    await tx.unsafe(SPONSOR_APPS_SCHEMA_SQL);
     if (version?.value !== '3') await tx.unsafe(FUNDING_V3_MIGRATION_SQL);
     await tx`INSERT INTO kamui_storage_meta (key, value) VALUES ('schema_version', '3') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
   });

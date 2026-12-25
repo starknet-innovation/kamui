@@ -149,6 +149,10 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
   expect(apiProxyAllowed('/relay', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'GET')).toBe(false);
+  for (const path of ['/sponsor', '/apps/usage', '/apps/token/rotate']) {
+    expect(apiProxyAllowed(path, 'POST')).toBe(true);
+    expect(apiProxyAllowed(path, 'GET')).toBe(false);
+  }
   expect(apiProxyAllowed('/wallet/upgrade/execute', 'POST')).toBe(true);
   expect(apiProxyAllowed('/recover/status', 'POST')).toBe(true);
   // Guardian recovery (initiate, finalize, clear) from recover-guardian.ts goes through this proxy.
@@ -165,7 +169,7 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
   }
 });
 
-test('proxy forwards a caller sponsor credential only to sponsor and strips upstream secret headers', async () => {
+test('proxy forwards a caller sponsor credential only to the routes of the app itself and strips upstream secret headers', async () => {
   const seen: (string | null)[] = [];
   const backend = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     seen.push(request.headers.get('x-kamui-sponsor-token'));
@@ -183,14 +187,14 @@ test('proxy forwards a caller sponsor credential only to sponsor and strips upst
       await Bun.sleep(20);
     }
     if(!ready) throw Error('TEST_KEYCHAIN_UNAVAILABLE');
-    for (const path of ['/api/sponsor','/api/wallet/sponsor','/api/registry/sessions/list']) {
+    for (const path of ['/api/sponsor','/api/apps/usage','/api/apps/token/rotate','/api/wallet/sponsor','/api/registry/sessions/list']) {
       const response=await fetch(`http://127.0.0.1:${port}${path}`, { method:'POST', headers:{'x-kamui-sponsor-token':'fixture-server-token'},body:'{}' });
       expect(response.status).toBe(200);
       expect(response.headers.get('x-kamui-sponsor-token')).toBeNull();
       expect(response.headers.get('set-cookie')).toBeNull();
       expect(await response.json()).toEqual({ok:true});
     }
-    expect(seen).toEqual(['fixture-server-token',null,null]);
+    expect(seen).toEqual(['fixture-server-token','fixture-server-token','fixture-server-token',null,null]);
     expect((await fetch(`http://127.0.0.1:${port}/api/metrics`)).status).toBe(404);
   } finally { child.kill(); await child.exited; backend.stop(true); }
 },10_000);

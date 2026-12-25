@@ -111,6 +111,9 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `APP_AUTH_REQUIRED` | 403 | Missing or wrong `x-kamui-app-key` / `x-kamui-sponsor-token` (hosted deployments require them; a development backend without a policy file does not) | Check your server's headers and secrets | no |
 | `UNKNOWN_APP_KEY` | 403 | The app key is not in the funding policy | Check `KAMUI_APP_KEY` | no |
 | `SPONSOR_DISABLED` | 403 | Your app's budget is zero | Ask the Kamui team | no |
+| `APPS_NOT_AVAILABLE` | 404 | `/apps/usage` and `/apps/token/rotate` are not turned on for this deployment | Ask the Kamui team | no |
+| `APP_MANAGED_BY_OPERATOR` | 409 | `/apps/token/rotate`: your app is registered in the operator's file, where a token cannot be replaced by a request | Ask the Kamui team for a new token | no |
+| `BAD_GRACE_SECONDS` | 400 | `/apps/token/rotate`: `graceSeconds` is not a whole number from 0 to 86400 | Fix the field, or leave it out for one hour | no |
 | `CALL_NOT_SPONSORED` | 403 | Your app's [preset](/guide/presets) does not mark one of the calls as sponsored on this network | Pay for it yourself, or ask for the method to be marked sponsored | no |
 | `PRESETS_UNAVAILABLE` | 503 | Your app's budget names a preset but the backend has no registry for this network; an operator problem | Retry later | no |
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The most the transaction can cost is above the per-transaction ceiling (your app's, or a global or operation bound) | Split the work into smaller calls, or ask for a higher ceiling | no |

@@ -48,6 +48,34 @@ A server that holds the credential itself can call Kamui directly, see the [Node
 
 The **account** is the authority over what the call may do: a call outside the session's scope or limits fails on chain no matter who submits it.
 
+## Your usage and your token
+
+Two more routes answer your server about its own app, with the same two headers as `/sponsor`. They are off by default: a deployment that has not turned them on answers `404 APPS_NOT_AVAILABLE`, which is the case of both hosted networks as of 25 December 2026.
+
+`POST /api/apps/usage` with the body `{}` returns your limits and what is counted against them:
+
+```json
+{
+  "name": "My game", "preset": null, "suspended": false,
+  "periodSeconds": 3600,
+  "calls": { "used": 12, "limit": 1000 },
+  "maxFees": { "used": "3100000000000000000", "limit": "100000000000000000000" },
+  "perAccount": { "calls": 60, "maxFees": "10000000000000000000" },
+  "maxFeePerCall": "1000000000000000000",
+  "oldestLeavesAt": 1798200000000,
+  "last30Days": { "calls": 4021, "maxFees": "990000000000000000000" },
+  "tokens": [{ "createdAt": 1798000000000, "expiresAt": null }]
+}
+```
+
+Fees are in fri (10^18 fri is 1 STRK). They are the **signed maximum** of each transaction, which is what your budget counts, not the lower fee the network takes. The period slides: `oldestLeavesAt` is when the oldest call still counted leaves it, in milliseconds. `tokens` lists the tokens that work now, and is empty when the operator keeps your app in a file.
+
+`POST /api/apps/token/rotate` with `{ "graceSeconds": 3600 }` returns a new token, once: `{ "token", "previousExpiresAt" }`. Every earlier token stops working after `graceSeconds` (0 to 86400, one hour when left out), so you can deploy the new one first. If the answer is lost, rotate again with the old token before it expires.
+
+If a token leaked, rotate with `graceSeconds: 0`. Whoever holds the token can rotate it too: if yours stops working, or you lost it, ask the Kamui team to replace it.
+
+Call both from your server only. They need the sponsor token, which must never reach a browser.
+
 ## Paying with your own paymaster
 
 If you have an account with a paymaster that speaks [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md), it can pay for your users' calls in place of Kamui's `/sponsor`. You need no app key, sponsor token or Kamui budget. The wallet is the same; its `sponsor` option names another route.

@@ -2,26 +2,21 @@
 // (PostgresFunding) and in-memory dev/test (MemoryFunding) implementations.
 // An ambiguous send never releases a debit.
 import type { SQL, TransactionSQL } from 'bun';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { HttpError } from '../../http';
 import { log } from '../../log';
+import { accountingLock, APP_KEY, digest, failPolicy, FRI_MAX, type FundingLimit, isCredentialHash, parseFundingLimit as limit, PRESET_NAME } from './accounting';
+import { activeTokens, authorizeStoredApp, readStoredApp, rotateStoredToken, type StoredApp, type StoredToken } from './apps';
+
+export { APP_KEY, type FundingLimit } from './accounting';
 
 export const APP_KEY_HEADER = 'x-kamui-app-key';
 export const SPONSOR_TOKEN_HEADER = 'x-kamui-sponsor-token';
-export const APP_KEY = /^[A-Za-z0-9_-]{16,64}$/;
 /** 1 STRK in fri. Default per-transaction ceiling in dev policies when none is configured. */
 export const DEFAULT_MAX_FEE_PER_TX = 10n ** 18n;
 
 export type FundingKind = 'sponsor' | 'deployment' | 'recovery' | 'wallet';
-export type FundingLimit = {
-  periodSeconds: number;
-  txPerPeriod: number;
-  perAccountPerPeriod: number;
-  maxFeePerTx: bigint;
-  maxFeePerPeriod: bigint;
-  perAccountMaxFeePerPeriod: bigint;
-};
 /** `preset`: the reviewed preset whose sponsored methods are all this app's budget pays for (presets/README.md). */
 export type FundingApp = FundingLimit & { credentialHash: string; preset?: string; name?: string };
 export type FundingAnonymous = FundingLimit & { preset?: string };
@@ -85,12 +80,38 @@ export type NonceFillerKey = { chainId: string; relayer: string; nonce: bigint }
 export type NonceFillerAttempt = NonceFillerKey & { transactionHash: string; droppedHash: string };
 /** Fillers recorded per rolling hour, over all nonces: a run of dropped transactions cannot spend the budget. */
 export const NONCE_FILLERS_PER_HOUR = 3;
+/**
+ * An app's limits and what is counted against them. Fees are in fri and are the signed maximum of
+ * each transaction, which is what the limits count, not the fee paid. Times are in milliseconds.
+ */
+export type AppUsage = {
+  name: string;
+  preset: string | null;
+  suspended: boolean;
+  periodSeconds: number;
+  calls: { used: number; limit: number };
+  maxFees: { used: string; limit: string };
+  perAccount: { calls: number; maxFees: string };
+  maxFeePerCall: string;
+  /** When the oldest call still counted leaves the period; null when none is. */
+  oldestLeavesAt: number | null;
+  last30Days: { calls: number; maxFees: string };
+  /** The tokens that work now, newest first. Empty for an app of the policy file. */
+  tokens: StoredToken[];
+};
+const USAGE_HISTORY_MS = 30 * 86_400_000;
+
 export interface FundingController {
   /** True for durable controllers (PostgreSQL) that require complete signed V3 resource bounds. */
   readonly durable?: boolean;
-  authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void;
+  /** Refuses with APP_AUTH_REQUIRED. A promise only for an app that is looked up in the database. */
+  authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void | Promise<void>;
   /** Resolves the sponsor rule (metrics name, limits, optional preset) for an authorized request. */
-  sponsorRule?(appKey: string | null | undefined): SponsorRule | null;
+  sponsorRule?(appKey: string | null | undefined): SponsorRule | null | Promise<SponsorRule | null>;
+  /** What an app may spend and has spent (`/apps/usage`). Only with stored apps on (apps.ts). */
+  appUsage?(appKey: string | null, credential: string | null): Promise<AppUsage>;
+  /** A new sponsor token for a stored app (`/apps/token/rotate`). */
+  rotateAppToken?(appKey: string | null, credential: string | null, graceSeconds: number): Promise<{ token: string; previousExpiresAt: number }>;
   /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
   hasSponsorEnabled?(): boolean;
   /** Whether the policy pays for owner management calls (`/wallet/sponsor`): global and wallet bounds all non-zero. Ignores a pause. */
@@ -164,22 +185,6 @@ export const FUNDING_V3_MIGRATION_SQL = `
 ALTER TABLE funding_debits DROP CONSTRAINT IF EXISTS funding_debits_kind_check;
 ALTER TABLE funding_debits ADD CONSTRAINT funding_debits_kind_check CHECK (kind IN ('sponsor','deployment','recovery','wallet'));
 `;
-const FRI_MAX = 2n ** 256n - 1n;
-const failPolicy = (): never => { throw new Error('FUNDING_POLICY_INVALID'); };
-const integer = (v: unknown, min: number): number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min ? v : failPolicy();
-const amount = (v: unknown): bigint => {
-  if (typeof v !== 'string' || !/^(0x[0-9a-fA-F]+|[0-9]+)$/.test(v)) return failPolicy();
-  const result = BigInt(v);
-  return result <= FRI_MAX ? result : failPolicy();
-};
-const limit = (v: any): FundingLimit => {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return failPolicy();
-  const result = { periodSeconds: integer(v.periodSeconds, 1), txPerPeriod: integer(v.txPerPeriod, 0),
-    perAccountPerPeriod: integer(v.perAccountPerPeriod, 0), maxFeePerTx: amount(v.maxFeePerTx),
-    maxFeePerPeriod: amount(v.maxFeePerPeriod), perAccountMaxFeePerPeriod: amount(v.perAccountMaxFeePerPeriod) };
-  if (!Number.isSafeInteger(result.periodSeconds * 1000)) return failPolicy();
-  return result;
-};
 export function disabledFundingPolicy(): FundingPolicy {
   const off = (): FundingLimit => ({ periodSeconds: 3600, txPerPeriod: 0, perAccountPerPeriod: 0, maxFeePerTx: 0n, maxFeePerPeriod: 0n, perAccountMaxFeePerPeriod: 0n });
   return { global: off(), operations: { sponsor: off(), deployment: off(), recovery: off(), wallet: off() }, apps: {}, allowExternalPaymaster: false };
@@ -188,8 +193,8 @@ export function parseFundingPolicy(v: any): FundingPolicy {
   if (!v || typeof v !== 'object' || Array.isArray(v) || !v.operations || !v.apps || Array.isArray(v.apps) || typeof v.apps !== 'object' || typeof v.allowExternalPaymaster !== 'boolean') return failPolicy();
   const apps: Record<string, FundingApp> = Object.create(null);
   for (const [key, entry] of Object.entries(v.apps) as [string, any][]) {
-    if (!APP_KEY.test(key) || typeof entry?.credentialHash !== 'string' || !/^[0-9a-f]{64}$/.test(entry.credentialHash) || entry.credentialHash === createHash('sha256').update('').digest('hex')) return failPolicy();
-    if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(entry.preset))) return failPolicy();
+    if (!APP_KEY.test(key) || !isCredentialHash(entry?.credentialHash)) return failPolicy();
+    if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !PRESET_NAME.test(entry.preset))) return failPolicy();
     apps[key] = { ...limit(entry), credentialHash: entry.credentialHash, ...(entry.preset !== undefined ? { preset: entry.preset } : {}) };
   }
   return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet), ...(v.operations.nft === undefined ? {} : { nft: limit(v.operations.nft) }) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
@@ -242,9 +247,7 @@ export function defaultDevFundingPolicy(chain: string, sponsoredPerHour: string 
   };
 }
 
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const hex = (value: string | bigint) => '0x' + BigInt(value).toString(16);
-const accountingLock = (sql: SQL) => sql`SELECT pg_advisory_xact_lock(1262570837, 3)`;
 const relayBase = (base: string): string => {
   if (typeof base !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(base)) throw new Error('FUNDING_DEBIT_INVALID');
   return 'guardian:' + BigInt(base).toString(16);
@@ -308,14 +311,17 @@ function walletEnabled(policy: FundingPolicy): boolean {
   return boundOpen(policy.global) && boundOpen(policy.operations.wallet);
 }
 
+const validCredential = (credential: string | null | undefined): credential is string =>
+  typeof credential === 'string' && credential.length > 0 && credential.length <= 4096;
+
 function verifyAppCredential(policy: FundingPolicy, appKey: string | null | undefined, credential: string | null | undefined): void {
   const app = appKey && APP_KEY.test(appKey) ? policy.apps[appKey] : undefined;
   // Hash before comparison; never retain or log the bearer. The app key is only an ID.
-  const validCredential = typeof credential === 'string' && credential.length > 0 && credential.length <= 4096;
-  const provided = digest(validCredential ? credential : '');
+  const valid = validCredential(credential);
+  const provided = digest(valid ? credential : '');
   const expected = app?.credentialHash ?? '0'.repeat(64);
   const matches = timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(expected, 'hex'));
-  if (!app || !validCredential || !matches) throw new HttpError(403, 'APP_AUTH_REQUIRED');
+  if (!app || !valid || !matches) throw new HttpError(403, 'APP_AUTH_REQUIRED');
 }
 
 function resolveAppRule(policy: FundingPolicy, appKey: string | null | undefined, allowAnonymous: boolean): SponsorRule | null {
@@ -326,8 +332,12 @@ function resolveAppRule(policy: FundingPolicy, appKey: string | null | undefined
   if (!APP_KEY.test(appKey)) return null;
   const app = policy.apps[appKey];
   if (!app) return null;
-  return { name: app.name ?? ('app_' + digest(appKey).slice(0, 20)), limit: app, preset: app.preset };
+  return { name: app.name ?? budgetLabel(appKey), limit: app, preset: app.preset };
 }
+
+const budgetLabel = (appKey: string) => 'app_' + digest(appKey).slice(0, 20);
+/** A suspended app keeps its limits on record and is paid for nothing. */
+const storedLimit = (app: StoredApp): FundingLimit => (app.suspended ? { ...app.limit, txPerPeriod: 0 } : app.limit);
 
 /**
  * Release the debit of a recovery or deployment in the same SQL transaction that settles its job:
@@ -344,18 +354,66 @@ export async function releaseRejectedRecoveryDebit(tx: TransactionSQL, account: 
 
 export class PostgresFunding implements FundingController {
   readonly durable = true;
-  constructor(private readonly sql: SQL, private readonly policy: FundingPolicy, private readonly now = Date.now) {}
+  constructor(private readonly sql: SQL, private readonly policy: FundingPolicy, private readonly now = Date.now, private readonly options: { storedApps?: boolean } = {}) {}
 
-  authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void {
-    verifyAppCredential(this.policy, appKey, credential);
+  /** Whether the key is to be looked up in the database: stored apps are on and the file does not name it. */
+  private isStoredKey(appKey: string | null | undefined): appKey is string {
+    return Boolean(this.options.storedApps) && typeof appKey === 'string' && APP_KEY.test(appKey) && !this.policy.apps[appKey];
   }
 
-  sponsorRule(appKey: string | null | undefined): SponsorRule | null {
-    return resolveAppRule(this.policy, appKey, false);
+  authorizeApp(appKey: string | null | undefined, credential: string | null | undefined): void | Promise<void> {
+    if (!this.isStoredKey(appKey) || !validCredential(credential)) return verifyAppCredential(this.policy, appKey, credential);
+    return this.storedAppFor(this.sql, appKey, credential).then(() => {});
+  }
+
+  private async storedAppFor(sql: SQL, appKey: string, credential: string | null | undefined): Promise<StoredApp> {
+    const app = validCredential(credential) ? await authorizeStoredApp(sql, appKey, credential, this.now()) : null;
+    if (!app) throw new HttpError(403, 'APP_AUTH_REQUIRED');
+    return app;
+  }
+
+  sponsorRule(appKey: string | null | undefined): SponsorRule | null | Promise<SponsorRule | null> {
+    if (!this.isStoredKey(appKey)) return resolveAppRule(this.policy, appKey, false);
+    return readStoredApp(this.sql, appKey).then(app => app && { name: budgetLabel(appKey), limit: storedLimit(app), preset: app.preset });
   }
 
   hasSponsorEnabled(): boolean {
-    return Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
+    return Object.values(this.policy.apps).some(app => app.txPerPeriod > 0)
+      || (Boolean(this.options.storedApps) && boundOpen(this.policy.global) && boundOpen(this.policy.operations.sponsor));
+  }
+
+  async appUsage(appKey: string | null, credential: string | null): Promise<AppUsage> {
+    if (!this.options.storedApps) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+    await this.authorizeApp(appKey, credential);
+    const stored = this.isStoredKey(appKey) ? await this.storedAppFor(this.sql, appKey, credential) : null;
+    const file = this.policy.apps[appKey!];
+    const limit = stored?.limit ?? file!;
+    const now = this.now();
+    const cutoff = now - limit.periodSeconds * 1000;
+    const month = now - USAGE_HISTORY_MS;
+    const [row] = await this.sql`SELECT COUNT(*) FILTER (WHERE created_at > ${cutoff}) AS n, COALESCE(SUM(fee) FILTER (WHERE created_at > ${cutoff}), 0)::text AS fee,
+      (MIN(created_at) FILTER (WHERE created_at > ${cutoff}))::text AS oldest, COUNT(*) FILTER (WHERE created_at > ${month}) AS month_n, COALESCE(SUM(fee) FILTER (WHERE created_at > ${month}), 0)::text AS month_fee
+      FROM funding_debits WHERE app = ${digest(appKey!)} AND created_at > ${Math.min(cutoff, month)}`;
+    return {
+      name: stored?.name ?? file?.name ?? budgetLabel(appKey!),
+      preset: (stored ? stored.preset : file?.preset) ?? null,
+      suspended: stored?.suspended ?? false,
+      periodSeconds: limit.periodSeconds,
+      calls: { used: Number(row.n), limit: limit.txPerPeriod },
+      maxFees: { used: row.fee, limit: limit.maxFeePerPeriod.toString() },
+      perAccount: { calls: limit.perAccountPerPeriod, maxFees: limit.perAccountMaxFeePerPeriod.toString() },
+      maxFeePerCall: limit.maxFeePerTx.toString(),
+      oldestLeavesAt: row.oldest === null ? null : Number(row.oldest) + limit.periodSeconds * 1000,
+      last30Days: { calls: Number(row.month_n), maxFees: row.month_fee },
+      tokens: stored ? await activeTokens(this.sql, stored.appKey, now) : [],
+    };
+  }
+
+  async rotateAppToken(appKey: string | null, credential: string | null, graceSeconds: number): Promise<{ token: string; previousExpiresAt: number }> {
+    if (!this.options.storedApps) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+    await this.authorizeApp(appKey, credential);
+    if (!this.isStoredKey(appKey)) throw new HttpError(409, 'APP_MANAGED_BY_OPERATOR');
+    return rotateStoredToken(this.sql, appKey, credential!, graceSeconds, this.now());
   }
 
   hasWalletEnabled(): boolean {
@@ -365,7 +423,7 @@ export class PostgresFunding implements FundingController {
   async debit(request: FundingDebit): Promise<void> {
     if (!['sponsor', 'deployment', 'recovery', 'wallet'].includes(request.kind)) throw new Error('FUNDING_KIND_INVALID');
     if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
-    if (request.kind === 'sponsor') this.authorizeApp(request.appKey, request.credential);
+    if (request.kind === 'sponsor') await this.authorizeApp(request.appKey, request.credential);
     if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
     const account = '0x' + BigInt(request.account).toString(16);
     const app = request.kind === 'sponsor' ? digest(request.appKey!) : request.nft ? NFT_BUDGET : null;
@@ -458,7 +516,12 @@ export class PostgresFunding implements FundingController {
     const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
     if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
     if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
-    for (const check of fundingChecks(this.policy, request, this.policy.apps[request.appKey ?? ''])) {
+    // A stored app is read again here, under the lock: a budget cut or a token replaced since the
+    // request came in already holds for this debit.
+    const appBound = request.kind === 'sponsor' && this.isStoredKey(request.appKey)
+      ? storedLimit(await this.storedAppFor(tx, request.appKey, request.credential))
+      : this.policy.apps[request.appKey ?? ''];
+    for (const check of fundingChecks(this.policy, request, appBound)) {
       assertBoundAllows(request, check);
       if (check.counted) assertBoundHasRoom(request, check, await this.usage(tx, check, request.kind, account, app, now), now);
     }

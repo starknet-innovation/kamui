@@ -19,14 +19,15 @@ import { sponsorOutsideExecution, type SponsorContext, type SponsorRequest } fro
 import { listSessions, putSession, removeSession, type RegistryContext } from '../registry/registry';
 import { type RecoveryJobsService, RecoveryJobs } from '../recovery/jobs';
 import { prepareDeployment } from '../recovery/authenticated-deploy';
-import { APP_KEY_HEADER } from '../sponsor/funding';
+import { APP_KEY_HEADER, SPONSOR_TOKEN_HEADER } from '../sponsor/funding';
+import { parseGraceSeconds } from '../sponsor/apps';
 import { sponsorGuardianRecovery, type GuardianRecoveryRequest } from '../recovery/guardian-recovery';
 import type { UpgradeRequest } from '../recovery/upgrade';
 import { sponsorUpgradeExecution, sponsorWalletManagement } from '../recovery/wallet-sponsor';
 
 /** Attempts per minute: one client, and everyone together. */
 export type RouteLimit = { perClient: number; global: number };
-export type RouteName = 'recover' | 'poll' | 'relay' | 'deploy' | 'sponsor' | 'registry';
+export type RouteName = 'recover' | 'poll' | 'relay' | 'deploy' | 'sponsor' | 'registry' | 'apps';
 
 /**
  * Defaults. They bound attempts, not successes: budgets and hourly caps sit behind them.
@@ -39,6 +40,7 @@ export const DEFAULT_LIMITS: Record<RouteName, RouteLimit> = {
   deploy: { perClient: 6, global: 60 },
   sponsor: { perClient: 30, global: 600 },
   registry: { perClient: 60, global: 1200 },
+  apps: { perClient: 30, global: 300 },
 };
 
 /** Reads RATE_LIMITS: `route=perClient/global` pairs separated by commas, e.g. `recover=3/30,sponsor=60/1200`. */
@@ -138,7 +140,16 @@ export function buildApp(deps: AppDeps) {
     '/wallet/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest) => sponsorWalletManagement(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/wallet/upgrade/execute': { limit: 'sponsor', fields: ['account', 'opId', 'newClass'], handler: (b: UpgradeRequest) => sponsorUpgradeExecution(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/recovery/guardian': { limit: 'sponsor', fields: ['account', 'action'], handler: (b: GuardianRecoveryRequest) => sponsorGuardianRecovery(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
-    '/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest, _client, req) => sponsorOutsideExecution(b, req.headers.get(APP_KEY_HEADER), deps.sponsor, req.headers.get('x-kamui-sponsor-token')) },
+    '/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest, _client, req) => sponsorOutsideExecution(b, req.headers.get(APP_KEY_HEADER), deps.sponsor, req.headers.get(SPONSOR_TOKEN_HEADER)) },
+    // An app about itself, with the credential it sends to /sponsor. 404 unless SPONSOR_APPS=true.
+    '/apps/usage': { limit: 'apps', fields: [], handler: async (_b, _client, req) => {
+      if (!deps.sponsor.funding.appUsage) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+      return deps.sponsor.funding.appUsage(req.headers.get(APP_KEY_HEADER), req.headers.get(SPONSOR_TOKEN_HEADER));
+    } },
+    '/apps/token/rotate': { limit: 'apps', fields: [], handler: async (b: { graceSeconds?: unknown }, _client, req) => {
+      if (!deps.sponsor.funding.rotateAppToken) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+      return deps.sponsor.funding.rotateAppToken(req.headers.get(APP_KEY_HEADER), req.headers.get(SPONSOR_TOKEN_HEADER), parseGraceSeconds(b.graceSeconds));
+    } },
     '/registry/sessions': { limit: 'registry', fields: ['account'], handler: (b) => putSession(b, deps.registry) },
     '/registry/sessions/list': { limit: 'registry', fields: ['account'], handler: (b) => listSessions(b, deps.registry) },
     '/registry/sessions/remove': { limit: 'registry', fields: ['account', 'publicKey'], handler: (b) => removeSession(b, deps.registry) },
@@ -207,7 +218,7 @@ export function buildApp(deps: AppDeps) {
         log('error', 'request_failed', { route: path, status: 500, error: errorCode(e) });
         response = json({ error: 'INTERNAL' }, 500);
       }
-      if (['/recover', '/recover/status', '/relay', '/deploy/authenticated'].includes(path)) response.headers.set('cache-control', 'no-store');
+      if (['/recover', '/recover/status', '/relay', '/deploy/authenticated', '/apps/usage', '/apps/token/rotate'].includes(path)) response.headers.set('cache-control', 'no-store');
       if (path !== '/metrics' && path !== '/live') metrics.requests.inc({ route: path, outcome: outcome(response.status) });
       return response;
     },

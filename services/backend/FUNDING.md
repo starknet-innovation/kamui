@@ -10,6 +10,26 @@ An approved app's **server** sends its public identifier in `x-kamui-app-key` an
 
 Ping uses a server-configured public `SPONSOR_APP_KEY` and optional private `SPONSOR_SERVER_TOKEN_FILE` or `SPONSOR_SERVER_TOKEN`, and never exposes it through `/config.json` or browser JavaScript. It ignores a browser-supplied sponsorship token. This is an integration example, not an automatic approval or an end-user authentication system.
 
+## Apps in the database
+
+With `SPONSOR_APPS=true` (off by default; PostgreSQL only) the API also serves apps kept in the tables `sponsor_apps` and `sponsor_app_tokens` (`src/services/sponsor/apps.ts`). Their limits, preset and tokens are read for every request, so they change without a new policy version and without stopping the API. The policy file stays the ceiling: its `global` and `operations.sponsor` bounds hold for every debit on top of the app's own limits. A key that is in the file is always the file's app.
+
+`POST /apps/usage` and `POST /apps/token/rotate` answer an app about itself, with the credential it sends to `/sponsor`; `docs/guide/sponsorship.md` describes both. A file app can read its usage but not rotate its token (`409 APP_MANAGED_BY_OPERATOR`). A rotation inserts the digest of a new random token and gives every other token of the app an end, never a later one than it had.
+
+The operator adds and changes apps with `sponsor-apps.ts`, **while the API runs**:
+
+```sh
+bun run src/scripts/sponsor-apps.ts list
+bun run src/scripts/sponsor-apps.ts create <app key> name=<name> credentialHash=<sha256 hex> periodSeconds=3600 txPerPeriod=... perAccountPerPeriod=... maxFeePerTx=... maxFeePerPeriod=... perAccountMaxFeePerPeriod=...
+bun run src/scripts/sponsor-apps.ts set <app key> txPerPeriod=...      # only the fields given change
+bun run src/scripts/sponsor-apps.ts set <app key> suspended=true       # paid for nothing until set to false
+bun run src/scripts/sponsor-apps.ts token <app key> credentialHash=... # lost or stolen token: all earlier ones stop now
+```
+
+It is the one operator command that does not take the writer lease. It writes those two tables only, each change under the ledger's advisory lock, and a debit reads the app again under that lock: a budget cut or a replaced token holds from the next debit on. It refuses while the restore gate is blocked. The app's owner makes the token and hands over its digest, so the script neither sees nor prints one. The preset name is not checked against the folder: an unknown one is paid for nothing (`403 CALL_NOT_SPONSORED`).
+
+The tables are created at startup whether or not the setting is on, and an older API ignores them. A restored database can bring back a token that was rotated out, or a budget that was cut: before `ready`, compare `list` with the last known state and replace the tokens of any app that rotated since the backup.
+
 ## Owner-authorized wallet maintenance
 
 `POST /wallet/sponsor` accepts the existing `{account, calldata}` outside-execution wire format, with no app credential. It requires the pinned account class, configured/actual chain agreement, a current-owner signature over the actual outside-execution hash (two felts from a Stark key, or a tagged owner envelope of 5 to 128 felts from a passkey or a Starknet wallet), an unused nonce and a bounded unexpired window. Every call must target that account and match an exact permitted management ABI: sessions, spending policies, owners, guardians and their threshold, and cancelling a pending recovery (guardian or override). The full allow-list is the `validators` table in [`management/index.ts`](src/services/recovery/management/index.ts). Empty calls, mixed external calls, any other entrypoint, malformed arrays and four-element session signatures are refused. The contract remains the authority over owners and allowed state transitions.

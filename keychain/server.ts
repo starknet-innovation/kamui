@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
+import { keychainOrigin, apiProxyAllowed, sponsorTokenPosts, publicHttpsUrl, forwardedFor, hstsHeader, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -234,9 +234,9 @@ function proxyHeaders(request: Request, clientAddress: string | undefined): Reco
   if (forwarded) headers['x-forwarded-for'] = forwarded;
   const appKey = request.headers.get('x-kamui-app-key');
   if (appKey) headers['x-kamui-app-key'] = appKey;
-  // Approved app servers may pass their own credential through this one route.
+  // Approved app servers may pass their own credential through their own routes.
   // Never load/inject a wallet credential or forward it to unrelated API routes.
-  if (request.method === 'POST' && new URL(request.url).pathname === '/api/sponsor') {
+  if (request.method === 'POST' && sponsorTokenPosts.has(new URL(request.url).pathname.slice('/api'.length))) {
     const sponsorToken = request.headers.get('x-kamui-sponsor-token');
     if (sponsorToken) headers['x-kamui-sponsor-token'] = sponsorToken;
   }
