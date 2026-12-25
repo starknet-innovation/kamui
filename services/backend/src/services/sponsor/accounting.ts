@@ -18,7 +18,7 @@ export const failPolicy = (): never => {
 };
 const integer = (v: unknown, min: number): number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= min ? v : failPolicy();
-const amount = (v: unknown): bigint => {
+export const parseAmount = (v: unknown): bigint => {
   if (typeof v !== 'string' || !/^(0x[0-9a-fA-F]+|[0-9]+)$/.test(v)) return failPolicy();
   const result = BigInt(v);
   return result <= FRI_MAX ? result : failPolicy();
@@ -31,9 +31,9 @@ export function parseFundingLimit(v: any): FundingLimit {
     periodSeconds: integer(v.periodSeconds, 1),
     txPerPeriod: integer(v.txPerPeriod, 0),
     perAccountPerPeriod: integer(v.perAccountPerPeriod, 0),
-    maxFeePerTx: amount(v.maxFeePerTx),
-    maxFeePerPeriod: amount(v.maxFeePerPeriod),
-    perAccountMaxFeePerPeriod: amount(v.perAccountMaxFeePerPeriod),
+    maxFeePerTx: parseAmount(v.maxFeePerTx),
+    maxFeePerPeriod: parseAmount(v.maxFeePerPeriod),
+    perAccountMaxFeePerPeriod: parseAmount(v.perAccountMaxFeePerPeriod),
   };
   if (!Number.isSafeInteger(result.periodSeconds * 1000)) return failPolicy();
   return result;

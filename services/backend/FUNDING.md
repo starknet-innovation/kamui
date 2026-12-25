@@ -23,10 +23,13 @@ bun run src/scripts/sponsor-apps.ts list
 bun run src/scripts/sponsor-apps.ts create <app key> name=<name> credentialHash=<sha256 hex> periodSeconds=3600 txPerPeriod=... perAccountPerPeriod=... maxFeePerTx=... maxFeePerPeriod=... perAccountMaxFeePerPeriod=...
 bun run src/scripts/sponsor-apps.ts set <app key> txPerPeriod=...      # only the fields given change
 bun run src/scripts/sponsor-apps.ts set <app key> suspended=true       # paid for nothing until set to false
+bun run src/scripts/sponsor-apps.ts set <app key> totalMaxFee=<fri> endsAt=2027-03-31T00:00:00Z   # the grant; none removes either
 bun run src/scripts/sponsor-apps.ts token <app key> credentialHash=... # lost or stolen token: all earlier ones stop now
 ```
 
-It is the one operator command that does not take the writer lease. It writes those two tables only, each change under the ledger's advisory lock, and a debit reads the app again under that lock: a budget cut or a replaced token holds from the next debit on. It refuses while the restore gate is blocked. The app's owner makes the token and hands over its digest, so the script neither sees nor prints one. The preset name is not checked against the folder: an unknown one is paid for nothing (`403 CALL_NOT_SPONSORED`).
+`totalMaxFee` and `endsAt` are the most the app may use over its whole life, counted at the signed maximum fee, and the time it stops. The rolling limits only slow a drain; the total ends it, so give every mainnet app both. The total counts every debit the app ever made, those from before the grant included. Past either one, `/sponsor` answers `403 APP_GRANT_SPENT` or `403 APP_GRANT_ENDED`.
+
+`sponsor-apps.ts` is the one operator command that does not take the writer lease. It writes those two tables only, each change under the ledger's advisory lock, and a debit reads the app again under that lock: a budget cut or a replaced token holds from the next debit on. It refuses while the restore gate is blocked. The app's owner makes the token and hands over its digest, so the script neither sees nor prints one. The preset name is not checked against the folder: an unknown one is paid for nothing (`403 CALL_NOT_SPONSORED`).
 
 The tables are created at startup whether or not the setting is on, and an older API ignores them. A restored database can bring back a token that was rotated out, or a budget that was cut: before `ready`, compare `list` with the last known state and replace the tokens of any app that rotated since the backup.
 

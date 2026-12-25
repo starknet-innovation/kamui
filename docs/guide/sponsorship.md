@@ -64,11 +64,12 @@ Two more routes answer your server about its own app, with the same two headers 
   "maxFeePerCall": "1000000000000000000",
   "oldestLeavesAt": 1798200000000,
   "last30Days": { "calls": 4021, "maxFees": "990000000000000000000" },
+  "grant": { "used": "2400000000000000000000", "total": "5000000000000000000000", "endsAt": 1806451200000 },
   "tokens": [{ "createdAt": 1798000000000, "expiresAt": null }]
 }
 ```
 
-Fees are in fri (10^18 fri is 1 STRK). They are the **signed maximum** of each transaction, which is what your budget counts, not the lower fee the network takes. The period slides: `oldestLeavesAt` is when the oldest call still counted leaves it, in milliseconds. `tokens` lists the tokens that work now, and is empty when the operator keeps your app in a file.
+Fees are in fri (10^18 fri is 1 STRK). They are the **signed maximum** of each transaction, which is what your budget counts, not the lower fee the network takes. The period slides: `oldestLeavesAt` is when the oldest call still counted leaves it, in milliseconds. `grant` is what your app may use over its whole life and when that ends, or `null` when neither is set. `tokens` lists the tokens that work now, and is empty when the operator keeps your app in a file.
 
 `POST /api/apps/token/rotate` with `{ "graceSeconds": 3600 }` returns a new token, once: `{ "token", "previousExpiresAt" }`. Every earlier token stops working after `graceSeconds` (0 to 86400, one hour when left out), so you can deploy the new one first. If the answer is lost, rotate again with the old token before it expires.
 

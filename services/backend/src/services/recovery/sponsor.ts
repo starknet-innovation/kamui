@@ -226,6 +226,16 @@ async function estimateSponsorship(req: SponsorRequest, ctx: SponsorContext, { r
 
 type Quote = Awaited<ReturnType<typeof estimateSponsorship>>;
 
+/** The metric's word for each refusal of a debit. */
+const DEBIT_DECISIONS: Record<string, string | undefined> = {
+  FUNDING_CAP: 'refused_budget',
+  ACCOUNT_FUNDING_CAP: 'refused_account_budget',
+  FUNDING_FEE_CEILING: 'refused_fee',
+  FUNDING_DISABLED: 'disabled',
+  APP_GRANT_ENDED: 'refused_grant',
+  APP_GRANT_SPENT: 'refused_grant',
+};
+
 async function debitSponsor(funding: FundingController, request: FundingDebit, decide: Approval['decide']): Promise<void> {
   try {
     await funding.debit(request);
@@ -237,10 +247,8 @@ async function debitSponsor(funding: FundingController, request: FundingDebit, d
         decide('refused_nonce_in_flight');
         throw new HttpError(409, 'SPONSOR_NONCE_IN_FLIGHT');
       }
-      if (e.message === 'FUNDING_CAP') decide('refused_budget');
-      else if (e.message === 'ACCOUNT_FUNDING_CAP') decide('refused_account_budget');
-      else if (e.message === 'FUNDING_FEE_CEILING') decide('refused_fee');
-      else if (e.message === 'FUNDING_DISABLED') decide('disabled');
+      const decision = DEBIT_DECISIONS[e.message];
+      if (decision) decide(decision);
     }
     throw e;
   }

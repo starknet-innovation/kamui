@@ -111,6 +111,8 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `APP_AUTH_REQUIRED` | 403 | Missing or wrong `x-kamui-app-key` / `x-kamui-sponsor-token` (hosted deployments require them; a development backend without a policy file does not) | Check your server's headers and secrets | no |
 | `UNKNOWN_APP_KEY` | 403 | The app key is not in the funding policy | Check `KAMUI_APP_KEY` | no |
 | `SPONSOR_DISABLED` | 403 | Your app's budget is zero | Ask the Kamui team | no |
+| `APP_GRANT_SPENT` | 403 | The total granted to your app is used up, counted at the signed maximum fee. Waiting does not bring it back | Ask the Kamui team for more, or [use your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster) | no |
+| `APP_GRANT_ENDED` | 403 | Your app's grant is past its end date | Ask the Kamui team to extend it | no |
 | `APPS_NOT_AVAILABLE` | 404 | `/apps/usage` and `/apps/token/rotate` are not turned on for this deployment | Ask the Kamui team | no |
 | `APP_MANAGED_BY_OPERATOR` | 409 | `/apps/token/rotate`: your app is registered in the operator's file, where a token cannot be replaced by a request | Ask the Kamui team for a new token | no |
 | `BAD_GRACE_SECONDS` | 400 | `/apps/token/rotate`: `graceSeconds` is not a whole number from 0 to 86400 | Fix the field, or leave it out for one hour | no |

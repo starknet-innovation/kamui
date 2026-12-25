@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { accountingLock, APP_KEY, digest, failPolicy, FRI_MAX, type FundingLimit, isCredentialHash, parseFundingLimit as limit, PRESET_NAME } from './accounting';
-import { activeTokens, authorizeStoredApp, readStoredApp, rotateStoredToken, type StoredApp, type StoredToken } from './apps';
+import { activeTokens, assertGrantAllows, authorizeStoredApp, readStoredApp, rotateStoredToken, spentByApp, type StoredApp, type StoredToken } from './apps';
 
 export { APP_KEY, type FundingLimit } from './accounting';
 
@@ -96,6 +96,8 @@ export type AppUsage = {
   /** When the oldest call still counted leaves the period; null when none is. */
   oldestLeavesAt: number | null;
   last30Days: { calls: number; maxFees: string };
+  /** What the app may spend in all, and until when; null for an app without either. */
+  grant: { used: string; total: string | null; endsAt: number | null } | null;
   /** The tokens that work now, newest first. Empty for an app of the policy file. */
   tokens: StoredToken[];
 };
@@ -378,8 +380,9 @@ export class PostgresFunding implements FundingController {
   }
 
   hasSponsorEnabled(): boolean {
-    return Object.values(this.policy.apps).some(app => app.txPerPeriod > 0)
-      || (Boolean(this.options.storedApps) && boundOpen(this.policy.global) && boundOpen(this.policy.operations.sponsor));
+    // Closed global or sponsor bounds refuse every app, whatever its own limits say.
+    return boundOpen(this.policy.global) && boundOpen(this.policy.operations.sponsor)
+      && (Boolean(this.options.storedApps) || Object.values(this.policy.apps).some(app => app.txPerPeriod > 0));
   }
 
   async appUsage(appKey: string | null, credential: string | null): Promise<AppUsage> {
@@ -405,8 +408,14 @@ export class PostgresFunding implements FundingController {
       maxFeePerCall: limit.maxFeePerTx.toString(),
       oldestLeavesAt: row.oldest === null ? null : Number(row.oldest) + limit.periodSeconds * 1000,
       last30Days: { calls: Number(row.month_n), maxFees: row.month_fee },
+      grant: await this.grantUsage(stored),
       tokens: stored ? await activeTokens(this.sql, stored.appKey, now) : [],
     };
+  }
+
+  private async grantUsage(app: StoredApp | null): Promise<AppUsage['grant']> {
+    if (!app || (app.grant.totalMaxFee === null && app.grant.endsAt === null)) return null;
+    return { used: (await spentByApp(this.sql, app.appKey)).toString(), total: app.grant.totalMaxFee?.toString() ?? null, endsAt: app.grant.endsAt };
   }
 
   async rotateAppToken(appKey: string | null, credential: string | null, graceSeconds: number): Promise<{ token: string; previousExpiresAt: number }> {
@@ -518,13 +527,13 @@ export class PostgresFunding implements FundingController {
     if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
     // A stored app is read again here, under the lock: a budget cut or a token replaced since the
     // request came in already holds for this debit.
-    const appBound = request.kind === 'sponsor' && this.isStoredKey(request.appKey)
-      ? storedLimit(await this.storedAppFor(tx, request.appKey, request.credential))
-      : this.policy.apps[request.appKey ?? ''];
+    const stored = request.kind === 'sponsor' && this.isStoredKey(request.appKey) ? await this.storedAppFor(tx, request.appKey, request.credential) : null;
+    const appBound = stored ? storedLimit(stored) : this.policy.apps[request.appKey ?? ''];
     for (const check of fundingChecks(this.policy, request, appBound)) {
       assertBoundAllows(request, check);
       if (check.counted) assertBoundHasRoom(request, check, await this.usage(tx, check, request.kind, account, app, now), now);
     }
+    if (stored) await assertGrantAllows(tx, stored, request.maxFee, now);
     await tx`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES (${id}, ${request.kind}, ${account}, ${app}, ${request.maxFee.toString()}, ${now}, ${request.external ?? false})`;
   }
 

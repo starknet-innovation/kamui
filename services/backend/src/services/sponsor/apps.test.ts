@@ -69,6 +69,8 @@ test('settings and arguments fail closed', () => {
     ['name='],
     ['suspended=yes'],
     ['name=a', 'name=b'],
+    ['endsAt=1798000000000'],
+    ['endsAt=2027-13-01T00:00:00Z'],
   ])
     expect(() => parseChange(bad)).toThrow('SPONSOR_APP_ARGUMENTS_INVALID');
 });
@@ -77,6 +79,12 @@ test('with stored apps off, nothing reads the tables and the routes are closed',
   const off = new PostgresFunding({} as SQL, policy());
   expect(await codeOf(() => off.authorizeApp(KEY, TOKEN))).toBe('403 APP_AUTH_REQUIRED');
   expect(off.sponsorRule(KEY)).toBeNull();
+  // Health: open only when the global and sponsor bounds are, whatever the apps' own limits say.
+  const closed = { ...policy(), global: bound({ txPerPeriod: 0 }) };
+  for (const storedApps of [false, true]) {
+    expect(new PostgresFunding({} as SQL, policy(), Date.now, { storedApps }).hasSponsorEnabled()).toBe(true);
+    expect(new PostgresFunding({} as SQL, closed, Date.now, { storedApps }).hasSponsorEnabled()).toBe(false);
+  }
   expect(await codeOf(() => off.appUsage(FILE_KEY, FILE_TOKEN))).toBe('404 APPS_NOT_AVAILABLE');
   expect(await codeOf(() => off.rotateAppToken(FILE_KEY, FILE_TOKEN, 0))).toBe('404 APPS_NOT_AVAILABLE');
 });
@@ -134,6 +142,31 @@ describe.skipIf(!url)('stored apps on PostgreSQL', () => {
       expect(await debit(funding, { maxFee: 101n })).toBe('402 FUNDING_FEE_CEILING');
       // The file's own app is untouched.
       expect(await debit(funding, { appKey: FILE_KEY, credential: FILE_TOKEN })).toBe('ok');
+    }));
+
+  test('a grant stops at its total and at its end, and counts what was spent before it was set', () =>
+    withDatabase(async (sql, second) => {
+      let now = Date.UTC(2027, 0, 15);
+      const funding = await setup(sql, () => now);
+      expect((await funding.appUsage(KEY, TOKEN)).grant).toBeNull();
+      expect(await debit(funding)).toBe('ok');
+      const { endsAt } = parseChange(['endsAt=2027-02-01T00:00:00Z']);
+      await updateStoredApp(second, KEY, { totalMaxFee: '25', endsAt });
+      // A later period: the hourly count is free again, the grant is not.
+      now += 3_600_000;
+      expect(await debit(funding, { maxFee: 16n })).toBe('403 APP_GRANT_SPENT');
+      expect(await debit(funding, { maxFee: 15n })).toBe('ok');
+      expect((await funding.appUsage(KEY, TOKEN)).grant).toEqual({ used: '25', total: '25', endsAt: endsAt! });
+      await updateStoredApp(second, KEY, { totalMaxFee: '1000' });
+      now = endsAt! - 1;
+      expect(await debit(funding)).toBe('ok');
+      now = endsAt!;
+      expect(await debit(funding)).toBe('403 APP_GRANT_ENDED');
+      // Another field's change keeps the grant; `none` removes it.
+      await updateStoredApp(second, KEY, { name: 'Renamed' });
+      expect(await debit(funding)).toBe('403 APP_GRANT_ENDED');
+      await updateStoredApp(second, KEY, parseChange(['totalMaxFee=none', 'endsAt=none']));
+      expect(await debit(funding)).toBe('ok');
     }));
 
   test('concurrent debits and a budget cut never pass the limit', () =>

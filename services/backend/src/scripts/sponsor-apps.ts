@@ -20,21 +20,31 @@ import {
 
 const USAGE = `Usage: bun run src/scripts/sponsor-apps.ts <command>
   list
-  create <app key> name=<name> credentialHash=<sha256 hex> <every limit> [preset=<id>]
-  set <app key> [name=] [preset=<id or none>] [suspended=true|false] [any limit]
+  create <app key> name=<name> credentialHash=<sha256 hex> <every limit> [preset=<id>] [grant]
+  set <app key> [name=] [preset=<id or none>] [suspended=true|false] [any limit] [grant]
   token <app key> credentialHash=<sha256 hex>     every earlier token stops working now
-Limits: periodSeconds txPerPeriod perAccountPerPeriod maxFeePerTx maxFeePerPeriod perAccountMaxFeePerPeriod (fees in fri)`;
+Limits: periodSeconds txPerPeriod perAccountPerPeriod maxFeePerTx maxFeePerPeriod perAccountMaxFeePerPeriod (fees in fri)
+Grant: totalMaxFee=<fri or none> endsAt=<UTC date and time, 2027-03-31T00:00:00Z, or none>`;
 
 const COUNTS = ['periodSeconds', 'txPerPeriod', 'perAccountPerPeriod'];
 const FEES = ['maxFeePerTx', 'maxFeePerPeriod', 'perAccountMaxFeePerPeriod'];
 
 type Change = AppChange & { credentialHash?: string };
 
+/** An end is written out in full, in UTC, so nobody reads a local time or a bare number into it. */
+function endChange(value: string): Change | null {
+  if (value === 'none') return { endsAt: null };
+  const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(at) ? null : { endsAt: at };
+}
+
 /** What one `field=value` argument changes, or null for a field or value it does not know. */
 function fieldChange(field: string, value: string): Change | null {
   if (COUNTS.includes(field)) return /^\d+$/.test(value) ? { limit: { [field]: Number(value) } } : null;
   if (FEES.includes(field)) return { limit: { [field]: value } };
   if (field === 'suspended') return /^(true|false)$/.test(value) ? { suspended: value === 'true' } : null;
+  if (field === 'totalMaxFee') return { totalMaxFee: value === 'none' ? null : value };
+  if (field === 'endsAt') return endChange(value);
   if (field === 'preset') return { preset: value === 'none' ? null : value };
   return field === 'name' || field === 'credentialHash' ? { [field]: value } : null;
 }
