@@ -185,7 +185,7 @@ const PROVING: [RegExp, () => Explained][] = [
   [/^Browser proving refused an old sign-in/, () => ({ title: t.provingSignInStale, raw: '' })],
   [/^Browser proving failed/, () => ({ title: t.provingFailed, raw: '' })],
   [/^Sign in again: this token expires too soon/, () => ({ title: t.provingTokenTooShort, raw: '' })],
-  [/^Recovery proving requires a recent desktop/, () => ({ title: t.provingNeedsDesktop, raw: '' })],
+  [/^Recovery proving requires a recent browser/, () => ({ title: t.provingNeedsDesktop, raw: '' })],
   [/^Browser proving requires the pinned|^Browser proving is not configured|^Browser prover assets are unavailable/, () => ({ title: t.provingNotSetUp, raw: '' })],
 ];
 

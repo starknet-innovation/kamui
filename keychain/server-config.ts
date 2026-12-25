@@ -120,11 +120,21 @@ export const hasThreads = (prover: ProverName): boolean => 'threads' in PROVERS[
 /**
  * What a release with threads adds to every response. WebAssembly threads need a cross-origin
  * isolated page. Document-Isolation-Policy isolates this page alone and keeps `window.opener`,
- * which popup mode uses; Cross-Origin-Opener-Policy would cut it. Workers and their scripts need
- * it too. A browser that does not know the header ignores it, and proves with the other module.
+ * which popup mode uses. Workers and their scripts need it too. Only Chromium knows it. Firefox and
+ * Safari need Cross-Origin-Embedder-Policy on the same responses, and Cross-Origin-Opener-Policy on
+ * the page (`callbackHeaders`).
  */
 export const isolationHeaders = (prover: ProverName): Record<string, string> =>
-  hasThreads(prover) ? { 'document-isolation-policy': 'isolate-and-require-corp' } : {};
+  hasThreads(prover) ? { 'document-isolation-policy': 'isolate-and-require-corp', 'cross-origin-embedder-policy': 'require-corp' } : {};
+/**
+ * What a release with threads adds to the page the issuer returns to, the one that proves, in a
+ * browser without Document-Isolation-Policy. Cross-Origin-Opener-Policy cuts `window.opener`. In
+ * popup mode the app has been told by then that this may happen (`noteLeavingForIssuer` in
+ * src/request.ts), and issuers do it too, so no other page gets the header. Chromium is told by the
+ * client hint it sends with every request to a secure origin.
+ */
+export const callbackHeaders = (prover: ProverName, path: string, request: Headers): Record<string, string> =>
+  hasThreads(prover) && path === '/callback' && !request.has('sec-ch-ua') ? { 'cross-origin-opener-policy': 'same-origin' } : {};
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';
 
 /** KEYCHAIN_PROVER: the release to prove with. Unset or empty is the default; an unknown name stops the server. */

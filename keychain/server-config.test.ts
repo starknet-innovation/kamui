@@ -112,8 +112,10 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
   }
 }, 10_000);
 
-// The page, its Workers and everything a Worker loads: one response without the header and threads fail.
-test.each([['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: Document-Isolation-Policy on every response is %s', async (prover, policy) => {
+// The page, its Workers and everything a Worker loads: one response without the headers and threads fail.
+// Cross-Origin-Opener-Policy cuts the opener of popup mode, so only the page that proves has it, and
+// only in a browser without Document-Isolation-Policy.
+test.each([['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: isolation headers on every response are %s', async (prover, policy) => {
   const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
   const port = reservation.port!;
   reservation.stop(true);
@@ -135,9 +137,14 @@ test.each([['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-requi
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       await response.body?.cancel();
       expect(response.headers.get('document-isolation-policy')).toBe(policy);
-      expect(response.headers.get('cross-origin-opener-policy')).toBeNull();
+      expect(response.headers.get('cross-origin-embedder-policy')).toBe(policy && 'require-corp');
+      expect(response.headers.get('cross-origin-opener-policy')).toBe(policy && path === '/callback' ? 'same-origin' : null);
       expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     }
+    const chromium = await fetch(`http://127.0.0.1:${port}/callback`, { headers: { 'sec-ch-ua': '"Chromium";v="159"' } });
+    await chromium.body?.cancel();
+    expect(chromium.headers.get('document-isolation-policy')).toBe(policy);
+    expect(chromium.headers.get('cross-origin-opener-policy')).toBeNull();
   } finally {
     child.kill();
     await child.exited;

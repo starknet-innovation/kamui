@@ -35,52 +35,75 @@ export const PROVING_RPC_ENDPOINT = SEPOLIA_PROVER_RPC;
 export const PROVING_RPC_FALLBACK_ENDPOINT = SEPOLIA_PROVER_RPC_FALLBACK;
 const PROVING_TIMEOUT_MS = 20 * 60_000;
 const MEMORY64 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+/** A module with shared memory, an atomic load and a SIMD constant: what the threaded module is made of. */
+const THREADS = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 4, 1, 3, 1, 1, 10, 30, 1, 28, 0,
+  65, 0, 254, 16, 2, 0, 26, 253, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 11,
+]);
 /** Chromium's client hints and memory size. Other browsers have neither. */
-type Device = { userAgentData?: { mobile?: unknown; platform?: unknown }; deviceMemory?: unknown };
+type Device = {
+  userAgentData?: { mobile?: unknown; platform?: unknown };
+  deviceMemory?: unknown;
+  maxTouchPoints?: unknown;
+  userAgent?: unknown;
+};
 const device = () => globalThis.navigator as Device | undefined;
 /** The memory a phone must report for the threaded module. A phone sold with 8 GB reports 8. */
 const PHONE_MEMORY_GB = 8;
 
 /**
- * The module of `prover` this page proves with. Threads need a release that has them, a page that
- * got the server's isolation header (server-config.ts) and Chromium, the only engine measured:
- * the client hints are how it is told. Anything else gets the module every release has.
+ * The module of `prover` this page proves with. Threads need a release that has them and a page
+ * that got the server's isolation headers (server-config.ts). Anything else gets the module every
+ * release has.
  */
 export function proverBuild(prover: ProverName): 'threads' | 'standard' {
-  return hasThreads(prover) && globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function' && device()?.userAgentData !== undefined
+  return hasThreads(prover) && globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function' && WebAssembly.validate(THREADS)
     ? 'threads' : 'standard';
 }
-/** A phone or tablet, by the client hints. */
+/**
+ * The module the page that proves will use. Chromium isolates every page of the keychain. Firefox
+ * and Safari isolate only the page the issuer returns to (`callbackHeaders` in server-config.ts),
+ * so the page that offers the sign-in is not isolated yet.
+ */
+export function expectedBuild(prover: ProverName): 'threads' | 'standard' {
+  return device()?.userAgentData === undefined && hasThreads(prover) && WebAssembly.validate(THREADS) ? 'threads' : proverBuild(prover);
+}
+/**
+ * A phone or tablet: by the client hints, and in a browser without them by a touch screen and the
+ * system it names. An iPad says it is a Mac, and no Mac has a touch screen.
+ */
 export function onPhone(): boolean {
-  const hints = device()?.userAgentData;
-  return hints?.mobile === true || hints?.platform === 'Android';
+  const { userAgentData: hints, maxTouchPoints, userAgent } = device() ?? {};
+  if (hints) return hints.mobile === true || hints.platform === 'Android';
+  return Number(maxTouchPoints) > 0 && /Android|iPhone|iPad|iPod|Macintosh/.test(String(userAgent));
 }
 /**
  * Whether this browser can make the login proof with `prover`.
  *
  * The standard module needs a Worker, WebAssembly memory64, and not a phone. It is measured on
- * desktop Chromium with about 8 GB of memory (CLIENT_PROVING.md). Safari fails the memory64 test.
- * Chrome on Android passes it, so the `mobile` client hint (Chromium only) rules it out; this is a
- * feature test and a client hint, not a reading of the user agent string.
+ * desktop Chromium with about 8 GB of memory (CLIENT_PROVING.md). Chrome on Android has memory64,
+ * and Safari has it since 27.3, on iPhones too, so phones are ruled out by themselves (`onPhone`).
  *
- * The threaded module needs no memory64 and is offered on a phone too, if it has the memory.
+ * The threaded module needs no memory64 and is offered on a phone too, if it reports the memory.
+ * Only Chromium reports it.
  */
 export function provingSupported(prover: ProverName): boolean {
   if (!provingRuntimeAvailable(prover)) return false;
-  if (proverBuild(prover) === 'threads') return !onPhone() || Number(device()?.deviceMemory) >= PHONE_MEMORY_GB;
-  return device()?.userAgentData?.mobile !== true;
+  if (expectedBuild(prover) === 'threads') return !onPhone() || Number(device()?.deviceMemory) >= PHONE_MEMORY_GB;
+  return device()?.userAgentData ? device()!.userAgentData!.mobile !== true : !onPhone();
 }
 /** What the prover needs to start at all, phone or not: a Worker, and WebAssembly threads or memory64. */
 export function provingRuntimeAvailable(prover: ProverName): boolean {
   if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return false;
-  return proverBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64);
+  return expectedBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64);
 }
 // The primary endpoint per network; the transport itself checks the chain id and falls back.
 const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };
 /** Accepts only the pinned endpoint of the keychain's own network. */
+const UNSUPPORTED = 'Recovery proving requires a recent browser on a computer, with WebAssembly threads or memory64 and enough memory (at least 8 GB device RAM recommended).';
 export function assertBrowserProvingSupported(endpoint: string, chain: string, anyDevice = false, prover: ProverName = DEFAULT_PROVER) {
   if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
-  if (!(anyDevice ? provingRuntimeAvailable(prover) : provingSupported(prover))) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
+  if (!(anyDevice ? provingRuntimeAvailable(prover) : provingSupported(prover))) throw new Error(UNSUPPORTED);
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
 const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -282,6 +305,8 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
     const run = async () => {
       if (args.signal?.aborted) abort();
       check();
+      // Offered for the threads this page should have (`expectedBuild`), and it did not get them.
+      if (proverBuild(args.prover) === 'standard' && !WebAssembly.validate(MEMORY64)) throw new Error(UNSUPPORTED);
       const claims = decodeIdToken(request.jwt);
       if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
       const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {

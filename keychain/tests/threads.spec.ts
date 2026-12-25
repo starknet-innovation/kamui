@@ -1,17 +1,19 @@
-// A prover release with threads (KEYCHAIN_PROVER=v2.2.0): the page is isolated without losing its
-// opener, proves with the threaded module where it can and with the standard one elsewhere, and is
+// A prover release with threads (KEYCHAIN_PROVER=v2.2.0): the page that proves is isolated, in
+// Chromium without losing its opener, proves with the threaded module where it can and with the standard one elsewhere, and is
 // offered on a phone with enough memory. The popup itself is tested by popup.spec.ts, which passes
 // on this release too.
-//   KEYCHAIN_PROVER=v2.2.0 playwright test --project=chrome
+//   KEYCHAIN_PROVER=v2.2.0 playwright test threads.spec.ts popup.spec.ts
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { hasThreads } from '../server-config';
 import { PROVER_PROFILES } from '../src/proving';
 import { installFakes, KEYCHAIN, newWorld, signingIn, type World } from './fakes';
 import { PROVER, PROVER_PATH } from './prover-fake';
 
-test.beforeEach(({}, info) => {
-  test.skip(!hasThreads(PROVER) || info.project.name !== 'chrome', 'Needs a release with threads, and Chromium.');
+test.beforeEach(() => {
+  test.skip(!hasThreads(PROVER), 'Needs a release with threads.');
 });
+/** For what only Chromium has: client hints, the memory a phone reports, Document-Isolation-Policy. */
+const chromiumOnly = () => test.skip(test.info().project.name !== 'chrome', 'Needs Chromium.');
 
 const WASM = PROVER_PROFILES[PROVER];
 
@@ -68,7 +70,34 @@ test('the page is isolated and proves with the pinned threaded module', async ({
   expect(await started(page)).toEqual({ build: 'threads', expectedWasm: WASM.threads });
 });
 
+test('in Firefox and Safari only the page that proves is isolated', async ({ page, context }) => {
+  test.skip(test.info().project.name === 'chrome', 'Chromium isolates every page.');
+  await world(context);
+  await controller(context, PROVING);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(false);
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page.locator('#status')).toHaveText(/Verifying your sign-in in this browser/, signingIn);
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+});
+
+test('a browser that was to get threads and got neither those nor memory64 says so', async ({ page, context }) => {
+  chromiumOnly();
+  const made = await world(context);
+  await context.addInitScript(() => {
+    const validate = WebAssembly.validate.bind(WebAssembly);
+    WebAssembly.validate = (module) => (module as Uint8Array).at(-2) !== 4 && validate(module);
+    Object.defineProperty(navigator, 'userAgentData', { value: undefined, configurable: true });
+    if (location.pathname === '/callback') Object.defineProperty(window, 'crossOriginIsolated', { value: false });
+  });
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText('computer', signingIn);
+  expect(made.recoverRequests).toHaveLength(0);
+});
+
 test('a popup of a site that is not isolated keeps its opener and is isolated itself', async ({ page, context }) => {
+  chromiumOnly();
   await world(context);
   const app = 'http://127.0.0.1:5199/';
   await context.route(app, (route) =>
@@ -96,7 +125,9 @@ test('without isolation it proves with the standard module, as every release doe
     (url) => url.origin === KEYCHAIN && ['/', '/callback'].includes(url.pathname),
     async (route) => {
       const response = await route.fetch();
-      const { 'document-isolation-policy': _, ...headers } = response.headers();
+      const headers = response.headers();
+      delete headers['document-isolation-policy'];
+      delete headers['cross-origin-opener-policy'];
       await route.fulfill({ response, headers });
     },
   );
@@ -107,10 +138,12 @@ test('without isolation it proves with the standard module, as every release doe
 });
 
 test('a phone with 8 GB signs in, without memory64, and is told what to expect', async ({ page, context }) => {
+  chromiumOnly();
   const made = await world(context);
   await phone(context);
   await context.addInitScript(() => {
-    WebAssembly.validate = () => false;
+    const validate = WebAssembly.validate.bind(WebAssembly);
+    WebAssembly.validate = (module) => (module as Uint8Array).at(-2) !== 4 && validate(module);
   });
   await page.goto('/');
   await expect(page.getByText('for about two to three minutes: close other tabs and apps first')).toBeVisible();
@@ -125,6 +158,7 @@ test('while a phone proves, the page asks to keep the screen on, and cancelling 
   page,
   context,
 }) => {
+  chromiumOnly();
   await world(context);
   await phone(context);
   await controller(context, PROVING);
@@ -139,6 +173,7 @@ test('while a phone proves, the page asks to keep the screen on, and cancelling 
 });
 
 test('a phone in Spanish reads all of it in Spanish', async ({ page, context }) => {
+  chromiumOnly();
   await world(context);
   await phone(context);
   await context.addInitScript(() => {
@@ -153,6 +188,7 @@ test('a phone in Spanish reads all of it in Spanish', async ({ page, context }) 
 });
 
 test('a phone with less memory is offered no Google sign-in', async ({ page, context }) => {
+  chromiumOnly();
   const made = await world(context);
   await phone(context, 4);
   await page.goto('/');
@@ -245,7 +281,8 @@ test('a copy of the tab that proves says that the sign-in runs elsewhere, not th
 // its threads, says that it begins to prove, and fails: seconds, not minutes.
 test("the threaded module starts its Workers under the keychain's own headers", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto('/');
+  await page.goto('/callback'); // The one page that is isolated in every browser.
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
   const seen = await page.evaluate(
     ({ path, expectedWasm }) =>
       new Promise<string[]>((resolve) => {

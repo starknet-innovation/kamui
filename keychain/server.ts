@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -219,7 +219,7 @@ const security: Record<string, string> = {
   ...(hsts ? { 'strict-transport-security': hsts } : {}),
   ...isolationHeaders(prover),
 };
-const respond = (body: string, type: string) => new Response(body, { headers: { 'content-type': type, ...security } });
+const respond = (body: string, type: string, more: Record<string, string> = {}) => new Response(body, { headers: { 'content-type': type, ...security, ...more } });
 /** Every answer carries the security headers, an unknown path included: a 404 is a page of this origin too. */
 const notFound = () => new Response('not found', { status: 404, headers: security });
 
@@ -284,7 +284,7 @@ Bun.serve({
       } catch { return new Response('{"error":"API_UNAVAILABLE"}', { status: 502, headers: { ...security, 'content-type': 'application/json' } }); }
     }
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
-      return respond(page, 'text/html; charset=utf-8');
+      return respond(page, 'text/html; charset=utf-8', callbackHeaders(prover, url.pathname, request.headers));
     }
     return notFound();
   },

@@ -232,6 +232,14 @@ jobs:
         # Two workers: with four, these browsers overload the runner and steps time out.
         run: bun run test --project="$BROWSER" --fully-parallel --workers=2 --shard="${SHARD}/4"
 
+      # On its own server, with the release that isolates the page that proves, and its real threads.
+      - name: Browser tests for the prover with threads
+        if: matrix.shard == 1
+        env:
+          BROWSER: ${{ matrix.browser }}
+          KEYCHAIN_PROVER: v2.2.0
+        run: bun run test --project="$BROWSER" --workers=2 threads.spec.ts popup.spec.ts
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

@@ -3,7 +3,7 @@
 Kamui is built for the web first. This page sets out how native apps (iOS, Android, React Native, Capacitor, game engines) will connect, and **what is missing today**. None of these flows is supported yet.
 
 ::: danger Not supported yet
-The blocker is sign-in on phones: a user's first sign-in on a device makes a zero-knowledge proof in the browser, and that prover needs a recent **desktop Chromium** with memory64 and several GB of memory. Mobile browsers are not offered it today (one Android phone made the proof in a measurement run, with almost no memory to spare), and there is no server fallback. A user who has never signed in on that phone cannot complete the flow, unless they added a passkey on a computer and their password manager syncs it to the phone: "Use a passkey" then signs them in without a proof. That has not been tested on a real phone, nor inside `ASWebAuthenticationSession` or a Custom Tab, and a new user still cannot create an account on a phone.
+The blocker is sign-in on phones: a user's first sign-in on a device makes a zero-knowledge proof in the browser, and that prover needs a recent browser **on a computer** with memory64 and several GB of memory. Mobile browsers are not offered it today (one Android phone made the proof in a measurement run, with almost no memory to spare), and there is no server fallback. A user who has never signed in on that phone cannot complete the flow, unless they added a passkey on a computer and their password manager syncs it to the phone: "Use a passkey" then signs them in without a proof. That has not been tested on a real phone, nor inside `ASWebAuthenticationSession` or a Custom Tab, and a new user still cannot create an account on a phone.
 :::
 
 ## Connection flows
