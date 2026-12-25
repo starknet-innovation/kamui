@@ -14,7 +14,14 @@ const body = { account, newPubkey, signature };
 const NOW = 1_800_000_000;
 const one = { max_amount: 1n, max_price_per_unit: 1n };
 
-type State = { newPubkey: string; early?: true; isLogin?: string; live?: string; missingView?: true; classHash?: string };
+type State = {
+  newPubkey: string;
+  early?: true;
+  isLogin?: string;
+  live?: string;
+  missingView?: true;
+  classHash?: string;
+};
 
 /** An account on which the login of `state.newPubkey` waits, and a relayer that counts what it does. */
 function context(state: State) {
@@ -40,11 +47,16 @@ function context(state: State) {
       getChainId: async () => fixture.chainId,
       getClassHashAt: async () => state.classHash ?? '0x456',
       async callContract({ entrypoint }: { entrypoint: string }) {
-        if (state.missingView) throw new RpcError({ code: 21, message: 'Entry point not found' } as any, 'starknet_call', {});
+        if (state.missingView)
+          throw new RpcError({ code: 21, message: 'Entry point not found' } as any, 'starknet_call', {});
         return views[entrypoint]!();
       },
       async getTransactionReceipt() {
-        throw new RpcError({ code: 29, message: 'Transaction hash not found' } as any, 'starknet_getTransactionReceipt', {});
+        throw new RpcError(
+          { code: 29, message: 'Transaction hash not found' } as any,
+          'starknet_getTransactionReceipt',
+          {},
+        );
       },
       getBlock: async () => ({ timestamp: NOW }),
       async invokeSignedTx(tx: any) {
@@ -54,8 +66,14 @@ function context(state: State) {
       },
     },
     relayer: {
-      estimateInvokeFee: async () => ({ overall_fee: 3n, resourceBounds: { l1_gas: one, l2_gas: one, l1_data_gas: one } }),
-      getSignedTransaction: async () => ({ ...fixture.transaction, nonce: '0x' + (0x1000 + signatures++).toString(16) }),
+      estimateInvokeFee: async () => ({
+        overall_fee: 3n,
+        resourceBounds: { l1_gas: one, l2_gas: one, l1_data_gas: one },
+      }),
+      getSignedTransaction: async () => ({
+        ...fixture.transaction,
+        nonce: '0x' + (0x1000 + signatures++).toString(16),
+      }),
     },
     funding: {
       lastGuardianRelayAttempt: async (base: string) => attempts.get(base)?.at(-1) ?? null,
@@ -125,7 +143,11 @@ test('malformed requests stop before any read', async () => {
 test('a refusal by the account names no guardian', async () => {
   const { ctx, debits } = context({ newPubkey });
   ctx.relayer.estimateInvokeFee = async () => {
-    throw new RpcError({ code: 41, message: 'Transaction execution error', data: { transaction_index: 0, execution_error: 'x' } } as any, 'starknet_estimateFee', {});
+    throw new RpcError(
+      { code: 41, message: 'Transaction execution error', data: { transaction_index: 0, execution_error: 'x' } } as any,
+      'starknet_estimateFee',
+      {},
+    );
   };
   await expect(sponsorFinishLogin(body, ctx)).rejects.toThrow('LOGIN_REFUSED');
   expect(debits).toHaveLength(0);

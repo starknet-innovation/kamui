@@ -46,7 +46,12 @@ for (const [name, text] of [
 ] as const) {
   const payload = b64url(text);
   const message = Buffer.from(`${header}.${payload}`);
-  const hint = rsa2048Sha256CalldataBuilder(toBig(sign('RSA-SHA256', message, privateKey)), new Uint8Array(message), n, false);
+  const hint = rsa2048Sha256CalldataBuilder(
+    toBig(sign('RSA-SHA256', message, privateKey)),
+    new Uint8Array(message),
+    n,
+    false,
+  );
   const texts = CallData.compile([header, payload, KID].map((s) => byteArray.byteArrayFromString(s))) as string[];
   writeFileSync(new URL(`${name}.txt`, OUT), `${[...texts.map(BigInt), ...limbs, ...hint].map(String).join('\n')}\n`);
   console.log(name, 'payload bytes', text.length);

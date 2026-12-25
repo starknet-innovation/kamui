@@ -2,7 +2,7 @@
 // above the approval windows, the one click that cancels, and what is said afterwards. The rules
 // are in recovery-controller.ts, the read in sdk/src/pending-recovery.ts.
 import { hash } from 'starknet';
-import { cancelGuardianRecoveryCall, KamuiReader, sponsor } from '../../sdk/src';
+import { cancelGuardianRecoveryCall, KamuiReader, MAX_LOGIN_DELAY_SECONDS, sponsor } from '../../sdk/src';
 import {
   cancelOverrideRecoveryCall,
   readPendingRecoveries,
@@ -178,12 +178,19 @@ function signInName(record: AccountRecord): string {
 }
 
 /** Under the button of a recovery that waits after an earlier one was cancelled here. */
-const againSentence = (record: AccountRecord) => t.recoveryStartedAgain(signInName(record));
+const againSentence = (record: AccountRecord, words: Words) =>
+  words === 'login' ? t.loginNoticeAgain(signInName(record)) : t.recoveryStartedAgain(signInName(record));
+
+/** What the page calls it. A login that waits is kept and cancelled as an override recovery is. */
+type Words = RecoveryKind | 'login';
+const wordsFor = (kind: RecoveryKind, state: KnownRecoveries): Words =>
+  kind === 'override' && state.overrideIsLogin ? 'login' : kind;
 
 /** Read when drawing: the words follow the language. */
-const HEADINGS: Record<RecoveryKind, () => string> = {
+const HEADINGS: Record<Words, () => string> = {
   override: () => t.overrideRecoveryHeading,
   guardians: () => t.guardianRecoveryHeading,
+  login: () => t.loginNoticeHeading,
 };
 
 const EVENTS: Record<RecoveryKind, string> = {
@@ -195,8 +202,10 @@ const EVENT_PAGES = 40;
 
 /** The event that started a recovery: its transaction and its data. Null when the node does not have it. */
 async function startEvent(record: AccountRecord, { kind, phase }: LiveRecovery, block: KnownRecoveries['block']) {
-  // Starknet makes less than one block a second, so this is before the start.
-  const from = Math.max(0, block.number - (block.timestamp - phase.startedAt) - 100);
+  // Starknet makes less than one block a second, so this is before the start. A login does not say
+  // when it started: at most its longest waiting period before it is ready.
+  const startedAt = phase.startedAt ?? phase.readyAt - MAX_LOGIN_DELAY_SECONDS;
+  const from = Math.max(0, block.number - (block.timestamp - startedAt) - 100);
   let token: string | undefined;
   for (let page = 0; page < EVENT_PAGES; page++) {
     const answer = await provider.getEvents({
@@ -226,7 +235,7 @@ function details(record: AccountRecord, live: LiveRecovery, state: KnownRecoveri
       [],
       [
         [live.kind === 'override' ? t.rowNewKey : t.rowNewOwner, newKey],
-        [t.rowStarted, localTime(live.phase.startedAt)],
+        ...(live.phase.startedAt === null ? [] : [[t.rowStarted, localTime(live.phase.startedAt)]]),
         [t.rowGetsControl, localTime(live.phase.readyAt)],
         [t.transactionWord, transaction],
       ],
@@ -309,15 +318,19 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
 
   function liveBox(live: LiveRecovery, state: KnownRecoveries, cancelled: CancelledRecovery | null): HTMLElement {
     const { kind, phase } = live;
+    const words = wordsFor(kind, state);
     const cancelButton = button(
-      t.cancelRecovery,
+      words === 'login' ? t.cancelLogin : t.cancelRecovery,
       async (): Promise<false | void> => {
-        status(t.cancellingRecovery);
+        status(words === 'login' ? t.cancellingLogin : t.cancellingRecovery);
         const outcome = await cancel(kind, state);
         // The owners changed: what this page lists is out of date.
         if (!sameFelt(outcome.state.anchor, state.anchor)) return resume();
         status('');
-        draw({ state: outcome.state, cancelled: await loadCancelledRecovery(record) }, outcome.cancelled ? kind : null);
+        draw(
+          { state: outcome.state, cancelled: await loadCancelledRecovery(record) },
+          outcome.cancelled ? words : null,
+        );
         (container.querySelector<HTMLElement>('.done') ?? container.querySelector<HTMLElement>('.recovery'))?.focus();
         return false;
       },
@@ -325,7 +338,7 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
     );
     const left = timeLeft(phase.readyAt, state.block.timestamp);
     if (place === 'window') {
-      const node = box(HEADINGS[kind](), [
+      const node = box(HEADINGS[words](), [
         phase.state === 'ready' ? t.recoveryControlAnyMoment : t.recoveryControlIn(left),
       ]);
       node.append(cancelButton, seeDetails());
@@ -335,29 +348,34 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
       phase.state === 'ready'
         ? t.recoveryControlUntil(localTime(phase.endsAt))
         : t.recoveryControlUnless(left, localTime(phase.readyAt));
-    const started = localDayAndTime(phase.startedAt);
-    const sentences =
-      kind === 'override'
-        ? [`${t.overrideRecoveryStarted(started, signInName(record))} ${control}`, t.overrideRecoveryNotYou]
-        : [`${t.guardianRecoveryStarted(started)} ${control}`, t.guardianRecoveryNotAsked];
-    const node = box(HEADINGS[kind](), [...which, ...sentences]);
+    const node = box(HEADINGS[words](), [...which, ...sentences(words, phase.startedAt, control)]);
     node.append(cancelButton);
     if (kind === 'override' && cancelled?.override && wasCancelled(state, cancelled))
-      node.append(el('p', againSentence(record)));
+      node.append(el('p', againSentence(record, words)));
     node.append(details(record, live, state));
     return node;
   }
 
-  function cancelledBox(kind: RecoveryKind): HTMLElement {
+  function sentences(words: Words, startedAt: number | null, control: string): string[] {
+    if (words === 'login') return [`${t.loginNoticeStarted(signInName(record))} ${control}`, t.loginNoticeNotYou];
+    const started = localDayAndTime(startedAt!);
+    return words === 'override'
+      ? [`${t.overrideRecoveryStarted(started, signInName(record))} ${control}`, t.overrideRecoveryNotYou]
+      : [`${t.guardianRecoveryStarted(started)} ${control}`, t.guardianRecoveryNotAsked];
+  }
+
+  function cancelledBox(words: Words): HTMLElement {
     const node = el('div', '', 'done');
     node.setAttribute('role', 'status');
     const first = el('p');
-    first.append(el('strong', t.recoveryCancelled), ` ${t.newDeviceNotAdded}`);
+    first.append(el('strong', words === 'login' ? t.loginCancelled : t.recoveryCancelled), ` ${t.newDeviceNotAdded}`);
     node.append(first);
     const next =
-      kind === 'guardians'
+      words === 'guardians'
         ? [t.guardiansMayStartAnother]
-        : [t.recoveryMayStartAgain, t.recoveryNotStartedByYou(signInName(record))];
+        : words === 'login'
+          ? [t.loginMayStartAgain, t.loginNotStartedByYou(signInName(record))]
+          : [t.recoveryMayStartAgain, t.recoveryNotStartedByYou(signInName(record))];
     node.append(...next.map((sentence) => el('p', sentence)));
     return node;
   }
@@ -381,7 +399,7 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
     return node;
   }
 
-  function draw(next: RecoveryCheck, justCancelled: RecoveryKind | null = null) {
+  function draw(next: RecoveryCheck, justCancelled: Words | null = null) {
     const { state, cancelled } = next;
     const nodes: HTMLElement[] = [];
     if (state.state === 'unknown') nodes.push(unknownBox());

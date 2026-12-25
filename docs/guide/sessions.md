@@ -186,7 +186,7 @@ A session stops working when:
 
 - it reaches `validUntil`;
 - the user revokes it, or revokes all sessions, from the keychain's account page;
-- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop.
+- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop. On [version 2 of the account class](/guide/owners#version-2-of-the-class-two-choices-for-the-user), an owner that adds a passkey or a wallet can keep the sessions.
 
 Check before you rely on a stored session, and offer to reconnect when it is gone:
 

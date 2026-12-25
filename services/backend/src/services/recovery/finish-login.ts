@@ -27,18 +27,25 @@ const hex = (value: string) => '0x' + BigInt(value).toString(16);
 export function parseFinishLogin(body: FinishLoginRequest): { account: string; newPubkey: string; call: Call } {
   const { account, newPubkey, signature } = body;
   if (!felt(account) || BigInt(account) >= CONTRACT_BOUND) throw new HttpError(400, 'BAD_ACCOUNT');
-  if (!felt(newPubkey) || !Array.isArray(signature) || signature.length !== 2 || !signature.every(felt)) throw new HttpError(400, 'LOGIN_BAD_REQUEST');
+  if (!felt(newPubkey) || !Array.isArray(signature) || signature.length !== 2 || !signature.every(felt))
+    throw new HttpError(400, 'LOGIN_BAD_REQUEST');
   const calldata = [hex(newPubkey), '0x2', ...signature.map(hex)];
   return { account, newPubkey, call: { contractAddress: account, entrypoint: 'finalize_override_recovery', calldata } };
 }
 
 /** `count` felts from a view, or LOGIN_STATE_UNREADABLE. A class without the view has no login that waits. */
-async function view(ctx: GuardianRecoveryContext, account: string, entrypoint: string, count: number): Promise<bigint[]> {
+async function view(
+  ctx: GuardianRecoveryContext,
+  account: string,
+  entrypoint: string,
+  count: number,
+): Promise<bigint[]> {
   let answer: string[];
   try {
     answer = await ctx.provider.callContract({ contractAddress: account, entrypoint, calldata: [] });
   } catch (error) {
-    if (error instanceof RpcError && error.isType('ENTRYPOINT_NOT_FOUND')) throw new HttpError(409, 'LOGIN_NOT_WAITING');
+    if (error instanceof RpcError && error.isType('ENTRYPOINT_NOT_FOUND'))
+      throw new HttpError(409, 'LOGIN_NOT_WAITING');
     throw error;
   }
   if (answer.length !== count || !answer.every((value) => HEX.test(value))) throw LOGIN_CODES.unreadable();
@@ -54,14 +61,26 @@ async function loginBase(ctx: GuardianRecoveryContext, account: string, newPubke
   if (isLogin !== 1n || live !== 1n || commitment !== BigInt(expected)) throw new HttpError(409, 'LOGIN_NOT_WAITING');
   const now = ctx.now?.() ?? Math.floor(Date.now() / 1000);
   if (BigInt(now) < readyAt!) throw new HttpError(409, 'LOGIN_NOT_READY');
-  return hash.computePoseidonHashOnElements([shortStringFelt('kamui.login.v1'), ctx.chainId, account, '0x' + commitment.toString(16), '0x' + readyAt!.toString(16)]);
+  return hash.computePoseidonHashOnElements([
+    shortStringFelt('kamui.login.v1'),
+    ctx.chainId,
+    account,
+    '0x' + commitment.toString(16),
+    '0x' + readyAt!.toString(16),
+  ]);
 }
 
 /** Fixed-label telemetry only; no key or account is logged. */
-export async function sponsorFinishLogin(body: FinishLoginRequest, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
+export async function sponsorFinishLogin(
+  body: FinishLoginRequest,
+  ctx: GuardianRecoveryContext,
+): Promise<SponsorResult> {
   try {
     const { account, newPubkey, call } = parseFinishLogin(body);
-    const result = await payRecoveryStep({ account, call, expiresAt: null, codes: LOGIN_CODES, base: () => loginBase(ctx, account, newPubkey) }, ctx);
+    const result = await payRecoveryStep(
+      { account, call, expiresAt: null, codes: LOGIN_CODES, base: () => loginBase(ctx, account, newPubkey) },
+      ctx,
+    );
     metrics.relayerTransactions.inc({ kind: 'recovery' });
     return result;
   } catch (error) {

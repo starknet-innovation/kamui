@@ -89,9 +89,24 @@ A new owner accepts first: `signNewOwnerWith(signer, account, anchor)` signs `po
 
 `removeOwnerOfKindCall(account, kind, pubkey)` removes an owner by the key the account lists it under (`ownerKey`: the key itself for a device key, `poseidon(kind, ...pubkey)` otherwise). The last owner can never be removed. Both calls revoke every session.
 
+## Version 2 of the class: two choices for the user
+
+::: warning Not available yet
+Version 2 of the account class runs on no network yet. The keychain shows both choices only for an account that runs it, and both are off until the user makes them. `accountClassVersion(provider, account)` tells which version an account runs.
+:::
+
+**Keeping the sessions when a key is added.** An owner who adds a passkey or a wallet can keep the sessions, so a player who adds a passkey is not cut off from the game. The call is `addOwnerKeepSessionsCall`, with the arguments of `addOwnerOfKindCall`. Only an owner that signs the addition has this choice. A sign-in on a new device, a recovery and a removal always end every session.
+
+**A waiting period for new devices.** By default a Google or Apple sign-in on a new device adds that device at once. An owner can make it wait, from 1 to 7 days (`setLoginDelayCall`). Meanwhile the account page of every signed-in device shows the sign-in, and any owner can cancel it. Once the period is over, the new device finishes with one press, within 7 days.
+
+- Turning the period on, off, up or down takes 48 hours, or the period in force if that is longer, so a stolen sign-in cannot switch it off. Any change of owners before then drops the request.
+- A user who lost every device waits too: they sign in on a new device, come back after the period in the same browser, and finish.
+- It has a cost. Somebody who holds one of the owner keys can cancel each sign-in, and so keep the user out, with less effort than without a waiting period.
+- Nothing is sent to the user when a sign-in waits. They see it when they open the keychain, or above the next request of a site.
+
 ## What this means for your app
 
 - **Sessions are unchanged.** A session signs `[session_pubkey, r, s, valid_until]` whatever kinds of owners approved it.
 - **Owner-signed messages may be envelopes.** `finishSignMessage` and `signMessageWithPopup` return `[r, s]` from a device key or a 5 to 128 felt envelope from a passkey or a wallet. Verify with `verifyMessageSignature`, which asks the account, and store the array as it came.
 - **Show owners by kind.** `KamuiReader.ownersDetailed()` returns `{ slot, kind, pubkey }` for each owner and `ownerKindName(kind)` the word for it; `owners()` still returns the keys the account lists, oldest first.
-- **A change of owners ends every session**, including a passkey added or removed on another device. `watchSession` reports it as `owners-changed`.
+- **A change of owners ends every session**, including a passkey added or removed on another device. On version 2 of the class, the user can keep the sessions when they add a key. `watchSession` reports it as `owners-changed`.

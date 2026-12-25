@@ -140,6 +140,13 @@ const CODES: Record<string, () => string> = {
   GUARDIAN_RELAY_PENDING: () => t.guardianRelayPending,
   GUARDIAN_STATE_UNREADABLE: () => `${t.guardianStateUnreadable} ${TRY_LATER()}`,
   GUARDIAN_BAD_REQUEST: CANNOT_READ,
+  // A sign-in that waited, finished by Kamui.
+  LOGIN_NOT_WAITING: () => t.loginNotWaiting,
+  LOGIN_NOT_READY: () => t.loginNotReady,
+  LOGIN_REFUSED: () => t.loginRefused,
+  LOGIN_RELAY_PENDING: () => t.loginRelayPending,
+  LOGIN_STATE_UNREADABLE: () => `${t.guardianStateUnreadable} ${TRY_LATER()}`,
+  LOGIN_BAD_REQUEST: CANNOT_READ,
 };
 
 /** What the account says when it refuses, as the backend quotes it (`REVERTED: <reason>`) or as a node's revert reason. */

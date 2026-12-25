@@ -7,6 +7,7 @@ import {
   revokeSessionCall,
   revokeAllSessionsCall,
   type KamuiReader,
+  type LoginDelay,
   type OwnerRecord,
 } from '../../sdk/src';
 import { sameFelt } from '../../sdk/src/utils';
@@ -21,11 +22,11 @@ import { t } from './i18n';
 type EthereumSupport = 'supported' | 'unavailable' | 'lookup-failed';
 
 export async function readAccount(
-  reader: Pick<KamuiReader, 'ownersDetailed' | 'ownersAnchor' | 'verifierClass'>,
+  reader: Pick<KamuiReader, 'ownersDetailed' | 'ownersAnchor' | 'verifierClass' | 'loginDelay'>,
   hasEthereum: boolean,
 ) {
   // A failed lookup on an older account must leave the rest of the page usable.
-  const [owners, anchor, ethereumSupport] = await Promise.all([
+  const [owners, anchor, ethereumSupport, loginDelay] = await Promise.all([
     reader.ownersDetailed(),
     reader.ownersAnchor(),
     hasEthereum
@@ -34,8 +35,11 @@ export async function readAccount(
           .then((classHash): EthereumSupport => (BigInt(classHash) === 0n ? 'unavailable' : 'supported'))
           .catch((): EthereumSupport => 'lookup-failed')
       : undefined,
+    // Null on a class before version 2, which has neither the waiting period nor the choice to keep
+    // the sessions. A read that failed hides both, and the rest of the page stays usable.
+    reader.loginDelay().catch((): LoginDelay | null => null),
   ]);
-  return { owners, anchor, ethereumSupport };
+  return { owners, anchor, ethereumSupport, loginDelay };
 }
 
 /**

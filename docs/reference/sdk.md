@@ -371,6 +371,18 @@ The new owner's acceptance for `add_owner_of_kind`: the bare payload over `newOw
 
 Add an owner of any kind, or remove one by its `ownerKey`. Both must be sent by the account itself, signed by an existing owner; both revoke every session. The last owner cannot be removed.
 
+### `addOwnerKeepSessionsCall(account, kind, pubkey, acceptance): Call`
+
+`addOwnerOfKindCall` that leaves the sessions as they are. Version 2 of the account class only, which is on no network yet.
+
+### `KamuiReader.loginDelay()`, `setLoginDelayCall(account, seconds): Call`
+
+The waiting period before a sign-in on a new device adds it: `{ delay, next, pendingIsLogin }` in seconds, or null on a class before version 2. `next` is a change that was asked for, `{ delay, at }`, or null. `setLoginDelayCall` asks for a period: 0 for none, or 86,400 to 604,800. It must be signed by an owner, and takes effect after `loginDelayNotice(current)` seconds.
+
+### `waitingLogin(reader, publicKey): Promise<{ readyAt, endsAt } | null>`, `finishLoginCall(account, newPublicKey, signature): Call`
+
+On such an account `completeLogin` returns the status `'waiting'` with these times. Keep the device key. Between `readyAt` and `endsAt` anyone can send `finishLoginCall`, with `signNewOwner(account, anchor, privateKey)` over the current owners anchor; `POST /recovery/login` sends it and Kamui pays.
+
 ### `ownerOutsideExecutionWith({ chainId, account, calls, signer, slot, window, nonce? }): Promise<Call>`
 
 A sponsored call signed by an owner of any kind, as the envelope. Any unused nonce works; `window` is `{ caller?, executeAfter?, executeBefore }`.

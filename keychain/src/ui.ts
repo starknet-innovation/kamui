@@ -192,7 +192,10 @@ export function button(label: string, onClick: () => void | false | Promise<void
  * often suppress native dialogs and answer "cancel" without showing anything, which made these
  * buttons do nothing there. Shown under the button that asked; resolves when one is chosen.
  */
-export function ask(question: string, yes: string): Promise<boolean> {
+export const ask = async (question: string, yes: string): Promise<boolean> => (await choose(question, [[yes, true]])) ?? false;
+
+/** `ask` with more than one way to say yes, the first the default. Null when the user cancels. */
+export function choose<T>(question: string, ways: readonly [label: string, value: T][]): Promise<T | null> {
   const asker = document.activeElement instanceof HTMLButtonElement && view.contains(document.activeElement) ? document.activeElement : null;
   const box = el('div', '', 'confirm');
   box.setAttribute('role', 'alertdialog');
@@ -200,14 +203,14 @@ export function ask(question: string, yes: string): Promise<boolean> {
   const text = el('p', question);
   text.id = 'confirm-question';
   box.setAttribute('aria-describedby', text.id);
-  const accept = el('button', yes, 'primary');
+  const accepts = ways.map(([label], index) => el('button', label, index ? '' : 'primary'));
   const cancel = el('button', t.cancel);
-  box.append(text, accept, cancel);
+  box.append(text, ...accepts, cancel);
   if (asker) asker.after(box);
   else view.append(box);
   cancel.focus();
   return new Promise((resolve) => {
-    const answer = (value: boolean) => {
+    const answer = (value: T | null) => {
       box.remove();
       resolve(value);
       // Focus goes back to the button that asked, once the page has enabled it again (a declined
@@ -216,8 +219,8 @@ export function ask(question: string, yes: string): Promise<boolean> {
         if (asker?.isConnected && !asker.disabled) asker.focus();
       }, 0);
     };
-    accept.onclick = () => answer(true);
-    cancel.onclick = () => answer(false);
+    accepts.forEach((accept, index) => (accept.onclick = () => answer(ways[index]![1])));
+    cancel.onclick = () => answer(null);
   });
 }
 

@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { ACCOUNT_CLASS_MAGIC, CLASS_LIST_ADDRESSES, GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { ACCOUNT_CLASS_MAGIC, CLASS_LIST_ADDRESSES, GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, newOwnerMessageHash, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 import { identity } from '../../sdk/src/address';
 import { PENDING_RECOVERY_CLASSES } from '../../sdk/src/pending-recovery';
 
@@ -187,6 +187,12 @@ export type World = {
   /** A recovery started by a sign-in in another app, as the account stores it; the legacy account has its own. */
   pendingOverride?: FakeOverride;
   legacyPendingOverride?: FakeOverride;
+  /** The waiting period for sign-ins, in seconds, and the change asked for. Unset: the class has none, as before version 2. */
+  loginDelay?: { delay: number; next?: { delay: number; at: number } };
+  /** The node answers no call to the account. */
+  unreadableAccount?: boolean;
+  /** Every request to /api/recovery/login. */
+  finishLoginRequests: any[];
   /** What the JWK registries answer for `revocation_count`. */
   revocationCount: number;
   /** The node cannot read a pending recovery, or answers it this late. */
@@ -227,8 +233,8 @@ export type FakeCollection = {
   ignoresTransfers?: boolean;
 };
 
-/** `count` is the registry's revocation count when it started. */
-export type FakeOverride = { readyAt: number; newKey: string; count: number };
+/** `count` is the registry's revocation count when it started. `isLogin`: a sign-in that waits, on version 2 of the class. */
+export type FakeOverride = { readyAt: number; newKey: string; count: number; isLogin?: boolean };
 
 /** Lands the initiation `initiationHeld` kept back, as the account would if it is still valid then. */
 export function landHeldInitiation(world: World): void {
@@ -248,7 +254,7 @@ function startRecovery(world: World, body: any): void {
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), upgradeEvents: [], transactions: new Map(), upgradeExecutions: [], proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
+  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), upgradeEvents: [], transactions: new Map(), upgradeExecutions: [], proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], finishLoginRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
 }
 
 /** The world as it is now, for `behind`. */
@@ -280,7 +286,7 @@ let openReceipt: unknown[] | undefined;
  * A change of the owners, with the contract's own anchor (`_changed` in owners.cairo): in the block
  * of the transaction being applied, or in a block of its own.
  */
-export function ownersChanged(world: World, change: { what: 'added' | 'removed'; key: string } = { what: 'removed', key: '0xdead' }) {
+export function ownersChanged(world: World, change: { what: 'added' | 'removed'; key: string } = { what: 'removed', key: '0xdead' }, keepSessions = false) {
   if (!world.blockOpen) nextBlock(world);
   world.generation += 1;
   world.anchor = BigInt(hash.computePoseidonHashOnElements([shortStringFelt('kamui.owners'), hex(world.anchor), shortStringFelt(change.what), change.key, hex(world.generation)]));
@@ -288,8 +294,17 @@ export function ownersChanged(world: World, change: { what: 'added' | 'removed';
   // A pending recovery was made for the owners before (`after_owners_changed` in account.cairo).
   world.pendingOverride = undefined;
   if (world.pendingRecovery) world.pendingRecovery.active = false;
+  if (world.loginDelay) world.loginDelay.next = undefined;
+  if (keepSessions) return;
   world.epoch += 1;
   world.sessions.clear();
+}
+
+/** Version 2 of the account class on Sepolia (contracts/account-classes-v2.txt); playwright.config.ts serves it. */
+export const CLASS_V2 = '0x4be940c43237f2bc4a963378e4fbafaf9cdbee13bf7202a6f9e87729f0ef5ba';
+/** The account runs version 2 of the class, with this waiting period. */
+export function runVersion2(world: World, delay = 0) {
+  Object.assign(world, { reportedClass: CLASS_V2, classVersion: 2, loginDelay: { delay } });
 }
 
 const fixtureRsa = generateKeyPairSync('rsa', {modulusLength:2048});
@@ -528,6 +543,15 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: str
     return r && r.active && !same(contract, LEGACY_ACCOUNT) ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
   }],
   ['get_pending_op', pendingOp],
+  ['get_login_delay', (world, _calldata, contract) => {
+    if (!world.loginDelay || same(contract, LEGACY_ACCOUNT)) throw { code: 21, message: 'Requested entry point does not exist in the contract' };
+    const { delay, next } = world.loginDelay;
+    return [hex(delay), hex(next?.delay ?? 0), hex(next?.at ?? 0), world.pendingOverride?.isLogin ? '0x1' : '0x0'];
+  }],
+  ['get_pending_override_recovery', (world) => {
+    const pending = world.pendingOverride;
+    return pending ? [hex(pending.readyAt), hash.computePoseidonHashOnElements([pending.newKey, hex(world.anchor)]), '0x1'] : ['0x0', '0x0', '0x0'];
+  }],
   ['account_class_version', (world) => {
     if (world.classVersion === undefined) throw { code: 21, message: 'Requested entry point does not exist in the contract' };
     return [ACCOUNT_CLASS_MAGIC, hex(world.classVersion)];
@@ -549,6 +573,7 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: str
 
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (!isAccount(contract)) return otherContractCall(world, contract, entry, calldata);
+  if (world.unreadableAccount) throw new Error('fake chain: the node did not answer');
   const handler = ACCOUNT_ENTRIES.find(([name]) => selector(name) === entry)?.[1];
   if (!handler) throw new Error(`unexpected entry point ${hex(entry)}`);
   return handler(world, calldata, contract);
@@ -557,13 +582,16 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
 /** The storage of a recovery started by a sign-in in another app; undefined for any other key. */
 function overrideStorage(world: World, contract: string, key: bigint): string | undefined {
   const override = same(contract, LEGACY_ACCOUNT) ? world.legacyPendingOverride : world.pendingOverride;
-  if (key === hash.starknetKeccak('pending_recovery')) {
+  // The fields have a prefix from the next class on.
+  const is = (name: string) => key === hash.starknetKeccak(name) || key === hash.starknetKeccak(`Social_${name}`);
+  if (is('pending_recovery')) {
     if (world.recoveryUnreadable) throw new Error('fake chain: the recovery cannot be read');
     return override ? hash.computePoseidonHashOnElements([override.newKey, hex(anchorOf(world, contract))]) : '0x0';
   }
-  if (key === hash.starknetKeccak('pending_ready_at')) return hex(override?.readyAt ?? 0);
+  if (is('pending_is_login')) return override?.isLogin ? '0x1' : '0x0';
+  if (is('pending_ready_at')) return hex(override?.readyAt ?? 0);
   // The account keeps the count of the last recovery after it is cancelled.
-  if (key === hash.starknetKeccak('pending_revocation_count')) return hex(override?.count ?? 0);
+  if (is('pending_revocation_count')) return hex(override?.count ?? 0);
   return undefined;
 }
 
@@ -802,18 +830,25 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     world.pendingRecovery.active = false;
     world.recoveryNonce += 1;
   }],
-  ['add_owner_of_kind', (world, data) => {
-    // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
-    // the acceptance hash; the fake records the owner and checks the shape, as the account would
-    // have checked the signature.
-    const length = Number(BigInt(data[1]!));
-    const pubkey = data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
-    const acceptance = data.slice(3 + length);
-    if (Number(BigInt(data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
-    world.kindOwners.push({ kind: hex(BigInt(data[0]!)), pubkey });
-    ownersChanged(world, { what: 'added', key: ownerKey(hex(BigInt(data[0]!)), pubkey) });
+  ['set_login_delay', (world, data) => {
+    const [state, asked] = [world.loginDelay!, Number(BigInt(data[0]!))];
+    state.next = asked === state.delay ? undefined : { delay: asked, at: Math.floor(Date.now() / 1000) + Math.max(172_800, state.delay) };
   }],
+  ['add_owner_of_kind', (world, data) => addOwner(world, data, false)],
+  ['add_owner_keep_sessions', (world, data) => addOwner(world, data, true)],
 ];
+
+function addOwner(world: World, data: string[], keepSessions: boolean) {
+  // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
+  // the acceptance hash; the fake records the owner and checks the shape, as the account would
+  // have checked the signature.
+  const length = Number(BigInt(data[1]!));
+  const pubkey = data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
+  const acceptance = data.slice(3 + length);
+  if (Number(BigInt(data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
+  world.kindOwners.push({ kind: hex(BigInt(data[0]!)), pubkey });
+  ownersChanged(world, { what: 'added', key: ownerKey(hex(BigInt(data[0]!)), pubkey) }, keepSessions);
+}
 
 /** Runs the calls of an outside execution from `from` (the account that signed it) on the fake chain. */
 function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>, from?: string) {
@@ -998,6 +1033,8 @@ export async function installFakes(context: BrowserContext, world: World) {
       if (!owners.some((owner) => same(owner, request.newPubkey))) owners.push(request.newPubkey);
       world.legacyDeployed = true;
       world.legacyAnchor += 1n;
+    } else if (world.loginDelay?.delay && world.deployed && !owners.some((owner) => same(owner, request.newPubkey))) {
+      world.pendingOverride = { readyAt: Math.floor(Date.now() / 1000) + world.loginDelay.delay, newKey: request.newPubkey, count: world.revocationCount, isLogin: true };
     } else if (!owners.some((owner) => same(owner, request.newPubkey))) {
       world.deployed = true;
       // A full set: the account replaces the owner `get_owners` lists first (`_add` in owners.cairo).
@@ -1081,6 +1118,19 @@ export async function installFakes(context: BrowserContext, world: World) {
     if (body.action === 'clear') return clearGuardianRecovery(world, route, now);
     if (body.action === 'finalize') return finalizeGuardianRecovery(world, route, body, now);
     return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
+  });
+
+  // Anyone may finish a sign-in whose time is up; the new key's signature is over the owners anchor.
+  await context.route(`${KEYCHAIN}/api/recovery/login`, async (route) => {
+    const body = route.request().postDataJSON();
+    world.finishLoginRequests.push(body);
+    const pending = world.pendingOverride;
+    if (!pending?.isLogin || !same(pending.newKey, body.newPubkey)) return json(route, { error: 'LOGIN_NOT_WAITING' }, 409);
+    if (pending.readyAt > Math.floor(Date.now() / 1000)) return json(route, { error: 'LOGIN_NOT_READY' }, 409);
+    if (!signedBy(newOwnerMessageHash(body.account, hex(world.anchor)), body.signature[0], body.signature[1], body.newPubkey)) return json(route, { error: 'LOGIN_REFUSED' }, 400);
+    world.owners.push(body.newPubkey);
+    inOneBlock(world, '0xfff', () => ownersChanged(world, { what: 'added', key: body.newPubkey }));
+    return json(route, { transaction_hash: '0xfff' });
   });
 
   const registry = (path: string, action: RegistryAction, handle: (body: any) => unknown, subjectOf: (body: any) => string | undefined) =>

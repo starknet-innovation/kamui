@@ -1132,4 +1132,75 @@ export const en: Strings = {
   nftSent: (name: string, id: string) => `Sent ${name} ${id}.`,
   nftSentSome: (amount: string, name: string, id: string) => `Sent ${amount} of ${name} ${id}.`,
   nftChange: 'Change',
+
+  // login-waiting.ts, login.ts: a sign-in that waits, because the owners chose a waiting period
+  loginWaitingHeading: 'This device is waiting to join your account',
+  loginWaitingUntil: (when: string) =>
+    `This account makes a new device wait before it joins. This device can join ${when}.`,
+  loginWaitingReady: (until: string) =>
+    `The waiting period is over. Finish adding this device before ${until}, or you have to sign in and wait again.`,
+  loginWaitingKeep:
+    'You can close this page. Come back in this same browser and do not clear its data: it keeps the key made for this sign-in. Any device that is still signed in can cancel it.',
+  finishSignIn: 'Finish signing in',
+  finishingSignIn: 'Adding this device to your account…',
+  signInAnotherWay: 'Sign in another way',
+  loginWaitEnded:
+    'The sign-in that was waiting on this device ended before it finished: a device that is signed in cancelled it, the owners of the account changed, or its time ran out. This device was not added. Sign in again to start a new wait.',
+  loginWaitsHere: (when: string) =>
+    `That account makes a new device wait before it joins. Sign in to it again from here to finish. The wait ends ${when}.`,
+  loginSentNotListed: 'The request was sent but the account does not list this device yet. Check again in a moment.',
+  loginNotWaiting:
+    'No sign-in from this device is waiting on your account any more, so nothing was sent. It was cancelled, it ran out of time, or it is already finished. Reload the page.',
+  loginNotReady: 'The waiting period of this sign-in is not over yet. Nothing was sent.',
+  loginRefused:
+    'Your account refused to add this device, so nothing was sent. The usual reason: its owners changed meanwhile. Reload the page.',
+  loginRelayPending: 'Kamui is still sending an earlier request for this sign-in. Wait a minute, then check again.',
+  // recovery-notice.ts: a sign-in that waits, shown to the devices that can cancel it
+  loginNoticeHeading: 'A new device is waiting to join this account',
+  loginNoticeStarted: (service: string) => `Somebody signed in with your ${service} account on a new device.`,
+  loginNoticeNotYou: 'If this is not you, cancel it now.',
+  loginNoticeAgain: (service: string) =>
+    `You cancelled one before. If you did not start this one either, somebody can use your ${service} account: change its password and sign out the devices you do not know.`,
+  cancelLogin: 'Cancel this sign-in',
+  cancellingLogin: 'Cancelling the sign-in…',
+  loginCancelled: 'Sign-in cancelled.',
+  loginMayStartAgain: 'A new one can be started at any time. It waits again, and you can cancel it here.',
+  loginNotStartedByYou: (service: string) =>
+    `If you did not start it, somebody can use your ${service} account: change its password and sign out the devices you do not know.`,
+  // login-delay.ts: the waiting period, on the account page
+  delayHeading: 'Waiting period for new devices',
+  delayNote: (services: string) =>
+    `A ${services} sign-in on a new device adds that device to your account at once. With a waiting period it waits first, your account page shows it, and any device that is signed in can cancel it. Passkeys you already added are not affected.`,
+  delayCost:
+    'If you lose every device and passkey, you wait this long too. Somebody who holds one of your keys can cancel your sign-in, and so keep you out. Kamui sends no message when a sign-in waits: open this page to see it.',
+  delayNow: (period: string) => `A new device waits ${period}.`,
+  delayNowNone: 'There is no waiting period: a new device joins at once.',
+  delayNext: (period: string, when: string) =>
+    `This changes to ${period} ${when}. Adding or removing an owner before then drops this change.`,
+  delayNextNone: (when: string) =>
+    `The waiting period is removed ${when}. Adding or removing an owner before then drops this change.`,
+  delayDrop: 'Drop this change',
+  delayDropped: 'The change of the waiting period was dropped.',
+  delayChoice: (period: string) => `Wait ${period}`,
+  delayChoiceNone: 'No waiting period',
+  delayQuestion: (period: string, notice: string) =>
+    `Make a new device wait ${period} before it joins your account? The change itself takes effect after ${notice}.`,
+  delayQuestionNone: (notice: string) =>
+    `Let a new device join your account at once? The change itself takes effect after ${notice}.`,
+  delayChanging: 'Changing the waiting period…',
+  delayRequested: (notice: string) => `The waiting period changes after ${notice}. Until then you can drop the change.`,
+  delayDroppedByOwners: 'It also drops the change of the waiting period you asked for.',
+  // home.ts: keeping the sessions when an owner is added
+  addPasskeyChoice:
+    'Add a passkey to your account? Your sites can stay connected. End their sessions if you think somebody else has used your account.',
+  addWalletChoice: (wallet: string) =>
+    `Add ${wallet} as an owner of your account? It will ask you to sign once. Your sites can stay connected. End their sessions if you think somebody else has used your account.`,
+  addEthereumChoice:
+    'Add your Ethereum wallet as an owner of your account? It will ask you to sign a message once. Your sites can stay connected. End their sessions if you think somebody else has used your account.',
+  addAndEndSessions: 'Add it and end every session',
+  addAndKeepSessions: 'Add it and keep the sessions',
+  passkeyLivesOnChoice:
+    'A passkey lives on this device, a security key, your phone or in your password manager, and signs you in on another device at once. When you add one, you choose whether the sessions on your account end.',
+  walletIsOwnerChoice:
+    'A wallet you add is an owner: it can approve sessions, sign for your account and remove other owners. When you add one, you choose whether the sessions on your account end.',
 };

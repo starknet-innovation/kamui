@@ -20,7 +20,14 @@ const G = base('https://accounts.google.com', '"app"'),
   // As Facebook writes it.
   F = base('https://www.facebook.com', '"app"').map(([k, v]): [string, string] => [k, v.replaceAll('/', '\\/')]);
 const write = (f: [string, string][]) => `{${f.map(([k, v]) => `"${k}":${v}`).join(',')}}`;
-const accepted = new Set<string>([write(G), write(D), write([...G].reverse()), write([...D].reverse()), write(F), write([...F].reverse())]);
+const accepted = new Set<string>([
+  write(G),
+  write(D),
+  write([...G].reverse()),
+  write([...D].reverse()),
+  write(F),
+  write([...F].reverse()),
+]);
 const cases = new Set<string>(accepted);
 const values = [
   '""',

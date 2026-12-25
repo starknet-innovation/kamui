@@ -24,11 +24,12 @@ import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, g
 import { loadSessions, registryFor } from './sessions';
 import { isUnmetered, uncoveredWarning } from './token-calls';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
+import { loginDelaySection } from './login-delay';
 import { movingSection } from './migration';
 import { nftSection } from './nfts';
 import { loadUpgrades, upgradeNodes } from './upgrades';
 import { checkRecovery, ownChange, ownersChangeShown, recoveryNotice, type RecoveryCheck } from './recovery-notice';
-import { addressCode, ask, button, copyable, el, noteDone, ownerKindWords, sameFelt, short, show, status, table, takeDone } from './ui';
+import { addressCode, ask, button, choose, copyable, el, noteDone, ownerKindWords, sameFelt, short, show, status, table, takeDone } from './ui';
 import { count, formatNumber, localTime } from './time';
 import { isolate, ltr, setText, textNodes } from './bidi';
 import { t } from './i18n';
@@ -115,6 +116,21 @@ async function sessionsSection(page: HomeAccount, resume: Resume): Promise<Node[
   return nodes;
 }
 
+/**
+ * Asks before an owner is added, and what happens to the sessions: 'end' or 'keep', or null when
+ * the user cancels. The choice needs version 2 of the class; before it, every addition ends them.
+ */
+async function askAddition({ loginDelay }: HomeAccount, words: { plain: string; choice: string; yes: string }): Promise<'end' | 'keep' | null> {
+  if (!loginDelay) return (await ask(words.plain, words.yes)) ? 'end' : null;
+  return choose(words.choice + dropsDelayChange(loginDelay), [
+    [t.addAndEndSessions, 'end'],
+    [t.addAndKeepSessions, 'keep'],
+  ]);
+}
+
+/** Said before a change of the owners, which also drops a change of the waiting period that has not taken effect. */
+const dropsDelayChange = (loginDelay: HomeAccount['loginDelay']) => (loginDelay?.next ? ` ${t.delayDroppedByOwners}` : '');
+
 /** The "Wallets" part of the account page: a Starknet or an Ethereum wallet as an owner. */
 async function walletsSection(page: HomeAccount, resume: Resume): Promise<Node[]> {
   const { signing, record, reader, owners, anchor, actions, ethereumSupport } = page;
@@ -126,15 +142,16 @@ async function walletsSection(page: HomeAccount, resume: Resume): Promise<Node[]
     nodes.push(el('p', t.noWalletExtension, 'note'));
     return nodes;
   }
-  nodes.push(el('p', t.walletIsOwner, 'note'));
+  nodes.push(el('p', page.loginDelay ? t.walletIsOwnerChoice : t.walletIsOwner, 'note'));
   if (!room) nodes.push(el('p', t.ownersFullWallet(formatNumber(MAX_OWNERS)), 'note'));
   for (const wallet of wallets) {
     if (!room) break;
     nodes.push(
       button(t.addStarknetWallet(isolate(wallet.name)), async () => {
-        if (!(await ask(t.addWalletQuestion(isolate(wallet.name)), t.yesAddIt))) return false;
+        const sessions = await askAddition(page, { plain: t.addWalletQuestion(isolate(wallet.name)), choice: t.addWalletChoice(isolate(wallet.name)), yes: t.yesAddIt });
+        if (!sessions) return false;
         status(t.walletAccepts(isolate(wallet.name)));
-        const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor, refuseIfGuardian);
+        const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor, refuseIfGuardian, sessions === 'keep');
         status(t.addingWallet);
         await actions.addWallet(signer, call, t.walletAdded(isolate(wallet.name)));
         await showHome(signing, record, resume);
@@ -148,9 +165,10 @@ async function walletsSection(page: HomeAccount, resume: Resume): Promise<Node[]
   } else if (ethereumSupport === 'supported' && ethereum && room) {
     nodes.push(
       button(t.addEthereumWallet, async () => {
-        if (!(await ask(t.addEthereumQuestion, t.yesAddIt))) return false;
+        const sessions = await askAddition(page, { plain: t.addEthereumQuestion, choice: t.addEthereumChoice, yes: t.yesAddIt });
+        if (!sessions) return false;
         status(t.ethereumAccepts);
-        const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor, refuseIfGuardian);
+        const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor, refuseIfGuardian, sessions === 'keep');
         status(t.addingWallet);
         await actions.addWallet(signer, call, t.ethereumAdded);
         await showHome(signing, record, resume);
@@ -428,6 +446,38 @@ async function previousAccountNotice(record: AccountRecord, resume: Resume): Pro
   };
 }
 
+/** The buttons that add a passkey, for a device and an account that can have another one. */
+function passkeyNodes(page: HomeAccount, resume: Resume): Node[] {
+  const { signing, record, owners } = page;
+  const device = signing.owner;
+  /** Asks, then adds a passkey. False when the user cancels. */
+  const addAnotherPasskey = async (): Promise<false | void> => {
+    const sessions = await askAddition(page, { plain: t.addPasskeyQuestion, choice: t.addPasskeyChoice, yes: t.yesAddPasskey });
+    if (!sessions) return false;
+    await addPasskey(page, status, { keepSessions: sessions === 'keep' });
+    await showHome(signing, record, resume);
+  };
+  const hasPasskey = owners.some((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
+  if (device.kind !== 'STARK' || hasPasskey) {
+    return [
+      el('p', page.loginDelay ? t.passkeyLivesOnChoice : t.passkeyLivesOn, 'note'),
+      Object.assign(button(t.addPasskey, addAnotherPasskey), { id: 'add-passkey' }),
+    ];
+  }
+  // A fresh account: the key this browser made at sign-in is its only kind of owner. Offer to
+  // make the passkey the owner instead, so nothing secret stays in browser storage.
+  return [
+    el('h2', t.protectWithPasskey),
+    el('p', t.deviceKeyInBrowser(returnWithoutKey()), 'note'),
+    Object.assign(button(t.replaceWithPasskey, async () => {
+      if (!(await ask(t.replaceQuestion + dropsDelayChange(page.loginDelay), t.yesUsePasskey))) return false;
+      await addPasskey(page, status, { retire: device.publicKey });
+      await resume(); // This device now signs as the passkey; main.ts reads the vault again.
+    }, true), { id: 'add-passkey' }),
+    button(t.addPasskeyKeepKey, addAnotherPasskey),
+  ];
+}
+
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume, checking: Promise<RecoveryCheck> = checkRecovery(record)) {
   // The page before this one stays visible while the account is read; the status line says so.
   status(t.readingAccount);
@@ -453,7 +503,6 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     (transaction) => ownChange(record, { transaction }),
   );
   const page: HomeAccount = { ...account, signing, record, reader, actions };
-  const register = (retire?: string) => addPasskey(page, status, retire);
   // Any WebAuthn browser can register a passkey: on this device, a security key, a phone or a
   // password manager, which a platform-authenticator check does not see.
   const canAddPasskey = webAuthnAvailable();
@@ -461,7 +510,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   /** The button that removes `owner` from the account, for the owners table and the note after a recovery. */
   const removeButton = (owner: OwnerRecord) => button(t.remove, async () => {
     const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? t.thisPasskey : sameFelt(owner.kind, OWNER_KINDS.STARK) ? t.thisDevicesKey : t.thisKind(ownerKindWords(owner.kind));
-    if (!(await ask(t.removeOwnerQuestion(what), t.yesRemoveIt))) return false;
+    if (!(await ask(t.removeOwnerQuestion(what) + dropsDelayChange(page.loginDelay), t.yesRemoveIt))) return false;
     status(t.removingOwner);
     await actions.removeOwner(ownerKey(owner.kind, owner.pubkey));
     await showHome(signing, record, resume);
@@ -518,39 +567,10 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     table(['', t.columnKey, ''], ownerRows),
     el('p', t.ownersNote, 'note'),
   ];
-  if (canAddPasskey && owners.length < MAX_OWNERS) {
-    const device = signing.owner;
-    const hasPasskey = owners.some((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
-    if (device.kind === 'STARK' && !hasPasskey) {
-      // A fresh account: the key this browser made at sign-in is its only kind of owner. Offer to
-      // make the passkey the owner instead, so nothing secret stays in browser storage.
-      nodes.push(
-        el('h2', t.protectWithPasskey),
-        el('p', t.deviceKeyInBrowser(returnWithoutKey()), 'note'),
-        Object.assign(button(t.replaceWithPasskey, async () => {
-          if (!(await ask(t.replaceQuestion, t.yesUsePasskey))) return false;
-          await register(device.publicKey);
-          await resume(); // This device now signs as the passkey; main.ts reads the vault again.
-        }, true), { id: 'add-passkey' }),
-        button(t.addPasskeyKeepKey, async () => {
-          if (!(await ask(t.addPasskeyQuestion, t.yesAddPasskey))) return false;
-          await register();
-          await showHome(signing, record, resume);
-        }),
-      );
-    } else {
-      nodes.push(
-        el('p', t.passkeyLivesOn, 'note'),
-        Object.assign(button(t.addPasskey, async () => {
-          if (!(await ask(t.addPasskeyQuestion, t.yesAddPasskey))) return false;
-          await register();
-          await showHome(signing, record, resume);
-        }), { id: 'add-passkey' }),
-      );
-    }
-  }
+  if (canAddPasskey && owners.length < MAX_OWNERS) nodes.push(...passkeyNodes(page, resume));
   nodes.push(...(await walletsSection(page, resume)));
   nodes.push(...(await guardiansSection(page, resume, proposed, guardianState)));
+  nodes.push(...loginDelaySection(page, () => showHome(signing, record, resume)));
   nodes.push(...(await sessionsSection(page, resume)));
   nodes.push(...recoveryFileSection(record, protect.refresh));
 

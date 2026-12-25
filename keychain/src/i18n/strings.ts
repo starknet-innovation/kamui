@@ -883,4 +883,55 @@ export type Strings = {
   nftSent: (name: string, id: string) => string;
   nftSentSome: (amount: string, name: string, id: string) => string;
   nftChange: string;
+
+  // login-waiting.ts, login.ts: a sign-in that waits, because the owners chose a waiting period
+  loginWaitingHeading: string;
+  loginWaitingUntil: (when: string) => string;
+  loginWaitingReady: (until: string) => string;
+  loginWaitingKeep: string;
+  finishSignIn: string;
+  finishingSignIn: string;
+  signInAnotherWay: string;
+  loginWaitEnded: string;
+  loginWaitsHere: (when: string) => string;
+  loginSentNotListed: string;
+  loginNotWaiting: string;
+  loginNotReady: string;
+  loginRefused: string;
+  loginRelayPending: string;
+  // recovery-notice.ts: a sign-in that waits, shown to the devices that can cancel it
+  loginNoticeHeading: string;
+  loginNoticeStarted: (service: string) => string;
+  loginNoticeNotYou: string;
+  loginNoticeAgain: (service: string) => string;
+  cancelLogin: string;
+  cancellingLogin: string;
+  loginCancelled: string;
+  loginMayStartAgain: string;
+  loginNotStartedByYou: (service: string) => string;
+  // login-delay.ts: the waiting period, on the account page
+  delayHeading: string;
+  delayNote: (services: string) => string;
+  delayCost: string;
+  delayNow: (period: string) => string;
+  delayNowNone: string;
+  delayNext: (period: string, when: string) => string;
+  delayNextNone: (when: string) => string;
+  delayDrop: string;
+  delayDropped: string;
+  delayChoice: (period: string) => string;
+  delayChoiceNone: string;
+  delayQuestion: (period: string, notice: string) => string;
+  delayQuestionNone: (notice: string) => string;
+  delayChanging: string;
+  delayRequested: (notice: string) => string;
+  delayDroppedByOwners: string;
+  // home.ts: keeping the sessions when an owner is added
+  addPasskeyChoice: string;
+  addWalletChoice: (wallet: string) => string;
+  addEthereumChoice: string;
+  addAndEndSessions: string;
+  addAndKeepSessions: string;
+  passkeyLivesOnChoice: string;
+  walletIsOwnerChoice: string;
 };

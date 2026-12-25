@@ -1164,4 +1164,78 @@ export const es: Strings = {
   nftSent: (name: string, id: string) => `Se envió ${name} ${id}.`,
   nftSentSome: (amount: string, name: string, id: string) => `Se enviaron ${amount} de ${name} ${id}.`,
   nftChange: 'Cambiar',
+
+  // login-waiting.ts, login.ts: a sign-in that waits, because the owners chose a waiting period
+  loginWaitingHeading: 'Este dispositivo espera para entrar a tu cuenta',
+  loginWaitingUntil: (when: string) =>
+    `Esta cuenta hace esperar a un dispositivo nuevo antes de agregarlo. Este dispositivo se puede agregar ${when}.`,
+  loginWaitingReady: (until: string) =>
+    `El periodo de espera terminó. Termina de agregar este dispositivo antes del ${until}, o tendrás que iniciar sesión y esperar otra vez.`,
+  loginWaitingKeep:
+    'Puedes cerrar esta página. Vuelve en este mismo navegador y no borres sus datos: guarda la clave creada para este inicio de sesión. Cualquier dispositivo con la sesión iniciada puede cancelarlo.',
+  finishSignIn: 'Terminar de iniciar sesión',
+  finishingSignIn: 'Agregando este dispositivo a tu cuenta…',
+  signInAnotherWay: 'Iniciar sesión de otra forma',
+  loginWaitEnded:
+    'El inicio de sesión que esperaba en este dispositivo terminó sin completarse: un dispositivo con la sesión iniciada lo canceló, cambiaron los propietarios de la cuenta, o se acabó su tiempo. Este dispositivo no se agregó. Inicia sesión otra vez para empezar una nueva espera.',
+  loginWaitsHere: (when: string) =>
+    `Esa cuenta hace esperar a un dispositivo nuevo antes de agregarlo. Vuelve a iniciar sesión en ella desde aquí para terminar. La espera termina ${when}.`,
+  loginSentNotListed:
+    'La solicitud se envió, pero la cuenta todavía no muestra este dispositivo. Vuelve a revisar en un momento.',
+  loginNotWaiting:
+    'Ningún inicio de sesión de este dispositivo espera ya en tu cuenta, así que no se envió nada. Se canceló, se acabó su tiempo, o ya terminó. Recarga la página.',
+  loginNotReady: 'El periodo de espera de este inicio de sesión todavía no termina. No se envió nada.',
+  loginRefused:
+    'Tu cuenta se negó a agregar este dispositivo, así que no se envió nada. La razón habitual: sus propietarios cambiaron mientras tanto. Recarga la página.',
+  loginRelayPending:
+    'Kamui todavía está enviando una solicitud anterior de este inicio de sesión. Espera un minuto y vuelve a revisar.',
+  // recovery-notice.ts: a sign-in that waits, shown to the devices that can cancel it
+  loginNoticeHeading: 'Un dispositivo nuevo espera para entrar a esta cuenta',
+  loginNoticeStarted: (service: string) => `Alguien inició sesión con tu cuenta de ${service} en un dispositivo nuevo.`,
+  loginNoticeNotYou: 'Si no fuiste tú, cancélalo ahora.',
+  loginNoticeAgain: (service: string) =>
+    `Ya cancelaste uno antes. Si tampoco iniciaste este, alguien puede usar tu cuenta de ${service}: cambia su contraseña y cierra la sesión de los dispositivos que no reconoces.`,
+  cancelLogin: 'Cancelar este inicio de sesión',
+  cancellingLogin: 'Cancelando el inicio de sesión…',
+  loginCancelled: 'Inicio de sesión cancelado.',
+  loginMayStartAgain: 'Se puede iniciar otro en cualquier momento. También espera, y puedes cancelarlo aquí.',
+  loginNotStartedByYou: (service: string) =>
+    `Si no lo iniciaste, alguien puede usar tu cuenta de ${service}: cambia su contraseña y cierra la sesión de los dispositivos que no reconoces.`,
+  // login-delay.ts: the waiting period, on the account page
+  delayHeading: 'Periodo de espera para dispositivos nuevos',
+  delayNote: (services: string) =>
+    `Un inicio de sesión con ${services} en un dispositivo nuevo agrega ese dispositivo a tu cuenta al instante. Con un periodo de espera, primero espera, la página de tu cuenta lo muestra, y cualquier dispositivo con la sesión iniciada puede cancelarlo. No afecta a las llaves de acceso que ya agregaste.`,
+  delayCost:
+    'Si pierdes todos tus dispositivos y llaves de acceso, tú también esperas todo este tiempo. Quien tenga una de tus claves puede cancelar tu inicio de sesión y dejarte fuera. Kamui no envía ningún mensaje cuando un inicio de sesión espera: abre esta página para verlo.',
+  delayNow: (period: string) => `Un dispositivo nuevo espera ${period}.`,
+  delayNowNone: 'No hay periodo de espera: un dispositivo nuevo se agrega al instante.',
+  delayNext: (period: string, when: string) =>
+    `Esto cambia a ${period} ${when}. Agregar o quitar un propietario antes de ese momento descarta este cambio.`,
+  delayNextNone: (when: string) =>
+    `El periodo de espera se quita ${when}. Agregar o quitar un propietario antes de ese momento descarta este cambio.`,
+  delayDrop: 'Descartar este cambio',
+  delayDropped: 'Se descartó el cambio del periodo de espera.',
+  delayChoice: (period: string) => `Esperar ${period}`,
+  delayChoiceNone: 'Sin periodo de espera',
+  delayQuestion: (period: string, notice: string) =>
+    `¿Hacer que un dispositivo nuevo espere ${period} antes de entrar a tu cuenta? El cambio entra en vigor después de ${notice}.`,
+  delayQuestionNone: (notice: string) =>
+    `¿Permitir que un dispositivo nuevo entre a tu cuenta al instante? El cambio entra en vigor después de ${notice}.`,
+  delayChanging: 'Cambiando el periodo de espera…',
+  delayRequested: (notice: string) =>
+    `El periodo de espera cambia después de ${notice}. Hasta entonces puedes descartar el cambio.`,
+  delayDroppedByOwners: 'También descarta el cambio del periodo de espera que pediste.',
+  // home.ts: keeping the sessions when an owner is added
+  addPasskeyChoice:
+    '¿Agregar una llave de acceso a tu cuenta? Tus sitios pueden seguir conectados. Termina sus permisos de sesión si crees que alguien más usó tu cuenta.',
+  addWalletChoice: (wallet: string) =>
+    `¿Agregar ${wallet} como propietaria de tu cuenta? Te pedirá firmar una vez. Tus sitios pueden seguir conectados. Termina sus permisos de sesión si crees que alguien más usó tu cuenta.`,
+  addEthereumChoice:
+    '¿Agregar tu billetera de Ethereum como propietaria de tu cuenta? Te pedirá firmar un mensaje una vez. Tus sitios pueden seguir conectados. Termina sus permisos de sesión si crees que alguien más usó tu cuenta.',
+  addAndEndSessions: 'Agregar y terminar los permisos de sesión',
+  addAndKeepSessions: 'Agregar y conservar los permisos de sesión',
+  passkeyLivesOnChoice:
+    'Una llave de acceso vive en este dispositivo, en una llave de seguridad, en tu teléfono o en tu administrador de contraseñas, e inicia tu sesión en otro dispositivo al instante. Cuando agregas una, eliges si terminan los permisos de sesión de tu cuenta.',
+  walletIsOwnerChoice:
+    'Una billetera que agregas es propietaria: puede aprobar sesiones, firmar por tu cuenta y quitar a otros propietarios. Cuando agregas una, eliges si terminan los permisos de sesión de tu cuenta.',
 };

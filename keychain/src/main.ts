@@ -16,6 +16,8 @@
 //   request.ts   the pending request from a site, and the answer sent back
 //   tokens.ts    tokens and limits as the pages show them
 //   login.ts     sign-in
+//   login-waiting.ts    a sign-in that waits, because the owners chose a waiting period
+//   login-delay.ts      that waiting period, on the account page
 //   proving-session.ts  screen lock and mark while the proof is made
 //   sessions.ts  the session registry, and what the account says
 //   approval.ts  the connect, execute and sign-message approval pages
@@ -23,7 +25,7 @@
 //   recovery-notice.ts      show and cancel a pending recovery, on the account page and above a request
 //   recovery-controller.ts  the rules of that, without the page
 //   main.ts      routing (this file)
-import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn } from './login';
+import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn, showSignInThatWaits } from './login';
 import { diedWhileProving } from './proving-session';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
 import { loadLogin, noteAccountClass, saveSignCount, type AccountRecord } from './vault';
@@ -48,6 +50,7 @@ async function resume() {
   status(t.loading);
   const login = await loadLogin();
   if (!login) {
+    if (await showSignInThatWaits(resume)) return;
     // A sign-in interrupted during its submission may have landed since: then this device is signed in.
     const interrupted = await resumeInterruptedLogin();
     if (interrupted === 'signed-in') return resume();
@@ -65,6 +68,8 @@ async function resume() {
   const refreshed = refreshClass(login.account);
   const checking = refreshed.then(() => checkRecovery(login.account));
   if (!(await signing.isOwner())) {
+    // This device may be on its way back in with another key.
+    if (await showSignInThatWaits(resume)) return;
     const changed = ownersChangedSentence(await checking);
     const reason = login.owner.kind === 'STARK' ? t.deviceLostAccess : t.passkeyNoLongerOwner;
     return showSignIn(resume, changed ? `${changed} ${reason}` : reason);

@@ -52,6 +52,8 @@ export type AccountRecord = {
   movingFrom?: { account: string; classHash: string; movedAt?: number };
   /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
   signInSubject?: string;
+  /** Only on the pending account: this sign-in waits for the period its owners chose (login-waiting.ts), Unix seconds. */
+  loginWait?: { readyAt: number; endsAt: number };
 };
 
 /** The login this device replaced by creating an account on the current class. */

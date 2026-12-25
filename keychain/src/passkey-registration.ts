@@ -1,4 +1,5 @@
 import {
+  addOwnerKeepSessionsCall,
   addOwnerOfKindCall,
   bytesToHex,
   fromBase64Url,
@@ -23,8 +24,14 @@ import { t } from './i18n';
  * created with a Google or Apple sign-in ends up owned by the passkey alone, with no private key
  * in browser storage. The transaction is one outside execution, so the account is never left
  * without an owner, and nothing is written to the vault until the account shows the change.
+ * `keepSessions` is the user's choice, for an account whose class has it; never with `retire`,
+ * because a removal ends every session.
  */
-export async function addPasskey(page: HomeAccount, status: (text: string) => void, retire?: string): Promise<void> {
+export async function addPasskey(
+  page: HomeAccount,
+  status: (text: string) => void,
+  { retire, keepSessions = false }: { retire?: string; keepSessions?: boolean } = {},
+): Promise<void> {
   const { signing, record, reader, owners, anchor, actions } = page;
   const known = await loadKnownPasskeys();
   // The authenticator first, straight from the click: some browsers want the gesture.
@@ -50,7 +57,8 @@ export async function addPasskey(page: HomeAccount, status: (text: string) => vo
   status(t.passkeyAccepts);
   const acceptance = await signNewOwnerWith(signer, record.account, anchor);
   status(retire ? t.addingPasskeyRetiring : t.addingPasskey);
-  const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
+  const add = keepSessions && !retire ? addOwnerKeepSessionsCall : addOwnerOfKindCall;
+  const calls = [add(record.account, signer.kind, signer.pubkey, acceptance)];
   if (retire) calls.push(removeOwnerCall(record.account, retire));
   const credentialId = toBase64Url(passkey.credentialId);
   const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };

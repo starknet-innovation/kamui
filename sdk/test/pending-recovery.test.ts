@@ -136,7 +136,11 @@ describe('show and cancel a pending recovery', () => {
       const answer = await readPendingRecoveries(fake.provider, ACCOUNT, classHash);
       if (answer.state !== 'known') throw new Error('expected a known answer');
       expect(answer.overrideIsLogin).toBe(isLogin);
-      expect(answer.override).toMatchObject({ state: 'waiting', readyAt: READY_AT, startedAt: isLogin ? null : READY_AT - 7 * DAY });
+      expect(answer.override).toMatchObject({
+        state: 'waiting',
+        readyAt: READY_AT,
+        startedAt: isLogin ? null : READY_AT - 7 * DAY,
+      });
     }
   });
 
@@ -235,8 +239,13 @@ describe('show and cancel a pending recovery', () => {
     expect(source).toContain(`FINALIZE_WINDOW: u64 = ${RECOVERY_WINDOW_SECONDS}`);
   });
 
-  test.each(['next-account-classes.txt', 'account-classes-v2.txt'])('the classes of %s are in the table for both networks', (file) => {
-    const hashes = readFileSync(new URL(`../../contracts/${file}`, import.meta.url), 'utf8').trim().split('\n');
+  test.each([
+    'next-account-classes.txt',
+    'account-classes-v2.txt',
+  ])('the classes of %s are in the table for both networks', (file) => {
+    const hashes = readFileSync(new URL(`../../contracts/${file}`, import.meta.url), 'utf8')
+      .trim()
+      .split('\n');
     const source = readFileSync(new URL('../../contracts/src/social/component.cairo', import.meta.url), 'utf8');
     expect(hashes).toHaveLength(2);
     for (const hash of hashes) {

@@ -538,15 +538,22 @@ export async function completeLogin(args: {
   );
   // A public RPC has several nodes, and the one that answers next may be a block or two behind the
   // one that gave the receipt.
-  let owner = await reader.isOwner(args.device.publicKey);
-  for (let read = 1; !owner && read < OWNER_READS; read++) {
-    const waiting = existed ? await waitingLogin(reader, args.device.publicKey) : null;
-    if (waiting) return { ...result, status: 'waiting', waiting, existed, transactionHash: transaction_hash };
-    await new Promise((resolve) => setTimeout(resolve, args.ownerReadIntervalMs ?? 2000));
-    owner = await reader.isOwner(args.device.publicKey);
+  const outcome = await readOutcome(reader, args.device.publicKey, args.ownerReadIntervalMs ?? 2000);
+  return { ...result, ...outcome, existed, transactionHash: transaction_hash };
+}
+
+/** What the recovery did for `publicKey`: added it, or made it wait. */
+async function readOutcome(
+  reader: KamuiReader,
+  publicKey: string,
+  intervalMs: number,
+): Promise<Pick<LoginResult, 'status' | 'waiting'>> {
+  for (let read = 1; ; read++) {
+    if (await reader.isOwner(publicKey)) return { status: 'added' };
+    if (read === OWNER_READS) break;
+    const waiting = await waitingLogin(reader, publicKey);
+    if (waiting) return { status: 'waiting', waiting };
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  if (!owner) {
-    throw new Error('login: the recovery was sent but this device is not an owner of the account');
-  }
-  return { ...result, status: 'added', existed, transactionHash: transaction_hash };
+  throw new Error('login: the recovery was sent but this device is not an owner of the account');
 }

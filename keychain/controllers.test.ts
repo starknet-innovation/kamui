@@ -155,8 +155,16 @@ test('verifier lookup failure leaves account state readable', async () => {
     verifierClass: async () => {
       throw new Error('offline');
     },
+    loginDelay: async () => {
+      throw new Error('offline');
+    },
   };
-  expect(await readAccount(reader, true)).toEqual({ owners: [], anchor: '0x1', ethereumSupport: 'lookup-failed' });
+  expect(await readAccount(reader, true)).toEqual({
+    owners: [],
+    anchor: '0x1',
+    ethereumSupport: 'lookup-failed',
+    loginDelay: null,
+  });
   expect((await readAccount(reader, false)).ethereumSupport).toBeUndefined();
 });
 
