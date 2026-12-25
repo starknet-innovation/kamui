@@ -92,7 +92,9 @@ async function start(
 test('a first sign-in with Discord creates the account and lists this device', async ({ context, page }) => {
   const { discord, world } = await start(context);
   await page.goto('/');
-  await expect(page.getByText('Continue with Google, Apple, Discord or Facebook to create your account')).toBeVisible();
+  await expect(
+    page.getByText('Continue with Google, Apple, Discord, Facebook or Twitch to create your account'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Continue with Discord' }).click();
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
   await expect(page.getByText(DISCORD_ACCOUNT)).toBeVisible();

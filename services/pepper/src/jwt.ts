@@ -7,6 +7,7 @@
 // `iat` and token-age checks, and the audience check moved in here.
 import { DISCORD_CERTS, DISCORD_ISS, discordModulus, tokenAudience } from '@kamui/shared/discord';
 import { FACEBOOK_CERTS, FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_CERTS, TWITCH_ISS } from '@kamui/shared/twitch';
 import { readLimitedJson } from '@kamui/shared/gcp-kms-core';
 import { ApiError } from './errors';
 
@@ -15,6 +16,7 @@ export const ISSUERS = [
   { name: 'apple', iss: 'https://appleid.apple.com', certs: 'https://appleid.apple.com/auth/keys' },
   { name: 'discord', iss: DISCORD_ISS, certs: DISCORD_CERTS },
   { name: 'facebook', iss: FACEBOOK_ISS, certs: FACEBOOK_CERTS },
+  { name: 'twitch', iss: TWITCH_ISS, certs: TWITCH_CERTS },
 ] as const;
 export type IssuerName = (typeof ISSUERS)[number]['name'];
 

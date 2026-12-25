@@ -911,7 +911,7 @@ describe('Apple in the published-key baseline', () => {
   });
 
   test('configuration: defaults, the per-chain class hash, known audiences, and refused values', () => {
-    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE, 'https://discord.com', 'https://www.facebook.com'], expectedClassHashes: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, headLagBlocks: 10 });
+    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE, 'https://discord.com', 'https://www.facebook.com', 'https://id.twitch.tv/oauth2'], expectedClassHashes: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, headLagBlocks: 10 });
     expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '0' }).headLagBlocks).toBe(0);
     expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '25' }).headLagBlocks).toBe(25);
     for (const bad of ['-1', '1.5', 'ten', '1001']) expect(() => watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: bad })).toThrow('WATCHER_CONFIG_INVALID');

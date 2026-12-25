@@ -42,6 +42,7 @@ import { ownChange } from './recovery-notice';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { DISCORD_ISS } from '@kamui/shared/discord';
 import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, signInButton, status } from './ui';
@@ -83,9 +84,10 @@ const ISSUERS: Record<LoginProvider, { name: string; iss: string }> = {
   apple: { name: 'Apple', iss: 'https://appleid.apple.com' },
   discord: { name: 'Discord', iss: DISCORD_ISS },
   facebook: { name: 'Facebook', iss: FACEBOOK_ISS },
+  twitch: { name: 'Twitch', iss: TWITCH_ISS },
 };
 
-const clientIdOf = (provider: LoginProvider) => ({ google: config.googleClientId, apple: config.appleClientId, discord: config.discordClientId, facebook: config.facebookClientId })[provider] ?? '';
+const clientIdOf = (provider: LoginProvider) => ({ google: config.googleClientId, apple: config.appleClientId, discord: config.discordClientId, facebook: config.facebookClientId, twitch: config.twitchClientId })[provider] ?? '';
 
 /**
  * What the tab keeps while the user is at the issuer. The recovery file itself is in the vault.
@@ -327,11 +329,12 @@ const CONTINUE_WITH: Record<LoginProvider, () => string> = {
   apple: () => t.continueWithApple,
   discord: () => t.continueWithDiscord,
   facebook: () => t.continueWithFacebook,
+  twitch: () => t.continueWithTwitch,
 };
 
 /** Google, and the services this server has a client id for. */
 const offeredProviders = (): LoginProvider[] =>
-  (['google', 'apple', 'discord', 'facebook'] as const).filter((via) => via === 'google' || clientIdOf(via));
+  (['google', 'apple', 'discord', 'facebook', 'twitch'] as const).filter((via) => via === 'google' || clientIdOf(via));
 
 export function showSignIn(resume: Resume, reason = '') {
   const pending = pendingRequest();

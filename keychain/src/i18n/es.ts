@@ -421,6 +421,7 @@ export const es: Strings = {
   continueWithApple: 'Continuar con Apple',
   continueWithDiscord: 'Continuar con Discord',
   continueWithFacebook: 'Continuar con Facebook',
+  continueWithTwitch: 'Continuar con Twitch',
   firstSignInNote:
     'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Requiere un navegador Chromium de escritorio reciente, con 8 GB de memoria recomendados.',
   firstSignInNotePhone:

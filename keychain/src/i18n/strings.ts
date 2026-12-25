@@ -309,6 +309,7 @@ export type Strings = {
   continueWithApple: string;
   continueWithDiscord: string;
   continueWithFacebook: string;
+  continueWithTwitch: string;
   firstSignInNote: string;
   firstSignInNotePhone: string;
   storageCanDisappear: string;

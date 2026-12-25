@@ -31,6 +31,7 @@ import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { DISCORD_ISS } from '@kamui/shared/discord';
 import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { sweepTokens, upgradeTargets, type AccountClasses } from '@kamui/shared/account-classes';
 import { nftCollections } from '@kamui/shared/nft-collections';
 import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
@@ -103,6 +104,7 @@ function exitOnMainnetClassRefusal(chain: string, classes: AccountClasses) {
     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID,
     AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID,
     AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID,
+    AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID,
   });
   if (issuerSetting) { log('error', 'class_issuer_unavailable', { setting: issuerSetting, chain }); process.exit(1); }
 }
@@ -128,21 +130,24 @@ function audiences(): Record<string, string> {
   const appleClient = process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID;
   const discordClient = process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID;
   const facebookClient = process.env.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID;
+  const twitchClient = process.env.AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID;
   return {
     'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
     ...(appleClient ? { 'https://appleid.apple.com': appleClient } : {}),
     ...(discordClient ? { [DISCORD_ISS]: discordClient } : {}),
     ...(facebookClient ? { [FACEBOOK_ISS]: facebookClient } : {}),
+    ...(twitchClient ? { [TWITCH_ISS]: twitchClient } : {}),
   };
 }
 
 /**
- * The registry asked before an account is deployed. With Discord or Facebook on it is always asked:
+ * The registry asked before an account is deployed. With Discord, Facebook or Twitch on it is always asked:
  * one that does not hold the token's key means no account is deployed that could never sign in.
  */
 function registryToAsk(chain: string, classes: AccountClasses): string | undefined {
   if (chain === 'SN_MAIN') return mainnetClassRegistry(classes.current)?.registry;
-  return process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID || process.env.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID ? env(`${chain}_REGISTRY_ADDRESS`) : undefined;
+  const { AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discord, AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: facebook, AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: twitch } = process.env;
+  return discord || facebook || twitch ? env(`${chain}_REGISTRY_ADDRESS`) : undefined;
 }
 
 async function main(): Promise<void> {

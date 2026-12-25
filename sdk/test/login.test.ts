@@ -533,3 +533,16 @@ describe('Facebook login', () => {
     expect(parseLoginRedirect('', beginLogin('google', newKeyPair().publicKey), query)).toBeNull();
   });
 });
+
+describe('Twitch login', () => {
+  const login = beginLogin('twitch', newKeyPair().publicKey);
+
+  test('asks for the token itself, reads it from the fragment and a refusal from the query', () => {
+    const { origin, pathname, searchParams } = new URL(authUrl(login, 'abc', 'http://localhost:5173/callback'));
+    expect(origin + pathname).toBe('https://id.twitch.tv/oauth2/authorize');
+    expect(Object.fromEntries(searchParams)).toEqual({ client_id: 'abc', redirect_uri: 'http://localhost:5173/callback', nonce: login.nonce, state: login.state, response_type: 'id_token', scope: 'openid' });
+    const token = `h.${Buffer.from(JSON.stringify({ ...baseClaims(login.nonce), iss: 'https://id.twitch.tv/oauth2' })).toString('base64url')}.s`;
+    expect(parseLoginRedirect(`#id_token=${token}&state=${login.state}`, login)?.claims.iss).toBe('https://id.twitch.tv/oauth2');
+    expect(() => parseLoginRedirect('', login, '?error=access_denied')).toThrow('twitch answered access_denied');
+  });
+});

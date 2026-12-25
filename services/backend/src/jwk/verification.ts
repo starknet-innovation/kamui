@@ -1,5 +1,6 @@
 import { DISCORD_CERTS, DISCORD_ISS, discordModulus, tokenAudience } from '@kamui/shared/discord';
 import { FACEBOOK_CERTS, FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_CERTS, TWITCH_ISS } from '@kamui/shared/twitch';
 import { HttpError } from '../http';
 import { metrics } from '../metrics';
 import { fetchWithTimeout, type Fetch } from '../net';
@@ -12,6 +13,7 @@ export const ISSUERS = [
   // Kamui: signs with RSA-4096 (jwk/modulus.ts) and names its audience in a list.
   { iss: DISCORD_ISS, variant: 2, certs: DISCORD_CERTS },
   { iss: FACEBOOK_ISS, variant: 3, certs: FACEBOOK_CERTS },
+  { iss: TWITCH_ISS, variant: 4, certs: TWITCH_CERTS },
 ] as const;
 
 export type Jwk = {

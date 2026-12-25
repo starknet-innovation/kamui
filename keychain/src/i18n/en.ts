@@ -406,6 +406,7 @@ export const en: Strings = {
   continueWithApple: 'Continue with Apple',
   continueWithDiscord: 'Continue with Discord',
   continueWithFacebook: 'Continue with Facebook',
+  continueWithTwitch: 'Continue with Twitch',
   firstSignInNote:
     'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.',
   firstSignInNotePhone:

@@ -107,7 +107,7 @@ function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint; c
     fromBlock: CONFIG.fromBlock,
     provider,
     registryOwner: keyWriterSubmitter({ account, provider: provider as never, config }),
-    mainnet: { registry: config.registry, appleKeys: config.appleKeys, discordKeys: config.discordKeys, facebookKeys: config.facebookKeys },
+    mainnet: { registry: config.registry, appleKeys: config.appleKeys, discordKeys: config.discordKeys, facebookKeys: config.facebookKeys, twitchKeys: config.twitchKeys },
   };
   const publish = (keys: unknown[]) => {
     ctx.fetchJwks = async (iss) => ({ iss, keys: keys as never, headers: new Headers({ 'cache-control': 'max-age=600' }) });
@@ -403,31 +403,34 @@ describe("Apple's keys, with ROTATOR_APPLE_KEYS=on", () => {
   });
 });
 
-describe("Facebook's keys, with ROTATOR_FACEBOOK_KEYS=on", () => {
-  const FACEBOOK_CONFIG = parseMainnetEnv({ ...ENV, ROTATOR_FACEBOOK_KEYS: 'on' });
-  const FACEBOOK = 'https://www.facebook.com';
+describe.each([
+  { name: 'Facebook', setting: 'ROTATOR_FACEBOOK_KEYS', flag: 'facebookKeys', iss: 'https://www.facebook.com', variant: 3, others: [1, 2, 4] },
+  { name: 'Twitch', setting: 'ROTATOR_TWITCH_KEYS', flag: 'twitchKeys', iss: 'https://id.twitch.tv/oauth2', variant: 4, others: [1, 2, 3] },
+] as const)("$name's keys, with $setting=on", ({ setting, flag, iss, variant, others }) => {
+  const config = parseMainnetEnv({ ...ENV, [setting]: 'on' });
 
   test('off unless the setting is exactly `on`, and then one more loop', () => {
-    expect(CONFIG.facebookKeys).toBe(false);
-    expect(() => parseMainnetEnv({ ...ENV, ROTATOR_FACEBOOK_KEYS: 'true' })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_FACEBOOK_KEYS');
-    expect(keyWriterIssuers(FACEBOOK_CONFIG)).toEqual([GOOGLE, FACEBOOK]);
+    expect(CONFIG[flag]).toBe(false);
+    expect(() => parseMainnetEnv({ ...ENV, [setting]: 'true' })).toThrow(`ROTATOR_MAINNET_CONFIG_INVALID: ${setting}`);
+    expect(keyWriterIssuers(config)).toEqual([GOOGLE, iss]);
   });
 
-  test('a new kid is written under Facebook, once; Apple stays refused', async () => {
-    const { ctx, sent, publish } = mainnet({}, { config: FACEBOOK_CONFIG });
-    publish([jwk('kid-1')]);
-    await syncOnce(ctx, FACEBOOK);
-    await syncOnce(ctx, FACEBOOK);
-    expect(sent).toEqual([[setKeyCall('kid-1', LIMBS, 3)]]);
+  test('a new kid is written under the issuer, once; Apple stays refused', async () => {
+    const { ctx, sent, publish } = mainnet({}, { config });
+    publish([jwk('1')]);
+    await syncOnce(ctx, iss);
+    await syncOnce(ctx, iss);
+    expect(sent).toEqual([[setKeyCall('1', LIMBS, variant)]]);
     await expect(syncOnce(ctx, APPLE)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
   });
 
-  test('the guard takes the Facebook variant only when it is on, and nothing else with it', () => {
+  test('the guard takes the variant only when it is on, and nothing else with it', () => {
     const R = MAINNET_REGISTRY_PIN;
-    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, 3)], R, { facebookKeys: true })).not.toThrow();
-    for (const call of [setKeyCall('kid-1', LIMBS, 1), setKeyCall('kid-1', LIMBS, 2), setKeyCall('kid-1', LIMBS, 4), setKey4096Call('kid-1', DISCORD_LIMBS, 3)])
-      expect(() => assertKeyWriterCalls([call], R, { facebookKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
-    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, 3)], R, { appleKeys: true, discordKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, variant)], R, { [flag]: true })).not.toThrow();
+    for (const call of [...others.map((v) => setKeyCall('kid-1', LIMBS, v)), setKeyCall('kid-1', LIMBS, 5), setKey4096Call('kid-1', DISCORD_LIMBS, variant)])
+      expect(() => assertKeyWriterCalls([call], R, { [flag]: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
+    const rest = { appleKeys: true, discordKeys: true, facebookKeys: true, twitchKeys: true, [flag]: false };
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, variant)], R, rest)).toThrow('ROTATOR_CALL_FORBIDDEN');
   });
 });
 

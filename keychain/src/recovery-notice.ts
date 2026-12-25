@@ -3,6 +3,7 @@
 // are in recovery-controller.ts, the read in sdk/src/pending-recovery.ts.
 import { DISCORD_ISS } from '@kamui/shared/discord';
 import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { hash } from 'starknet';
 import { cancelGuardianRecoveryCall, KamuiReader, sponsor } from '../../sdk/src';
 import {
@@ -178,6 +179,7 @@ function signInName(record: AccountRecord): string {
   if (issuer === 'https://accounts.google.com') return 'Google';
   if (issuer === DISCORD_ISS) return 'Discord';
   if (issuer === FACEBOOK_ISS) return 'Facebook';
+  if (issuer === TWITCH_ISS) return 'Twitch';
   return issuer === 'https://appleid.apple.com' ? 'Apple' : t.googleOrApple;
 }
 

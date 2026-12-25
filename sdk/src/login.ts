@@ -22,7 +22,7 @@ import { KamuiReader } from './reader.js';
 import { toBase64Url } from './signers/encoding.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
-export type LoginProvider = 'google' | 'apple' | 'discord' | 'facebook';
+export type LoginProvider = 'google' | 'apple' | 'discord' | 'facebook' | 'twitch';
 
 const DISCORD_ISS = 'https://discord.com';
 
@@ -31,6 +31,7 @@ const AUTH_URLS: Record<LoginProvider, string> = {
   apple: 'https://appleid.apple.com/auth/authorize',
   discord: `${DISCORD_ISS}/api/oauth2/authorize`,
   facebook: 'https://www.facebook.com/dialog/oauth',
+  twitch: 'https://id.twitch.tv/oauth2/authorize',
 };
 
 /** What must survive the redirect to the issuer and back. Holds no secret key; `verifier` must stay in this tab. */
@@ -64,7 +65,7 @@ function authParams(attempt: LoginAttempt): Record<string, string> {
   // lands in the fragment like Google's. The code that comes with it is ignored.
   if (attempt.provider === 'apple') return { response_type: 'code id_token', response_mode: 'fragment' };
   // Only `openid`: a further permission could add a nested claim, which the contract refuses.
-  if (attempt.provider === 'facebook') return { response_type: 'id_token', scope: 'openid' };
+  if (attempt.provider === 'facebook' || attempt.provider === 'twitch') return { response_type: 'id_token', scope: 'openid' };
   if (!attempt.verifier) throw new Error('login: the Discord attempt has no verifier');
   return {
     response_type: 'code',
@@ -75,7 +76,7 @@ function authParams(attempt: LoginAttempt): Record<string, string> {
 }
 
 /**
- * Where to send the user. Google, Apple and Facebook answer with the id_token in the URL fragment of
+ * Where to send the user. Google, Apple, Facebook and Twitch answer with the id_token in the URL fragment of
  * `redirectUri` (`parseLoginRedirect`), Discord with a code in its query (`exchangeDiscordCode`).
  */
 export function authUrl(attempt: LoginAttempt, clientId: string, redirectUri: string): string {
@@ -124,7 +125,7 @@ export function decodeIdToken(idToken: string): IdTokenClaims {
  * Returns null when the fragment is not a login answer. Throws on an issuer error, a state
  * that does not match the attempt, or a token issued for another nonce.
  *
- * Facebook puts the token in the fragment but an error, a cancelled sign-in included, in the query:
+ * Facebook and Twitch put the token in the fragment but an error, a cancelled sign-in included, in the query:
  * pass the redirect's query too, or that answer reads as none.
  */
 export function parseLoginRedirect(
@@ -134,7 +135,7 @@ export function parseLoginRedirect(
 ): { idToken: string; claims: IdTokenClaims } | null {
   if (attempt.provider === 'discord') throw new Error('login: a Discord sign-in answers with a code');
   let params = new URLSearchParams(fragment.replace(/^#/, ''));
-  if (attempt.provider === 'facebook' && !params.has('id_token')) {
+  if ((attempt.provider === 'facebook' || attempt.provider === 'twitch') && !params.has('id_token')) {
     const inQuery = new URLSearchParams(query);
     if (inQuery.has('error')) params = inQuery;
   }

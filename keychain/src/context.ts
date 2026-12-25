@@ -22,7 +22,7 @@ type Config = {
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;
-  jwkRegistry: string; googleClientId: string; appleClientId?: string; discordClientId?: string; facebookClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  jwkRegistry: string; googleClientId: string; appleClientId?: string; discordClientId?: string; facebookClientId?: string; twitchClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
   /**
    * Classes of accounts this keychain still serves but no longer creates. Absent in an older
    * server's answer: then none. Each says which registry and executor a Google or Apple sign-in
@@ -92,7 +92,7 @@ export const config = await loadConfig();
 
 /** The sign-in services this site offers, for sentences that name them: "Google", "Google or Apple", "Google, Apple or Discord". */
 export const signInServices = () =>
-  anyOf(['Google', ...(config.appleClientId ? ['Apple'] : []), ...(config.discordClientId ? ['Discord'] : []), ...(config.facebookClientId ? ['Facebook'] : [])]);
+  anyOf(['Google', ...(config.appleClientId ? ['Apple'] : []), ...(config.discordClientId ? ['Discord'] : []), ...(config.facebookClientId ? ['Facebook'] : []), ...(config.twitchClientId ? ['Twitch'] : [])]);
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while
