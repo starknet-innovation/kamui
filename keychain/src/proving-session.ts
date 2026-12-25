@@ -4,6 +4,8 @@
 // page comes back, and the sign-in page can say what happened. It holds nothing about the sign-in.
 
 const MARK = 'kamui.keychain.proving';
+/** Longer than the next page takes to answer. */
+const STAYING_MS = 10_000;
 
 type LockSentinel = { release(): Promise<void> };
 type WakeLock = { request(type: 'screen'): Promise<LockSentinel> };
@@ -20,12 +22,23 @@ export function beginProving(): () => void {
     if (over) await taken?.release().catch(() => {});
     else lock = taken ?? lock;
   };
+  // Firefox gives the next page a copy of the storage taken before `pagehide`, as it leaves the page
+  // that has Cross-Origin-Opener-Policy. So the mark goes when the user starts to leave, and comes
+  // back if the page stays, because the user cancelled that.
+  let staying: ReturnType<typeof setTimeout> | undefined;
+  const leaving = () => {
+    sessionStorage.removeItem(MARK);
+    clearTimeout(staying);
+    staying = setTimeout(() => sessionStorage.setItem(MARK, '1'), STAYING_MS);
+  };
   const end = () => {
     if (over) return;
     over = true;
     sessionStorage.removeItem(MARK);
     document.removeEventListener('visibilitychange', keepScreenOn);
     removeEventListener('pagehide', end);
+    removeEventListener('beforeunload', leaving);
+    clearTimeout(staying);
     void lock?.release().catch(() => {});
   };
   sessionStorage.setItem(MARK, '1');
@@ -33,6 +46,7 @@ export function beginProving(): () => void {
   document.addEventListener('visibilitychange', keepScreenOn);
   // Leaving or reloading the page is the user's doing, not a page that died.
   addEventListener('pagehide', end);
+  addEventListener('beforeunload', leaving);
   void keepScreenOn();
   return end;
 }
