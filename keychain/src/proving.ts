@@ -3,7 +3,7 @@ import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet'
 import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness } from '@kamui/shared/discord';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { DEFAULT_PROVER, hasThreads, MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
-import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
+import { assertTokenLastsForProving, clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
 import { t } from './i18n';
 import { proveJwtReads } from './proving-reads';
 
@@ -316,7 +316,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       // Offered for the threads this page should have (`expectedBuild`), and it did not get them.
       if (proverBuild(args.prover) === 'standard' && !WebAssembly.validate(MEMORY64)) throw new Error(UNSUPPORTED);
       const claims = decodeIdToken(request.jwt);
-      if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
+      assertTokenLastsForProving(claims);
       const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {
         ...init, signal: lifetime.signal, credentials: 'omit', redirect: 'error',
       }) });

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { RpcError, hash } from 'starknet';
 import { accountAddressFromLogin, identity } from '../src/address';
 import { blake2s } from '@noble/hashes/blake2.js';
-import { browserRecoverBackend, clientProofFacts, recoveryMessage, v2ConfigFor, V2_HEADER, V2_HEADER_9EC459A7, V2_MAINNET_CONFIG, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
+import { assertTokenLastsForProving, browserRecoverBackend, clientProofFacts, recoveryMessage, v2ConfigFor, V2_HEADER, V2_HEADER_9EC459A7, V2_MAINNET_CONFIG, V2_PROGRAM, V2_SEPOLIA_CONFIG, type ClientProof } from '../src/client-proving';
 import { type RecoverRequest } from '../src/login';
 import { shortStringFelt } from '../src/utils';
 
@@ -204,6 +204,17 @@ describe('browser recovery orchestration', () => {
     await expect(backend.recover({ ...request(), jwt })).rejects.toThrow('expires too soon');
     expect(proved).toBe(0);
     expect(f.requests).toEqual([]);
+  });
+
+  test('a token must last 15 minutes, or half its life when it lives shorter', () => {
+    const asks = (life: number, left: number) => () => assertTokenLastsForProving({ iat: 1000, exp: 1000 + life }, 1000 + life - left);
+    // Google: one hour.
+    expect(asks(3600, 900)).not.toThrow();
+    expect(asks(3600, 899)).toThrow('expires too soon');
+    // Twitch: 15 minutes in all, so a fresh one never has 15 minutes left.
+    expect(asks(900, 890)).not.toThrow();
+    expect(asks(900, 450)).not.toThrow();
+    expect(asks(900, 449)).toThrow('expires too soon');
   });
 
   test('a changed signature anchor stops before expensive proving or relay', async () => {

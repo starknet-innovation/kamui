@@ -66,6 +66,15 @@ function checkedProof(proof: ClientProof, expectedMessage: string, chainId: stri
   return { proof: proof.proof, proofFacts };
 }
 
+/**
+ * The token must still be valid at the block the proof is based on. Asks for 15 minutes, or for half
+ * the token's life when that is shorter: Twitch's tokens live 15 minutes in all.
+ */
+export function assertTokenLastsForProving(claims: { iat: number; exp: number }, now = Date.now() / 1000): void {
+  const needed = Math.min(15 * 60, (claims.exp - claims.iat) / 2);
+  if (claims.exp - now < needed) throw new Error('Sign in again: this token expires too soon for browser proving.');
+}
+
 export function browserRecoverBackend(args: {
   apiUrl: string; provider: RpcProvider; prove: ClientProver;
   /** The class the account is deployed with (its class at birth), which gives its address. */
@@ -83,7 +92,7 @@ export function browserRecoverBackend(args: {
     args.assertSupported?.();
     if (!v2ConfigFor(args.chainId)) throw new Error('prover: no proving profile for this network');
     const claims = decodeIdToken(request.jwt);
-    if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
+    assertTokenLastsForProving(claims);
     const id = identity(claims, request.pepper);
     if (!sameFelt(accountAddress(args.classHash, claims.aud, id), request.account)) throw new Error('prover: account mismatch');
     if (!sameFelt(await args.provider.getChainId(), args.chainId)) throw new Error('prover: the RPC is on another network than this keychain');
