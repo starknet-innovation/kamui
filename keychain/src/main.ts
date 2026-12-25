@@ -25,7 +25,7 @@
 //   recovery-notice.ts      show and cancel a pending recovery, on the account page and above a request
 //   recovery-controller.ts  the rules of that, without the page
 //   main.ts      routing (this file)
-import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn, showSignInThatWaits } from './login';
+import { finishLogin, replaceLostLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn, showSignInThatWaits } from './login';
 import { diedWhileProving } from './proving-session';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
 import { loadLogin, noteAccountClass, saveSignCount, type AccountRecord } from './vault';
@@ -68,8 +68,9 @@ async function resume() {
   const refreshed = refreshClass(login.account);
   const checking = refreshed.then(() => checkRecovery(login.account));
   if (!(await signing.isOwner())) {
-    // This device may be on its way back in with another key.
+    // This device may be on its way back in with another key, or back in already.
     if (await showSignInThatWaits(resume)) return;
+    if (await replaceLostLogin()) return resume();
     const changed = ownersChangedSentence(await checking);
     const reason = login.owner.kind === 'STARK' ? t.deviceLostAccess : t.passkeyNoLongerOwner;
     return showSignIn(resume, changed ? `${changed} ${reason}` : reason);

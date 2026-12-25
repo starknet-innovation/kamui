@@ -277,10 +277,7 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
     checked = true;
   } catch { /* the chain could not be read: the sign-in page says the sign-in was interrupted */ }
   if (listed) {
-    await adoptPending(device, account);
-    await ownChange(account, { addedKey: device.publicKey });
-    noteDone(t.earlierSignInFinished);
-    askToKeepStorage();
+    await adoptListed(device, account);
     return 'signed-in';
   }
   // It waited, and it is not on the account any more (`waitingSignIn` came first).
@@ -293,6 +290,29 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
 async function adoptPending(device: KeyPair, { loginWait: _, ...account }: AccountRecord): Promise<void> {
   await saveLogin(storedStarkOwner(device), account, { consumePending: true });
   await rememberSignIn(account);
+}
+
+/** The account lists the pending key already: the sign-in landed while nobody was looking. */
+async function adoptListed(device: KeyPair, account: AccountRecord): Promise<void> {
+  await adoptPending(device, account);
+  await ownChange(account, { addedKey: device.publicKey });
+  noteDone(t.earlierSignInFinished);
+  askToKeepStorage();
+}
+
+/**
+ * The stored key lost its access, and the sign-in that was to replace it has landed since: it
+ * waited and somebody finished it, or the page closed before it was stored. True when this device
+ * is signed in with it now.
+ */
+export function replaceLostLogin(): Promise<boolean> {
+  return withSignInLock(async () => {
+    const [device, account] = await Promise.all([loadPendingDevice(), loadPendingAccount()]);
+    if (!device || !account) return false;
+    const listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey).catch(() => false);
+    if (listed) await adoptListed(device, account);
+    return listed;
+  }, () => false);
 }
 
 /**

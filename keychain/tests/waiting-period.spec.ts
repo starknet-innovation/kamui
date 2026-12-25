@@ -165,6 +165,20 @@ test.describe('a sign-in that waits', () => {
     await accountPage(page);
   });
 
+  test('finished by somebody else signs in a device whose earlier key was removed', async ({ page }) => {
+    const world = await signedIn(page, 3 * DAY);
+    world.owners = [OTHER_DEVICE];
+    await page.reload();
+    await signIn(page);
+    await expect(heading(page, WAITING)).toBeVisible(signingIn);
+    world.owners.push(world.pendingOverride!.newKey);
+    world.pendingOverride = undefined;
+    await page.reload();
+    await accountPage(page);
+    // The first sign-in and the one that waited: no third proof.
+    expect(world.recoverRequests).toHaveLength(2);
+  });
+
   test('is shown to a signed-in device, which cancels it', async ({ page }) => {
     const world = await signedIn(page, 3 * DAY);
     world.pendingOverride = { readyAt: now() + 3 * DAY + HOUR, newKey: OTHER_DEVICE, count: 0, isLogin: true };
