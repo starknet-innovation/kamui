@@ -948,6 +948,13 @@ const sendBack = (route: Route, to: string, headers: Record<string, string> = {}
 /** Replaces the outside world for every page of `context`. */
 export async function installFakes(context: BrowserContext, world: World) {
   await installProverFake(context, world);
+  // Playwright's WebKit for Linux has no `navigator.credentials`, which Safari has, so the page would
+  // hide everything about passkeys. Never called: passkey tests install software-authenticator.ts.
+  await context.addInitScript(() => {
+    if (navigator.credentials) return;
+    const unavailable = () => Promise.reject(new DOMException('No authenticator in this test', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'credentials', { value: { get: unavailable, create: unavailable }, configurable: true });
+  });
   await context.route(url => url.href.startsWith(`${RPC}/`) || url.href === 'https://sepolia.nodes.starknet.org/rpc/v0_10', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const body = route.request().postDataJSON();

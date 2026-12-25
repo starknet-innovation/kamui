@@ -248,12 +248,14 @@ test.describe('signing in', () => {
     expect(world.owners).toEqual([world.pepperRequests[0].public_key]);
   });
 
+  // These replace the methods on the prototype: WebKit can drop the page's `navigator.storage` object
+  // and make a new one, without what a test put on the old one.
   test('after a sign-in the browser is asked once to keep the site\'s storage, and a refusal is said in one line', async ({ page, context }) => {
     await setup(context);
     await context.addInitScript(() => {
       (window as any).persistAsked = 0;
-      navigator.storage.persisted = async () => false;
-      navigator.storage.persist = async () => {
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = async () => {
         (window as any).persistAsked += 1;
         return false;
       };
@@ -272,8 +274,8 @@ test.describe('signing in', () => {
   test('a browser that promises to keep the storage gets no hint', async ({ page, context }) => {
     await setup(context);
     await context.addInitScript(() => {
-      navigator.storage.persisted = async () => false;
-      navigator.storage.persist = async () => true;
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = async () => true;
     });
     await signIn(page);
     await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
@@ -284,8 +286,8 @@ test.describe('signing in', () => {
     await setup(context);
     // Firefox answers only when the user presses Allow or Block in its own prompt.
     await context.addInitScript(() => {
-      navigator.storage.persisted = async () => false;
-      navigator.storage.persist = () => new Promise((resolve) => { (window as any).answerPersist = resolve; });
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = () => new Promise((resolve) => { (window as any).answerPersist = resolve; });
     });
     await signIn(page);
     await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
@@ -1171,7 +1173,8 @@ test.describe('transaction requests', () => {
     const twin = await opened;
     await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
 
-    world.sponsorDelayMs = 1500;
+    // Long enough for the other tab to be answered and denied first, on a slow runner too.
+    world.sponsorDelayMs = 5000;
     await page.getByRole('button', { name: 'Approve' }).click();
     await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await twin.route('**/api/sponsor', (route) => route.fulfill({
@@ -1183,7 +1186,7 @@ test.describe('transaction requests', () => {
     await expect(twin.getByRole('alert')).toContainText('may or may not have gone through');
     await twin.getByRole('button', { name: 'Deny' }).click();
     expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
-    await expect.poll(() => world.usedNonces.size).toBe(1);
+    await expect.poll(() => world.usedNonces.size, { timeout: 10_000 }).toBe(1);
     expect(world.sponsorRequests).toHaveLength(1);
   });
 
