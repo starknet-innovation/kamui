@@ -134,8 +134,8 @@ export function nativeBrowser(origin: string, store: KeyValueStore, appSignal?: 
         if (answer) deliver(answer);
         // The SDK stops listening once the session is closed, so on Android it is told only of a
         // failure, and the wallet decides (`Trip.left`).
-        if (Platform.OS === 'android') setTimeout(leave, GRACE_MS);
-        else session.closed = true;
+        if (Platform.OS !== 'android') session.closed = true;
+        else setTimeout(() => session.cancelled || leave(), GRACE_MS);
       };
       run().catch((cause: unknown) => {
         failure =
@@ -152,6 +152,7 @@ export function nativeBrowser(origin: string, store: KeyValueStore, appSignal?: 
         get closed() {
           return session.closed;
         },
+        // The SDK calls it once it has its answer, or has given up.
         close() {
           session.cancelled = true;
           // Android has no way to close a Custom Tab; there the app is simply back in front.

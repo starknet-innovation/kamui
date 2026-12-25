@@ -58,6 +58,8 @@ export class KamuiExpoWallet extends KamuiWallet {
   private readonly trip: { startUrl: string; redirectUri: string; popup: PopupOptions; browser: NativeBrowser };
   /** The `connect` or `renew` under way: a second call shares it. */
   private asking: Promise<Connection> | null = null;
+  /** Its visit to the keychain, once open. */
+  private askingTrip: Trip | null = null;
   /** Android: ends the wait for a tab that may still be open, after `CLOSED`. */
   private dropKept: (() => Promise<void>) | null = null;
 
@@ -109,8 +111,12 @@ export class KamuiExpoWallet extends KamuiWallet {
   }
 
   override disconnect(): void {
-    void this.dropKept?.();
     super.disconnect();
+    void this.dropKept?.();
+    // The SDK no longer takes the answer to a request under way: end it, so that `connect` can start anew.
+    this.asking = null;
+    this.askingTrip?.abandon();
+    this.askingTrip = null;
   }
 
   override approveInKeychain(calls: Call[], appName?: string): Promise<{ transactionHash: string }> {
@@ -128,10 +134,14 @@ export class KamuiExpoWallet extends KamuiWallet {
   }
 
   private ask(run: () => Promise<Connection>): Promise<Connection> {
-    this.asking ??= this.explained(run, true).finally(() => {
+    if (this.asking) return this.asking;
+    const asking = this.explained(run, true).finally(() => {
+      if (this.asking !== asking) return;
       this.asking = null;
+      this.askingTrip = null;
     });
-    return this.asking;
+    this.asking = asking;
+    return asking;
   }
 
   /**
@@ -146,6 +156,7 @@ export class KamuiExpoWallet extends KamuiWallet {
     let answer: Promise<T> | undefined;
     const left = new Promise<never>((_, reject) => {
       browser.onOpen = (trip) => {
+        if (keep) this.askingTrip = trip;
         void trip.left.then(() => {
           reject(new KamuiExpoError('CLOSED', CLOSED));
           if (keep) this.keep(trip, answer);

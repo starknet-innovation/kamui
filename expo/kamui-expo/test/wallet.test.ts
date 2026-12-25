@@ -286,6 +286,51 @@ test('Android: disconnect ends the wait too, and a late transaction does not cou
   expect(app.lastApproved).toBeNull();
 }, 15_000);
 
+test('Android: a slow sponsor does not turn an approved transaction into CLOSED', async () => {
+  phone.browse = replyWith(connected);
+  const app = wallet({ sponsor: () => new Promise((resolve) => setTimeout(() => resolve('0xabc'), 2500)) });
+  await app.connect();
+  phone.os = 'android';
+  phone.version = 35;
+  // An owner-signed call, for the app to send: anyone may, one call, a two-felt signature.
+  const calldata = [
+    '0x414e595f43414c4c4552',
+    '0x1',
+    '0x0',
+    '0xffffffff',
+    '0x1',
+    GAME,
+    '0x1',
+    '0x0',
+    '0x2',
+    '0x1',
+    '0x1',
+  ];
+  phone.browse = replyWith({ ok: true, account: '0xacc', calldata });
+  const burn = [{ contractAddress: GAME, entrypoint: 'burn', calldata: [] }];
+  expect(await app.approveInKeychain(burn)).toEqual({ transactionHash: '0xabc' });
+}, 15_000);
+
+test('disconnect ends a connect under way, and the next connect opens the browser again', async () => {
+  let opened = () => {};
+  const open = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  phone.browse = () => {
+    opened();
+    return new Promise(() => {});
+  };
+  const app = wallet();
+  const first = app.connect();
+  await open;
+  app.disconnect();
+  phone.browse = replyWith(connected);
+  const second = app.connect();
+  await expect(first).rejects.toMatchObject({ code: 'ABORTED' });
+  expect((await second).account).toBe('0xacc');
+  expect(app.connection?.account).toBe('0xacc');
+});
+
 test('Android: a forged link does not answer, nor use up the request', async () => {
   phone.os = 'android';
   phone.version = 35;
