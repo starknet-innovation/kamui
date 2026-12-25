@@ -182,8 +182,8 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Not blocking yet: Firefox failed one test in one of its first two runs, by timeout, and WebKit
-    # fails a varying number. Remove this line, or limit it to one browser, once that is fixed.
+    # Not blocking yet: seven tests fail in Playwright's WebKit for Linux, and Firefox needs more
+    # clean runs. To make Firefox count: ${{ matrix.browser == 'webkit' }}.
     continue-on-error: true
     strategy:
       fail-fast: false

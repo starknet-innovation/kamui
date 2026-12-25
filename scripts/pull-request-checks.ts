@@ -86,8 +86,9 @@ async function currentVerdict(expected: string[]): Promise<Verdict> {
 }
 
 async function main() {
-  // HEAD is the merge commit GitHub made for the pull request; its first parent is the base.
-  const files = execFileSync('git', ['diff', '--name-only', '-z', 'HEAD^1', 'HEAD'], { encoding: 'utf8' })
+  // HEAD is the merge commit GitHub made for the pull request, its parents are the base and the head.
+  // Three dots, as GitHub does for its path filters: from where the branch started to its head.
+  const files = execFileSync('git', ['diff', '--name-only', '-z', 'HEAD^1...HEAD^2'], { encoding: 'utf8' })
     .split('\0')
     .filter(Boolean);
   const expected = readdirSync(DIRECTORY)
