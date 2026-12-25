@@ -11,7 +11,7 @@ import { ApiError } from './errors';
 
 export const ISSUERS = [
   { name: 'google', iss: 'https://accounts.google.com', certs: 'https://www.googleapis.com/oauth2/v3/certs' },
-  { name: 'apple', iss: 'https://appleid.apple.com', certs: 'https://appleid.apple.com/auth/oauth2/v2/keys' },
+  { name: 'apple', iss: 'https://appleid.apple.com', certs: 'https://appleid.apple.com/auth/keys' },
   { name: 'discord', iss: DISCORD_ISS, certs: DISCORD_CERTS },
 ] as const;
 export type IssuerName = (typeof ISSUERS)[number]['name'];

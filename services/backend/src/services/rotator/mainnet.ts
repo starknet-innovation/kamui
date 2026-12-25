@@ -7,7 +7,8 @@
 // What it may do there, and nothing else: `set_key(Google, kid, modulus)` on the pinned registry,
 // for a kid Google publishes and the registry's storage lacks. Never `remove_key`, never a role or
 // upgrade function, never a replacement (the registry refuses one too: KEY_EXISTS). With
-// ROTATOR_DISCORD_KEYS=on, also `set_key_4096(Discord, kid, modulus)`, by the same rules. A kid whose
+// ROTATOR_APPLE_KEYS=on, also `set_key(Apple, kid, modulus)`, and with ROTATOR_DISCORD_KEYS=on,
+// also `set_key_4096(Discord, kid, modulus)`, by the same rules. A kid whose
 // stored material differs from the issuer's, and a kid it no longer publishes, are logged and left
 // to the watcher and the REVOKER_ROLE holder.
 //
@@ -20,7 +21,7 @@
 // `KeyWriterSigner` wraps it: the call guard and the fee cap are checked again on every hash it
 // is asked to sign, fee estimates included.
 //
-// Env (all required on SN_MAIN except the last two; nothing is read from deployments.env):
+// Env (all required on SN_MAIN except the last three; nothing is read from deployments.env):
 //   CHAIN_ID                     SN_MAIN, explicitly (env.ts checks the node agrees before signing)
 //   RPC_URL                      the mainnet node (env.ts; RPC_FALLBACK_URL optional)
 //   ROTATOR_KMS_KEY_VERSION      full Cloud KMS key *version* name (EC_SIGN_SECP256K1_SHA256, HSM)
@@ -31,6 +32,7 @@
 //                                comma separated without spaces: the registry may then run either
 //   ROTATOR_REGISTRY_BLOCK       block the registry was deployed at (event scan start)
 //   ROTATOR_MAX_FEE_FRI          per-transaction ceiling, default 3 STRK, at most 5 STRK
+//   ROTATOR_APPLE_KEYS           `on` also writes Apple's keys. Every reviewed registry class takes them
 //   ROTATOR_DISCORD_KEYS         `on` also writes Discord's keys. Only once the registry runs a class
 //                                with `set_key_4096`; before that, every Discord sync fails
 // OWNER_PRIVATE_KEY must be unset on SN_MAIN: a raw key is refused.
@@ -48,6 +50,7 @@ import {
 } from '../../scripts/mainnet-registry-plan';
 
 export const GOOGLE = ISSUERS[0];
+export const APPLE = ISSUERS.find((i) => i.iss === 'https://appleid.apple.com')!;
 export const DISCORD = ISSUERS.find((i) => i.iss === DISCORD_ISS)!;
 const STRK = 10n ** 18n;
 export const DEFAULT_MAX_FEE_FRI = 3n * STRK;
@@ -88,6 +91,14 @@ export function keyWriterPins(chain: string, env: Record<string, string | undefi
 
 const CHAIN_IDS: Record<KeyWriterChain, string> = { SN_MAIN: SN_MAIN_CHAIN_ID, SN_SEPOLIA: SN_SEPOLIA_CHAIN_ID };
 
+/** The issuers whose keys may be written next to Google's. Neither, unless its setting is `on`. */
+export type ExtraIssuers = {
+  /** ROTATOR_APPLE_KEYS=on */
+  appleKeys?: boolean;
+  /** ROTATOR_DISCORD_KEYS=on */
+  discordKeys?: boolean;
+};
+
 export type MainnetRotatorConfig = {
   chain: KeyWriterChain;
   keyVersion: string;
@@ -97,9 +108,7 @@ export type MainnetRotatorConfig = {
   registryClasses: string[];
   fromBlock: number;
   maxFeeFri: bigint;
-  /** ROTATOR_DISCORD_KEYS=on: Discord's keys may be written too. */
-  discordKeys: boolean;
-};
+} & Required<ExtraIssuers>;
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const ADDRESS_BOUND = 1n << 251n;
@@ -146,10 +155,14 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   if (maxFee > MAX_FEE_CEILING_FRI) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
 
   // Anything but `on` or nothing is a mistake: it must not read as off.
-  if (env.ROTATOR_DISCORD_KEYS && env.ROTATOR_DISCORD_KEYS !== 'on') throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_DISCORD_KEYS');
-  const discordKeys = env.ROTATOR_DISCORD_KEYS === 'on';
+  const on = (name: string) => {
+    if (env[name] && env[name] !== 'on') throw new Error(`ROTATOR_MAINNET_CONFIG_INVALID: ${name}`);
+    return env[name] === 'on';
+  };
+  const appleKeys = on('ROTATOR_APPLE_KEYS');
+  const discordKeys = on('ROTATOR_DISCORD_KEYS');
 
-  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee, discordKeys };
+  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee, appleKeys, discordKeys };
 }
 
 type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
@@ -181,25 +194,27 @@ function forbidden(): never { throw new Error('ROTATOR_CALL_FORBIDDEN'); }
 /**
  * The last check before anything is signed or sent: every call is `set_key` on the pinned
  * registry with the Google variant, a printable-ASCII kid ByteArray and 24 u96 limbs of an odd
- * 2048-bit modulus, and nothing more. With `discordKeys`, also `set_key_4096` with the Discord
+ * 2048-bit modulus, and nothing more. With `appleKeys`, the Apple variant too. With `discordKeys`, also `set_key_4096` with the Discord
  * variant, such a kid and 43 limbs of an odd 4096-bit modulus. Anything else throws
  * ROTATOR_CALL_FORBIDDEN.
  */
-export function assertKeyWriterCalls(calls: Call[], registry: string, discordKeys = false): void {
+export function assertKeyWriterCalls(calls: Call[], registry: string, extra: ExtraIssuers = {}): void {
   if (!Array.isArray(calls) || calls.length === 0) forbidden();
-  for (const call of calls) assertKeyWriterCall(call, registry, discordKeys);
+  for (const call of calls) assertKeyWriterCall(call, registry, extra);
 }
 
 /** One call of assertKeyWriterCalls: a key write on `registry`, then its calldata read to the end. */
-function assertKeyWriterCall(call: Call, registry: string, discordKeys: boolean): void {
+function assertKeyWriterCall(call: Call, registry: string, extra: ExtraIssuers): void {
   if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
-  const discord = discordKeys && call.entrypoint === 'set_key_4096';
+  const discord = !!extra.discordKeys && call.entrypoint === 'set_key_4096';
   if (!discord && call.entrypoint !== 'set_key') forbidden();
   let data: bigint[];
   try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
   let i = 0;
   const next = () => (i < data.length ? data[i++]! : forbidden());
-  if (next() !== BigInt(discord ? DISCORD.variant : GOOGLE.variant)) forbidden();
+  const variants = discord ? [DISCORD.variant] : extra.appleKeys ? [GOOGLE.variant, APPLE.variant] : [GOOGLE.variant];
+  const variant = next();
+  if (!variants.some((allowed) => variant === BigInt(allowed))) forbidden();
   assertKidByteArray(next);
   // `set_key_4096` takes the limbs as a span, so their number comes first.
   if (discord && next() !== BigInt(LIMBS_4096)) forbidden();
@@ -267,12 +282,12 @@ export function assertFeeWithinCap(bounds: unknown, tip: unknown, cap: bigint): 
  * declare, no account deployment.
  */
 export class KeyWriterSigner implements SignerInterface {
-  constructor(private readonly inner: SignerInterface, private readonly registry: string, private readonly cap: bigint, private readonly discordKeys = false) {}
+  constructor(private readonly inner: SignerInterface, private readonly registry: string, private readonly cap: bigint, private readonly extra: ExtraIssuers = {}) {}
 
   getPubKey(): Promise<string> { return this.inner.getPubKey(); }
 
   async signTransaction(calls: Call[], details: InvocationsSignerDetails): Promise<Signature> {
-    assertKeyWriterCalls(calls, this.registry, this.discordKeys);
+    assertKeyWriterCalls(calls, this.registry, this.extra);
     assertFeeWithinCap(details.resourceBounds, details.tip, this.cap);
     return this.inner.signTransaction(calls, details);
   }
@@ -297,7 +312,7 @@ export function keyWriterSubmitter(deps: { account: KeyWriterAccount; provider: 
   const { account, provider, config } = deps;
   return {
     async execute(calls: Call[]): Promise<{ transaction_hash: string }> {
-      assertKeyWriterCalls(calls, config.registry, config.discordKeys);
+      assertKeyWriterCalls(calls, config.registry, config);
       await assertRegistryState(provider, config);
       const estimate = await account.estimateInvokeFee(calls, { skipValidate: false, tip: 0n });
       if (estimate.unit !== undefined && estimate.unit !== 'FRI') throw new Error('ROTATOR_FEE_INVALID');
@@ -330,7 +345,7 @@ export async function mainnetStartup(deps: {
   const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: CHAIN_IDS[config.chain] });
   await assertRelayerAccountKey(deps.provider, config.account, publicKey, 3, deps.retryMs ?? 2_000);
   await assertRegistryState(deps.provider, config);
-  return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri, config.discordKeys) };
+  return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri, config) };
 }
 
 /**

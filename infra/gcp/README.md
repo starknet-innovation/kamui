@@ -132,6 +132,7 @@ Backend image, command `bun run src/services/rotator/jwk-rotator.ts --once`, tri
 | `ROTATOR_REGISTRY_CLASS_HASH` | `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558` (a reviewed class, which must also be the class on chain). Before a planned registry upgrade is executed, the old and the new class, comma separated without spaces; after it, the new one alone |
 | `ROTATOR_REGISTRY_BLOCK` | `19487744` |
 | `ROTATOR_MAX_FEE_FRI` | Optional, default 3 STRK, at most 5 STRK |
+| `ROTATOR_APPLE_KEYS` | Optional. `on` also writes Apple's keys (`set_key`). Every reviewed registry class takes them. Needed before Apple sign-in is offered. Any other value is refused |
 | `ROTATOR_DISCORD_KEYS` | Optional. `on` also writes Discord's keys (`set_key_4096`), once the registry runs the class that stores them. Any other value is refused |
 | `OWNER_PRIVATE_KEY` | Must be unset (`ROTATOR_MAINNET_PRIVATE_KEY_FORBIDDEN`) |
 

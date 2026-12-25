@@ -7,7 +7,7 @@ import { readLimitedJson } from '../kms/gcp-kms';
 // `variant` is the index of the `Issuer` enum in social_account/src/jwt/types.cairo, the calldata form of the issuer.
 export const ISSUERS = [
   { iss: 'https://accounts.google.com', variant: 0, certs: 'https://www.googleapis.com/oauth2/v3/certs' },
-  { iss: 'https://appleid.apple.com', variant: 1, certs: 'https://appleid.apple.com/auth/oauth2/v2/keys' },
+  { iss: 'https://appleid.apple.com', variant: 1, certs: 'https://appleid.apple.com/auth/keys' },
   // Kamui: signs with RSA-4096 (jwk/modulus.ts) and names its audience in a list.
   { iss: DISCORD_ISS, variant: 2, certs: DISCORD_CERTS },
 ] as const;
@@ -43,18 +43,18 @@ function keySet(body: unknown): Jwk[] {
   return keys as Jwk[];
 }
 
-/** Google's and Discord's key sets are about 2 KiB; anything near this size is not one. */
+/** An issuer's key set is a few KiB; anything near this size is not one. */
 export const JWKS_STRICT_MAX_BYTES = 64 * 1024;
 
 /**
- * Kamui: the mainnet rotator's fetch. Google or Discord, from exactly the issuer's certs URL, with
+ * Kamui: the mainnet rotator's fetch, from exactly the issuer's certs URL, with
  * `redirect: 'error'` (a redirect, or any 3xx that reaches us, is refused), a body capped at
  * `maxBytes` while it streams (a larger Content-Length is refused before reading), and the same
  * deadline as `fetchJwks`. Errors are fixed codes (`JWKS_*`) and never quote the response.
  */
 export async function fetchJwksStrict(iss: string, send: Fetch = fetch, { timeoutMs = JWKS_TIMEOUT_MS, maxBytes = JWKS_STRICT_MAX_BYTES } = {}): Promise<IssuerJwks> {
   const issuer = ISSUERS.find((i) => i.iss === iss);
-  if (!issuer || (iss !== ISSUERS[0].iss && iss !== DISCORD_ISS)) throw new Error('WRONG_ISSUER');
+  if (!issuer) throw new Error('WRONG_ISSUER');
   // One deadline for the request and the whole body: a server that sends headers and then stalls
   // must not hang the rotator. On expiry the request is aborted (which errors a real body stream)
   // and the race rejects even if `send` ignores the signal.

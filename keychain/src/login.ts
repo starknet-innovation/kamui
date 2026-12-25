@@ -43,7 +43,7 @@ import { rpId, signingFor, storedStarkOwner } from './owner';
 import { DISCORD_ISS } from '@kamui/shared/discord';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
+import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, signInButton, status } from './ui';
 import { elapsedWords, formatNumber } from './time';
 import { ltr, plainText, setText } from './bidi';
 import { t } from './i18n';
@@ -381,7 +381,7 @@ export function showSignIn(resume: Resume, reason = '') {
   if (offersSignIn()) {
     primary.append(
       el('p', t.continueToCreate(signInServices())),
-      ...offeredProviders().map((via) => button(CONTINUE_WITH[via](), signIn(via), true)),
+      ...offeredProviders().map((via) => signInButton(via, CONTINUE_WITH[via](), signIn(via))),
     );
     primary.append(
       el('p', provesOnPhone() ? t.firstSignInNotePhone : t.firstSignInNote, 'note'),

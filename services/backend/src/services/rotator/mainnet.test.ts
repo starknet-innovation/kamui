@@ -11,7 +11,7 @@ import type { Secp256k1Kms } from '../../kms/gcp-kms';
 import { setLogSink } from '../../log';
 import { DEFAULT_ADMIN_ROLE, JWK_REGISTRY_CLASSES_NOW, JWK_REGISTRY_DEPLOYED_CLASS, KEY_WRITER_ROLE, NEXT_JWK_REGISTRY_CLASS, REVOKER_ROLE } from '../../scripts/mainnet-registry-plan';
 import { TEST_JWK } from '../../test-fixtures';
-import { syncOnce, type Ctx } from './jwk-rotator';
+import { keyWriterIssuers, syncOnce, type Ctx } from './jwk-rotator';
 import {
   DEFAULT_MAX_FEE_FRI, KeyWriterSigner, MAINNET_PINS, MAINNET_REGISTRY_ADMIN, MAINNET_REGISTRY_PIN,
   SEPOLIA_KEY_WRITER_PINS, SEPOLIA_REGISTRY_PIN,
@@ -107,7 +107,7 @@ function mainnet(initial: Record<string, bigint[]> = {}, opts: { fee?: bigint; c
     fromBlock: CONFIG.fromBlock,
     provider,
     registryOwner: keyWriterSubmitter({ account, provider: provider as never, config }),
-    mainnet: { registry: config.registry, discordKeys: config.discordKeys },
+    mainnet: { registry: config.registry, appleKeys: config.appleKeys, discordKeys: config.discordKeys },
   };
   const publish = (keys: unknown[]) => {
     ctx.fetchJwks = async (iss) => ({ iss, keys: keys as never, headers: new Headers({ 'cache-control': 'max-age=600' }) });
@@ -358,6 +358,51 @@ describe('Google keys on mainnet', () => {
   });
 });
 
+describe("Apple's keys, with ROTATOR_APPLE_KEYS=on", () => {
+  const APPLE_CONFIG = parseMainnetEnv({ ...ENV, ROTATOR_APPLE_KEYS: 'on' });
+  const R = MAINNET_REGISTRY_PIN;
+
+  test('off unless the setting is exactly `on`; any other value is refused', () => {
+    expect(CONFIG.appleKeys).toBe(false);
+    expect(parseMainnetEnv({ ...ENV, ROTATOR_APPLE_KEYS: '' }).appleKeys).toBe(false);
+    expect(APPLE_CONFIG).toMatchObject({ appleKeys: true, discordKeys: false });
+    for (const value of ['ON', 'true', 'off', ' on']) expect(() => parseMainnetEnv({ ...ENV, ROTATOR_APPLE_KEYS: value })).toThrow('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_APPLE_KEYS');
+  });
+
+  test('the loops started are Google and what is on', () => {
+    expect(keyWriterIssuers(CONFIG)).toEqual([GOOGLE]);
+    expect(keyWriterIssuers(APPLE_CONFIG)).toEqual([GOOGLE, APPLE]);
+    expect(keyWriterIssuers(DISCORD_CONFIG)).toEqual([GOOGLE, DISCORD_ISS]);
+  });
+
+  test('a new kid is written under Apple, once; Google still goes, Discord stays refused', async () => {
+    const { ctx, sent, publish } = mainnet({}, { config: APPLE_CONFIG });
+    publish([jwk('kid-1')]);
+    await syncOnce(ctx, APPLE);
+    await syncOnce(ctx, APPLE);
+    expect(sent).toEqual([[setKeyCall('kid-1', LIMBS, 1)]]);
+    publish([jwk('kid-2')]);
+    await syncOnce(ctx, GOOGLE);
+    expect(sent[1]).toEqual([setKeyCall('kid-2')]);
+    await expect(syncOnce(ctx, DISCORD_ISS)).rejects.toThrow('ROTATOR_ISSUER_FORBIDDEN');
+  });
+
+  test('a kid held with different material is not overwritten', async () => {
+    const { ctx, sent, publish } = mainnet({ 'kid-1': OTHER_LIMBS }, { config: APPLE_CONFIG });
+    publish([jwk('kid-1')]);
+    const lines = await logged(() => syncOnce(ctx, APPLE));
+    expect(sent).toHaveLength(0);
+    expect(lines.find((l) => l.event === 'key_material_changed_not_replaced')).toMatchObject({ level: 'error', iss: APPLE, kid: 'kid-1' });
+  });
+
+  test('the guard takes the Apple variant only when it is on, and nothing else with it', () => {
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, 1), setKeyCall('kid-2')], R, { appleKeys: true })).not.toThrow();
+    const refused: Call[] = [setKeyCall('kid-1', LIMBS, 2), setKey4096Call('kid-1'), setKey4096Call('kid-1', DISCORD_LIMBS, 1), setKeyCall('kid-1', modulusLimbs(EVEN_N), 1)];
+    for (const call of refused) expect(() => assertKeyWriterCalls([call], R, { appleKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
+    expect(() => assertKeyWriterCalls([setKeyCall('kid-1', LIMBS, 1)], R, { discordKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
+  });
+});
+
 describe("Discord's keys, with ROTATOR_DISCORD_KEYS=on", () => {
   const discord = (initial: Record<string, bigint[]> = {}, fee?: bigint) => mainnet(initial, { fee, config: DISCORD_CONFIG });
 
@@ -422,7 +467,7 @@ describe("Discord's keys, with ROTATOR_DISCORD_KEYS=on", () => {
 
   test('the guard takes set_key_4096 for Discord only, and only when it is on', () => {
     const R = MAINNET_REGISTRY_PIN, good = setKey4096Call('kid-1');
-    expect(() => assertKeyWriterCalls([good, setKeyCall('kid-2')], R, true)).not.toThrow();
+    expect(() => assertKeyWriterCalls([good, setKeyCall('kid-2')], R, { discordKeys: true })).not.toThrow();
     const data = good.calldata as string[];
     const refused: Call[] = [
       setKey4096Call('kid-1', DISCORD_LIMBS, 0), // Google under the Discord entrypoint
@@ -438,7 +483,7 @@ describe("Discord's keys, with ROTATOR_DISCORD_KEYS=on", () => {
       { ...good, contractAddress: '0x1234' },
       { contractAddress: R, entrypoint: 'remove_key', calldata: CallData.compile([2, byteArray.byteArrayFromString('kid-1')]) },
     ];
-    for (const call of refused) expect(() => assertKeyWriterCalls([call], R, true)).toThrow('ROTATOR_CALL_FORBIDDEN');
+    for (const call of refused) expect(() => assertKeyWriterCalls([call], R, { discordKeys: true })).toThrow('ROTATOR_CALL_FORBIDDEN');
     expect(() => assertKeyWriterCalls([good], R)).toThrow('ROTATOR_CALL_FORBIDDEN');
   });
 
@@ -518,8 +563,15 @@ describe('the strict JWKS fetch', () => {
     expect(seen).toEqual([DISCORD_CERTS]);
   });
 
+  test('fetches Apple from exactly the URL Apple documents, the one the operator tooling checks', async () => {
+    const seen: string[] = [];
+    await fetchJwksStrict(APPLE, async (url: string) => { seen.push(url); return new Response(body); });
+    expect(seen).toEqual(['https://appleid.apple.com/auth/keys']);
+    expect(await Bun.file(`${import.meta.dir}/../../../../../infra/registry-admin/operator.ts`).text()).toContain(`Apple: '${seen[0]}'`);
+  });
+
   test('no other issuer', async () => {
-    await expect(fetchJwksStrict(APPLE, async () => new Response(body))).rejects.toThrow('WRONG_ISSUER');
+    await expect(fetchJwksStrict('https://www.facebook.com', async () => new Response(body))).rejects.toThrow('WRONG_ISSUER');
   });
 
   test('a redirect is refused, whether fetch throws on it or returns it', async () => {

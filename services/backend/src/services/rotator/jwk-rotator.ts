@@ -21,11 +21,11 @@
 //
 // SN_MAIN, and SN_SEPOLIA when ROTATOR_KMS_KEY_VERSION is set (mainnet.ts, pinned to that chain's
 // registry): a KEY_WRITER_ROLE-only signer whose secp256k1 key is in Cloud KMS.
-// - Google only, and Discord with ROTATOR_DISCORD_KEYS=on; keys fetched strictly (exact URL, no
-//   redirect, size cap) and filtered as the operator tooling does (RS256, e = 65537, odd modulus of
+// - Google only, Apple with ROTATOR_APPLE_KEYS=on and Discord with ROTATOR_DISCORD_KEYS=on; keys
+//   fetched strictly (exact URL, no redirect, size cap) and filtered as the operator tooling does (RS256, e = 65537, odd modulus of
 //   2048 bits, 4096 for Discord, unique printable kid).
-// - Sends only `set_key(Google, kid, modulus)`, and `set_key_4096(Discord, kid, modulus)` with that
-//   setting, to the pinned registry, for kids its storage lacks.
+// - Sends only `set_key(Google, kid, modulus)`, with those settings `set_key(Apple, kid, modulus)` and
+//   `set_key_4096(Discord, kid, modulus)`, to the pinned registry, for kids its storage lacks.
 //   A kid whose stored material differs, or that its issuer retired, is logged and left alone: no
 //   remove_key, no replacement (the registry refuses overwrites: KEY_EXISTS), no role or upgrade call.
 // - Every call passes `assertKeyWriterCalls` before it is estimated, signed and sent.
@@ -42,7 +42,7 @@ import { env, exitOnWrongChain, makeProvider, resolveChain } from '../../env';
 import { byteArraysFromFelts, filterEligibleKeys, modulusHash, modulusLimbs, registryEvents, storedKey, storedKeyHash, strictEligibleKeys } from '../../jwk/modulus';
 import { DISCORD_ISS } from '@kamui/shared/discord';
 import { ISSUERS, fetchJwks, fetchJwksStrict, type IssuerJwks } from '../../jwk/verification';
-import { GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup } from './mainnet';
+import { APPLE, GOOGLE, assertKeyWriterCalls, keyWriterPins, keyWriterSubmitter, logKeyWriterBalance, mainnetStartup, type ExtraIssuers } from './mainnet';
 import { errorCode, log } from '../../log';
 import { secretSource } from '../../secrets';
 import { assertRestoreReady } from '../../storage/restore-fence';
@@ -73,11 +73,11 @@ export type Ctx = {
   fromBlock: number;
   fetchJwks?: (iss: string) => Promise<IssuerJwks>;
   /**
-   * Mainnet key-writer mode (mainnet.ts): Google, and Discord with `discordKeys`; strict fetch and
+   * Mainnet key-writer mode (mainnet.ts): Google, and Apple and Discord when their setting is on; strict fetch and
    * filter, additions only, every call guarded. `registry` is the pinned registry and must be
    * `registryContractAddress`.
    */
-  mainnet?: { registry: string; discordKeys?: boolean };
+  mainnet?: { registry: string } & ExtraIssuers;
   /** Kamui: called before each sync cycle (key-writer mode logs the account's STRK balance). Never throws. */
   beforeSync?: () => Promise<void>;
 };
@@ -180,9 +180,13 @@ function setKeyCalldata(iss: string, issuer: number, kid: string, limbs: bigint[
   return CallData.compile(iss === DISCORD_ISS ? [...args, limbs] : [...args, ...limbs]);
 }
 
-/** Mainnet: Google, and Discord when it is on; and only the pinned registry. */
+/** The issuers the key writer syncs: Google always, Apple and Discord when they are on. */
+export const keyWriterIssuers = ({ appleKeys, discordKeys }: ExtraIssuers): string[] =>
+  [GOOGLE.iss, ...(appleKeys ? [APPLE.iss] : []), ...(discordKeys ? [DISCORD_ISS] : [])];
+
+/** Mainnet: only those issuers, and only the pinned registry. */
 function assertMainnetPins(ctx: Ctx, mainnet: NonNullable<Ctx['mainnet']>, iss: string): void {
-  if (iss !== GOOGLE.iss && !(iss === DISCORD_ISS && mainnet.discordKeys)) throw new Error('ROTATOR_ISSUER_FORBIDDEN');
+  if (!keyWriterIssuers(mainnet).includes(iss)) throw new Error('ROTATOR_ISSUER_FORBIDDEN');
   if (BigInt(ctx.registryContractAddress) !== BigInt(mainnet.registry)) throw new Error('ROTATOR_REGISTRY_NOT_PINNED');
 }
 
@@ -244,7 +248,7 @@ async function mainnetSync(ctx: Ctx, iss: string, plan: SyncPlan, setKey: (kid: 
   let failure: unknown;
   for (const kid of plan.add) {
     const calls = [setKey(kid)];
-    assertKeyWriterCalls(calls, ctx.mainnet!.registry, ctx.mainnet!.discordKeys);
+    assertKeyWriterCalls(calls, ctx.mainnet!.registry, ctx.mainnet!);
     try {
       const tx = await submitKeyUpdates(ctx, calls);
       log('info', 'registry_updated', { iss, kid, added: 1, replaced: 0, removed: 0, tx });
@@ -305,11 +309,11 @@ async function main(): Promise<void> {
       registryOwner: keyWriterSubmitter({ account, provider, config }),
       registryContractAddress: config.registry,
       fromBlock: config.fromBlock,
-      mainnet: { registry: config.registry, discordKeys: config.discordKeys },
+      mainnet: { registry: config.registry, appleKeys: config.appleKeys, discordKeys: config.discordKeys },
       beforeSync: () => logKeyWriterBalance(provider, config),
     };
-    issuers = config.discordKeys ? [GOOGLE.iss, DISCORD_ISS] : [GOOGLE.iss];
-    log('info', 'rotator_mainnet_key_writer', { chain: config.chain, account: config.account, registry: config.registry, max_fee_fri: config.maxFeeFri.toString(), discord_keys: config.discordKeys });
+    issuers = keyWriterIssuers(config);
+    log('info', 'rotator_mainnet_key_writer', { chain: config.chain, account: config.account, registry: config.registry, max_fee_fri: config.maxFeeFri.toString(), apple_keys: config.appleKeys, discord_keys: config.discordKeys });
   } else {
     ctx = {
       assertPaidAvailable: () => assertRestoreReady(process.env),

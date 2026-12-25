@@ -157,6 +157,16 @@ export function showError(error: unknown, near?: Element | null) {
 }
 
 /**
+ * "Continue with <service>", the main action of a sign-in. Apple's design rules allow its button in
+ * black or white only (style.css); the others share the look of the page.
+ */
+export function signInButton(via: string, label: string, onClick: () => void | false | Promise<void | false>): HTMLButtonElement {
+  const node = button(label, onClick, true);
+  node.classList.add(`via-${via}`);
+  return node;
+}
+
+/**
  * A button that disables every button on the page while its action runs. An action normally
  * ends by drawing another page or leaving this one. One that does neither (a declined
  * confirmation, a download) returns false, and the buttons work again.
