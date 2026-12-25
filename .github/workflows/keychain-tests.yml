@@ -2,8 +2,8 @@
 # can change what the keychain serves. The tests start the real keychain server and page and fake
 # everything outside it at the network level, so no secret or deployed service is needed.
 #
-# Chromium runs everywhere. Firefox and WebKit run on pull requests, in "other-browsers"; WebKit's
-# failures are shown there without failing the workflow.
+# Chromium decides the result. Firefox and WebKit run on pull requests, in "other-browsers", which
+# shows its failures without failing the workflow until it is stable.
 #
 # On main these jobs run inside images.yml, which calls this file as a reusable workflow on every
 # push to main (jobs "keychain-tests / <job>" of the images run) and pushes the keychain image
@@ -182,9 +182,9 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # WebKit does not count yet: on Linux some tests fail in Playwright's build of it. Remove this
-    # line once they pass or are skipped with a reason.
-    continue-on-error: ${{ matrix.browser == 'webkit' }}
+    # Not blocking yet: Firefox failed one test in one of its first two runs, by timeout, and WebKit
+    # fails a varying number. Remove this line, or limit it to one browser, once that is fixed.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -230,7 +230,8 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           SHARD: ${{ matrix.shard }}
-        run: bun run test --project="$BROWSER" --fully-parallel --workers=4 --shard="${SHARD}/4"
+        # Two workers: with four, these browsers overload the runner and steps time out.
+        run: bun run test --project="$BROWSER" --fully-parallel --workers=2 --shard="${SHARD}/4"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
