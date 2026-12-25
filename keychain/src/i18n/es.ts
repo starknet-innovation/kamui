@@ -425,7 +425,7 @@ export const es: Strings = {
   firstSignInNote:
     'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Requiere un navegador Chromium de escritorio reciente, con 8 GB de memoria recomendados.',
   firstSignInNotePhone:
-    'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Tu teléfono hace un trabajo que usa gran parte de su memoria durante unos dos o tres minutos: cierra antes otras pestañas y aplicaciones.',
+    'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Tu teléfono hace un trabajo que usa gran parte de su memoria durante uno a tres minutos: cierra antes otras pestañas y aplicaciones.',
   storageCanDisappear:
     'El almacenamiento del navegador puede borrarse. Si este navegador pierde la clave de este dispositivo (Safari tras un tiempo sin uso, una ventana privada, borrar los datos del sitio), vuelves a iniciar sesión; un archivo de recuperación no recupera la clave.',
   alreadyHaveAccount: '¿Ya tienes una cuenta?',
@@ -454,7 +454,7 @@ export const es: Strings = {
   stepCreatingNormal: 'normalmente uno o dos minutos, nunca más de 20',
   stepVerifying: 'Verificando tu inicio de sesión en este navegador',
   stepVerifyingNormal: 'normalmente unos minutos en una computadora de escritorio, nunca más de 20',
-  stepVerifyingNormalPhone: 'normalmente unos dos o tres minutos en un teléfono, nunca más de 20',
+  stepVerifyingNormalPhone: 'normalmente de uno a tres minutos en un teléfono, nunca más de 20',
   stepAdding: 'Agregando este dispositivo a tu cuenta',
   stepAddingNormal: 'normalmente uno o dos minutos, nunca más de 20',
   statusLookingUp: 'Buscando tu cuenta…',
@@ -470,7 +470,7 @@ export const es: Strings = {
   signingInTitle: (step: string, of: string) => `Kamui: iniciando sesión, paso ${step} de ${of}`,
   keepPageOpen: 'Mantén esta página abierta. Iniciar sesión en un dispositivo nuevo tarda unos minutos la primera vez.',
   keepPageOpenPhone:
-    'Mantén esta página abierta y la pantalla encendida, y no cambies a otra aplicación. Verificar tu inicio de sesión tarda unos dos o tres minutos en un teléfono.',
+    'Mantén esta página abierta y la pantalla encendida, y no cambies a otra aplicación. Verificar tu inicio de sesión tarda de uno a tres minutos en un teléfono.',
   runningElsewhere:
     'Hay un inicio de sesión en curso en otra pestaña de este navegador. Deja que termine ahí y luego recarga esta página.',
   tryAgain: 'Intentar de nuevo',

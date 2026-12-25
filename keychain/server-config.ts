@@ -122,11 +122,36 @@ export const hasThreads = (prover: ProverName): boolean => 'threads' in PROVERS[
 /**
  * What a release with threads adds to every response. WebAssembly threads need a cross-origin
  * isolated page. Document-Isolation-Policy isolates this page alone and keeps `window.opener`,
- * which popup mode uses; Cross-Origin-Opener-Policy would cut it. Workers and their scripts need
- * it too. A browser that does not know the header ignores it, and proves with the other module.
+ * which popup mode uses. Workers and their scripts need it too. Only Chromium knows it. Firefox and
+ * Safari need Cross-Origin-Embedder-Policy on the same responses, and Cross-Origin-Opener-Policy on
+ * the page (`callbackHeaders`).
  */
 export const isolationHeaders = (prover: ProverName): Record<string, string> =>
-  hasThreads(prover) ? { 'document-isolation-policy': 'isolate-and-require-corp' } : {};
+  hasThreads(prover) ? { 'document-isolation-policy': 'isolate-and-require-corp', 'cross-origin-embedder-policy': 'require-corp' } : {};
+/**
+ * What a release with threads adds to the page the issuer returns to, the one that proves, in a
+ * browser without Document-Isolation-Policy. Cross-Origin-Opener-Policy cuts `window.opener`. In
+ * popup mode the app has been told by then that this may happen (`noteLeavingForIssuer` in
+ * src/request.ts), and issuers do it too, so no other page gets the header. Chromium is told by the
+ * client hint it sends with every request to a secure origin.
+ */
+export const callbackHeaders = (prover: ProverName, path: string, request: Headers): Record<string, string> =>
+  hasThreads(prover) && path === '/callback' && !request.has('sec-ch-ua') ? { 'cross-origin-opener-policy': 'same-origin' } : {};
+/** Whether the browser takes Brotli. Browsers ask for it over https, and on localhost. */
+export const takesBrotli = (request: Headers): boolean =>
+  (request.get('accept-encoding') ?? '').split(',').some((item) => {
+    const [name, ...parameters] = item.split(';').map((part) => part.trim());
+    return name === 'br' && !parameters.some((parameter) => /^q=0(\.0*)?$/.test(parameter));
+  });
+/** A file to send: as it is, or compressed when there is such a copy and the browser takes it. */
+export type Asset = { raw: Uint8Array; br?: Uint8Array };
+export const encoded = ({ raw, br }: Asset, request: Headers): { bytes: Uint8Array; headers: Record<string, string> } => {
+  if (!br) return { bytes: raw, headers: {} };
+  return takesBrotli(request)
+    ? { bytes: br, headers: { 'content-encoding': 'br', vary: 'accept-encoding' } }
+    : { bytes: raw, headers: { vary: 'accept-encoding' } };
+};
+
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';
 
 /** KEYCHAIN_PROVER: the release to prove with. Unset or empty is the default; an unknown name stops the server. */

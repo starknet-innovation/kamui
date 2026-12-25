@@ -410,7 +410,7 @@ export const en: Strings = {
   firstSignInNote:
     'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.',
   firstSignInNotePhone:
-    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. Your phone does work that uses much of its memory for about two to three minutes: close other tabs and apps first.',
+    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. Your phone does work that uses much of its memory for about one to three minutes: close other tabs and apps first.',
   storageCanDisappear:
     "Browser storage can disappear. If this browser loses this device's key (Safari after inactivity, a private window, clearing website data), you sign in again; a recovery file does not bring the key back.",
   alreadyHaveAccount: 'Already have an account?',
@@ -439,7 +439,7 @@ export const en: Strings = {
   stepCreatingNormal: 'usually a minute or two, never more than 20',
   stepVerifying: 'Verifying your sign-in in this browser',
   stepVerifyingNormal: 'usually a few minutes on a desktop computer, never more than 20',
-  stepVerifyingNormalPhone: 'usually about two to three minutes on a phone, never more than 20',
+  stepVerifyingNormalPhone: 'usually about one to three minutes on a phone, never more than 20',
   stepAdding: 'Adding this device to your account',
   stepAddingNormal: 'usually a minute or two, never more than 20',
   statusLookingUp: 'Looking up your account…',
@@ -455,7 +455,7 @@ export const en: Strings = {
   signingInTitle: (step: string, of: string) => `Kamui: signing in, step ${step} of ${of}`,
   keepPageOpen: 'Keep this page open. Signing in on a new device takes a few minutes the first time.',
   keepPageOpenPhone:
-    'Keep this page open and the screen on, and do not switch to another app. Verifying your sign-in takes about two to three minutes on a phone.',
+    'Keep this page open and the screen on, and do not switch to another app. Verifying your sign-in takes about one to three minutes on a phone.',
   runningElsewhere: 'A sign-in is running in another tab of this browser. Let it finish there, then reload this page.',
   tryAgain: 'Try again',
   newAccountQuestion: (service: string | undefined, previous: string, next: string) =>

@@ -85,7 +85,7 @@ With Vite only, run any small server for it, or use Vite's `server.proxy` during
 
 - `http://localhost:<port>` works as a redirect target; any other `http:` origin is refused. For a LAN IP or a phone on your network, use HTTPS (for example `vite-plugin-mkcert`).
 - Don't set a `no-referrer` policy on your app. The keychain refuses requests it cannot attribute to your origin. See [Requirements for your page](/guide/quickstart#requirements-for-your-page).
-- The first sign-in on a new device makes a zero-knowledge proof in the browser. It needs a recent **desktop Chromium** browser and takes a few minutes. See [limitations](/guide/limitations).
+- The first sign-in on a new device makes a zero-knowledge proof in the browser. It needs a recent browser **on a computer** and takes a few minutes. See [limitations](/guide/limitations).
 
 ## Starknet Start
 

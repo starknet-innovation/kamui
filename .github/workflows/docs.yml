@@ -9,12 +9,14 @@ on:
   pull_request:
     paths:
       - 'docs/**'
+      - 'expo/example/**' # shown in docs/examples/expo.md
       - 'sdk/src/**'
       - '.github/workflows/docs.yml'
   push:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'expo/example/**'
       - 'sdk/src/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:

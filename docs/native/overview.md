@@ -1,9 +1,9 @@
 # Native integration
 
-Kamui is built for the web first. This page sets out how native apps (iOS, Android, React Native, Capacitor, game engines) will connect, and **what is missing today**. None of these flows is supported yet.
+Kamui is built for the web first. This page sets out how native apps (iOS, Android, React Native, Capacitor, game engines) will connect, and **what is missing today**. For Expo and React Native there is a [package and a complete example](/examples/expo). The other flows are not supported yet.
 
-::: danger Not supported yet
-The blocker is sign-in on phones: a user's first sign-in on a device makes a zero-knowledge proof in the browser, and that prover needs a recent **desktop Chromium** with memory64 and several GB of memory. Mobile browsers are not offered it today (one Android phone made the proof in a measurement run, with almost no memory to spare), and there is no server fallback. A user who has never signed in on that phone cannot complete the flow, unless they added a passkey on a computer and their password manager syncs it to the phone: "Use a passkey" then signs them in without a proof. That has not been tested on a real phone, nor inside `ASWebAuthenticationSession` or a Custom Tab, and a new user still cannot create an account on a phone.
+::: danger New users still need a computer
+The blocker is sign-in on phones: a user's first sign-in on a device makes a zero-knowledge proof in the browser, and that prover needs a recent browser **on a computer** with memory64 and several GB of memory. Mobile browsers are not offered it today (one Android phone made the proof in a measurement run, with almost no memory to spare), and there is no server fallback. A user who has never signed in on that phone cannot complete the flow, unless they added a passkey on a computer and their password manager syncs it to the phone: "Use a passkey" then signs them in without a proof. That has not been tested on a real phone, nor inside `ASWebAuthenticationSession` or a Custom Tab, and a new user still cannot create an account on a phone.
 :::
 
 ## Connection flows
@@ -22,11 +22,11 @@ Status and gaps:
 
 | Need | Today |
 |---|---|
-| Sign-in on a phone the user has not used before | **New account: blocked**, the browser prover is desktop Chromium only. **Existing account**: a passkey added on a computer and synced to the phone signs in without a proof (untested on a real phone) |
+| Sign-in on a phone the user has not used before | **New account: blocked**, the browser prover needs a computer. **Existing account**: a passkey added on a computer and synced to the phone signs in without a proof (untested on a real phone) |
 | Custom URL schemes (`mygame://kamui`) as `redirectUri` | **Refused**. Only `https:` (or `http:` on a loopback host) |
 | Opening the keychain URL directly from the app | **Refused**: no referrer. Needs a bounce page on your domain |
 | Native session signing (Swift, Kotlin, Rust, C#) | **No SDK**. You implement Stark ECDSA, the SNIP-12 outside-execution hash and Kamui's session signature yourself (see [Protocol](/reference/protocol#signing-session-calls)) |
-| React Native | [`kamui-expo`](https://github.com/starknet-innovation/kamui/tree/main/expo/kamui-expo) does this flow for Expo apps: the pages on your domain, the return link, and the session in secure storage. In the repository, not on npm, and **not tried on a real phone** |
+| React Native | [`@starknetfoundation/kamui-expo`](/examples/expo) does this flow for Expo apps: the pages on your domain, the return link, and the session in secure storage. **Not tried on a real phone** |
 
 ### Web wrapper (Capacitor)
 
@@ -42,7 +42,7 @@ An existing Kamui web app packaged in a native shell, using the browser-based fl
 |---|---|---|
 | Web game or dapp | Web redirects | Supported: [React](/examples/react), [Svelte](/examples/svelte) |
 | Game backend, bot, script acting for a user | Session approved in a browser, used from a server | Supported: [Node.js](/examples/node) |
-| Mobile game | Browser-based session | Not yet |
+| Mobile game | Browser-based session | With [Expo](/examples/expo), for users who already have an account with a passkey. Not yet in other frameworks |
 | Existing web app in a native shell | Web wrapper (Capacitor) | Not yet |
 | Desktop game (Unity, Godot, native) | Browser-based session with a localhost callback | Possible with the [Node.js pattern](/examples/node) on desktop, but no SDK in those languages |
 
