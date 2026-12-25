@@ -7,7 +7,7 @@ import {
   type PopupOptions,
 } from '@starknetfoundation/kamui-sdk';
 import type { Call, TypedData } from 'starknet';
-import { nativeBrowser, type NativeBrowser } from './browser.js';
+import { nativeBrowser, type NativeBrowser, type Trip } from './browser.js';
 import { KamuiExpoError, type KamuiExpoErrorCode } from './errors.js';
 import { RETURN_PATH, START_PATH } from './paths.js';
 import { secureStore } from './store.js';
@@ -45,6 +45,8 @@ const FAILURES: Record<KeychainPopupError['code'], KamuiExpoErrorCode> = {
   blocked: 'BROWSER_FAILED',
 };
 
+const CLOSED = 'kamui: the browser was closed before answering';
+
 /**
  * `KamuiWallet` for a phone. The same object, with the same methods and errors: the keychain opens
  * in the system browser, and `connect`, `renew` and `approveInKeychain` settle when the user is
@@ -54,19 +56,26 @@ const FAILURES: Record<KeychainPopupError['code'], KamuiExpoErrorCode> = {
  */
 export class KamuiExpoWallet extends KamuiWallet {
   private readonly trip: { startUrl: string; redirectUri: string; popup: PopupOptions; browser: NativeBrowser };
+  /** The `connect` or `renew` under way: a second call shares it. */
+  private asking: Promise<Connection> | null = null;
+  /** Android: ends the wait for a tab that may still be open, after `CLOSED`. */
+  private dropKept: (() => Promise<void>) | null = null;
 
   constructor({ domain, timeoutMs, signal, ...options }: KamuiExpoWalletOptions) {
     const origin = originOf(domain);
     const redirectUri = `${origin}${RETURN_PATH}`;
     const startUrl = `${origin}${START_PATH}`;
     const store = options.store ?? secureStore();
-    const browser = nativeBrowser(origin, store);
+    const browser = nativeBrowser(origin, store, signal);
     const popup: PopupOptions = {
       environment: browser.environment,
       fallback: 'none',
       closedGraceMs: 2000,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
-      ...(signal ? { signal } : {}),
+      // Read by the SDK right after it has opened the browser.
+      get signal() {
+        return browser.signal;
+      },
     };
     super({
       ...options,
@@ -85,12 +94,23 @@ export class KamuiExpoWallet extends KamuiWallet {
     this.trip = { startUrl, redirectUri, popup, browser };
   }
 
+  /**
+   * As `KamuiWallet.connect`. On Android, after `CLOSED`, the user may still approve in a tab they
+   * minimised. The wallet then connects all the same and emits `accountsChanged`. Another request
+   * to the keychain, or `disconnect`, ends that.
+   */
   override connect(): Promise<Connection> {
-    return this.explained(() => super.connect());
+    return this.ask(() => super.connect());
   }
 
+  /** As `KamuiWallet.renew`, and after `CLOSED` as `connect`. */
   override renew(): Promise<Connection> {
-    return this.explained(() => super.renew());
+    return this.ask(() => super.renew());
+  }
+
+  override disconnect(): void {
+    void this.dropKept?.();
+    super.disconnect();
   }
 
   override approveInKeychain(calls: Call[], appName?: string): Promise<{ transactionHash: string }> {
@@ -107,16 +127,58 @@ export class KamuiExpoWallet extends KamuiWallet {
     return this.explained(() => signMessageWithPopup({ keychainUrl, redirectUri, appName, typedData }, store, popup));
   }
 
-  /** The SDK's "popup" failures, in terms of what happened on the phone. */
-  private async explained<T>(run: () => Promise<T>): Promise<T> {
+  private ask(run: () => Promise<Connection>): Promise<Connection> {
+    this.asking ??= this.explained(run, true).finally(() => {
+      this.asking = null;
+    });
+    return this.asking;
+  }
+
+  /**
+   * Runs one request, with the SDK's "popup" failures in terms of what happened on the phone.
+   * `keep`: an answer that comes after `CLOSED` still counts. Only for a session, which the app
+   * can use whenever it arrives: a late transaction or signature would come after the app has
+   * told the user that it failed.
+   */
+  private async explained<T>(run: () => Promise<T>, keep = false): Promise<T> {
+    await this.dropKept?.();
+    const { browser } = this.trip;
+    let answer: Promise<T> | undefined;
+    const left = new Promise<never>((_, reject) => {
+      browser.onOpen = (trip) => {
+        void trip.left.then(() => {
+          reject(new KamuiExpoError('CLOSED', CLOSED));
+          if (keep) this.keep(trip, answer);
+          else trip.abandon();
+        });
+      };
+    });
     try {
-      return await run();
+      answer = run();
+      return await Promise.race([answer, left]);
     } catch (error) {
       if (!(error instanceof KeychainPopupError)) throw error;
-      const failure = this.trip.browser.takeFailure();
+      const failure = browser.takeFailure();
       if (failure && error.code === 'closed') throw failure;
-      const message = error.code === 'closed' ? 'kamui: the browser was closed before answering' : error.message;
-      throw new KamuiExpoError(FAILURES[error.code], message, { cause: error });
+      throw new KamuiExpoError(FAILURES[error.code], error.code === 'closed' ? CLOSED : error.message, {
+        cause: error,
+      });
     }
+  }
+
+  private keep(trip: Trip, answer: Promise<unknown> | undefined): void {
+    // The outcome shows in the wallet's own state: nobody waits for this promise any more.
+    const settled = Promise.resolve(answer).then(
+      () => {},
+      () => {},
+    );
+    const drop = () => {
+      trip.abandon();
+      return settled;
+    };
+    this.dropKept = drop;
+    void settled.then(() => {
+      if (this.dropKept === drop) this.dropKept = null;
+    });
   }
 }

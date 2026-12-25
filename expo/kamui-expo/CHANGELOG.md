@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First version, for Expo SDK 58 and `@starknetfoundation/kamui-sdk` 0.4.
+
+- `KamuiExpoWallet`: the SDK's `KamuiWallet` for a phone. The keychain opens in the system browser, and the session is kept in secure storage.
+- `kamuiAppPages`, from `@starknetfoundation/kamui-expo/server`: the pages and files the app serves on its own https domain.
+- A config plugin that ties the app to that domain.
+
+Not audited, and not tried on a real phone. An account must already have a passkey that is on the phone: creating an account still needs a computer.

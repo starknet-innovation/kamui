@@ -18,7 +18,7 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 |---|---|
 | [contracts](contracts/README.md) | Cairo contracts: the `KamuiAccount` (social recovery, owner set, SNIP-41 sessions, SNIP-9 outside execution), the JWK registry, and the registry administrator. |
 | [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Published on npm as `@starknetfoundation/kamui-sdk`. |
-| [expo](expo/kamui-expo/README.md) | `@starknetfoundation/kamui-expo`: Kamui sessions in Expo and React Native apps, with an [example](expo/example/README.md). Not on npm yet, and not tried on a phone. |
+| [expo](expo/kamui-expo/README.md) | `@starknetfoundation/kamui-expo`: Kamui sessions in Expo and React Native apps, with an [example](expo/example/README.md). Not tried on a real phone. |
 | [keychain](keychain/README.md) | The sign-in and approval page that holds the device key, with the pinned [browser prover](keychain/prover/README.md). |
 | [services/backend](services/backend/README.md) | API that authenticates deployments, relays browser-made proofs, sponsors transactions, and keeps the session registry. |
 | [services/pepper](services/pepper/README.md) | The pepper service behind the hosted keychain (`https://pepper.kamui.page` on mainnet): turns a Google login into the pepper that fixes an account's address. |

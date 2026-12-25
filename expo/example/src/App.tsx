@@ -20,6 +20,13 @@ export function App() {
       });
   };
 
+  // Android: the user can minimise the keychain, which ends connect(), and approve afterwards.
+  useEffect(() => {
+    const refresh = () => setConnection(wallet.connection);
+    wallet.on('accountsChanged', refresh);
+    return () => wallet.off('accountsChanged', refresh);
+  }, []);
+
   useEffect(() => {
     run(async () => {
       const found = await wallet.resume();

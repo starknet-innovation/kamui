@@ -77,12 +77,36 @@ async function trip(url: string, origin: string, store: KeyValueStore, cancelled
   return second;
 }
 
-/** The SDK's popup environment on a phone, and why its last trip failed if the browser did. */
-export type NativeBrowser = { environment: PopupEnvironment; takeFailure(): KamuiExpoError | null };
+/** One visit to the keychain, as the wallet sees it. */
+export type Trip = {
+  /**
+   * Android: settles when the app is back in front without an answer. The tab may be closed, or
+   * minimised to a small window where the user can still approve: Android does not tell which.
+   */
+  left: Promise<void>;
+  /** Stops waiting for the answer. */
+  abandon(): void;
+};
 
-export function nativeBrowser(origin: string, store: KeyValueStore): NativeBrowser {
+export type NativeBrowser = {
+  /** The SDK's popup environment on a phone. */
+  environment: PopupEnvironment;
+  /** Cancels the visit that `environment` opened last: for the SDK's `PopupOptions`. */
+  readonly signal: AbortSignal | undefined;
+  /** Called with every visit, as it opens. */
+  onOpen: ((trip: Trip) => void) | null;
+  /** Why the last visit failed, if it was the browser. */
+  takeFailure(): KamuiExpoError | null;
+};
+
+// On Android the app can come to the front, which Expo reads as "closed", a moment before the
+// link with the answer arrives.
+const GRACE_MS = 2000;
+
+export function nativeBrowser(origin: string, store: KeyValueStore, appSignal?: AbortSignal): NativeBrowser {
   const listeners = new Set<(data: unknown) => void>();
   let failure: KamuiExpoError | null = null;
+  let abort: AbortController | undefined;
 
   // Handed over as the SDK's own popup page would. The SDK drops any id but the one it waits for.
   const deliver = (url: string) => {
@@ -95,25 +119,35 @@ export function nativeBrowser(origin: string, store: KeyValueStore): NativeBrows
     open(url) {
       failure = null;
       const session = { closed: false, cancelled: false };
+      const controller = new AbortController();
+      abort = controller;
+      if (appSignal?.aborted) controller.abort();
+      appSignal?.addEventListener('abort', () => controller.abort(), { once: true });
+      let leave = () => {};
+      const left = new Promise<void>((resolve) => {
+        leave = resolve;
+      });
+      browser.onOpen?.({ left, abandon: () => controller.abort() });
       const run = async () => {
         assertSupported();
         const answer = await trip(url, origin, store, () => session.cancelled);
         if (answer) deliver(answer);
+        // The SDK stops listening once the session is closed, so on Android it is told only of a
+        // failure, and the wallet decides (`Trip.left`).
+        if (Platform.OS === 'android') setTimeout(leave, GRACE_MS);
+        else session.closed = true;
       };
-      run()
-        .catch((cause: unknown) => {
-          failure =
-            cause instanceof KamuiExpoError
-              ? cause
-              : new KamuiExpoError(
-                  'BROWSER_FAILED',
-                  `kamui: the browser could not be opened: ${cause instanceof Error ? cause.message : String(cause)}`,
-                  { cause },
-                );
-        })
-        .finally(() => {
-          session.closed = true;
-        });
+      run().catch((cause: unknown) => {
+        failure =
+          cause instanceof KamuiExpoError
+            ? cause
+            : new KamuiExpoError(
+                'BROWSER_FAILED',
+                `kamui: the browser could not be opened: ${cause instanceof Error ? cause.message : String(cause)}`,
+                { cause },
+              );
+        session.closed = true;
+      });
       return {
         get closed() {
           return session.closed;
@@ -131,8 +165,7 @@ export function nativeBrowser(origin: string, store: KeyValueStore): NativeBrows
     onWindowMessage: () => () => {},
     onBroadcast(_name, listener) {
       listeners.add(listener);
-      // On Android the app can come to the front, which Expo reads as "closed", a moment before
-      // the link arrives. Listening here as well catches the answer during the SDK's grace period.
+      // Expo stops listening as soon as the app is in front. The answer can come later.
       const subscription =
         Platform.OS === 'android' ? Linking.addEventListener('url', (event) => deliver(event.url)) : null;
       return () => {
@@ -141,12 +174,17 @@ export function nativeBrowser(origin: string, store: KeyValueStore): NativeBrows
       };
     },
   };
-  return {
+  const browser: NativeBrowser = {
     environment,
+    get signal() {
+      return abort?.signal;
+    },
+    onOpen: null,
     takeFailure() {
       const taken = failure;
       failure = null;
       return taken;
     },
   };
+  return browser;
 }
