@@ -2254,7 +2254,9 @@ test.describe('signing in with Apple', () => {
       await expect(apple).toHaveCSS('background-image', 'none');
       await expect(apple).toHaveCSS('color', color);
       const [a, g] = await Promise.all([apple.boundingBox(), page.getByRole('button', { name: 'Continue with Google' }).boundingBox()]);
-      expect([a!.width, a!.height]).toEqual([g!.width, g!.height]);
+      // Firefox lays out in fractions of a pixel.
+      expect(a!.width).toBeCloseTo(g!.width, 1);
+      expect(a!.height).toBeCloseTo(g!.height, 1);
     }
   });
 
