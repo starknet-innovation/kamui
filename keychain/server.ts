@@ -202,8 +202,8 @@ async function browserScript(name: string): Promise<Asset> {
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
   return compressed(new Uint8Array(await build.outputs[0]!.arrayBuffer()));
 }
-// The page's script, and the Worker for the execution step of the login proof.
-const scripts = new Map([['/main.js', await browserScript('main')], ['/execution-worker.js', await browserScript('execution-worker')]]);
+// The page's script, and the two Workers of the login proof.
+const scripts = new Map([['/main.js', await browserScript('main')], ['/execution-worker.js', await browserScript('execution-worker')], ['/prover-worker.js', await browserScript('prover-worker')]]);
 // The theme (theme/README.md): KAMUI_THEME_DIR is a folder with tokens.css and fonts/*.woff2,
 // by default the one bundled with the keychain; KAMUI_THEME picks one of the names that
 // tokens.css offers (auto, the default, follows the device). The fonts served are exactly the

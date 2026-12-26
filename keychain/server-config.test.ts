@@ -133,7 +133,7 @@ test.each([['v2.3.1', 'isolate-and-require-corp'], ['v2.3.0', 'isolate-and-requi
     }
     if (!ready) throw new Error('Test keychain server did not become ready');
     const assets = PROVERS[proverSetting(prover)].assets;
-    for (const path of ['/', '/connect', '/callback', '/config.json', '/main.js', '/execution-worker.js', '/style.css', '/live', '/nope', '/api/metrics', '/api/live', `${assets}public-prover-worker.mjs`, `${assets}prover-thread-worker.mjs`, `${assets}sequencer-prover.wasm`, `${assets}nope.wasm`]) {
+    for (const path of ['/', '/connect', '/callback', '/config.json', '/main.js', '/execution-worker.js', '/prover-worker.js', '/style.css', '/live', '/nope', '/api/metrics', '/api/live', `${assets}public-prover-worker.mjs`, `${assets}prover-thread-worker.mjs`, `${assets}sequencer-prover.wasm`, `${assets}nope.wasm`]) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       await response.body?.cancel();
       expect(response.headers.get('document-isolation-policy')).toBe(policy);

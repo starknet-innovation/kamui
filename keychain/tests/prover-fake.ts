@@ -12,6 +12,12 @@ export const PROVER = proverSetting(process.env.KEYCHAIN_PROVER);
 export const PROVER_PATH = PROVERS[PROVER].assets;
 export const PROVER_HEADER = PROVER_PROFILES[PROVER].header;
 
+const workerUrls = () => ['/execution-worker.js', '/prover-worker.js'].map((path) => `${KEYCHAIN}${path}`);
+/** After installFakes, for a test of the Workers themselves. */
+export const useRealWorkers = async (context: BrowserContext) => {
+  for (const url of workerUrls()) await context.unroute(url);
+};
+
 export async function installProverFake(context: BrowserContext, world: World) {
   await context.addInitScript(() => {
     const validate = WebAssembly.validate.bind(WebAssembly);
@@ -29,6 +35,12 @@ export async function installProverFake(context: BrowserContext, world: World) {
         if (!this.cancelled) this.hooks.onComplete(r);
       }
     }` }));
+  // The Workers start with every sign-in, and the real ones would load and compile the prover each
+  // time. tests/execution-worker.spec.ts and tests/threads.spec.ts run the real ones.
+  for (const url of workerUrls()) {
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: 'text/javascript', headers: { 'cross-origin-embedder-policy': 'require-corp' }, body: 'onmessage = () => {};' }));
+  }
   await context.route(`${KEYCHAIN}/test-proof`, route => {
     const r = route.request().postDataJSON();
     const key = r.transaction.calldata.at(-3);

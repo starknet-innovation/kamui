@@ -36,7 +36,7 @@ export type Prepared = { result: { hints: unknown; execution: unknown }; capture
 /** `preparePublicInvocation` of the pinned public-pipeline.mjs. */
 type Pipeline = (prepare: Prepare, rpc: StateRpc, request: unknown) => Promise<Prepared>;
 
-type KnownState = {
+export type KnownState = {
   heads: Map<string, Head>;
   classes: Map<string, unknown>;
   query: Query;
@@ -73,7 +73,7 @@ export function provedValue(nodes: Map<string, ProofNode>, root: string, key: st
 }
 
 /** The contracts and classes, then one proof for everything, each step in parallel. */
-async function fetchKnownState(rpc: StateRpc, sender: string, reads: StorageReads[]): Promise<KnownState> {
+export async function fetchKnownState(rpc: StateRpc, sender: string, reads: StorageReads[]): Promise<KnownState> {
   const addresses = [...new Set([sender, ...reads.map((r) => r.address)].map(felt))].sort();
   const heads = new Map(
     await Promise.all(
@@ -165,6 +165,7 @@ function withKnownState(prepare: Prepare, rpc: StateRpc, known: KnownState): { p
 /**
  * The pinned pipeline with the expected state fetched first. Whatever goes wrong with that, a read
  * that fails or a run that ends in an error, leads to the pipeline exactly as it is without it.
+ * `fetched` is that state when the caller already asked for it, with the same `rpc`.
  */
 export async function prepareWithKnownState(
   pipeline: Pipeline,
@@ -172,9 +173,10 @@ export async function prepareWithKnownState(
   rpc: StateRpc,
   request: { transaction: { sender_address: string } },
   reads: StorageReads[],
+  fetched: Promise<KnownState> = fetchKnownState(rpc, request.transaction.sender_address, reads),
 ): Promise<Prepared> {
   try {
-    const known = await fetchKnownState(rpc, request.transaction.sender_address, reads);
+    const known = await fetched;
     const wrapped = withKnownState(prepare, rpc, known);
     return await pipeline(wrapped.prepare, wrapped.rpc, request);
   } catch {

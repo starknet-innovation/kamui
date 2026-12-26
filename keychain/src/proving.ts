@@ -4,7 +4,9 @@ import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness }
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { DEFAULT_PROVER, hasThreads, MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { assertTokenLastsForProving, clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
+import { type EarlyWorkers, PROVING_FAILED, startEarlyWorkers } from './early-workers';
 import { t } from './i18n';
+import { NEW_BLOCK_WAITS_MS } from './new-block';
 import { proveJwtReads } from './proving-reads';
 
 type WasmPin = { bytes: number; sha256: string };
@@ -190,10 +192,6 @@ const outOfMemory = (s: WorkerStatus) =>
  */
 const staleSignIn = (s: WorkerStatus) => /0x5354414c455f494154\b|'STALE_IAT'/i.test(String(s.error ?? ''));
 
-/** The pinned Worker for the execution step, and Kamui's in its place (src/execution-worker.ts). */
-const PINNED_EXECUTION_WORKER = './public-execution-worker.mjs';
-const EXECUTION_WORKER_PATH = '/execution-worker.js';
-
 /** The key id of an RS256 login token's header. */
 function loginTokenKid(header: string): string {
   try {
@@ -255,7 +253,7 @@ async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
   if ((s.kind === 'error' || s.kind === 'panic') && outOfMemory(s)) fail('Browser proving ran out of memory. Close other tabs and apps and start a fresh sign-in, or use a computer.');
   else if (s.kind === 'error' && staleSignIn(s)) fail('Browser proving refused an old sign-in. Start a fresh sign-in to continue.');
-  else if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
+  else if (s.kind === 'error' || s.kind === 'panic') fail(PROVING_FAILED);
   else if (s.kind === 'cancelled') fail(cancelled());
   else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);
 }
@@ -269,8 +267,6 @@ function checkedReceipt(receipt: Receipt, header: string): { proof: Uint8Array; 
   return { proof, outputPreimage: receipt.output_preimage };
 }
 
-/** Waits between the tries of a read at a new block: about 8 seconds in all. */
-const NEW_BLOCK_WAITS_MS = [250, 500, 1000, 1500, 2000, 2750];
 /**
  * A read at a block the node has just reported. The public endpoint is several nodes, and the next
  * one may not have the newest block for a moment ("Block not found"). Only that answer is tried
@@ -297,12 +293,26 @@ export function pinnedBuild(prover: ProverName): { build: 'threads' | 'standard'
   return threads && proverBuild(prover) === 'threads' ? { build: 'threads', expectedWasm: threads } : { build: 'standard', expectedWasm: wasm };
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+/**
+ * Starts loading what the proof needs, so that it is ready when the sign-in gets there. Hand it to
+ * `browserProver`, and close it when the sign-in ends, with or without a proof.
+ */
+export function startProving(prover: ProverName): EarlyWorkers {
+  const { build, expectedWasm } = pinnedBuild(prover);
+  const { threads } = provingThreads(prover);
+  return startEarlyWorkers({ assets: PROVERS[prover].assets, ...(build === 'threads' && threads ? { threads: { expectedWasm, threads } } : {}) });
+}
+/** Whether this page can run the module it would load: threads, or memory64. */
+export const canRunProver = (prover: ProverName) =>
+  provingRuntimeAvailable(prover) && (proverBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64));
+
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void; workers?: EarlyWorkers }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.anyDevice, args.prover);
     const lifetime = new AbortController();
     const deadline = Date.now() + PROVING_TIMEOUT_MS;
     let controller: Controller | undefined;
+    let workers = args.workers;
     let timedOut = false;
     const interruption = () => new Error(timedOut
       ? 'Browser proving timed out. Start a fresh sign-in to continue.'
@@ -324,20 +334,30 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       if (args.signal?.aborted) abort();
       check();
       // Offered for the threads this page should have (`expectedBuild`), and it did not get them.
-      if (proverBuild(args.prover) === 'standard' && !WebAssembly.validate(MEMORY64)) throw new Error(UNSUPPORTED);
+      if (!canRunProver(args.prover)) throw new Error(UNSUPPORTED);
       const claims = decodeIdToken(request.jwt);
       assertTokenLastsForProving(claims);
       const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {
         ...init, signal: lifetime.signal, credentials: 'omit', redirect: 'error',
       }) });
+      const assets = PROVERS[args.prover].assets;
+      const started = workers ??= startProving(args.prover);
+      started.failed.catch(rejectInterrupted);
       // Get a key at the SAME base block as the authenticated execution. No private calldata goes to RPC.
       const block = await provider.getBlockWithTxHashes('latest');
       check();
-      if (!('block_hash' in block)) throw new Error('prover: finalized base block unavailable');
-      const [chain, nonce] = await Promise.all([provider.getChainId(), readAtNewBlock(() => provider.getNonceForAddress(args.executor, block.block_hash), check)]);
-      check();
+      if (!('block_hash' in block) || !block.block_hash) throw new Error('prover: finalized base block unavailable');
       const [header, payload] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
+      const source = {
+        endpoint: args.rpcUrl,
+        block_id: { block_hash: block.block_hash },
+        prover: assets,
+        reads: proveJwtReads({ account: request.account, classHash: args.classHash, registry: args.registry, iss: claims.iss, kid }),
+      };
+      started.fetchState({ state: source, sender: num.toHex(args.executor) });
+      const [chain, nonce] = await Promise.all([provider.getChainId(), readAtNewBlock(() => provider.getNonceForAddress(args.executor, block.block_hash), check)]);
+      check();
       args.onStatus(t.statusPreparingProof);
       const hint = await loginWitness(request.jwt, claims.iss, {
         signal: lifetime.signal,
@@ -349,23 +369,20 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);
-      const reads = proveJwtReads({ account: request.account, classHash: args.classHash, registry: args.registry, iss: claims.iss, kid });
-      const assets = PROVERS[args.prover].assets;
-      const base = new URL(assets, location.origin);
-      const module = await import(new URL('public-run-controller.mjs', base).href);
+      const module = await import(new URL(`${assets}public-run-controller.mjs`, location.origin).href);
       check();
       const receipt = await new Promise<Receipt>((resolve, reject) => {
         let finished = false;
         const fail = (message: string) => { if (finished) return; finished = true; controller?.cancel(); reject(new Error(message)); };
         controller = new module.PublicRunController({
-          workerFactory: (url: string) => new Worker(new URL(url === PINNED_EXECUTION_WORKER ? EXECUTION_WORKER_PATH : url, base), { type: 'module' }),
+          workerFactory: started.create,
           save: async () => {}, // Never persist receipts, private requests, captures or PIE.
           onStatus: (s: WorkerStatus) => workerStatus(s, fail, () => interruption().message, args.onStatus),
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
         args.onStatus(t.statusLoadingVerifier);
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { ...pinnedBuild(args.prover), ...provingThreads(args.prover) });
+        controller!.start(virtual, source, { ...pinnedBuild(args.prover), ...provingThreads(args.prover) });
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);
@@ -381,6 +398,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       clearTimeout(timer);
       args.signal?.removeEventListener('abort', abort);
       controller?.cancel();
+      workers?.close();
       lifetime.abort();
     }
   };

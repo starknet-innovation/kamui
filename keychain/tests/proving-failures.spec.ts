@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { installFakes, newWorld, KEYCHAIN } from './fakes';
+import { installFakes, newWorld, KEYCHAIN, PEPPER_SERVICE } from './fakes';
 import { PROVER_PATH } from './prover-fake';
 
 test('a browser that cannot make the proof is offered no Google sign-in, says why, and sends nothing', async ({ page, context }) => {
@@ -60,6 +60,27 @@ test('while the prover loads, the page says how much it downloads', async ({ pag
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.locator('#status')).toHaveText('Loading the verifier (about 100 MB on first use)…');
+  expect(world.recoverRequests).toHaveLength(0);
+});
+
+test('the proof loads while the pepper is asked for, and a sign-in that ends without one leaves nothing running', async ({ page, context }) => {
+  const world = newWorld();
+  await installFakes(context, world);
+  world.pepperDown = true;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await context.route(`${PEPPER_SERVICE}/**`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto('/');
+  const loading = page.waitForRequest((request) => request.url().endsWith('/execution-worker.js'));
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await loading;
+  await expect.poll(() => page.workers().length).toBeGreaterThan(0);
+  answer();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect.poll(() => page.workers().length).toBe(0);
   expect(world.recoverRequests).toHaveLength(0);
 });
 
