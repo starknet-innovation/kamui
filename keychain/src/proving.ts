@@ -6,6 +6,7 @@ import { DEFAULT_PROVER, hasThreads, MAINNET_PROVER_RPC, PROVERS, type ProverNam
 import { assertTokenLastsForProving, clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
 import { type EarlyWorkers, PROVING_FAILED, startEarlyWorkers } from './early-workers';
 import { t } from './i18n';
+import { NEW_BLOCK_WAITS_MS } from './new-block';
 import { proveJwtReads } from './proving-reads';
 
 type WasmPin = { bytes: number; sha256: string };
@@ -266,8 +267,6 @@ function checkedReceipt(receipt: Receipt, header: string): { proof: Uint8Array; 
   return { proof, outputPreimage: receipt.output_preimage };
 }
 
-/** Waits between the tries of a read at a new block: about 8 seconds in all. */
-const NEW_BLOCK_WAITS_MS = [250, 500, 1000, 1500, 2000, 2750];
 /**
  * A read at a block the node has just reported. The public endpoint is several nodes, and the next
  * one may not have the newest block for a moment ("Block not found"). Only that answer is tried

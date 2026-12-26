@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test';
 import { hasThreads, SEPOLIA_PROVER_RPC } from '../server-config';
 import { PROVER_PROFILES } from '../src/proving';
-import { CLAIMS, installFakes, KEYCHAIN, newWorld } from './fakes';
+import { CHAIN_ID, CLAIMS, installFakes, KEYCHAIN, newWorld } from './fakes';
 import { PROVER, PROVER_PATH, useRealWorkers } from './prover-fake';
 
 test('a sign-in starts its Workers early, and the controller gets them, told which public slots to expect', async ({
@@ -149,6 +149,36 @@ test('what the Worker loaded early is used, and an early failure is tried again 
   expect(answer).toMatchObject({ id: 'run', kind: 'error', error: 'Error: RPC endpoint reports another chain' });
   expect(methods).toEqual(['starknet_chainId', 'starknet_chainId']);
   expect(executor).toHaveLength(1);
+});
+
+test('the Worker waits for a node that does not have the newest block yet', async ({ page, context }) => {
+  await installFakes(context, newWorld());
+  await useRealWorkers(context);
+  let blocks = 0;
+  await context.route(SEPOLIA_PROVER_RPC, (route) => {
+    const { id, method } = route.request().postDataJSON();
+    const answer =
+      method === 'starknet_chainId'
+        ? { result: CHAIN_ID }
+        : ++blocks < 3
+          ? { error: { code: 24, message: 'Block not found' } }
+          : { error: { code: 20, message: 'the third try' } };
+    return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { jsonrpc: '2.0', id, ...answer } });
+  });
+  await page.goto('/');
+  const answer = await page.evaluate(
+    ({ prover, endpoint }) =>
+      new Promise<{ error: string }>((resolve, reject) => {
+        const worker = new Worker('/execution-worker.js', { type: 'module' });
+        worker.onerror = (e) => reject(new Error(e.message));
+        worker.onmessage = (e) => resolve(e.data);
+        const source = { endpoint, block_id: { block_hash: '0x1' }, prover, reads: [] };
+        worker.postMessage({ id: 'run', request: { transaction: { sender_address: '0x1' } }, source });
+      }),
+    { prover: PROVER_PATH, endpoint: SEPOLIA_PROVER_RPC },
+  );
+  expect(answer.error).toContain('the third try');
+  expect(blocks).toBe(3);
 });
 
 test('the Workers are served uncached, with the page policy', async ({ request }) => {
