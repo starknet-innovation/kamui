@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 import { hasThreads, SEPOLIA_PROVER_RPC } from '../server-config';
 import { PROVER_PROFILES } from '../src/proving';
 import { CLAIMS, installFakes, KEYCHAIN, newWorld } from './fakes';
-import { PROVER, PROVER_PATH } from './prover-fake';
+import { PROVER, PROVER_PATH, useRealWorkers } from './prover-fake';
 
 test('a sign-in starts its Workers early, and the controller gets them, told which public slots to expect', async ({
   page,
@@ -83,6 +83,7 @@ test('the Worker loads the pinned release under the page policy, and refuses a n
   context,
 }) => {
   await installFakes(context, newWorld());
+  await useRealWorkers(context);
   const methods: string[] = [];
   await context.route(SEPOLIA_PROVER_RPC, (route) => {
     const { id, method } = route.request().postDataJSON();
@@ -113,6 +114,7 @@ test('what the Worker loaded early is used, and an early failure is tried again 
   context,
 }) => {
   await installFakes(context, newWorld());
+  await useRealWorkers(context);
   const methods: string[] = [];
   await context.route(SEPOLIA_PROVER_RPC, (route) => {
     const { id, method } = route.request().postDataJSON();
