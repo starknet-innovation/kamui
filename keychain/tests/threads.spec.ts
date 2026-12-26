@@ -1,8 +1,8 @@
-// A prover release with threads (KEYCHAIN_PROVER=v2.3.0): the page that proves is isolated, in
+// A prover release with threads (KEYCHAIN_PROVER=v2.3.1): the page that proves is isolated, in
 // Chromium without losing its opener, proves with the threaded module where it can and with the standard one elsewhere, and is
 // offered on a phone with enough memory. The popup itself is tested by popup.spec.ts, which passes
 // on this release too.
-//   KEYCHAIN_PROVER=v2.3.0 playwright test threads.spec.ts popup.spec.ts
+//   KEYCHAIN_PROVER=v2.3.1 playwright test threads.spec.ts popup.spec.ts
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { hasThreads } from '../server-config';
 import { PROVER_PROFILES } from '../src/proving';

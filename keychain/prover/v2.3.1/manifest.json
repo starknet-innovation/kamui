@@ -1,0 +1,75 @@
+{
+  "repository": "https://github.com/starknet-innovation/snip-36-prover-wasm",
+  "commit": "45d23dd0fc673e17269de02bf77619cf46687c27",
+  "release": "v2.3.1",
+  "files": {
+    "public-run-controller.mjs": {
+      "bytes": 3417,
+      "sha256": "5accbf7e241f514aae0084e08dd2ca563387760184489deb9b1587daa759d1f4"
+    },
+    "public-execution-worker.mjs": {
+      "bytes": 3666,
+      "sha256": "b9cfc85b776690b30a8c5c8a400636e494d5d3587a7665a2e98914677d6d0a1e"
+    },
+    "public-prover-worker.mjs": {
+      "bytes": 3157,
+      "sha256": "1804106baedbd3aab4e2be7c07f90892f1750cd80db963735519f43173999a8e"
+    },
+    "prover-profile.mjs": {
+      "bytes": 1139,
+      "sha256": "46ab11bcbbc1fcc1a69b18283f77f08349bbb003f373b934d69db28e4dad2aeb"
+    },
+    "prover-builds.mjs": {
+      "bytes": 4900,
+      "sha256": "48a06611ac213c5420730eb7afa8a116fb3b9d41e3949383ee7e86476411403d"
+    },
+    "sequencer-memory64.mjs": {
+      "bytes": 4280,
+      "sha256": "83968189498d96a64adbc3697d23c4f2e1c66a3cc448662c455236cbe47bfb8b"
+    },
+    "threaded-prover.mjs": {
+      "bytes": 8575,
+      "sha256": "4297ec41c3d12dd0fe1369b72dac089f9b8bbfd7a5dce97b9a3f2f4689764035"
+    },
+    "prover-thread-worker.mjs": {
+      "bytes": 3639,
+      "sha256": "fbf9b6d0c1e67e28fb84c68e9fb1045ee900084cb2bc08d5031d4909313b8d9d"
+    },
+    "anchored-rpc.mjs": {
+      "bytes": 23346,
+      "sha256": "2545c315caf57c933ff7379cd08cc178f8269a4c3a0deb44e5fe0bc736983a38"
+    },
+    "rpc-retry.mjs": {
+      "bytes": 1140,
+      "sha256": "10ee0ae17d8acaf509c63232a61b2977364fbdb3e1b59d8debe7546398d27159"
+    },
+    "public-pipeline.mjs": {
+      "bytes": 4564,
+      "sha256": "4f79c59590fcd7117098731b43768a42f928496f1320bfb9fb3af96f34a6ce21"
+    },
+    "auth/browser_virtual_os.js": {
+      "bytes": 21962,
+      "sha256": "3beb533bbb376a86006f2e2db203ab62c68e70df848ad0d06ce6f6e735b163fc"
+    },
+    "auth/browser_virtual_os_bg.wasm": {
+      "bytes": 25711899,
+      "sha256": "bcc6d15ff7fb806fae42545f62e2b953083992325ed36db4de68c536cdf42609"
+    },
+    "sequencer-prover.wasm": {
+      "bytes": 69420332,
+      "sha256": "ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0"
+    },
+    "threaded-prover.wasm": {
+      "bytes": 72562462,
+      "sha256": "34a84ae979a8747d5cfa534b22600e1ba923e09532893235f183a21a734a94b2"
+    },
+    "LICENSE": {
+      "bytes": 11355,
+      "sha256": "05e1539b5cb907bbf65999a55b29a87a35520672b67845dda6aa66625aabef80"
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "bytes": 3766,
+      "sha256": "d3df308fbd38fa05f160c29d480f7eb0e58fd138e16c8907ac54f46c444bf978"
+    }
+  }
+}

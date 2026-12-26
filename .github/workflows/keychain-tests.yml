@@ -157,7 +157,7 @@ jobs:
       - name: Browser tests for the prover with threads
         if: matrix.shard == 1
         env:
-          KEYCHAIN_PROVER: v2.3.0
+          KEYCHAIN_PROVER: v2.3.1
         run: bun run test --project=chrome threads.spec.ts popup.spec.ts measure.spec.ts
 
       # On its own server: the others do not offer Discord, Facebook and Twitch.
@@ -237,7 +237,7 @@ jobs:
         if: matrix.shard == 1
         env:
           BROWSER: ${{ matrix.browser }}
-          KEYCHAIN_PROVER: v2.3.0
+          KEYCHAIN_PROVER: v2.3.1
         run: bun run test --project="$BROWSER" --workers=2 threads.spec.ts popup.spec.ts
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
