@@ -168,7 +168,18 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
 - Room to grow: the compiled account is 78,886 felts of the 81,920 a Starknet class may have (75,273 in version 1).
-- On a live network: anything of version 2, including the waiting period and the upgrade to it. Of version 1: an upgrade, a login with a Discord token, a recovery on a full owner set, and override recovery.
+- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token and a waiting period in force, an owner of another kind than a STARK key or a passkey, and the upgrade of an account that has guardians, a recovery that waits, or tokens other than STRK. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+
+## Version 2 on Sepolia (December 2026)
+
+Run on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and the waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
+
+- A login with a waiting period in force was stored, refused before its time, and [finished after it](https://sepolia.voyager.online/tx/0x642e433e0ef58a52ca25dbdad899a77ff7466a80fbae53d9348ebc98a143e).
+- Another was [cancelled by an owner](https://sepolia.voyager.online/tx/0x2b63ebefc0a0f80ecc9d959fe697c9a2846b8a892123a0b73616567777e017d). A stranger could not cancel it, and its proof was refused afterwards.
+- A session still worked after an owner [added a passkey and kept the sessions](https://sepolia.voyager.online/tx/0x190c45cc8f0b0cee14c1bb299e351f4f1aefdd8e79b1e905bc9d18d8256dfba). A plain `add_owner` ended it.
+- An account of version 1 [upgraded in place](https://sepolia.voyager.online/tx/0x4aa7ce0fecd14578ffa1983d3bd64a84f2c0524c12195e7a60b2d3934d41259). Its address, owners, session, amount spent and balance did not change, and the upgrade was refused before its wait was over.
+
+Declaring version 2 takes a request of about 2.1 MB. One public Sepolia node refused it (413), so check the node before a declaration.
 
 ## First Sepolia runs (November 2026, earlier classes)
 
