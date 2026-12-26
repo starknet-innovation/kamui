@@ -280,29 +280,36 @@ test('a copy of the tab that proves says that the sign-in runs elsewhere, not th
 
 // The real module, Workers and headers. The input is not a proof request, so the prover starts all
 // its threads, says that it begins to prove, and fails: seconds, not minutes.
-test("the threaded module starts its Workers under the keychain's own headers", async ({ page }) => {
-  test.setTimeout(120_000);
-  await page.goto('/callback'); // The one page that is isolated in every browser.
-  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
-  const seen = await page.evaluate(
-    ({ path, expectedWasm }) =>
-      new Promise<string[]>((resolve) => {
-        const events: string[] = [];
-        const worker = new Worker(new URL(`${path}public-prover-worker.mjs`, location.origin), { type: 'module' });
-        worker.onerror = (event) => resolve([...events, `failed to start: ${event.message}`]);
-        worker.onmessage = ({ data }) => {
-          events.push(data.kind === 'phase' ? data.phase : data.kind);
-          if (data.kind === 'error') {
-            worker.terminate();
-            resolve([...events, String(data.error)]);
-          }
-        };
-        const pie = new Uint8Array(64).buffer;
-        worker.postMessage({ id: 'test', pie, build: 'threads', expectedWasm }, [pie]);
-      }),
-    { path: PROVER_PATH, expectedWasm: WASM.threads! },
-  );
-  expect(seen).toContain('recursive proving');
-  expect(seen.at(-1)).not.toMatch(/fetch|Worker|isolated|identity|memory/i);
-  console.log('Threaded module on an invalid input:', seen.at(-1)!.slice(0, 160));
-});
+for (const early of [true, false])
+  test(`the threaded module starts its Workers under the keychain's own headers, ${early ? 'before the input' : 'in the pinned Worker'}`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.goto('/callback'); // The one page that is isolated in every browser.
+    expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+    const seen = await page.evaluate(
+      ({ path, expectedWasm, early }) =>
+        new Promise<string[]>((resolve) => {
+          const events: string[] = [];
+          const worker = new Worker(
+            new URL(early ? '/prover-worker.js' : `${path}public-prover-worker.mjs`, location.origin),
+            { type: 'module' },
+          );
+          worker.onerror = (event) => resolve([...events, `failed to start: ${event.message}`]);
+          worker.onmessage = ({ data }) => {
+            events.push(data.kind === 'phase' ? data.phase : data.kind);
+            if (data.kind === 'error') {
+              worker.terminate();
+              resolve([...events, String(data.error)]);
+            }
+          };
+          if (early) worker.postMessage({ load: path, expectedWasm, threads: 2 });
+          const pie = new Uint8Array(64).buffer;
+          worker.postMessage({ id: 'test', pie, build: 'threads', expectedWasm }, [pie]);
+        }),
+      { path: PROVER_PATH, expectedWasm: WASM.threads!, early },
+    );
+    expect(seen).toContain('recursive proving');
+    expect(seen.at(-1)).not.toMatch(/fetch|Worker|isolated|identity|memory/i);
+    console.log('Threaded module on an invalid input:', seen.at(-1)!.slice(0, 160));
+  });

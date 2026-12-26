@@ -2,8 +2,8 @@
 import { mkdir } from 'node:fs/promises';
 const output = `${import.meta.dir}/../dist`;
 await mkdir(output, { recursive: true });
-// The page, and the Worker for the execution step of the login proof.
-for (const name of ['main', 'execution-worker']) {
+// The page, and the two Workers of the login proof.
+for (const name of ['main', 'execution-worker', 'prover-worker']) {
   const build = await Bun.build({
     entrypoints: [`${import.meta.dir}/../src/${name}.ts`],
     target: 'browser',
