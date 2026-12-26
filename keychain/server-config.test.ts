@@ -115,7 +115,7 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
 // The page, its Workers and everything a Worker loads: one response without the headers and threads fail.
 // Cross-Origin-Opener-Policy cuts the opener of popup mode, so only the page that proves has it, and
 // only in a browser without Document-Isolation-Policy.
-test.each([['v2.3.0', 'isolate-and-require-corp'], ['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: isolation headers on every response are %s', async (prover, policy) => {
+test.each([['v2.3.1', 'isolate-and-require-corp'], ['v2.3.0', 'isolate-and-require-corp'], ['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: isolation headers on every response are %s', async (prover, policy) => {
   const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
   const port = reservation.port!;
   reservation.stop(true);
