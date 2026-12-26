@@ -422,6 +422,13 @@ export const en: Strings = {
     'For testing on this network only. Sign in with an account that already exists on Sepolia: this browser makes the login proof, shows how long it took, and stops. Nothing is sent to Starknet and this device is not added to the account.',
   measureWithGoogle: 'Measure with Google',
   measureWithDiscord: 'Measure with Discord',
+  measureFilesNote:
+    'After measuring, this page can hand you two files, to run a native prover on the same sign-in: the execution the proof is made from, and the proof. The execution contains your sign-in token, which can carry your name and email address, and the secret that links your sign-in to your account, the one a recovery file holds. Nothing is kept unless you tick the box below, and nothing is saved unless you press a button on the result page.',
+  measureKeepFiles: 'Keep the execution and the proof in this page, so I can save them',
+  measureFilesWarning:
+    'The execution file contains your sign-in token, which can carry your name and email address, and the secret that links your sign-in to your account, the one a recovery file holds. Save it only on your own device, and delete it when you are done. The proof is what any sign-in sends to Kamui. Leaving this page discards both.',
+  saveExecution: 'Save the execution (PIE)',
+  saveProof: 'Save the proof',
   moreWaysToSignIn: 'More ways to sign in',
   recoverWithGuardian: 'Recover with a guardian',
   lostKeyAndPasskeys: "Lost this device's key and your passkeys?",

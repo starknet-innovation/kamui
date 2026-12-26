@@ -73,6 +73,13 @@ if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off;
 const measureProof = process.env.KAMUI_MEASURE_PROOF === '1';
 if (measureProof && (chain.chain !== 'SN_SEPOLIA' || !chain.browserProving)) throw new Error('KAMUI_MEASURE_PROOF is for Sepolia with browser proving only');
 if (measureProof) console.warn(`${chain.chain}: measure-only sign-in is offered (KAMUI_MEASURE_PROOF=1)`);
+// Issue #44, step 3: a measuring sign-in may, when its user ticks a box first, keep the execution
+// (the PIE) and the proof in the page and offer each as a file, so a native prover can be run on
+// the very input the browser proved. The PIE holds the login token and the pepper, so this needs
+// the measuring setting, and so Sepolia.
+const exportPie = process.env.KAMUI_EXPORT_PIE === '1';
+if (exportPie && !measureProof) throw new Error('KAMUI_EXPORT_PIE needs KAMUI_MEASURE_PROOF=1');
+if (exportPie) console.warn(`${chain.chain}: a measuring sign-in can keep the PIE and the proof for its user to save (KAMUI_EXPORT_PIE=1)`);
 // The circuit whose proofs this network accepts now; see PROVERS in server-config.ts.
 const prover = proverSetting(process.env.KEYCHAIN_PROVER);
 const PROVER_ASSETS = PROVERS[prover].assets;
@@ -97,6 +104,7 @@ const config = {
   // sign-in, and says why.
   browserProving: chain.browserProving,
   measureProof,
+  exportPie,
   prover,
   proverReady: false,
   proverExecutor: chain.proverExecutor,

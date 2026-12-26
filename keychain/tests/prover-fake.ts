@@ -26,6 +26,10 @@ export async function installProverFake(context: BrowserContext, world: World) {
       cancel() { this.cancelled = true; }
       async start(request) {
         const r = await (await fetch('/test-proof', {method:'POST', body:JSON.stringify(request)})).json();
+        if (this.cancelled) return;
+        // Like the real controller: the execution receipt, with its PIE, is saved first, then the proof's.
+        await this.hooks.save({ kind: 'execution', pie: Array.from(new TextEncoder().encode('PK fake pie')) });
+        await this.hooks.save(r);
         if (!this.cancelled) this.hooks.onComplete(r);
       }
     }` }));

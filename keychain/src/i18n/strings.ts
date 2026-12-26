@@ -320,6 +320,11 @@ export type Strings = {
   measureNote: string;
   measureWithGoogle: string;
   measureWithDiscord: string;
+  measureFilesNote: string;
+  measureKeepFiles: string;
+  measureFilesWarning: string;
+  saveExecution: string;
+  saveProof: string;
   moreWaysToSignIn: string;
   recoverWithGuardian: string;
   lostKeyAndPasskeys: string;

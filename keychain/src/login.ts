@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, type ProofMetrics } from './proving';
+import { browserProver, assertBrowserProvingSupported, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, type ProofArtifact, type ProofMetrics } from './proving';
 import { beginProving, diedWhileProving } from './proving-session';
 import { chainIdFelt, hasThreads } from '../server-config';
 import {
@@ -96,14 +96,14 @@ const clientIdOf = (provider: LoginProvider) => ({ google: config.googleClientId
  * `forClass` pins the account class, and `movingFrom` names the account this sign-in replaces,
  * when the sign-in creates the new account of a move (src/migration.ts).
  */
-type StoredAttempt = { attempt: LoginAttempt; fromFile: boolean; forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true; measure?: true };
+type StoredAttempt = { attempt: LoginAttempt; fromFile: boolean; forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true; measure?: true; keepFiles?: true };
 
 /**
  * Where a sign-in is going: a class other than the current one, a move from an existing account,
  * or (`asPrevious`) the account the signed-in one replaces, kept as the previous login so its
  * funds can be moved from here (src/migration.ts).
  */
-export type LoginTarget = { forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true; measure?: true };
+export type LoginTarget = { forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true; measure?: true; keepFiles?: true };
 
 /**
  * Reads a recovery file the user chose and checks what can be checked before the sign-in: that
@@ -315,6 +315,33 @@ export function replaceLostLogin(): Promise<boolean> {
   }, () => false);
 }
 
+/** The measuring part of the sign-in page (issue #44), with the box of KAMUI_EXPORT_PIE when that is on. */
+function measureSection(resume: Resume): HTMLElement {
+  const measure = el('div', '', 'signin-measure');
+  measure.id = 'measure-proof';
+  measure.append(
+    el('h3', t.measureHeading),
+    el('p', t.measureNote, 'note'),
+  );
+  // KAMUI_EXPORT_PIE=1 (issue #44, step 3): the user may ask, for this sign-in only, that the
+  // execution and the proof stay in the page to be saved from its result. Off unless ticked.
+  let keep: HTMLInputElement | null = null;
+  if (config.exportPie === true) {
+    keep = el('input');
+    keep.type = 'checkbox';
+    keep.id = 'measure-keep-files';
+    const label = el('label', t.measureKeepFiles);
+    label.htmlFor = keep.id;
+    const row = el('p');
+    row.append(keep, ' ', label);
+    measure.append(el('p', t.measureFilesNote, 'warn'), row);
+  }
+  const measuring = (): LoginTarget => ({ measure: true, ...(keep?.checked ? { keepFiles: true as const } : {}) });
+  measure.append(button(t.measureWithGoogle, () => withSignInLock(() => startLogin('google', null, resume, measuring()))));
+  if (config.discordClientId) measure.append(' ', button(t.measureWithDiscord, () => withSignInLock(() => startLogin('discord', null, resume, measuring()))));
+  return measure;
+}
+
 /**
  * Shows the sign-in from this device that waits for the period the account's owners chose, with
  * the button that finishes it once the period is over. False when none waits.
@@ -467,17 +494,7 @@ export function showSignIn(resume: Resume, reason = '') {
     );
     nodes.push(passkey);
   }
-  if (measureOffered() && !request) {
-    const measure = el('div', '', 'signin-measure');
-    measure.id = 'measure-proof';
-    measure.append(
-      el('h3', t.measureHeading),
-      el('p', t.measureNote, 'note'),
-      button(t.measureWithGoogle, () => withSignInLock(() => startLogin('google', null, resume, { measure: true }))),
-    );
-    if (config.discordClientId) measure.append(' ', button(t.measureWithDiscord, () => withSignInLock(() => startLogin('discord', null, resume, { measure: true }))));
-    nodes.push(measure);
-  }
+  if (measureOffered() && !request) nodes.push(measureSection(resume));
   if (request) nodes.push(button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' })));
 
   // Everything else folds away, so the page is one decision for a first-time user. Where there
@@ -909,11 +926,22 @@ async function measureProof(
   const chainId = await provider.getChainId();
   const started = performance.now();
   let metrics: ProofMetrics = {};
+  // Issue #44, step 3: with KAMUI_EXPORT_PIE=1 and the box ticked on the sign-in page, the
+  // execution's PIE and the proof wait here, in memory only, for the buttons of the result page.
+  // Never to storage, never to a server, and never to a file without a click.
+  const kept: ProofArtifact[] = [];
+  const onArtifact = config.exportPie === true && taken.keepFiles === true
+    ? (artifact: ProofArtifact) => { kept.push(artifact); }
+    : undefined;
   try {
-    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, { onMetrics: (m) => { metrics = m; } });
+    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, { onMetrics: (m) => { metrics = m; }, onArtifact });
     throw new Error(t.measureAlreadyOwner);
   } catch (error) {
-    if (!(error instanceof ProofMeasured)) throw error;
+    if (!(error instanceof ProofMeasured)) {
+      // A failed or cancelled proof offers no files: what the execution left is dropped.
+      kept.length = 0;
+      throw error;
+    }
   }
   const hints = (navigator as { userAgentData?: { mobile?: boolean; platform?: string } }).userAgentData;
   const result = {
@@ -928,9 +956,28 @@ async function measureProof(
   };
   const pre = el('pre', JSON.stringify(result, null, 2));
   pre.id = 'proof-measurement';
+  // One button per file: a browser lets a page save one file without a click and asks before a
+  // second, so each file is saved by its own click.
+  const stamp = result.measuredAt.replace(/[:.]/g, '-');
+  const save = ({ kind, bytes }: ProofArtifact) => (): false => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    link.download = kind === 'pie' ? `kamui-login-${stamp}.pie.zip` : `kamui-login-${stamp}.proof.bin`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    return false as const; // The page stays as it is: the other file can still be saved.
+  };
+  const pie = kept.find((a) => a.kind === 'pie');
+  const proof = kept.find((a) => a.kind === 'proof');
+  const files = el('div');
+  files.id = 'measure-files';
+  if (pie || proof) files.append(el('p', t.measureFilesWarning, 'warn'));
+  if (pie) files.append(button(t.saveExecution, save(pie)), ' ');
+  if (proof) files.append(button(t.saveProof, save(proof)));
   show(
     el('h2', t.proofMeasured),
     el('p', t.proofMeasuredIn(formatNumber(Math.round(result.wall_ms / 1000))), 'note'),
+    ...(pie || proof ? [files] : []),
     pre,
     button(t.backToSignIn, () => location.assign('/')),
   );
@@ -945,7 +992,7 @@ async function proveAndSubmit(
   taken: TakenAttempt,
   pepper: Pepper,
   tell: (text: string) => void,
-  measuring?: { onMetrics: (metrics: ProofMetrics) => void },
+  measuring?: { onMetrics: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void },
 ) {
   tell(t.statusChecking);
   const proving = new AbortController();
@@ -956,7 +1003,7 @@ async function proveAndSubmit(
   const prove = browserProver({
     // A legacy class proves against the registry and executor its own entry pins.
     chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, classHash: served.classHash, onStatus: tell, signal: proving.signal,
-    ...(measuring ? { anyDevice: true, onMetrics: measuring.onMetrics } : {}),
+    ...(measuring ? { anyDevice: true, onMetrics: measuring.onMetrics, onArtifact: measuring.onArtifact } : {}),
   });
   try {
     return await completeLogin({

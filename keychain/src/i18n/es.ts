@@ -437,6 +437,13 @@ export const es: Strings = {
     'Solo para pruebas en esta red. Inicia sesión con una cuenta que ya exista en Sepolia: este navegador genera la prueba de inicio de sesión, muestra cuánto tardó y se detiene. No se envía nada a Starknet y este dispositivo no se agrega a la cuenta.',
   measureWithGoogle: 'Medir con Google',
   measureWithDiscord: 'Medir con Discord',
+  measureFilesNote:
+    'Después de medir, esta página puede entregarte dos archivos, para generar la prueba del mismo inicio de sesión con un programa nativo: la ejecución con la que se genera la prueba, y la prueba. La ejecución contiene tu token de inicio de sesión, que puede incluir tu nombre y tu correo, y el secreto que une tu inicio de sesión con tu cuenta, el mismo que guarda un archivo de recuperación. No se conserva nada si no marcas la casilla de abajo, y no se guarda nada si no presionas un botón en la página de resultado.',
+  measureKeepFiles: 'Conservar la ejecución y la prueba en esta página, para poder guardarlas',
+  measureFilesWarning:
+    'El archivo de la ejecución contiene tu token de inicio de sesión, que puede incluir tu nombre y tu correo, y el secreto que une tu inicio de sesión con tu cuenta, el mismo que guarda un archivo de recuperación. Guárdalo solo en tu propio dispositivo y bórralo cuando termines. La prueba es lo que cualquier inicio de sesión envía a Kamui. Al salir de esta página se descartan ambos.',
+  saveExecution: 'Guardar la ejecución (PIE)',
+  saveProof: 'Guardar la prueba',
   moreWaysToSignIn: 'Más formas de iniciar sesión',
   recoverWithGuardian: 'Recuperar con un guardián',
   lostKeyAndPasskeys: '¿Perdiste la clave de este dispositivo y tus llaves de acceso?',

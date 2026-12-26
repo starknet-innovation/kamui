@@ -157,10 +157,16 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
   };
 }
 
-type Receipt = { kind: string; proof?: number[]; output_preimage?: string[]; report?: Record<string, unknown>; execution_report?: Record<string, unknown> };
+type Receipt = { kind: string; pie?: number[]; proof?: number[]; output_preimage?: string[]; report?: Record<string, unknown>; execution_report?: Record<string, unknown> };
 
 /** Timings and memory sizes from a receipt: numbers only, so no hash of private input leaves it. */
 export type ProofMetrics = Record<string, number>;
+/**
+ * What a measuring sign-in may keep when its user asked for it: the execution's PIE (a Cairo PIE
+ * zip) and the proof. The PIE holds the private input, so the login token and the pepper; the
+ * proof is what any sign-in sends to the API.
+ */
+export type ProofArtifact = { kind: 'pie' | 'proof'; bytes: Uint8Array<ArrayBuffer> };
 const METRICS = ['load_ms', 'init_ms', 'prove_ms', 'total_ms', 'wasm_linear_memory_bytes', 'rust_requested_peak_bytes', 'proof_bytes'];
 const EXECUTION_METRICS = ['total_ms', 'acquisition_execution_witness_ms', 'virtual_os_ms', 'wasm_linear_memory_bytes', 'rust_requested_peak_bytes'];
 function receiptMetrics(receipt: Receipt): ProofMetrics {
@@ -292,7 +298,7 @@ export function pinnedBuild(prover: ProverName): { build: 'threads' | 'standard'
   return threads && proverBuild(prover) === 'threads' ? { build: 'threads', expectedWasm: threads } : { build: 'standard', expectedWasm: wasm };
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.anyDevice, args.prover);
     const lifetime = new AbortController();
@@ -354,7 +360,14 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
         const fail = (message: string) => { if (finished) return; finished = true; controller?.cancel(); reject(new Error(message)); };
         controller = new module.PublicRunController({
           workerFactory: (url: string) => new Worker(new URL(url === PINNED_EXECUTION_WORKER ? EXECUTION_WORKER_PATH : url, base), { type: 'module' }),
-          save: async () => {}, // Never persist receipts, private requests, captures or PIE.
+          // Never persist receipts, private requests, captures or PIE. The controller hands each
+          // receipt here before it goes on. Only a measuring sign-in whose user asked for the files
+          // (onArtifact) gets the execution's PIE and the proof, as bytes in memory.
+          save: async (receipt: Receipt) => {
+            if (!args.onArtifact) return;
+            if (receipt.kind === 'execution' && receipt.pie) args.onArtifact({ kind: 'pie', bytes: Uint8Array.from(receipt.pie) });
+            else if (receipt.kind === 'proof' && receipt.proof) args.onArtifact({ kind: 'proof', bytes: Uint8Array.from(receipt.proof) });
+          },
           onStatus: (s: WorkerStatus) => workerStatus(s, fail, () => interruption().message, args.onStatus),
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });

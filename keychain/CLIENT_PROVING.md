@@ -66,6 +66,17 @@ Validated: with v2.1.0, a sign-in with a test key on one phone with 8 GB (Chrome
 
 Use the upstream controller/Workers with a nonpersistent `save` callback. Do not integrate the public replay-lab's receipt storage or logging: requests, captures and PIE can contain the private witness. Do not put these in IndexedDB, localStorage, service-worker caches, analytics, downloads or error telemetry. Terminate Workers and release references on success/cancel/failure; JavaScript cleanup does not guarantee physical memory erasure.
 
+#### The one exception: a measuring sign-in on Sepolia
+
+Issue #44, step 3, asks for Kamui's own login proof made by a native prover on a phone. A native prover takes the execution as its input, a Cairo PIE, and only a real sign-in makes one for `prove_jwt`: the public captures are other transactions. So a measuring sign-in may hand its user the PIE and the proof as files, within these limits:
+
+- **Where.** Only with `KAMUI_EXPORT_PIE=1`, which the server refuses without `KAMUI_MEASURE_PROOF=1`, itself refused outside Sepolia. A measuring sign-in deploys nothing, relays nothing and stores no login.
+- **Who.** Only a sign-in whose user ticked the box on the sign-in page, which is off by default. The page says there, before the sign-in, that the execution holds the sign-in token, with the name and email address it can carry, and the pepper. Everyone else who measures with the setting on gets what they get without it: the `save` callback keeps nothing.
+- **How.** The bytes stay in the page's memory until the result page, which offers each file behind its own button. Nothing is written without that click, and nothing goes to IndexedDB, localStorage, caches, analytics, error telemetry or a server. A proof that fails or is cancelled drops the execution and offers nothing; leaving the page discards both.
+- **What.** Only the PIE is private: it is the private input of the proof. The proof file holds what any sign-in sends to `/relay`.
+
+`tests/measure.spec.ts` covers the box, both buttons, the sign-in without the box and a failure after the execution. A token signed by a throwaway issuer for a test account gives a PIE with nobody's data in it, and is the better input where such an account exists.
+
 The server adds same-origin `worker-src` and `wasm-unsafe-eval` for Wasm compilation, without generic `unsafe-eval`. Garaga 1.1.0 embeds its RSA-hint module as a data URL; `connect-src data:` permits that local embedded module, not an external network recipient. Wasm is served as `application/wasm`; pinned public assets have immutable caching while config/callback responses remain no-store. Framing/referrer/callback protections remain required. Test this complete policy on the supported browser before hosted acceptance; only a release with threads adds a cross-origin isolation header (see [Threads and phones](#threads-and-phones)).
 
 Client-side proving changes who computes the proof, not every data recipient. Google issues the token; the pepper service sees it during ordinary pepper lookup; first-deployment authentication may also send it to the API as described above. A recovery-file path can avoid pepper lookup. Read-only RPC requests reveal account/state access. Review network traces, logs and error paths before making privacy claims. The party serving the keychain still controls code at sign-in.
