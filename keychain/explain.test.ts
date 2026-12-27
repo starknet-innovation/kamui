@@ -120,3 +120,17 @@ test('a refused guardian change says whether to wait or to propose it again', ()
     'Your guardians changed since this was proposed, so it can no longer be completed. Propose it again.',
   );
 });
+
+test('a spent budget says when to try again: the wait the service named, or later when it named none', () => {
+  const spent = 'Kamui has paid for as many transactions from your account as it allows for now.';
+  const refusal = (retryAfterMs?: number) =>
+    explain(new KamuiSponsorError('ACCOUNT_FUNDING_CAP', 429, { retryAfterMs })).title;
+  // Half a minute short of the boundary, so a second that passes during the test changes nothing.
+  expect(refusal((19 * 3600 - 30) * 1000)).toBe(`${spent} Try again in 19 hours.`);
+  expect(refusal((12 * 60 - 30) * 1000)).toBe(`${spent} Try again in 12 minutes.`);
+  expect(refusal()).toBe(`${spent} Try again later.`);
+  expect(explain(new Error('sponsor: ACCOUNT_FUNDING_CAP')).title).toBe(`${spent} Try again later.`);
+  expect(explain(new KamuiSponsorError('FUNDING_CAP', 429, { retryAfterMs: 3_570_000 })).title).toBe(
+    'Kamui has paid for as many transactions as it can for now. Try again in 60 minutes.',
+  );
+});

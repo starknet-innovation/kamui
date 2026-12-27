@@ -13,6 +13,7 @@
 import { KamuiServiceError } from '../../sdk/src';
 import { ltr } from './bidi';
 import { t } from './i18n';
+import { relative } from './time';
 
 export type Explained = {
   /** One or two sentences: what happened, in the user's terms, and what to do next. */
@@ -39,15 +40,21 @@ const CANNOT_READ = () => t.cannotRead;
 const OUT_OF_DATE = () => t.outOfDate;
 const UPGRADE_REFUSED = () => t.upgradeRefused;
 
-/** The backend's codes, whichever route answered them, each with its sentence from the table. */
-const CODES: Record<string, () => string> = {
+/**
+ * A spent budget, with when to try again: the wait the service named (`retry-after`), which can be
+ * minutes or most of a day, or "later" when the answer named none.
+ */
+const capped = (spent: string, waitMs?: number) => `${spent} ${waitMs === undefined ? t.tryAgainLater : t.tryAgainWhen(relative(Math.floor(Date.now() / 1000) + Math.ceil(waitMs / 1000)))}`;
+
+/** The backend's codes, whichever route answered them, each with its sentence from the table. `waitMs` is the answer's `retry-after`. */
+const CODES: Record<string, (waitMs?: number) => string> = {
   // Budgets and funding: what Kamui pays for.
-  SPONSOR_CAP: () => t.capKamuiPaid,
-  FUNDING_CAP: () => t.capKamuiPaid,
-  ACCOUNT_FUNDING_CAP: () => t.capAccountPaid,
+  SPONSOR_CAP: () => capped(t.capKamuiPaid),
+  FUNDING_CAP: (wait) => capped(t.capKamuiPaid, wait),
+  ACCOUNT_FUNDING_CAP: (wait) => capped(t.capAccountPaid, wait),
   NFT_FUNDING_CAP: () => t.capNftPaid,
   ACCOUNT_NFT_FUNDING_CAP: () => t.capAccountNftPaid,
-  ACCOUNT_BUDGET_SPENT: () => t.capAccountPaid,
+  ACCOUNT_BUDGET_SPENT: () => capped(t.capAccountPaid),
   DEPLOY_CAP: () => t.capDeploy,
   DEPLOY_DISABLED: () => t.deployDisabled,
   KEY_NOT_IN_REGISTRY: () => t.keyNotInRegistry,
@@ -228,8 +235,8 @@ function revertSentence(text: string): string | null {
 }
 
 /** A code from the backend, or an HTTP status, as a sentence. Null when neither is known. */
-function codeSentence(code: string, silent = SERVICE_SILENT()): string | null {
-  if (Object.hasOwn(CODES, code)) return CODES[code]!();
+function codeSentence(code: string, silent = SERVICE_SILENT(), waitMs?: number): string | null {
+  if (Object.hasOwn(CODES, code)) return CODES[code]!(waitMs);
   const reverted = /^REVERTED(?::\s*(.*))?$/.exec(code);
   if (reverted) return revertSentence(reverted[1] ?? '') ?? t.accountRefusedTransaction;
   if (/^\d{3}$/.test(code)) {
@@ -242,10 +249,10 @@ function codeSentence(code: string, silent = SERVICE_SILENT()): string | null {
 }
 
 /** What Kamui pays for: `sponsor: <CODE>` from the SDK's `sponsor()`. */
-function sponsorSentence(code: string, raw = `sponsor: ${code}`): Explained {
+function sponsorSentence(code: string, raw = `sponsor: ${code}`, waitMs?: number): Explained {
   if (code === 'NO_TRANSACTION_HASH' || code === 'no transaction hash in the answer') return sentence(SERVICE_SILENT(), raw);
   if (code === 'only outside executions can be sponsored') return sentence(`${t.cannotPayForThis} ${OUT_OF_DATE()}`, raw);
-  return sentence(codeSentence(code) ?? `${t.refusedToSend} ${TRY_LATER()}`, raw);
+  return sentence(codeSentence(code, undefined, waitMs) ?? `${t.refusedToSend} ${TRY_LATER()}`, raw);
 }
 
 /** Adding a device: `recover API: <CODE>[; advice]` from the SDK's backend client. */
@@ -373,7 +380,7 @@ function explainService(error: KamuiServiceError): Explained {
   const { service, message, status, detail } = error;
   const code = error.code === 'HTTP_ERROR' || (status >= 500 && !/^[A-Z][A-Z0-9_]*$/.test(error.code)) ? String(status) : error.code;
   switch (service) {
-    case 'sponsor': return sponsorSentence(code === 'REVERTED' && detail ? `REVERTED: ${detail}` : code, message);
+    case 'sponsor': return sponsorSentence(code === 'REVERTED' && detail ? `REVERTED: ${detail}` : code, message, error.retryAfterMs);
     case 'recovery': return recoverSentence(code, message);
     case 'pepper': return pepperSentence(code, message);
     case 'registry': return registrySentence(message);

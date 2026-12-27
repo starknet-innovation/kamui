@@ -17,13 +17,19 @@ export const SPONSOR_TOKEN_HEADER = 'x-kamui-sponsor-token';
 export const DEFAULT_MAX_FEE_PER_TX = 10n ** 18n;
 
 export type FundingKind = 'sponsor' | 'deployment' | 'recovery' | 'wallet';
+/**
+ * What `/wallet/sponsor` pays for from a budget of its own instead of the `global` and `wallet`
+ * ones: an NFT transfer, the removal of owners, and the revocations and cancellations.
+ */
+export const WALLET_BUDGETS = ['nft', 'removal', 'revocation'] as const;
+export type WalletBudget = (typeof WALLET_BUDGETS)[number];
 /** `preset`: the reviewed preset whose sponsored methods are all this app's budget pays for (presets/README.md). */
 export type FundingApp = FundingLimit & { credentialHash: string; preset?: string; name?: string };
 export type FundingAnonymous = FundingLimit & { preset?: string };
 export type FundingPolicy = {
   global: FundingLimit;
-  /** `nft`: the separate budget of NFT transfers; DEFAULT_NFT_LIMIT when absent. */
-  operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit; nft?: FundingLimit };
+  /** The budgets of WalletBudget are separate from `wallet`; DEFAULT_WALLET_BUDGETS holds for an absent one. */
+  operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit } & Partial<Record<WalletBudget, FundingLimit>>;
   apps: Record<string, FundingApp>;
   /** Optional anonymous sponsor budget for local development/tests only; never accepted in FUNDING_POLICY_FILE. */
   anonymous?: FundingAnonymous;
@@ -51,15 +57,35 @@ export const DEFAULT_NFT_LIMIT: FundingLimit = {
   perAccountMaxFeePerPeriod: 3n * DEFAULT_MAX_FEE_PER_TX,
 };
 /**
- * The `app` value of a `wallet` debit that paid for an NFT transfer; an app's own value is a
- * 64-digit hash. Marked here and not as a kind of its own, so the schema version stays and an
- * older API can still be put back. Such a debit counts against the NFT bound and no other.
+ * What the relayer pays for removing owners, and apart from that for revoking sessions and
+ * cancelling what is pending, when the policy does not say: 10 a day for one account and 80 in
+ * all, 5 STRK each at most. Two budgets, because sessions can be revoked again and again while an
+ * owner is removed once, so revocations must not use up the removals.
  */
-const NFT_BUDGET = 'nft';
+export const DEFAULT_PROTECTION_LIMIT: FundingLimit = {
+  periodSeconds: 86_400,
+  txPerPeriod: 80,
+  perAccountPerPeriod: 10,
+  maxFeePerTx: 5n * DEFAULT_MAX_FEE_PER_TX,
+  maxFeePerPeriod: 40n * DEFAULT_MAX_FEE_PER_TX,
+  perAccountMaxFeePerPeriod: 10n * DEFAULT_MAX_FEE_PER_TX,
+};
+const DEFAULT_WALLET_BUDGETS: Record<WalletBudget, FundingLimit> = {
+  nft: DEFAULT_NFT_LIMIT,
+  removal: DEFAULT_PROTECTION_LIMIT,
+  revocation: DEFAULT_PROTECTION_LIMIT,
+};
+/**
+ * A `wallet` debit paid from a budget of its own carries that budget's name as its `app` value; an
+ * app's own value is a 64-digit hash. Marked here and not as a kind of its own, so the schema
+ * version stays and an older API can still be put back. Such a debit counts against its own bound
+ * and no other.
+ */
+const isWalletBudget = (app: string | null): app is WalletBudget => (WALLET_BUDGETS as readonly (string | null)[]).includes(app);
 export type FundingDebit = {
   kind: FundingKind;
-  /** A `wallet` debit for an NFT transfer: counted in the NFT budget and in no other. */
-  nft?: boolean;
+  /** For a `wallet` debit with a budget of its own: counted there and in no other. */
+  budget?: WalletBudget;
   account: string;
   maxFee: bigint;
   /** Deterministic signed hash where available; duplicate debits refuse another send. */
@@ -207,7 +233,7 @@ export function parseFundingPolicy(v: any): FundingPolicy {
     if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !PRESET_NAME.test(entry.preset))) return failPolicy();
     apps[key] = { ...limit(entry), credentialHash: entry.credentialHash, ...(entry.preset !== undefined ? { preset: entry.preset } : {}) };
   }
-  return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet), ...(v.operations.nft === undefined ? {} : { nft: limit(v.operations.nft) }) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
+  return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet), ...Object.fromEntries(WALLET_BUDGETS.filter(name => v.operations[name] !== undefined).map(name => [name, limit(v.operations[name])])) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
 }
 export function loadFundingPolicy(path?: string): FundingPolicy {
   if (!path) return disabledFundingPolicy();
@@ -283,18 +309,19 @@ function assertWithinFeeCeiling(kind: FundingKind, scope: FundingScope, maxFee: 
 const boundOpen = (bound: FundingLimit | undefined): boolean =>
   !!bound && !!bound.txPerPeriod && !!bound.perAccountPerPeriod && !!bound.maxFeePerTx && !!bound.maxFeePerPeriod && !!bound.perAccountMaxFeePerPeriod;
 
-type FundingScope = 'global' | 'operation' | 'nft' | 'app';
+type FundingScope = 'global' | 'operation' | 'app' | WalletBudget;
 /** A bound that must be open and whose fee ceiling holds; `counted` when the debit also uses it up. */
 type FundingCheck = { bound: FundingLimit; scope: FundingScope; counted: boolean };
 
-/** The bounds of a debit, in the order they are checked. An NFT transfer uses up its own bound only. */
+/** The bounds of a debit, in the order they are checked. A debit with a budget of its own uses up that one only. */
 function fundingChecks(policy: FundingPolicy, request: FundingDebit, appBound: FundingLimit | undefined): FundingCheck[] {
-  if (request.nft && request.kind !== 'wallet') throw new Error('FUNDING_DEBIT_INVALID');
-  const counted = !request.nft;
+  const own = request.budget;
+  if (own && request.kind !== 'wallet') throw new Error('FUNDING_DEBIT_INVALID');
+  const counted = !own;
   return [
     { bound: policy.global, scope: 'global', counted },
     { bound: policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, scope: 'operation', counted },
-    ...(request.nft ? [{ bound: policy.operations.nft ?? DEFAULT_NFT_LIMIT, scope: 'nft' as const, counted: true }] : []),
+    ...(own ? [{ bound: policy.operations[own] ?? DEFAULT_WALLET_BUDGETS[own], scope: own, counted: true }] : []),
     ...(request.kind === 'sponsor' ? [{ bound: appBound!, scope: 'app' as const, counted: true }] : []),
   ];
 }
@@ -453,7 +480,7 @@ export class PostgresFunding implements FundingController {
     if (request.kind === 'sponsor') await this.authorizeApp(request.appKey, request.credential);
     if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
     const account = '0x' + BigInt(request.account).toString(16);
-    const app = request.kind === 'sponsor' ? digest(request.appKey!) : request.nft ? NFT_BUDGET : null;
+    const app = request.kind === 'sponsor' ? digest(request.appKey!) : request.budget ?? null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
     const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     await this.sql.begin(async tx => {
@@ -561,8 +588,8 @@ export class PostgresFunding implements FundingController {
   /** Count, fees and oldest debit counted against a bound, in all and for one account. */
   private async usage(tx: SQL, { bound, scope }: FundingCheck, kind: FundingKind, account: string, app: string | null, now: number): Promise<WindowUsage> {
     const cutoff = now - bound.periodSeconds * 1000;
-    const counted = scope === 'global' ? tx`app IS DISTINCT FROM ${NFT_BUDGET}`
-      : scope === 'operation' ? tx`kind = ${kind} AND app IS DISTINCT FROM ${NFT_BUDGET}`
+    const counted = scope === 'global' ? tx`(app IS NULL OR app NOT IN ${tx([...WALLET_BUDGETS])})`
+      : scope === 'operation' ? tx`kind = ${kind} AND (app IS NULL OR app NOT IN ${tx([...WALLET_BUDGETS])})`
       : tx`app = ${app}`;
     const [row] = await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND ${counted}`;
     const oldest = (value: string | null) => (value === null ? null : Number(value));
@@ -604,8 +631,9 @@ type WindowUsage = { n: number; fee: bigint; oldest: number | null; accountN: nu
 /** Whether a debit is inside the window and counts against a bound of this scope. */
 function countsInScope(d: MemoryDebitRecord, cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null): boolean {
   if (d.createdAt <= cutoff) return false;
-  if (scope === 'app' || scope === 'nft') return d.app === app;
-  return d.app !== NFT_BUDGET && (scope === 'global' || d.kind === kind);
+  if (scope === 'global') return !isWalletBudget(d.app);
+  if (scope === 'operation') return !isWalletBudget(d.app) && d.kind === kind;
+  return d.app === app;
 }
 
 /** Count, fees and oldest debit counted against a bound of this scope, in all and for one account. */
@@ -686,7 +714,7 @@ export class MemoryFunding implements FundingController {
     if (request.kind === 'sponsor') this.authorizeApp(request.appKey, request.credential);
     if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
     const account = '0x' + BigInt(request.account).toString(16);
-    const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : request.nft ? NFT_BUDGET : null;
+    const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : request.budget ?? null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
     const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();

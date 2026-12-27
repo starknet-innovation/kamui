@@ -587,7 +587,7 @@ test.describe('show and cancel a pending recovery: a cancel that does not go as 
     world.sponsorError = 'SPONSOR_CAP';
     await cancelIn(box(page, OVERRIDE)).click();
     await expect(box(page, OVERRIDE).locator('.error')).toContainText(
-      'Kamui has paid for as many transactions as it can for now. Try again in an hour.',
+      'Kamui has paid for as many transactions as it can for now. Try again later.',
     );
     await cancelOne(page);
   });

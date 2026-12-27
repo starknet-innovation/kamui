@@ -46,3 +46,26 @@ export function validateManagementCall(account: bigint, selector: string, callda
   if (!validate) bad();
   validate(calldata.map(BigInt), account, now, ceilings);
 }
+
+const selectors = (...names: string[]) => new Set(names.map((name) => BigInt(hash.getSelectorFromName(name))));
+const REMOVAL = selectors('remove_owner');
+const REVOCATION = selectors(
+  'revoke_session_key',
+  'revoke_all_sessions',
+  'cancel_registry_op',
+  'cancel_guardians_op',
+  'cancel_guardian_recovery',
+  'cancel_override_recovery',
+  'cancel_upgrade',
+);
+
+/**
+ * The separate budget of a request that only takes access away, so that earlier approvals cannot
+ * leave an account unable to do it (sponsor/funding.ts). Any other call in the request, or the two
+ * kinds mixed, and the `wallet` budget pays.
+ */
+export function protectionBudget(called: readonly string[]): 'removal' | 'revocation' | undefined {
+  const only = (set: Set<bigint>) => called.length > 0 && called.every((selector) => set.has(BigInt(selector)));
+  if (only(REMOVAL)) return 'removal';
+  return only(REVOCATION) ? 'revocation' : undefined;
+}

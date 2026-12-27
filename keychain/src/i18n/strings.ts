@@ -83,6 +83,9 @@ export type Strings = {
 
   // explain.ts: every error as a sentence (what happened, then what to do)
   tryLater: string;
+  tryAgainLater: string;
+  /** `when` is `inMinutes`, `inHours` or `inDays`: "in 19 hours". */
+  tryAgainWhen: (when: string) => string;
   serviceSilent: string;
   signatureRefused: string;
   alreadySent: string;

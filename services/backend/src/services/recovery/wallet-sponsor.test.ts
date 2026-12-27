@@ -195,6 +195,32 @@ test('once an account has used up its NFT sends, another is refused before the s
   forgetRelayerNonce(ctx.relayer);
 });
 
+test('the budget a request is paid from: removals and revocations have their own, and any other call in it goes to the wallet one',()=>{
+  const own=(entrypoint:string,...calldata:string[]):Call=>({contractAddress:account,entrypoint,calldata});
+  const budget=(...calls:Call[])=>parseWalletManagement(signed(calls),chainId,now).budget;
+  const session=addSessionCall(account,{sessionPublicKey:'0x5',validUntil:now+3600,maxCalls:2,maxFeePerTx:0,scope:{kind:'contracts',calls:[{to:'0x789',entrypoint:'ping'}]}});
+  expect(budget(removeOwnerCall(account,'0x5'))).toBe('removal');
+  expect(budget(removeOwnerCall(account,'0x5'),removeOwnerCall(account,'0x6'))).toBe('removal');
+  for(const call of [revokeSessionCall(account,'0x5'),revokeAllSessionsCall(account),own('cancel_registry_op','0x5'),own('cancel_guardians_op','0x5'),own('cancel_guardian_recovery'),own('cancel_override_recovery'),own('cancel_upgrade','0x5')]) expect(budget(call)).toBe('revocation');
+  for(const calls of [[session],[addOwnerCall(account,'0x6',['0x7','0x8'])],[own('remove_spending_policy','0x5','0x987')],[removeOwnerCall(account,'0x5'),session],[revokeAllSessionsCall(account),session],[removeOwnerCall(account,'0x5'),revokeAllSessionsCall(account)]]) expect(budget(...calls)).toBeUndefined();
+});
+
+test('once session approvals have used up the account\'s changes, a device is still removed and the sessions are still revoked',async()=>{
+  resetMetrics();
+  const {ctx,seen}=context();
+  const p=disabledFundingPolicy();p.global={...bound};p.operations.wallet={...bound,perAccountPerPeriod:2};
+  const memory=new MemoryFunding(p);
+  ctx.funding={durable:true,authorizeApp(){},debit:(r)=>memory.debit(r)};
+  const approval=()=>[addSessionCall(account,{sessionPublicKey:'0x5',validUntil:now+3600,maxCalls:2,maxFeePerTx:0,scope:{kind:'contracts',calls:[{to:'0x789',entrypoint:'ping'}]}})];
+  for(const nonce of ['0x81','0x82']) await sponsorWalletManagement(signed(approval(),nonce),ctx);
+  expect(await rejects(sponsorWalletManagement(signed(approval(),'0x83'),ctx))).toBe('429 ACCOUNT_FUNDING_CAP');
+  await sponsorWalletManagement(signed([removeOwnerCall(account,'0x5')],'0x84'),ctx);
+  await sponsorWalletManagement(signed([revokeAllSessionsCall(account)],'0x85'),ctx);
+  expect(seen.sent).toBe(4);
+  for(const label of ['wallet_removal','wallet_revocation']) expect(metrics.sponsor.get({budget:label,decision:'sponsored'})).toBe(1);
+  forgetRelayerNonce(ctx.relayer);
+});
+
 test('wrong chain/class, non-owner signature and used nonce never reach fee estimation',async()=>{
   for(const kind of ['chain','class','signature','nonce'] as const){
     const {ctx,seen}=context();
@@ -258,7 +284,7 @@ test('after the debit, only a relayer nonce the gateway refused releases the pai
   expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');
   expect(released).toEqual([{kind:'wallet',id:parsed.debitId}]);
   expect(memory.used('wallet',3_600_000)).toBe(0);
-  expect(metrics.sponsor.get({budget:'wallet',decision:'relayer_busy'})).toBe(1);
+  expect(metrics.sponsor.get({budget:'wallet_revocation',decision:'relayer_busy'})).toBe(1);
   // The same signed payload can be paid again, and now goes through.
   ctx.relayer.execute=async()=>{seen.sent++;return{transaction_hash:'0xabc'};};
   expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:'0xabc'});
@@ -281,7 +307,7 @@ test('after the debit, a gateway UNEXPECTED_ERROR the chain does not know releas
   try {expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');} finally {setLogSink(previous);}
   expect(released).toEqual([{kind:'wallet',id:parsed.debitId}]);
   expect(memory.used('wallet',3_600_000)).toBe(0);
-  expect(metrics.sponsor.get({budget:'wallet',decision:'relayer_busy'})).toBe(1);
+  expect(metrics.sponsor.get({budget:'wallet_revocation',decision:'relayer_busy'})).toBe(1);
   broadcastError=null;
   expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:fixture.transaction_hash});
   expect(signedNonces).toEqual([7n,7n]);
@@ -303,7 +329,7 @@ test('after the debit, relayer validation and funding failures and uncertain sub
     expect(released).toEqual([]);
     expect(memory.used('wallet',3_600_000)).toBe(1);
     expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('409 FUNDING_ALREADY_DEBITED');
-    expect(metrics.sponsor.get({budget:'wallet',decision})).toBeGreaterThanOrEqual(1);
+    expect(metrics.sponsor.get({budget:'wallet_revocation',decision})).toBeGreaterThanOrEqual(1);
   }
 });
 
@@ -326,8 +352,8 @@ describe.skipIf(!url)('PostgreSQL wallet accounting',()=>{
       const b=context();b.ctx.funding=new PostgresFunding(second,p);
       await expect(sponsorWalletManagement(signed([revokeSessionCall(account,'0x5')]),b.ctx)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
       expect(a.seen.sent).toBe(1);expect(b.seen.sent).toBe(0);
-      const rows:{kind:string;app:null}[]=await sql`SELECT kind,app FROM funding_debits`;
-      expect(rows).toEqual([{kind:'wallet',app:null}]);
+      const rows:{kind:string;app:string}[]=await sql`SELECT kind,app FROM funding_debits`;
+      expect(rows).toEqual([{kind:'wallet',app:'revocation'}]);
     });
   });
   test('concurrent changed payloads with one nonce can cause only one paid attempt',async()=>{

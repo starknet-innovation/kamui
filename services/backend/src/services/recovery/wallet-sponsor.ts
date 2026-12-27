@@ -5,10 +5,10 @@ import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
-import type { FundingController } from '../sponsor/funding';
+import type { FundingController, WalletBudget } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { readServedClass } from './account-class';
-import { validateManagementCall } from './management';
+import { protectionBudget, validateManagementCall } from './management';
 import type { NftCollection } from '@kamui/shared/nft-collections';
 import { assertListedNft, parseNftTransfer } from './nft-transfer';
 import { assertSweepTokens, checkSweepRecipient, parseSweepCalls, type SweepContext } from './sweep';
@@ -79,14 +79,15 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
     if (BigInt(call.To) !== BigInt(request.account)) bad();
     validateManagementCall(BigInt(request.account),call.Selector,call.Calldata,now,ceilings);
   }
+  const budget:WalletBudget|undefined=sweep?undefined:nft?'nft':protectionBudget(calls.map((call)=>call.Selector));
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
   const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
-  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep,nft,upgrade};
+  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep,nft,upgrade,budget};
 }
 
-/** The metric label a request is counted under: the account's own management, a sweep or an NFT transfer. */
-export const walletBudgetLabel=(parsed:{sweep:unknown;nft?:unknown}|undefined)=>parsed?.sweep?'wallet_sweep':parsed?.nft?'wallet_nft':'wallet';
+/** The metric label a request is counted under: a sweep, the budget of its own that pays for it, or the account's other management. */
+export const walletBudgetLabel=(parsed:{sweep:unknown;budget?:WalletBudget}|undefined)=>parsed?.sweep?'wallet_sweep':parsed?.budget?`wallet_${parsed.budget}`:'wallet';
 
 type ParsedWalletManagement = ReturnType<typeof parseWalletManagement>;
 type WalletFeeEstimate = Awaited<ReturnType<WalletSponsorContext['relayer']['estimateInvokeFee']>>;
@@ -125,15 +126,15 @@ type PaidWalletCall = {
   debitId: string;
   /** The external service that sends it instead of the relayer, when one is configured. */
   external?: () => Promise<SponsorResult>;
-  /** An NFT transfer: paid from its own budget (sponsor/funding.ts). */
-  nft?: boolean;
+  /** The budget of its own that pays for it (sponsor/funding.ts); the `wallet` one when absent. */
+  budget?: WalletBudget;
   /** Pure and repeated up to the send: the request may still be sent now. */
   assertOpen: () => void;
   /** Everything read from the chain before the estimate. */
   check: () => Promise<void>;
 };
 
-async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,external,nft,assertOpen,check}: PaidWalletCall): Promise<SponsorResult> {
+async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,external,budget,assertOpen,check}: PaidWalletCall): Promise<SponsorResult> {
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
   let debited=false;
   try {
@@ -155,7 +156,7 @@ async function payWalletCall(ctx: WalletSponsorContext, {account,call,debitId,ex
     const relayerNonce=external?undefined:await nextRelayerNonce(ctx.relayer);
     await beforeRelayerSend(ctx.relayer,relayerNonce,async()=>{
       assertOpen();
-      await ctx.funding!.debit({kind:'wallet',account,maxFee:maxFee(estimate),id:debitId,external:Boolean(external),nft});
+      await ctx.funding!.debit({kind:'wallet',account,maxFee:maxFee(estimate),id:debitId,external:Boolean(external),budget});
       debited=true;
       await ctx.assertPaidAvailable?.();
       assertOpen();
@@ -191,7 +192,7 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   if (parsed.nft) assertListedNft(parsed.nft,ctx.nftCollections);
   const {account,calldata}=parsed.request, paymaster=ctx.paymaster;
   return payWalletCall(ctx,{
-    account,debitId:parsed.debitId,nft:Boolean(parsed.nft),
+    account,debitId:parsed.debitId,budget:parsed.budget,
     call:{contractAddress:account,entrypoint:'execute_from_outside_v2',calldata},
     ...(paymaster?{external:()=>paymaster.execute(account,parsed.execution)}:{}),
     assertOpen:()=>assertWindow(parsed.execution,now()),

@@ -17,7 +17,7 @@ import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, sponsorTokenPosts, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, encoded, type Asset, keychainLocales } from './server-config';
+import { keychainOrigin, apiProxyAllowed, budgetWait, sponsorTokenPosts, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, encoded, type Asset, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -303,7 +303,7 @@ Bun.serve({
           signal: AbortSignal.timeout(35_000),
         });
         // Do not expose backend cookies, cache directives or arbitrary upstream headers.
-        return new Response(response.body, { status: response.status, headers: { ...security, 'content-type': 'application/json' } });
+        return new Response(response.body, { status: response.status, headers: { ...security, ...budgetWait(response), 'content-type': 'application/json' } });
       } catch { return new Response('{"error":"API_UNAVAILABLE"}', { status: 502, headers: { ...security, 'content-type': 'application/json' } }); }
     }
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {

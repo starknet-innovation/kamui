@@ -86,6 +86,8 @@ export const en: Strings = {
 
   // explain.ts: every error as a sentence (what happened, then what to do)
   tryLater: 'Try again in a few minutes.',
+  tryAgainLater: 'Try again later.',
+  tryAgainWhen: (when: string) => `Try again ${when}.`,
   serviceSilent:
     "Kamui's service did not answer. The request may or may not have been sent: wait a moment, reload the page and check before trying again.",
   signatureRefused:
@@ -94,9 +96,8 @@ export const en: Strings = {
     'This request was already sent once. Reload the page to see whether it went through before trying again.',
   cannotRead: "Kamui's service could not read what this page sent. Reload the page and try again.",
   outOfDate: 'Reload the page; if it keeps happening, this site is out of date.',
-  capKamuiPaid: 'Kamui has paid for as many transactions as it can for now. Try again in an hour.',
-  capAccountPaid:
-    'Kamui has paid for as many transactions from your account as it allows for now. Try again in an hour.',
+  capKamuiPaid: 'Kamui has paid for as many transactions as it can for now.',
+  capAccountPaid: 'Kamui has paid for as many transactions from your account as it allows for now.',
   capNftPaid: 'Nothing was sent. Kamui has paid to send as many NFTs as it can today. Try again tomorrow.',
   capAccountNftPaid:
     'Nothing was sent. Kamui has paid to send as many NFTs from your account as it allows in a day. Try again tomorrow.',

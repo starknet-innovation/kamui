@@ -83,6 +83,8 @@ export const es: Strings = {
 
   // explain.ts
   tryLater: 'Vuelve a intentarlo en unos minutos.',
+  tryAgainLater: 'Vuelve a intentarlo más tarde.',
+  tryAgainWhen: (when: string) => `Vuelve a intentarlo ${when}.`,
   serviceSilent:
     'El servicio de Kamui no respondió. La solicitud pudo haberse enviado o no: espera un momento, recarga la página y revisa antes de volver a intentarlo.',
   signatureRefused:
@@ -91,9 +93,8 @@ export const es: Strings = {
     'Esta solicitud ya se envió una vez. Recarga la página para ver si se completó antes de volver a intentarlo.',
   cannotRead: 'El servicio de Kamui no pudo leer lo que envió esta página. Recarga la página y vuelve a intentarlo.',
   outOfDate: 'Recarga la página; si sigue pasando, este sitio no está actualizado.',
-  capKamuiPaid: 'Kamui ya pagó todas las transacciones que puede por ahora. Vuelve a intentarlo en una hora.',
-  capAccountPaid:
-    'Kamui ya pagó todas las transacciones de tu cuenta que permite por ahora. Vuelve a intentarlo en una hora.',
+  capKamuiPaid: 'Kamui ya pagó todas las transacciones que puede por ahora.',
+  capAccountPaid: 'Kamui ya pagó todas las transacciones de tu cuenta que permite por ahora.',
   capNftPaid: 'No se envió nada. Kamui ya pagó todos los envíos de NFT que puede por hoy. Vuelve a intentarlo mañana.',
   capAccountNftPaid:
     'No se envió nada. Kamui ya pagó todos los envíos de NFT de tu cuenta que permite en un día. Vuelve a intentarlo mañana.',
