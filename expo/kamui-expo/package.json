@@ -1,6 +1,6 @@
 {
   "name": "@starknetfoundation/kamui-expo",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Kamui sessions in Expo and React Native apps.",
   "license": "MIT",
   "repository": {
@@ -46,7 +46,7 @@
     "test:package": "node scripts/check-package.mjs"
   },
   "peerDependencies": {
-    "@starknetfoundation/kamui-sdk": "^0.4.0",
+    "@starknetfoundation/kamui-sdk": "^0.4.0 || ^0.5.0",
     "expo": ">=58.0.0",
     "expo-crypto": ">=58.0.0",
     "expo-secure-store": ">=58.0.0",
@@ -57,7 +57,7 @@
   "devDependencies": {
     "@noble/curves": "~2.4.0",
     "@noble/hashes": "~2.4.0",
-    "@starknetfoundation/kamui-sdk": "0.4.0",
+    "@starknetfoundation/kamui-sdk": "0.5.0",
     "@types/bun": "1.4.4",
     "expo": "~58.1.5",
     "expo-crypto": "~58.0.9",

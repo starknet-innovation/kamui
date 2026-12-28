@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-28)
+
+- Accepts `@starknetfoundation/kamui-sdk` 0.5 as well as 0.4. SDK 0.5.0 fixes calls paid by an app's own paymaster. No code changes.
+
 ## 0.1.0 (2026-12-25)
 
 First version, for Expo SDK 58 and `@starknetfoundation/kamui-sdk` 0.4.

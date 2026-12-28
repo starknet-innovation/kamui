@@ -20,7 +20,7 @@ The files on this page are the whole example. CI type-checks them, bundles them 
 
 ```sh
 npx expo install expo-crypto expo-secure-store expo-web-browser
-npm install @starknetfoundation/kamui-expo @starknetfoundation/kamui-sdk@0.4.0 starknet@11.12.0 @noble/curves@~2.4.0 @noble/hashes@~2.4.0
+npm install @starknetfoundation/kamui-expo @starknetfoundation/kamui-sdk@0.5.0 starknet@11.12.0 @noble/curves@~2.4.0 @noble/hashes@~2.4.0
 ```
 
 ## The app

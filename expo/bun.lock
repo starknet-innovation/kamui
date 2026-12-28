@@ -12,7 +12,7 @@
         "@noble/curves": "~2.4.0",
         "@noble/hashes": "~2.4.0",
         "@starknetfoundation/kamui-expo": "workspace:*",
-        "@starknetfoundation/kamui-sdk": "0.4.0",
+        "@starknetfoundation/kamui-sdk": "0.5.0",
         "expo": "~58.1.5",
         "expo-crypto": "~58.0.9",
         "expo-secure-store": "~58.0.4",
@@ -29,11 +29,11 @@
     },
     "kamui-expo": {
       "name": "@starknetfoundation/kamui-expo",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "devDependencies": {
         "@noble/curves": "~2.4.0",
         "@noble/hashes": "~2.4.0",
-        "@starknetfoundation/kamui-sdk": "0.4.0",
+        "@starknetfoundation/kamui-sdk": "0.5.0",
         "@types/bun": "1.4.4",
         "expo": "~58.1.5",
         "expo-crypto": "~58.0.9",
@@ -45,7 +45,7 @@
         "typescript": "^5.6.0",
       },
       "peerDependencies": {
-        "@starknetfoundation/kamui-sdk": "^0.4.0",
+        "@starknetfoundation/kamui-sdk": "^0.4.0 || ^0.5.0",
         "expo": ">=58.0.0",
         "expo-crypto": ">=58.0.0",
         "expo-secure-store": ">=58.0.0",
@@ -358,7 +358,7 @@
 
     "@starknetfoundation/kamui-expo": ["@starknetfoundation/kamui-expo@workspace:kamui-expo"],
 
-    "@starknetfoundation/kamui-sdk": ["@starknetfoundation/kamui-sdk@0.4.0", "", { "peerDependencies": { "@noble/curves": "^2.4.0", "@noble/hashes": "^2.4.0", "@starknet-io/get-starknet-core": ">=6.0.0", "@starknetfoundation/starknet-start-react": ">=2.0.0", "react": ">=19.0.0", "starknet": "^11.0.0" }, "optionalPeers": ["@starknet-io/get-starknet-core", "@starknetfoundation/starknet-start-react", "react"] }, "sha512-gMCmYK61dUY+rUmLsv3+EhOTuPKrELcvt8faAAcEYzfxkMfvNt9UvPerZagN2ThYqPKVgPRMHqYpaCGYBNC0LQ=="],
+    "@starknetfoundation/kamui-sdk": ["@starknetfoundation/kamui-sdk@0.5.0", "", { "peerDependencies": { "@noble/curves": "^2.4.0", "@noble/hashes": "^2.4.0", "@starknet-io/get-starknet-core": ">=6.0.0", "@starknetfoundation/starknet-start-react": ">=2.0.0", "react": ">=19.0.0", "starknet": "^11.0.0" }, "optionalPeers": ["@starknet-io/get-starknet-core", "@starknetfoundation/starknet-start-react", "react"] }, "sha512-28Iy/K9oHUEGy28fWRoC8NBep1vB2KSNlCRtY3p3fwI+/xpcgGyM38X6b/j4qmqI0PYSZCTF0nvC6QxELN3LxA=="],
 
     "@types/babel__core": ["@types/babel__core@7.20.5", "", { "dependencies": { "@babel/parser": "^7.20.7", "@babel/types": "^7.20.7", "@types/babel__generator": "*", "@types/babel__template": "*", "@types/babel__traverse": "*" } }, "sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA=="],
 

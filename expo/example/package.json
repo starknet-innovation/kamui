@@ -14,7 +14,7 @@
     "@noble/curves": "~2.4.0",
     "@noble/hashes": "~2.4.0",
     "@starknetfoundation/kamui-expo": "workspace:*",
-    "@starknetfoundation/kamui-sdk": "0.4.0",
+    "@starknetfoundation/kamui-sdk": "0.5.0",
     "expo": "~58.1.5",
     "expo-crypto": "~58.0.9",
     "expo-secure-store": "~58.0.4",
