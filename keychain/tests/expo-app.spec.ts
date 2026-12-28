@@ -128,7 +128,9 @@ test.describe('a phone app', () => {
     expect(world.issuerVisits).toBe(visits);
     expect(world.sessions.size).toBe(1);
     // Where the phone did not take the address over, a tap hands the same answer to this app only.
-    await expect(page.getByText('Kamui has finished. Example Game gets your answer when you go back to it.')).toBeVisible();
+    await expect(
+      page.getByText('Kamui has finished. Example Game gets your answer when you go back to it.'),
+    ).toBeVisible();
     await expect(page.getByRole('link', { name: 'Tap to go back to Example Game' })).toHaveAttribute(
       'href',
       `${back.replace('http:', 'intent:')}#Intent;scheme=https;package=example.game;end`,

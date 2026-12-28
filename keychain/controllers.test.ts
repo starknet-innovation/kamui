@@ -89,14 +89,30 @@ test('a one-off call uses the app endpoint and returns its transaction hash', as
 });
 
 test('a one-off call nobody pays for is refused unsent, unless the app sends it', async () => {
-  const unexpected = async () => { throw new Error('must not be sent'); };
+  const unexpected = async () => {
+    throw new Error('must not be sent');
+  };
   const calls = [{ to: '0x6', entrypoint: 'move', calldata: [] }];
   let asked = 0;
   const unpaid = async () => (asked++, false);
-  const model = await transactionApproval({ ...request, kind: 'execute', calls }, record.account, lookUpTokens, unexpected, unexpected, unpaid);
+  const model = await transactionApproval(
+    { ...request, kind: 'execute', calls },
+    record.account,
+    lookUpTokens,
+    unexpected,
+    unexpected,
+    unpaid,
+  );
   expect(model.unpaid).toBe(true);
   await expect(model.approve()).rejects.toThrow("ask with send: 'app'");
-  const own = await transactionApproval({ ...request, kind: 'execute', calls, send: 'app' }, record.account, lookUpTokens, unexpected, unexpected, unpaid);
+  const own = await transactionApproval(
+    { ...request, kind: 'execute', calls, send: 'app' },
+    record.account,
+    lookUpTokens,
+    unexpected,
+    unexpected,
+    unpaid,
+  );
   expect(own.unpaid).toBe(false);
   expect(asked).toBe(1);
 });

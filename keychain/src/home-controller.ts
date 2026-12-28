@@ -44,7 +44,8 @@ export async function readAccount(
 }
 
 /** Whether Kamui pays the fees of this page's changes (`/wallet/sponsor`); yes unless the API says no. */
-export const accountChangesPaid = (apiUrl: string, get?: typeof fetch): Promise<boolean> => healthSays('wallet', apiUrl, get);
+export const accountChangesPaid = (apiUrl: string, get?: typeof fetch): Promise<boolean> =>
+  healthSays('wallet', apiUrl, get);
 
 export function accountActions(
   account: string,

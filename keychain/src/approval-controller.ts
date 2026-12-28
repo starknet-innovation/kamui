@@ -132,7 +132,8 @@ export async function sessionApproval(
 export const ALREADY_WENT_THROUGH = 'the approved transaction already went through';
 
 /** What a site is told when it asked the keychain to send a transaction nobody pays for. */
-export const NOT_PAID = "Kamui does not pay for this transaction, ask with send: 'app' and send it through your own sponsor route";
+export const NOT_PAID =
+  "Kamui does not pay for this transaction, ask with send: 'app' and send it through your own sponsor route";
 
 export type SignForSite = (
   calls: Call[],

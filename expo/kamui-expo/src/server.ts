@@ -146,7 +146,13 @@ if (location.hash.startsWith('#kamui=')) {
   link.href = 'intent://' + location.host + location.pathname + location.search + location.hash + '#Intent' + ${literal(intent)};
   document.querySelector('p').textContent = ${literal(`Kamui has finished. ${appName} gets your answer when you go back to it.`)};
 } else link.remove();`;
-    return page(200, appName, 'Almost done.', `<p><a id="back">Tap to go back to ${escapeHtml(appName)}</a></p>`, script);
+    return page(
+      200,
+      appName,
+      'Almost done.',
+      `<p><a id="back">Tap to go back to ${escapeHtml(appName)}</a></p>`,
+      script,
+    );
   };
 
   return (request) => {

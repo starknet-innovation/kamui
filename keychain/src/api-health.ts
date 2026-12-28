@@ -3,7 +3,11 @@
  * failed or slow lookup, or an API from before the field, counts as yes, and what the page then
  * sends is refused with its own message.
  */
-export async function healthSays(field: 'wallet' | 'sponsor_without_credential', apiUrl: string, get: typeof fetch = fetch): Promise<boolean> {
+export async function healthSays(
+  field: 'wallet' | 'sponsor_without_credential',
+  apiUrl: string,
+  get: typeof fetch = fetch,
+): Promise<boolean> {
   try {
     const response = await get(`${apiUrl}/health/api`, { signal: AbortSignal.timeout(5_000) });
     if (!response.ok) return true;
