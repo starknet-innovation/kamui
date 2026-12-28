@@ -373,7 +373,7 @@ Add an owner of any kind, or remove one by its `ownerKey`. Both must be sent by 
 
 ### `addOwnerKeepSessionsCall(account, kind, pubkey, acceptance): Call`
 
-`addOwnerOfKindCall` that leaves the sessions as they are. Version 2 of the account class only, which the hosted keychains do not serve yet.
+`addOwnerOfKindCall` that leaves the sessions as they are. Version 2 of the account class only, which the hosted keychain serves on Sepolia and not on mainnet.
 
 ### `KamuiReader.loginDelay()`, `setLoginDelayCall(account, seconds): Call`
 

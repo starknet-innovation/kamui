@@ -91,8 +91,8 @@ A new owner accepts first: `signNewOwnerWith(signer, account, anchor)` signs `po
 
 ## Version 2 of the class: two choices for the user
 
-::: warning Not available yet
-The hosted keychains do not serve version 2 of the account class yet. The keychain shows both choices only for an account that runs it, and both are off until the user makes them. `accountClassVersion(provider, account)` tells which version an account runs.
+::: warning On Sepolia only
+The hosted Sepolia keychain creates accounts of version 2 since 28 December 2026. Mainnet does not serve it. The keychain shows both choices only for an account that runs it, and both are off until the user makes them. They were tried on a separate Sepolia setup with test sign-ins, not yet on the hosted keychain with a real one. `accountClassVersion(provider, account)` tells which version an account runs.
 :::
 
 **Keeping the sessions when a key is added.** An owner who adds a passkey or a wallet can keep the sessions, so a player who adds a passkey is not cut off from the game. The call is `addOwnerKeepSessionsCall`, with the arguments of `addOwnerOfKindCall`. Only an owner that signs the addition has this choice. A sign-in on a new device, a recovery and a removal always end every session.

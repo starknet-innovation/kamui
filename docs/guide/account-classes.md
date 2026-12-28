@@ -39,7 +39,15 @@ Apps see a new account address for a user who moved, as they would for a new use
 
 ## Upgrades in place
 
-An account of an upgradeable class can move to a later class and keep its address, tokens, owners, guardians and sessions. The current class on mainnet and on Sepolia is upgradeable (it calls itself version 1); the class before it on each network is not. **No upgrade is offered today**: the keychain's `/config.json` has an empty `upgrades` list on both networks.
+An account of an upgradeable class can move to a later class and keep its address, tokens, owners, guardians and sessions. The current class on both networks is upgradeable. The first class on each network is not.
+
+| | Mainnet | Sepolia |
+|---|---|---|
+| Current class | version 1 | version 2, since 28 December 2026 |
+| Also served | the first class | version 1 and the first class |
+| Upgrade offered | **none** | version 1 to version 2 |
+
+The keychain's `/config.json` lists what it offers under `upgrades`. On Sepolia, an upgrade can be carried out from 30 December 2026, 20:50 UTC at the earliest. The upgrade was tried on a separate Sepolia setup with shorter waits, not yet on the hosted keychain. [Owners](/guide/owners#version-2-of-the-class-two-choices-for-the-user) says what version 2 adds.
 
 When one is offered, nothing happens to an account by itself:
 

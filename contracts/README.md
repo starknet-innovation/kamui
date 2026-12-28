@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is version 2 of the account class, which the hosted keychains do not serve. They create accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`), and still serve the class before it, which cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 2 of the account class. The hosted Sepolia keychain creates accounts with it since 28 December 2026; mainnet does not serve it. The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -172,7 +172,9 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 
 ## Version 2 on Sepolia (December 2026)
 
-Run on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
+The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain serves it since that day. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. No real sign-in to this class and no upgrade to it has been tried on the hosted keychain yet.
+
+The runs below were made on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
 
 - A login with a waiting period in force was stored, refused before its time, and [finished after it](https://sepolia.voyager.online/tx/0x642e433e0ef58a52ca25dbdad899a77ff7466a80fbae53d9348ebc98a143e).
 - Another was [cancelled by an owner](https://sepolia.voyager.online/tx/0x2b63ebefc0a0f80ecc9d959fe697c9a2846b8a892123a0b73616567777e017d). A stranger could not cancel it, and its proof was refused afterwards.
