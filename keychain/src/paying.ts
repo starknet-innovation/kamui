@@ -11,7 +11,7 @@ import type { Call } from 'starknet';
 import { KamuiSponsorError, OwnerAccount, STRK_ADDRESS, formatTokenAmount, sponsor } from '../../sdk/src';
 import { readBalances } from './balances';
 import { ltr } from './bidi';
-import { config, provider } from './context';
+import { config } from './context';
 import { explain, neverSent } from './explain';
 import { t } from './i18n';
 import type { Signing } from './owner';
