@@ -56,7 +56,16 @@ export type ClassUpgrade = { from: string; to: string; changes: string };
 
 export const CLASS_UPGRADES: Readonly<Record<'SN_MAIN' | 'SN_SEPOLIA', readonly ClassUpgrade[]>> = {
   SN_MAIN: [],
-  SN_SEPOLIA: [],
+  SN_SEPOLIA: [
+    {
+      // Version 1 (contracts/next-account-classes.txt) to version 2 (contracts/account-classes-v2.txt).
+      from: '0x67a287da0481280c175d1b20c83fd4f140054f4c327b1d00efa98d92deed849',
+      to: '0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7',
+      changes:
+        'You can choose a waiting period for sign-ins on a new device, so that you have time to cancel one that is not yours. ' +
+        'You can also keep your apps connected when you add a passkey or a wallet.',
+    },
+  ],
 };
 
 const FELT = /^0x[0-9a-fA-F]{1,64}$/;
