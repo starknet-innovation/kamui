@@ -142,9 +142,11 @@ export function kamuiAppPages(options: AppPagesOptions): (request: Request) => R
     // intent address names the package, so no other app can receive the answer.
     const intent = `;scheme=https;package=${encodeURIComponent(android.packageName)};end`;
     const script = `const link = document.getElementById('back');
-if (location.hash.startsWith('#kamui=')) link.href = 'intent://' + location.host + location.pathname + location.search + location.hash + '#Intent' + ${literal(intent)};
-else link.remove();`;
-    return page(200, appName, 'Almost done.', `<p><a id="back">Back to ${escapeHtml(appName)}</a></p>`, script);
+if (location.hash.startsWith('#kamui=')) {
+  link.href = 'intent://' + location.host + location.pathname + location.search + location.hash + '#Intent' + ${literal(intent)};
+  document.querySelector('p').textContent = ${literal(`Kamui has finished. ${appName} gets your answer when you go back to it.`)};
+} else link.remove();`;
+    return page(200, appName, 'Almost done.', `<p><a id="back">Tap to go back to ${escapeHtml(appName)}</a></p>`, script);
   };
 
   return (request) => {

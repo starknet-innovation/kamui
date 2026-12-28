@@ -51,6 +51,8 @@ const pages = kamuiAppPages({
 
 These must be served by code, not as static files: the start page checks a request header. Do not let a CDN cache them or drop `x-kamui-app`.
 
+**The Android fingerprint.** Take it from the APK you built: `apksigner verify --print-certs app-debug.apk` prints it as "certificate SHA-256 digest", in lower case and without colons; write it as `AB:CD:...`. `expo prebuild` makes the project a debug keystore of its own (`android/app/debug.keystore`), so the fingerprint of `~/.android/debug.keystore` is the wrong one. With a wrong fingerprint the first connect fails, and only Chrome's log says why.
+
 **3. The wallet.** One per app, outside any component:
 
 ```ts
@@ -88,7 +90,7 @@ This does not protect against code on your own domain that reads the return addr
 ## Limits
 
 - If Android stops your app while the browser is open, the answer is lost and the user connects again. The session they approved has no key any more, and expires.
-- On Android, Chrome may show the return page with a "Back to" button instead of switching to the app: it opens apps only after a recent tap.
+- On Android, Chrome may show the return page with a "Tap to go back" link instead of switching to the app: it opens apps only after a recent tap.
 - On Android the keychain opens on top of your app, in the same task. Opening the app from its launcher icon closes the keychain and ends the call with `CLOSED`; coming back through Recents does not.
 - On Android, minimising the keychain's tab to its small window also ends the call with `CLOSED`, because Android does not tell a minimised tab from a closed one. The tab lives on. If the user restores it and approves after `connect` or `renew`, the wallet connects all the same and emits `accountsChanged`: listen to it, as the example does. The wait ends with your next request to the keychain, with `disconnect()`, or after `timeoutMs`. If the user approves in the old tab while the tab of a newer request is open, the old answer is ignored, but the new request ends with `CLOSED` too: the user connects once more. A session approved after that has no key in the app, and lasts until it expires or the user revokes it. A transaction or signature approved that late is not reported to the app, so check the chain before you ask for the same transaction again.
 - A browser that strips the header, the referrer or, on iOS, the cookie makes every request fail. There is no fallback that skips the check.

@@ -16,3 +16,7 @@ export EXPO_PUBLIC_KAMUI_DOMAIN=ping.you.example EXPO_PUBLIC_RPC_URL=https://YOU
 export IOS_BUNDLE_ID=com.you.ping ANDROID_PACKAGE=com.you.ping
 bun run ios # or: bun run android
 ```
+
+**The Android fingerprint.** Take it from the APK you built: `apksigner verify --print-certs app-debug.apk` prints it as "certificate SHA-256 digest", in lower case and without colons; write it as `AB:CD:...`. `expo prebuild` makes the project a debug keystore of its own (`android/app/debug.keystore`), so the fingerprint of `~/.android/debug.keystore` is the wrong one. With a wrong fingerprint the first connect fails, and only Chrome's log says why.
+
+The development build loads its JavaScript over USB through `adb reverse tcp:8081 tcp:8081`. Run it again each time the phone reconnects.

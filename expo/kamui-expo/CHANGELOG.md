@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (unreleased)
+
+- Android: the return page says that Kamui has finished and to tap to go back to the app. It said "Almost done", which reads as "wait".
+- README: take the certificate fingerprint for `assetlinks.json` from the APK you built.
+
 ## 0.1.1 (2026-12-28)
 
 - Accepts `@starknetfoundation/kamui-sdk` 0.5 as well as 0.4. SDK 0.5.0 fixes calls paid by an app's own paymaster. No code changes.

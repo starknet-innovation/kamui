@@ -1,6 +1,6 @@
 {
   "name": "@starknetfoundation/kamui-expo",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Kamui sessions in Expo and React Native apps.",
   "license": "MIT",
   "repository": {
