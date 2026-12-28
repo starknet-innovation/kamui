@@ -118,7 +118,7 @@ test.describe('popup mode', () => {
 
     await expect(popup.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
     await popup.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(popup.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await expect(popup.getByRole('heading', { name: 'Connection request' })).toBeVisible(signingIn);
     expect(world.issuerVisits).toBe(1);
 
     // The link is gone on both sides: the popup has no opener, and the app's handle on it says

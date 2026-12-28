@@ -751,7 +751,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     foreignOwner(world);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await accountPage(page);
-    await expect(box(page, CHANGED)).toBeVisible();
+    await expect(box(page, CHANGED)).toBeVisible(signingIn);
   });
 
   test('a passkey in place of the device key is stored before the change is followed, and not announced', async ({
@@ -826,7 +826,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     // Signing in again shows the owners, with the notice this device could not show.
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await accountPage(page);
-    await expect(box(page, CHANGED)).toBeVisible();
+    await expect(box(page, CHANGED)).toBeVisible(signingIn);
   });
 
   test('a record that cannot be read does not break the page', async ({ page }) => {

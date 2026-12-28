@@ -823,7 +823,7 @@ test.describe('connection requests', () => {
     await expect(page.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     // The request survived the trip to the issuer.
-    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible(signingIn);
     await expect(page.locator('.origin')).toHaveText(APP);
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await answerAt(page, store)).ok).toBe(true);
@@ -1266,7 +1266,7 @@ test.describe('transaction requests', () => {
     const store = await transactionFrom(page, APP);
     await expect(page.getByText(`${APP} asks you to approve a transaction. Sign in first.`)).toBeVisible();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Transaction request' })).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await transactionAnswer(page, store)).ok).toBe(true);
     expect(world.sponsorRequests).toHaveLength(1);
@@ -2092,7 +2092,7 @@ test.describe('signing in with a recovery file', () => {
     await second.goto(`${KEYCHAIN}/`);
     await choose(second, text);
     await second.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(second.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(second.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(0);
     await other.close();
   });
@@ -2278,7 +2278,7 @@ test.describe('signing in with Apple', () => {
     await page.locator('#recovery-file').setInputFiles({ name: 'kamui-recovery.json', mimeType: 'application/json', buffer: Buffer.from(text) });
     await expect(page.locator('#recovery-file-note')).toContainText('Recovery file for the account');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(0);
   });
 
@@ -2286,7 +2286,7 @@ test.describe('signing in with Apple', () => {
     const world = await setup(context);
     const store = await requestFrom(page, APP);
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Approve' }).click();
     const answer = await answerAt(page, store);
     expect(answer.ok && answer.connection.account).toBe(APPLE_ACCOUNT);
@@ -2482,7 +2482,7 @@ test.describe('message requests', () => {
     await setup(context);
     const store = await messageFrom(page, APP);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Sign', exact: true }).click();
     expect(await messageAnswer(page, store)).toMatchObject({ ok: true, account: ACCOUNT });
   });
