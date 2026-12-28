@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { assertMainnetRegistryMatchesClass, mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal, SN_MAIN_CLASS_REGISTRIES } from '@kamui/shared/class-registry';
+import { CLASS_UPGRADES, assertMainnetRegistryMatchesClass, mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal, SN_MAIN_CLASS_REGISTRIES } from '@kamui/shared/class-registry';
 
 const PROOF_CLASS = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
 const TEST_REGISTRY = '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237';
@@ -75,4 +75,13 @@ test('a legacy class only has to be in the table: the proof class is served next
   expect(mainnetLegacyClassRefusal(PROOF_CLASS)).toBeNull();
   expect(mainnetLegacyClassRefusal('0xbaceb0a540f1d40ebfa240db932bf88fa0ece9e7300ec53d81db9f04202aab')).toEqual({ event: 'class_registry_unknown' });
   expect(mainnetLegacyClassRefusal(undefined)).toEqual({ event: 'class_registry_unknown' });
+});
+
+test('Sepolia offers the move from version 1 to version 2 of the account class; mainnet offers none', async () => {
+  // Each file lists the mainnet class, then the Sepolia one.
+  const sepolia = async (file: string) => (await Bun.file(`${import.meta.dir}/../../../contracts/${file}`).text()).trim().split('\n')[1]!;
+  expect(CLASS_UPGRADES.SN_SEPOLIA).toEqual([
+    { from: await sepolia('next-account-classes.txt'), to: await sepolia('account-classes-v2.txt'), changes: expect.any(String) },
+  ]);
+  expect(CLASS_UPGRADES.SN_MAIN).toEqual([]);
 });
