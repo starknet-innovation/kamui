@@ -35,10 +35,11 @@ What the run showed:
 
 ## Self-hosted AVNU, 28 December 2026
 
-The published image `avnulabs/paymaster` 1.6.0 (`sha256:bcfb71df8eb657f3ffca9b16f0ac7c7b933ff83be7b8ffe68324688c102fc8a9`), set up with `paymaster-cli quick-setup` against a local fork of Sepolia, paid for calls sent by the docs' example route (`docs/tests/paymaster-service.ts`), not by this backend. The two share the decoder in `sdk/src/paymaster.ts`.
+The published image `avnulabs/paymaster` 1.6.0 (`sha256:bcfb71df8eb657f3ffca9b16f0ac7c7b933ff83be7b8ffe68324688c102fc8a9`), set up with `paymaster-cli quick-setup`, paid for calls on a local fork of Sepolia and then on the public Sepolia network. The calls were sent by the docs' example route (`docs/tests/paymaster-service.ts`), not by this backend. On the public network the account had class `0x1b7cb045e0acf9de89542e0e37f8be3c46c67aee30769f009b75738aaa76053`, a test build of account version 2 that the site does not use. The two share the decoder in `sdk/src/paymaster.ts`.
 
 - **Arguments in decimal were refused.** starknet.js's `getTypedData` writes calldata in decimal, and AVNU reads felts as hexadecimal: `failed to create Felt from string: hex string too big`. A short argument would be read as another number instead. AVNU's hosted Sepolia service gives the same error. The decoder now puts back the hexadecimal felts that were signed. Before this, only calls without arguments went through.
-- **A passkey approval was paid for**, at about 90M L2 gas. The generated profile caps `starknet.max_l2_gas_amount` at 1200000000, below the network's limit that stopped Chipi Pay's fork.
+- **A passkey approval was paid for**, at about 90M L2 gas, 1.42 STRK on Sepolia ([transaction](https://sepolia.voyager.online/tx/0x6fc1d04ec0bba5d29b38b7defc8a1f0ca6952373b2ec427840ef48eeb9dbb6f)), against 0.04 STRK for a session call. The generated profile caps `starknet.max_l2_gas_amount` at 1200000000, below the network's limit that stopped Chipi Pay's fork.
+- **With the default lock timeout, one of five simultaneous calls was refused** on the public network: code 156, `lock is unavailable`. The setup makes two relayers and `relayers.lock.retry_timeout` is one second. At 10 seconds, all five landed.
 - **The default `starknet.timeout` is one second.** A slow node needs more, or every request fails with code 156.
 
 ## What travels to AVNU
