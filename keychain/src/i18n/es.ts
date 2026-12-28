@@ -215,16 +215,16 @@ export const es: Strings = {
   provingCancelled:
     'Detuviste el inicio de sesión antes de que terminara. No cambió nada; inicia sesión otra vez cuando quieras.',
   provingTimedOut:
-    'Verificar tu inicio de sesión en este navegador tardó demasiado y se detuvo. Inicia sesión otra vez; funciona mejor en Chrome de escritorio con memoria libre.',
+    'Verificar tu inicio de sesión en este navegador tardó demasiado y se detuvo. Inicia sesión otra vez; funciona mejor en una computadora con memoria libre.',
   provingOutOfMemory:
     'Este dispositivo se quedó sin memoria mientras verificaba tu inicio de sesión, y la verificación se detuvo. Este dispositivo no se agregó a tu cuenta. Cierra otras pestañas y aplicaciones e inicia sesión otra vez, o inicia sesión en una computadora.',
   provingSignInStale:
     'Tu cuenta cambió después de que empezaste este inicio de sesión, así que ya no se puede usar. Este dispositivo no se agregó a tu cuenta. Inicia sesión otra vez.',
   provingFailed:
-    'Kamui no pudo verificar tu inicio de sesión en este navegador. Inicia sesión otra vez; funciona mejor en Chrome de escritorio con memoria libre.',
+    'Kamui no pudo verificar tu inicio de sesión en este navegador. Inicia sesión otra vez; funciona mejor en una computadora con memoria libre.',
   provingTokenTooShort: 'Tu inicio de sesión vencería antes de que Kamui pudiera verificarlo. Inicia sesión otra vez.',
   provingNeedsDesktop:
-    'Iniciar sesión en un dispositivo nuevo requiere un Chrome o Edge reciente en una computadora con al menos 8 GB de memoria. Abre esta página ahí, o inicia sesión con una llave de acceso que ya hayas agregado.',
+    'Iniciar sesión en un dispositivo nuevo funciona en una versión reciente de Chrome, Edge, Firefox o Safari en una computadora con al menos 8 GB de memoria. Abre esta página ahí, o inicia sesión con una llave de acceso que ya hayas agregado.',
   provingNotSetUp:
     'Este sitio no puede agregar dispositivos nuevos en este momento: no está configurado para verificar inicios de sesión. Avísale al sitio.',
   passkeyCancelled: 'Cancelaste, o la solicitud de la llave de acceso se agotó. Vuelve a intentarlo cuando quieras.',
@@ -266,7 +266,7 @@ export const es: Strings = {
   proverProvider:
     'Kamui no puede verificar inicios de sesión de este proveedor de cuentas en este momento. Vuelve a intentarlo más tarde.',
   proverFailed:
-    'Kamui no pudo verificar tu inicio de sesión en este navegador. Empieza un inicio de sesión nuevo; si vuelve a pasar, usa Chrome de escritorio con suficiente memoria libre.',
+    'Kamui no pudo verificar tu inicio de sesión en este navegador. Empieza un inicio de sesión nuevo; si vuelve a pasar, usa una computadora con suficiente memoria libre.',
   loginCancelledAt: (who: string) => `Cancelaste el inicio de sesión en ${who}. No cambió nada.`,
   loginIssuerFailed: (who: string) =>
     `${who} no pudo completar el inicio de sesión. Vuelve a intentarlo; si sigue pasando, prueba con otra cuenta.`,
@@ -282,7 +282,7 @@ export const es: Strings = {
   requestNotHttps:
     'El sitio le pidió a Kamui que respondiera en una dirección que no es https, algo que Kamui nunca hace. Avísale al sitio; no se aprobó nada.',
   requestNoSender:
-    'Kamui no puede saber qué sitio envió esta solicitud. Empieza de nuevo desde el sitio mismo, no desde un marcador ni un enlace pegado.',
+    'Kamui no puede saber qué sitio envió esta solicitud. Empieza de nuevo desde el sitio mismo, no desde un marcador ni un enlace pegado. Si vuelve a pasar, puede que una extensión de privacidad o un ajuste del navegador oculte el sitio: permítelo para este sitio o usa otro navegador. Si eso no ayuda, avísale al sitio: la causa puede ser su política de referrer.',
   requestWrongSender:
     'Esta solicitud no la envió el sitio que nombra, así que Kamui la rechazó. Vuelve al sitio y vuelve a intentarlo.',
   requestTooManyCalls: (calls: string) =>
@@ -424,7 +424,7 @@ export const es: Strings = {
   continueWithFacebook: 'Continuar con Facebook',
   continueWithTwitch: 'Continuar con Twitch',
   firstSignInNote:
-    'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Requiere un navegador Chromium de escritorio reciente, con 8 GB de memoria recomendados.',
+    'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Requiere un navegador reciente, con 8 GB de memoria recomendados.',
   firstSignInNotePhone:
     'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Tu teléfono hace un trabajo que usa gran parte de su memoria durante uno a tres minutos: cierra antes otras pestañas y aplicaciones.',
   storageCanDisappear:

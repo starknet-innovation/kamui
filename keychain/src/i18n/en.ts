@@ -213,16 +213,16 @@ export const en: Strings = {
   revertSession: 'Your account refused this change to a session.',
   provingCancelled: 'You stopped the sign-in before it finished. Nothing was changed; sign in again whenever you like.',
   provingTimedOut:
-    'Verifying your sign-in in this browser took too long and was stopped. Sign in again; it works best in desktop Chrome with free memory.',
+    'Verifying your sign-in in this browser took too long and was stopped. Sign in again; it works best on a computer with free memory.',
   provingOutOfMemory:
     'This device ran out of memory while verifying your sign-in, so it stopped. This device was not added to your account. Close other tabs and apps and sign in again, or sign in on a computer.',
   provingSignInStale:
     'Your account changed after you started this sign-in, so this sign-in can no longer be used. This device was not added to your account. Sign in again.',
   provingFailed:
-    'Kamui could not verify your sign-in in this browser. Sign in again; it works best in desktop Chrome with free memory.',
+    'Kamui could not verify your sign-in in this browser. Sign in again; it works best on a computer with free memory.',
   provingTokenTooShort: 'Your sign-in would expire before Kamui could verify it. Sign in again.',
   provingNeedsDesktop:
-    'Signing in on a new device needs a recent desktop Chrome or Edge on a computer with at least 8 GB of memory. Open this page there, or sign in with a passkey you already added.',
+    'Signing in on a new device works in a recent Chrome, Edge, Firefox or Safari on a computer with at least 8 GB of memory. Open this page there, or sign in with a passkey you already added.',
   provingNotSetUp: 'This site cannot add new devices right now: it is not set up to verify sign-ins. Tell the site.',
   passkeyCancelled: 'You cancelled, or the passkey prompt timed out. Try again when you are ready.',
   passkeyInterrupted: 'The passkey prompt was interrupted. Try again.',
@@ -259,7 +259,7 @@ export const en: Strings = {
   proverNoProfile: 'This site cannot verify sign-ins for this network.',
   proverProvider: 'Kamui cannot verify sign-ins from this account provider right now. Try again later.',
   proverFailed:
-    'Kamui could not verify your sign-in in this browser. Start a fresh sign-in; if it happens again, use desktop Chrome with enough free memory.',
+    'Kamui could not verify your sign-in in this browser. Start a fresh sign-in; if it happens again, use a computer with enough free memory.',
   loginCancelledAt: (who: string) => `You cancelled the sign-in at ${who}. Nothing was changed.`,
   loginIssuerFailed: (who: string) =>
     `${who} could not complete the sign-in. Try again; if it keeps happening, try another account.`,
@@ -275,7 +275,7 @@ export const en: Strings = {
   requestNotHttps:
     'The site asked Kamui to answer at an address that is not https, which Kamui never does. Tell the site; nothing was approved.',
   requestNoSender:
-    'Kamui cannot tell which site sent this request. Start again from the site itself, not from a bookmark or a pasted link.',
+    'Kamui cannot tell which site sent this request. Start again from the site itself, not from a bookmark or a pasted link. If it happens again, a privacy extension or a browser setting may be hiding the site: allow it for this site, or use another browser. If that does not help, tell the site: its referrer policy may be the cause.',
   requestWrongSender:
     'This request was not sent by the site it names, so Kamui refused it. Go back to the site and try again.',
   requestTooManyCalls: (calls: string) =>
@@ -409,7 +409,7 @@ export const en: Strings = {
   continueWithFacebook: 'Continue with Facebook',
   continueWithTwitch: 'Continue with Twitch',
   firstSignInNote:
-    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.',
+    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent browser, with 8 GB of memory recommended.',
   firstSignInNotePhone:
     'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. Your phone does work that uses much of its memory for about one to three minutes: close other tabs and apps first.',
   storageCanDisappear:

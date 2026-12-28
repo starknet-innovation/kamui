@@ -271,7 +271,7 @@ What this does not show:
 
 - **WebKit is not Safari.** Safari's script-written storage policy counts seven days of Safari use without interaction with the site, not seven calendar days. Native Safari 27.2 vault reload/non-exportable key mechanics passed on an isolated loopback fixture; explicit storage-loss consequences passed against browser fakes. A naturally elapsed purge on a reviewed HTTPS origin is still pending. The sign-in/account pages warn about local key loss and keeping the pepper recovery file outside the browser. See [SAFARI_STORAGE.md](SAFARI_STORAGE.md) for evidence, limits and the follow-up procedure.
 - **Private windows** were not tried in any browser. Storage there is short-lived at best.
-- **Referrer settings.** A browser or an extension set to send no referrer makes every request look like it came from nowhere, and the keychain refuses it. This is by design, but the user is told only that the keychain "cannot tell which site sent this request".
+- **Referrer settings.** A browser or an extension set to send no referrer makes every request look like it came from nowhere, and the keychain refuses it. This is by design, and the user is told the likely causes: a privacy extension, a browser setting, or the site's own referrer policy.
 - **Mobile browsers**: a Pixel 7a made the proof alone in a [measurement run](CLIENT_PROVING_VALIDATION.md), and a Galaxy S24 Ultra (12 GB, Chrome 159) created an account on mainnet with a whole Google sign-in; an iPad Air and an iPhone 12 signed in to that account with a synced passkey. Nothing else on a phone was tried.
 
 ## Not done

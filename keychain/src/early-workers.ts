@@ -11,7 +11,7 @@ import type { EarlyProver } from './prover-worker';
 const PINNED_EXECUTION = './public-execution-worker.mjs';
 const PINNED_PROVER = './public-prover-worker.mjs';
 
-export const PROVING_FAILED = 'Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.';
+export const PROVING_FAILED = 'Browser proving failed. Try a fresh sign-in on a computer with enough free memory.';
 
 type State = Extract<EarlyExecution, { state: unknown }>;
 

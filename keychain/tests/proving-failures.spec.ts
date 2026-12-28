@@ -45,7 +45,7 @@ test('the prover still refuses to start in a browser that cannot make the proof,
   const sends: string[] = [];
   page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByRole('alert')).toContainText('needs a recent desktop Chrome or Edge');
+  await expect(page.getByRole('alert')).toContainText('works in a recent Chrome, Edge, Firefox or Safari on a computer');
   expect(world.deployed).toBe(false);
   expect(world.recoverRequests).toHaveLength(0);
   expect(sends).toEqual([]);
