@@ -60,6 +60,30 @@ async function removeOther(page: Page) {
   await page.getByRole('button', { name: /^Yes/ }).click();
 }
 
+/** Opens a site's connection request, and returns what the site needs to read the answer. */
+async function requested(page: Page): Promise<KeyValueStore> {
+  const data = new Map<string, string>();
+  const store: KeyValueStore = {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => void data.set(k, v),
+    removeItem: (k) => void data.delete(k),
+  };
+  const url = beginConnect(
+    {
+      keychainUrl: KEYCHAIN,
+      redirectUri: `${APP}/`,
+      appName: 'Example Game',
+      validUntil: Math.floor(Date.now() / 1000) + 3600,
+      maxCalls: 20,
+      calls: [{ to: GAME, entrypoint: 'move' }],
+    },
+    store,
+  );
+  await page.goto(`${APP}/`);
+  await page.evaluate((target) => location.assign(target), url);
+  return store;
+}
+
 test.describe('the account pays when the budget is spent', () => {
   test('the page says what it costs, and removes the device once the user agrees', async ({ page }) => {
     const world = await withOtherDevice(page);
@@ -129,25 +153,7 @@ test.describe('the account pays when the budget is spent', () => {
     hold(world, 5n * ONE);
     spend(world, 'FUNDING_CAP');
     world.ownTransactionUncertain = true;
-    const data = new Map<string, string>();
-    const store: KeyValueStore = {
-      getItem: (k) => data.get(k) ?? null,
-      setItem: (k, v) => void data.set(k, v),
-      removeItem: (k) => void data.delete(k),
-    };
-    const url = beginConnect(
-      {
-        keychainUrl: KEYCHAIN,
-        redirectUri: `${APP}/`,
-        appName: 'Example Game',
-        validUntil: Math.floor(Date.now() / 1000) + 3600,
-        maxCalls: 20,
-        calls: [{ to: GAME, entrypoint: 'move' }],
-      },
-      store,
-    );
-    await page.goto(`${APP}/`);
-    await page.evaluate((target) => location.assign(target), url);
+    const store = await requested(page);
     await page.getByRole('button', { name: 'Approve' }).click();
     await pay(page).click();
     await expect(page.locator('.error')).toContainText('Approve again');
@@ -160,6 +166,37 @@ test.describe('the account pays when the budget is spent', () => {
     expect(BigInt(finishConnect(new URL(page.url()).hash, store)!.account)).toBe(BigInt(ACCOUNT));
     expect(world.ownTransactions).toHaveLength(1);
     expect(world.sessions.size).toBe(1);
+  });
+
+  test('a passkey prompt answered after the call has ended sends nothing, so nothing is paid for a refusal', async ({
+    page,
+  }) => {
+    await installSoftwareAuthenticator(page.context(), { verified: true });
+    const world = await signedIn(page);
+    await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
+    await page.getByRole('button', { name: /^Yes/ }).click();
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
+    hold(world, 5n * ONE);
+    spend(world);
+    await requested(page);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(pay(page)).toBeVisible();
+    // The next prompt is answered nine and a half minutes into the ten the call has.
+    await page.evaluate(() => {
+      const get = navigator.credentials.get.bind(navigator.credentials);
+      navigator.credentials.get = async (options) => {
+        const answer = await get(options);
+        const now = Date.now;
+        Date.now = () => now() + 570_000;
+        return answer;
+      };
+    });
+    await pay(page).click();
+    await expect(page.locator('.error > p')).toHaveText(
+      'This waited too long for an answer. Nothing was sent and you paid nothing. Try again.',
+    );
+    expect(world.ownTransactions).toHaveLength(0);
+    expect(world.sessions.size).toBe(0);
   });
 
   test('a passkey signs the transaction it pays for', async ({ page }) => {
