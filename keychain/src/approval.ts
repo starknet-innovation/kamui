@@ -13,7 +13,8 @@ import {
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
-import { messageApproval, sessionApproval, transactionApproval, type SendOnce } from './approval-controller';
+import { healthSays } from './api-health';
+import { NOT_PAID, messageApproval, sessionApproval, transactionApproval, type SendOnce } from './approval-controller';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { answer, refusalLink } from './request';
@@ -59,7 +60,7 @@ function showRefused(notice: Node, nodes: Node[], heading: string, items: string
   const list = el('ul');
   for (const item of items) list.append(el('li', item));
   const box = el('div', '', 'error');
-  box.append(el('p', heading), list);
+  box.append(el('p', heading), ...(items.length ? [list] : []));
   show(
     notice,
     ...nodes.slice(0, HEAD),
@@ -196,7 +197,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const reader = new KamuiReader(provider, record.account);
   const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, t.sendingTransaction, 'transaction');
   const handBack = (calls: Parameters<typeof signForSite>[4]) => signForSite(record, request, signing, reader, calls, t.signingTransaction);
-  const { problems, reasons, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack);
+  const { problems, reasons, unpaid, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack, () => healthSays('sponsor_without_credential', config.apiUrl));
   const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
@@ -237,6 +238,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   });
 
   if (problems.length) return showRefused(await notice, nodes, t.willNotApproveTransaction, reasons, request, problems);
+  if (unpaid) return showRefused(await notice, nodes, t.appNotSetUp, [], request, [NOT_PAID]);
 
   if (request.send === 'app') {
     nodes.push(el('p', t.handBackNote(ltr(origin)), 'note'));

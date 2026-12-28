@@ -1,5 +1,6 @@
 // Account reads and mutations. The account page supplies the network and registry
 // adapters and owns navigation, progress text and confirmation prompts.
+import { healthSays } from './api-health';
 import {
   OWNER_KINDS,
   ownerKey,
@@ -42,21 +43,8 @@ export async function readAccount(
   return { owners, anchor, ethereumSupport, loginDelay };
 }
 
-/**
- * Whether Kamui pays the fees of this page's changes (`/wallet/sponsor`). Only the API saying
- * `wallet: false` counts as no: a failed or slow lookup, or an API from before the field, leaves
- * the page as it was, and the change itself is then refused with its own message.
- */
-export async function accountChangesPaid(apiUrl: string, get: typeof fetch = fetch): Promise<boolean> {
-  try {
-    const response = await get(`${apiUrl}/health/api`, { signal: AbortSignal.timeout(5_000) });
-    if (!response.ok) return true;
-    const body = (await response.json()) as { wallet?: unknown } | null;
-    return body?.wallet !== false;
-  } catch {
-    return true;
-  }
-}
+/** Whether Kamui pays the fees of this page's changes (`/wallet/sponsor`); yes unless the API says no. */
+export const accountChangesPaid = (apiUrl: string, get?: typeof fetch): Promise<boolean> => healthSays('wallet', apiUrl, get);
 
 export function accountActions(
   account: string,

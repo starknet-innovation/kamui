@@ -804,6 +804,7 @@ test.describe('connection requests', () => {
     // Typed or pasted into the address bar: there is no referrer.
     await page.goto(url);
     await expect(page.getByRole('alert')).toContainText('cannot tell which site sent this request');
+    await expect(page.getByRole('alert')).toContainText('a privacy extension or a browser setting may be hiding the site');
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
@@ -987,6 +988,32 @@ test.describe('transaction requests', () => {
     expect(BigInt(call!.to)).toBe(BigInt(TOKEN));
     expect(call!.selector).toBe(selectorOf('transfer'));
     expect(call!.data.map(BigInt)).toEqual([BigInt(GAME), 1_500_000_000_000_000_000n, 0n]);
+  });
+
+  test('where nobody pays for it, a transaction the site does not send itself is refused before approval', async ({ page, context }) => {
+    const world = await setup(context);
+    world.oneOffsPaid = false;
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+
+    await expect(page.getByRole('alert').or(page.locator('.error'))).toContainText('This site has not been set up to have Kamui pay for its transactions.');
+    await expect(page.getByText('Sends 1.5 STRK out of your account.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    await page.locator('#view a, #view button').filter({ hasText: /back/i }).first().click();
+    expect(await transactionAnswer(page, store)).toEqual({
+      ok: false,
+      error: "keychain: refused by the keychain: Kamui does not pay for this transaction, ask with send: 'app' and send it through your own sponsor route",
+    });
+    expect(world.sponsorRequests).toHaveLength(0);
+
+    // The same transaction, sent by the site itself, is approved as usual.
+    const own = memoryStore();
+    const calls = [{ contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, ONE_AND_A_HALF, '0x0'] }];
+    await page.goto(`${APP}/`);
+    await page.evaluate((target) => location.assign(target), beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, calls, send: 'app' }, own));
+    await page.waitForURL(`${KEYCHAIN}/execute`);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await transactionAnswer(page, own)).ok).toBe(true);
   });
 
   test('with send: app, the signed transaction comes back unsent, and the same request gets the same call', async ({ page, context }) => {

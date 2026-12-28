@@ -131,6 +131,9 @@ export async function sessionApproval(
 /** What a site is told when a transaction it was handed back has already gone through. */
 export const ALREADY_WENT_THROUGH = 'the approved transaction already went through';
 
+/** What a site is told when it asked the keychain to send a transaction nobody pays for. */
+export const NOT_PAID = "Kamui does not pay for this transaction, ask with send: 'app' and send it through your own sponsor route";
+
 export type SignForSite = (
   calls: Call[],
 ) => Promise<
@@ -144,8 +147,13 @@ export async function transactionApproval(
   tokens: typeof lookUpTokens,
   submit: SendOnce,
   handBack: SignForSite,
+  /** Whether Kamui's `/sponsor` pays for a transaction that carries no app credential. */
+  paidWithoutCredential: () => Promise<boolean> = async () => true,
 ) {
   const { problems, reasons } = refusal(executeRequestProblems(account, request.calls));
+  // Without `send: 'app'` the keychain sends it, and it holds no app's credential. Where nobody
+  // pays for that, refuse before the user approves something that cannot go through.
+  const unpaid = request.send !== 'app' && !(await paidWithoutCredential());
   const described = request.calls.map(describeCall);
   const tokenOf = await tokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
   async function approve(): Promise<
@@ -154,6 +162,7 @@ export async function transactionApproval(
     | { ok: false; error: string }
   > {
     if (problems.length) throw new Error(problems[0]);
+    if (unpaid) throw new Error(NOT_PAID);
     if (request.send === 'app') {
       // The site sends it through its own sponsor route and pays for it: Kamui holds no app's
       // credential, and pays only for the account's own management calls (/wallet/sponsor).
@@ -169,7 +178,7 @@ export async function transactionApproval(
     // the person, and the site is told it was sent without one.
     return { ok: true as const, transactionHash: transaction };
   }
-  return { problems, reasons, described, tokenOf, approve };
+  return { problems, reasons, unpaid, described, tokenOf, approve };
 }
 
 export function messageApproval(

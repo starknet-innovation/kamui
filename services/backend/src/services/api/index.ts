@@ -11,7 +11,7 @@
 // POST /wallet/upgrade/execute {account, opId, newClass, data?}: a ready account upgrade, to a class in KAMUI_UPGRADE_CLASS_HASHES.
 // Kamui: POST /sponsor {account, calldata}, optional x-kamui-app-key header => { transaction_hash }. See recovery/sponsor.ts.
 // Kamui: POST /registry/sessions, /registry/sessions/list, /registry/sessions/remove. See registry/registry.ts.
-// GET /health/api => { ok: true, chain, deploys, pepper_service, sponsor, proving: "browser" }
+// GET /health/api => { ok: true, chain, deploys, pepper_service, sponsor, sponsor_without_credential, wallet, proving: "browser" }
 // GET /health/rotator => { ok, chain?, issuers?, reason? }  the rotator's own /health, proxied (see rotator/jwk-rotator.ts)
 // Kamui: GET /live => { ok: true }, no dependencies.
 // Kamui: GET /metrics => Prometheus text, on METRICS_PORT (9464), not on the public port unless METRICS_TOKEN is set. See metrics.ts.

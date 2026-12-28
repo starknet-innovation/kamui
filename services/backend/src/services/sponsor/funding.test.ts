@@ -3,7 +3,10 @@ import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
 import { FUNDING_SCHEMA_SQL, MemoryFunding, capRetryAfterSeconds, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
-import { outsideExecutionCall } from '../../../../../sdk/src/outside';
+import { outsideExecutionCall, ownerOutsideExecution } from '../../../../../sdk/src/outside';
+import { beginExecute, callsFromWire, finishExecute, parseExecuteRequest, resultUrl } from '../../../../../sdk/src/keychain';
+import { buildApp } from '../api/app';
+import { MemoryLimiter } from '../../limiter';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
 import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
 import { RpcError } from 'starknet';
@@ -483,6 +486,41 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       expect(sends).toBe(1);
       const bytes = JSON.stringify(await sql`SELECT * FROM funding_debits`, (_, v) => typeof v === 'bigint' ? v.toString() : v);
       expect(bytes).not.toContain(credential); expect(bytes).not.toContain(credentialHash); expect(bytes).not.toContain(appKey);
+    });
+  });
+  test('a one-off transaction the keychain handed back to its site is paid by that app, through the API', async () => {
+    await withDatabase(async (sql) => {
+      const account = '0x1';
+      const calls = [{ contractAddress: '0x456', entrypoint: 'mint', calldata: ['0x7'] }];
+      // The site asks, the keychain signs with an owner's key and answers, the site reads it.
+      const kept = new Map<string, string>();
+      const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+      const site = 'https://game.example/';
+      const asked = parseExecuteRequest(new URL(beginExecute({ keychainUrl: 'https://keychain.example', redirectUri: site, calls, send: 'app' }, store)).hash, site)!;
+      const call = ownerOutsideExecution({
+        account, calls: callsFromWire(asked.calls), ownerPrivateKey: '0x1234', chainId: fixture.chainId,
+        window: { executeBefore: Math.floor(Date.now() / 1000) + 600 },
+      });
+      const answer = resultUrl(asked, { v: 1, id: asked.id, ok: true, account, calldata: call.calldata as string[] });
+      const approved = finishExecute(new URL(answer).hash, store)!;
+
+      let sends = 0;
+      const sponsor = sponsorContext(sql, policy(), async () => { sends++; return { transaction_hash: '0x5' }; });
+      const ctx = { ...sponsor, deploysPerHour: 0, pepper: { mainnet: false } } as any;
+      const api = buildApp({ chain: 'SN_SEPOLIA', ctx, sponsor, registry: {} as any, limiter: new MemoryLimiter(), recoveryJobs: {} as any });
+      const post = async (headers: Record<string, string>) => {
+        const body = JSON.stringify({ account: approved.account, calldata: approved.call!.calldata });
+        const response = await api.handle(new Request('http://api.test/sponsor', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body }), '203.0.113.1');
+        return [response.status, await response.json()];
+      };
+      // As the keychain would send it, with no credential: nobody pays, and the health answer says so.
+      expect(await post({})).toEqual([403, { error: 'APP_AUTH_REQUIRED' }]);
+      expect(sends).toBe(0);
+      expect(await (await api.handle(new Request('http://api.test/health/api'))).json()).toMatchObject({ sponsor: true, sponsor_without_credential: false });
+      // As the site's own route sends it.
+      expect(await post({ 'x-kamui-app-key': appKey, 'x-kamui-sponsor-token': credential })).toEqual([200, { transaction_hash: '0x5' }]);
+      expect(sends).toBe(1);
+      expect((await sql`SELECT kind, account FROM funding_debits`).map((r: any) => [r.kind, r.account])).toEqual([['sponsor', '0x1']]);
     });
   });
   test('uncertain local submissions stay debited even with a fresh in-memory ledger', async () => {

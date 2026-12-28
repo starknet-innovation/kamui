@@ -175,6 +175,8 @@ export type World = {
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
   /** What /api/health/api answers for `wallet`: false as when the API's wallet budget is zero. */
   walletChangesPaid?: boolean;
+  /** What it answers for `sponsor_without_credential`: false as on a hosted deployment. */
+  oneOffsPaid?: boolean;
   /** How many receipt reads still answer PRE_CONFIRMED though the status read says accepted: a node behind the one that gave the status. */
   laggingReceipts?: number;
   /** How many times each read pinned to the newest block (`getNonce`, `get_key`) still answers "Block not found": a node behind the one that gave the block. */
@@ -1058,7 +1060,7 @@ export async function installFakes(context: BrowserContext, world: World) {
   });
 
   await context.route(`${KEYCHAIN}/api/health/api`, async (route) =>
-    json(route, { ok: true, chain: 'SN_SEPOLIA', deploys: true, sponsor: true, wallet: world.walletChangesPaid ?? true, proving: 'browser' }),
+    json(route, { ok: true, chain: 'SN_SEPOLIA', deploys: true, sponsor: true, sponsor_without_credential: world.oneOffsPaid ?? true, wallet: world.walletChangesPaid ?? true, proving: 'browser' }),
   );
 
   await context.route(`${KEYCHAIN}/api/recover/status`, async (route) => {

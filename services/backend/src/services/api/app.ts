@@ -185,6 +185,9 @@ export function buildApp(deps: AppDeps) {
         deploys: ctx.deploysPerHour > 0,
         pepper_service: Boolean(ctx.pepper.serviceUrl),
         sponsor: deps.sponsor.funding.hasSponsorEnabled?.() ?? true,
+        // False on a hosted deployment: the keychain then refuses a one-off transaction that the app
+        // does not send itself, before the user approves it.
+        sponsor_without_credential: deps.sponsor.funding.sponsorsWithoutCredential?.() ?? true,
         wallet: deps.sponsor.funding.hasWalletEnabled?.() ?? true,
         proving: 'browser',
       }),

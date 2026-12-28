@@ -150,6 +150,8 @@ export interface FundingController {
   resetAppToken?(owner: string, appKey: string): Promise<{ token: string }>;
   /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
   hasSponsorEnabled?(): boolean;
+  /** Whether `/sponsor` pays for a request that carries no app credential: only a development budget does. */
+  sponsorsWithoutCredential?(): boolean;
   /** Whether the policy pays for owner management calls (`/wallet/sponsor`): global and wallet bounds all non-zero. Ignores a pause. */
   hasWalletEnabled?(): boolean;
   debit(request: FundingDebit): Promise<void>;
@@ -412,6 +414,10 @@ export class PostgresFunding implements FundingController {
   sponsorRule(appKey: string | null | undefined): SponsorRule | null | Promise<SponsorRule | null> {
     if (!this.isStoredKey(appKey)) return resolveAppRule(this.policy, appKey, false);
     return readStoredApp(this.sql, appKey).then(app => app && { name: budgetLabel(appKey), limit: storedLimit(app), preset: app.preset, selfRegistered: app.owner !== null });
+  }
+
+  sponsorsWithoutCredential(): boolean {
+    return false;
   }
 
   hasSponsorEnabled(): boolean {
@@ -699,8 +705,12 @@ export class MemoryFunding implements FundingController {
     return resolveAppRule(this.policy, appKey, !this.requireCredentials);
   }
 
+  sponsorsWithoutCredential(): boolean {
+    return !this.requireCredentials && (this.policy.anonymous?.txPerPeriod ?? 0) > 0;
+  }
+
   hasSponsorEnabled(): boolean {
-    return (!this.requireCredentials && (this.policy.anonymous?.txPerPeriod ?? 0) > 0)
+    return this.sponsorsWithoutCredential()
       || Object.values(this.policy.apps).some(app => app.txPerPeriod > 0);
   }
 

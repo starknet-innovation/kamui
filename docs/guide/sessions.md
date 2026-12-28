@@ -357,7 +357,7 @@ if (pendingRequestKind(localStorage) === 'execute') {
 
 The signed call is valid for ten minutes from the approval, and the account accepts it once: after an uncertain failure, sending the same call again cannot run it twice. Approving the same request again before then gives back the same call. `KamuiWallet` does all of this when it has a `sponsor`, and keeps a call it could not send in `unsentApproval`.
 
-Without `send: 'app'`, the keychain sends the transaction itself through the Kamui backend's `/sponsor`, without an app credential, and `finishExecute` returns `{ transactionHash }`. The hosted backend refuses that with `APP_AUTH_REQUIRED`; see [Status and limitations](/guide/limitations).
+Without `send: 'app'`, the keychain sends the transaction itself through the Kamui backend's `/sponsor`, without an app credential, and `finishExecute` returns `{ transactionHash }`. The hosted backend does not pay for that, so the transaction is refused; see [Status and limitations](/guide/limitations).
 
 At most 10 calls and 100 calldata felts per call. A call to the user's own account is always refused.
 
