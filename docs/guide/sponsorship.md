@@ -104,7 +104,7 @@ This is the way to pay for your users' calls on mainnet, and it works on Sepolia
 
 **[Your own paymaster](/examples/paymaster) is the complete example**, with the browser and the server to copy. Its route turns the signed call into the paymaster's request with [`paymasterInvoke`](/reference/sdk#paymasterinvoke-call-chainid-paymasterinvoke), and starknet.js's `PaymasterRpc.executeTransaction` sends it.
 
-**SDK version.** Up to 0.4.0, `paymasterInvoke` wrote a call's arguments in a form that AVNU's service refuses, so only calls without arguments went through. Use a later version.
+**SDK version.** Up to 0.4.0, `paymasterInvoke` wrote a call's arguments in a form that AVNU's service refuses, so only calls without arguments went through. Use 0.5.0 or later.
 
 **What stays with Kamui.** Your paymaster pays for session calls and for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals). Approving, renewing or revoking the session itself still goes through Kamui: the keychain sends those transactions, and Kamui's backend pays for them.
 

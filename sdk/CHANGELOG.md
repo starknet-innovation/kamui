@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-28)
 
 Added:
 
@@ -8,11 +8,18 @@ Added:
 - `executeRequestProblems(account, calls)` and `signMessageRequestProblems(chainId, typedData)`: why the keychain refuses an execute or sign-message request, as `RequestProblem` values (`{ code: 'TARGETS_ACCOUNT', entrypoint }`, `{ code: 'OUTSIDE_EXECUTION_AS_MESSAGE' }`, `{ code: 'NO_NETWORK' }`, `{ code: 'OTHER_NETWORK' }`), so a keychain can say it in the page's language. `describeRequestProblem(problem)` gives the English sentence. `executeProblems` and `signMessageProblems` still return the same English sentences, now built from these.
 - Account upgrades, for accounts of a class that supports them: `proposeUpgradeCall`, `cancelUpgradeCall`, `executeUpgradeCall`, `supportsUpgrades`, `accountClassVersion`, `latestProposedUpgrade`, `upgradeOpState`, `upgradeStatus`, `classListAddress`, `classListReadyAt` and `CLASS_LIST_ADDRESSES`. `describeSponsorError` knows the backend's `UPGRADE_*` codes.
 - `describeSponsorError` knows `APP_GRANT_SPENT` and `APP_GRANT_ENDED`, and the codes of the backend's app routes (`APPS_NOT_AVAILABLE`, `APP_MANAGED_BY_OPERATOR`, `BAD_GRACE_SECONDS`, `APP_LIMIT_REACHED`, `APP_OWNER_REQUIRED`, `BAD_APP_KEY`).
-- `describeSponsorError` knows `NFT_COLLECTION`: the API does not pay to send an NFT of this collection.
+- `describeSponsorError` knows `NFT_COLLECTION`: the API does not pay to send an NFT of this collection. It also knows `NFT_FUNDING_CAP` and `ACCOUNT_NFT_FUNDING_CAP`, the budgets for sending NFTs.
+- A waiting period for logins, for accounts of class version 2: `setLoginDelayCall`, `finishLoginCall`, `waitingLogin`, `loginDelayNotice`, `KamuiReader.loginDelay()` and `pendingLogin()`, and the limits `MIN_LOGIN_DELAY_SECONDS`, `MAX_LOGIN_DELAY_SECONDS`, `LOGIN_DELAY_NOTICE_SECONDS` and `LOGIN_FINISH_WINDOW_SECONDS`. Kamui's hosted keychain does not serve that version yet.
+- `addOwnerKeepSessionsCall`: adds an owner without ending the account's sessions, on the same class version.
+- Discord, Facebook and Twitch in the login functions, for a keychain of your own: `LoginProvider` has the three names, `exchangeDiscordCode` trades Discord's code for the token, and `parseLoginRedirect` takes the redirect's query as an optional last argument. The account's registry must know the issuer.
+- `KamuiReader.liveGuardianOp(change)`: the guardian change that waits, if it can still be executed.
 
 Changed:
 
 - `browserRecoverBackend` also accepts proofs of StarkWare's next proof circuit (`V2_HEADER_9EC459A7`, new export). A network accepts one circuit at a time, so your prover must still match it.
+- `deployedAccounts` also gives `classNow`, the class each account runs now. `classHash` stays the one it was deployed with.
+- The login functions can answer with the status `'waiting'`, on an account whose owners set a waiting period. Code that lists every status must handle it.
+- After a login, the owner set is read up to ten times before it fails, because a node can be a block behind.
 
 Fixed:
 

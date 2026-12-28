@@ -17,7 +17,7 @@ The full files are in [`docs/snippets/paymaster`](https://github.com/starknet-in
 
 ## Before you start
 
-- Install a version of `@starknetfoundation/kamui-sdk` later than 0.4.0 and `starknet@11.12.0`, as in the [Quickstart](/guide/quickstart#_1-add-the-sdk). With 0.4.0, AVNU's service refuses every call that has arguments.
+- Install `@starknetfoundation/kamui-sdk` 0.5.0 or later and `starknet@11.12.0`, as in the [Quickstart](/guide/quickstart#_1-add-the-sdk). With 0.4.0, AVNU's service refuses every call that has arguments.
 - Get an API key from a paymaster that sponsors calls. With AVNU, [make one in its portal](https://docs.avnu.fi/docs/paymaster/gasfree); its endpoints are `https://sepolia.paymaster.avnu.fi` and, for mainnet, `https://starknet.paymaster.avnu.fi`.
 - Have a login of your own. The route needs to know which player is asking.
 
@@ -96,6 +96,6 @@ On 28 December 2026 they ran against AVNU's own open source paymaster, version 1
 - Raise `relayers.lock.retry_timeout`, and add relayers for a busy game.
 - Raise `starknet.timeout`, one second by default, when your node is slow.
 
-The run on the fork found that SDK 0.4.0 wrote arguments in decimal. AVNU's hosted service on Sepolia refuses that form with the same error, and reads the corrected one.
+The run on the fork found that SDK 0.4.0 wrote arguments in decimal. AVNU's hosted service on Sepolia refuses that form with the same error, and reads the corrected one, which 0.5.0 sends.
 
 **Not tested:** a call paid for by AVNU's hosted service, which needs an API key and may have other limits on calls sent together, anything on mainnet with these files, and `play.ts` in a browser (its handling of results was checked with fakes). Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
