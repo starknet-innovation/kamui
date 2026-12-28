@@ -98,6 +98,13 @@ export const es: Strings = {
   capNftPaid: 'No se envió nada. Kamui ya pagó todos los envíos de NFT que puede por hoy. Vuelve a intentarlo mañana.',
   capAccountNftPaid:
     'No se envió nada. Kamui ya pagó todos los envíos de NFT de tu cuenta que permite en un día. Vuelve a intentarlo mañana.',
+  payFeeQuestion: (about: string, most: string) =>
+    `O paga tú la comisión de la red ahora, desde tu cuenta: unos ${about}, y nunca más de ${most}.`,
+  yesPayFee: (most: string) => `Pagar hasta ${most}`,
+  payingFee: 'Enviando, con la comisión pagada por tu cuenta…',
+  payFeeTooLate: 'La respuesta tardó demasiado. No se envió nada y no pagaste nada. Vuelve a intentarlo.',
+  payFeeUncertain:
+    'Starknet no confirmó que recibió la transacción. Todavía puede completarse: espera un momento, recarga la página y revisa antes de volver a intentarlo.',
   capDeploy: 'Kamui ya creó todas las cuentas que puede por ahora. Vuelve a intentarlo en una hora.',
   deployDisabled: 'Kamui no está creando cuentas nuevas en este momento. Vuelve a intentarlo más tarde.',
   keyNotInRegistry:

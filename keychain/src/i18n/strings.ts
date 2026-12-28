@@ -95,6 +95,12 @@ export type Strings = {
   capAccountPaid: string;
   capNftPaid: string;
   capAccountNftPaid: string;
+  /** `about` and `most` are amounts with their symbol: "0.45 STRK". */
+  payFeeQuestion: (about: string, most: string) => string;
+  yesPayFee: (most: string) => string;
+  payingFee: string;
+  payFeeTooLate: string;
+  payFeeUncertain: string;
   capDeploy: string;
   deployDisabled: string;
   keyNotInRegistry: string;

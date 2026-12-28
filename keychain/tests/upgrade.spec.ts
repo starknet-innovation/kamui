@@ -9,6 +9,7 @@ import {
   LEGACY_ACCOUNT,
   LEGACY_CLASS_HASH,
   RPC,
+  STRK,
   installFakes,
   newWorld,
   proposeUpgrade,
@@ -94,6 +95,26 @@ test.describe('upgrading an account in place', () => {
     await open(page, context, world);
     await expect(page.getByRole('heading', { name: 'Move to your new Kamui account' })).toBeVisible();
     await expect(page.getByRole('heading', { name: OFFER })).toHaveCount(0);
+  });
+
+  test('an upgrade started with the fee paid by the account is still known to come from this device', async ({
+    page,
+    context,
+  }) => {
+    const world = upgradeableWorld();
+    world.tokens.set(BigInt(STRK), { symbol: 'STRK', decimals: 18 });
+    world.balances.set(BigInt(STRK), new Map([[BigInt(LEGACY_ACCOUNT), 5n * 10n ** 18n]]));
+    await open(page, context, world);
+    world.budgetSpent = { code: 'ACCOUNT_FUNDING_CAP', retryAfter: 3600 };
+    await page.getByRole('button', { name: 'Start the upgrade' }).click();
+    await page.getByRole('button', { name: /^Yes/ }).click();
+    await page.getByRole('button', { name: /^Pay up to/ }).click();
+    await expect(page.getByText('Upgrade started. Come back in 48 hours to finish it.')).toBeVisible();
+    expect(world.ownTransactions).toHaveLength(1);
+    await reload(page);
+    await expect(
+      page.getByText('You started an upgrade to the new version of Kamui from this device.', { exact: false }),
+    ).toBeVisible();
   });
 
   test('a device starts the upgrade, sees it waiting after a reload, and finishes it after 48 hours', async ({

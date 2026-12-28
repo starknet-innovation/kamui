@@ -6,6 +6,7 @@
 import {
   KamuiReader,
   OWNER_KINDS,
+  OwnerAccount,
   fromBase64Url,
   hexToBytes,
   ownerKey,
@@ -20,7 +21,7 @@ import {
   type OwnerSigner,
   type RegistryClient,
 } from '../../sdk/src';
-import type { Call, TypedData } from 'starknet';
+import { Account, type Call, type TypedData } from 'starknet';
 import { config, provider } from './context';
 import type { AccountRecord } from './vault';
 import { t } from './i18n';
@@ -77,6 +78,8 @@ export type Signing = {
   owner: StoredOwner;
   /** A sponsored call from the account, signed by this owner. */
   outside(calls: Call[], executeBefore: number): Promise<Call>;
+  /** The account itself as the sender of a transaction, signed by this owner: the account pays the fee. */
+  payer(): Promise<Account>;
   /** Typed data signed as the account. */
   typedData(data: TypedData): Promise<string[]>;
   /** The session registry's client, authorised by this owner. Each request is timed once signed (`registryFetch`). */
@@ -88,11 +91,16 @@ export type Signing = {
 /** Signs as `owner` for `record.account`. */
 export function signingFor(owner: StoredOwner, record: AccountRecord, onSignCount?: (count: number) => void): Signing {
   const reader = new KamuiReader(provider, record.account);
+  // Named, so that starknet.js does not fetch the whole class, some megabytes, to find it out.
+  const sender = { provider, address: record.account, cairoVersion: '1' as const };
   if (owner.kind === 'STARK') {
     return {
       owner,
       async outside(calls, executeBefore) {
         return ownerOutsideExecution({ chainId: record.chainId, account: record.account, calls, ownerPrivateKey: owner.privateKey, window: { executeBefore } });
+      },
+      async payer() {
+        return new Account({ ...sender, signer: owner.privateKey });
       },
       async typedData(data) {
         return ownerSignTypedData(data, record.account, owner.privateKey);
@@ -112,6 +120,9 @@ export function signingFor(owner: StoredOwner, record: AccountRecord, onSignCoun
     owner,
     async outside(calls, executeBefore) {
       return ownerOutsideExecutionWith({ chainId: record.chainId, account: record.account, calls, signer, slot: await slot(), window: { executeBefore } });
+    },
+    async payer() {
+      return new OwnerAccount(sender, signer, await slot());
     },
     async typedData(data) {
       return ownerSignTypedDataWith(data, record.account, signer, await slot());

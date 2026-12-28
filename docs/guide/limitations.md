@@ -10,7 +10,7 @@ Kamui is **unaudited software in its first weeks on Starknet mainnet**. Read thi
 | Audit | **None**. Contracts, keychain, SDK and services are unaudited, and a deployed account cannot change its class. Keep only what you can afford to lose on a Kamui account. |
 | Sign-in | **Google only**, on both networks. Apple is implemented but not enabled: the mainnet registry holds Google's keys and audience only. |
 | Hosted keychain | `https://keychain.kamui.page` (mainnet) and `https://sepolia.kamui.page` (Sepolia). |
-| Paid by Kamui on mainnet | Creating an account and adding a device to it (the relayer pays the deployment and the login proof's transaction), and the account changes the keychain sends (adding a passkey or a wallet, revoking sessions, guardian changes). No app has a sponsor budget on mainnet yet, so `/sponsor` refuses every call there: an app pays for its users' calls through [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster). |
+| Paid by Kamui on mainnet | Creating an account and adding a device to it (the relayer pays the deployment and the login proof's transaction), and the account changes the keychain sends (adding a passkey or a wallet, revoking sessions, guardian changes). These have a daily budget. Once it is spent, the keychain says when to try again, and an account that holds enough STRK can pay the network fee itself after seeing the most it can cost. No app has a sponsor budget on mainnet yet, so `/sponsor` refuses every call there: an app pays for its users' calls through [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster). |
 | API stability | Protocol version 1. Breaking changes are possible before a stable release. |
 
 ## What a Kamui account trusts

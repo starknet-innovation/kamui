@@ -3,10 +3,11 @@
 // execution window is closed. An answered record is kept a day, so a replayed request id is not
 // sent twice, then dropped. An unannounced session is kept while its on-chain grant is live.
 import type { Call } from 'starknet';
-import { type KamuiReader, type RegistrySession, sponsor } from '../../sdk/src';
+import type { KamuiReader, RegistrySession } from '../../sdk/src';
 import { config, provider } from './context';
 import { mayHaveBeenSent } from './explain';
 import type { Signing } from './owner';
+import { sendChange } from './paying';
 import { guardLeaving, status } from './ui';
 import { t } from './i18n';
 import { type AccountRecord, queueSession, readSubmission, submissionKeys, writeSubmission } from './vault';
@@ -301,7 +302,7 @@ export async function sendOnce(
     };
     let transaction: string;
     try {
-      transaction = await sponsor(url, call);
+      transaction = await sendChange(signing, url, call);
     } catch (error) {
       if (await finishSend(mayHaveBeenSent(error)))
         throw new Error(

@@ -102,6 +102,13 @@ export type World = {
   appleVisits: Record<string, string>[];
   /** Make the next /sponsor fail with this error. */
   sponsorError?: string;
+  /** Kamui's budget is spent: every /sponsor is refused with this code, and the wait in seconds. */
+  budgetSpent?: { code: string; retryAfter: number };
+  /** Transactions the account sent itself (`starknet_addInvokeTransaction`), and how often a fee was asked for. */
+  ownTransactions: { sender: string; signature: string[]; maxFee: bigint; tip: bigint; nonce?: string; calls: { to: string; selector: bigint; data: string[] }[] }[];
+  feeEstimates: number;
+  /** The next transaction the account sends itself is applied, and its answer lost. */
+  ownTransactionUncertain?: boolean;
   /**
    * The next /sponsor answers 502 WALLET_SUBMISSION_UNCERTAIN: after sending the transaction all
    * the same (`applied`), or without having sent it (`dropped`).
@@ -260,7 +267,7 @@ function startRecovery(world: World, body: any): void {
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), upgradeEvents: [], transactions: new Map(), upgradeExecutions: [], proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], finishLoginRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
+  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], ownTransactions: [], feeEstimates: 0, usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), upgradeEvents: [], transactions: new Map(), upgradeExecutions: [], proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], finishLoginRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
 }
 
 /** The world as it is now, for `behind`. */
@@ -719,9 +726,47 @@ function rpc(world: World, method: string, params: any): unknown {
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
     case 'starknet_getTransactionReceipt':
       return receiptOf(world, params.transaction_hash ?? params[0]);
+    case 'starknet_estimateFee':
+      world.feeEstimates += 1;
+      // 0.4 STRK: 40 million units of L2 gas at 10 gwei of STRK.
+      return [{ l1_gas_consumed: '0x0', l1_gas_price: '0x1', l2_gas_consumed: hex(40_000_000n), l2_gas_price: hex(10_000_000_000n), l1_data_gas_consumed: '0x0', l1_data_gas_price: '0x1', overall_fee: hex(4n * 10n ** 17n), unit: 'FRI' }];
+    case 'starknet_addInvokeTransaction':
+      return ownTransaction(world, params.invoke_transaction ?? params[0]);
     default:
       throw { code: -32601, message: `fake chain: ${method} is not implemented` };
   }
+}
+
+/**
+ * A transaction the account sends and pays for: its own calls, or one call to itself with the
+ * outside execution its owner signed (`nonce` then).
+ */
+function ownTransaction(world: World, sent: { sender_address: string; signature: string[]; nonce: string; tip: string; calldata: string[]; resource_bounds: Record<string, { max_amount: string; max_price_per_unit: string }> }) {
+  let calls: World['ownTransactions'][number]['calls'] = [];
+  for (let i = 0, at = 1; i < Number(BigInt(sent.calldata[0]!)); i++) {
+    const length = Number(BigInt(sent.calldata[at + 2]!));
+    calls.push({ to: sent.calldata[at]!, selector: BigInt(sent.calldata[at + 1]!), data: sent.calldata.slice(at + 3, at + 3 + length) });
+    at += 3 + length;
+  }
+  let nonce: string | undefined;
+  if (calls[0]!.selector === selector('execute_from_outside_v2')) {
+    const { to, data } = calls[0]!;
+    if (calls.length !== 1 || !same(to, sent.sender_address)) throw { code: 41, message: 'fake chain: not the account itself' };
+    nonce = hex(BigInt(data[1]!));
+    if (world.usedNonces.has(nonce)) throw { code: 41, message: 'Kamui: duplicated nonce' };
+    calls = outsideCalls(data);
+  }
+  const maxFee = Object.values(sent.resource_bounds).reduce((sum, bound) => sum + BigInt(bound.max_amount) * BigInt(bound.max_price_per_unit), 0n);
+  world.ownTransactions.push({ sender: sent.sender_address, signature: sent.signature, maxFee, tip: BigInt(sent.tip), nonce, calls });
+  inOneBlock(world, '0xccc', () => applySponsored(world, calls, sent.sender_address));
+  if (nonce) world.usedNonces.add(nonce);
+  world.transactions.set('0xccc', sent.calldata);
+  for (const proposed of world.upgradeEvents) if (proposed.transactionHash === '0xbbb') proposed.transactionHash = '0xccc';
+  if (world.ownTransactionUncertain) {
+    world.ownTransactionUncertain = undefined;
+    throw { code: -32000, message: 'fake chain: the answer was lost' };
+  }
+  return { transaction_hash: '0xccc' };
 }
 
 /** Splits `execute_from_outside_v2` calldata into its calls. */
@@ -1073,6 +1118,10 @@ export async function installFakes(context: BrowserContext, world: World) {
       const error = world.sponsorError;
       world.sponsorError = undefined;
       return reply({ error }, 400);
+    }
+    if (world.budgetSpent) {
+      const { code, retryAfter } = world.budgetSpent;
+      return route.fulfill({ status: 429, contentType: 'application/json', headers: { 'retry-after': String(retryAfter) }, body: JSON.stringify({ error: code }) });
     }
     const uncertain = world.sponsorUncertain;
     world.sponsorUncertain = undefined;
