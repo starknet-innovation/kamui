@@ -168,11 +168,11 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
 - Room to grow: the compiled account is 78,886 felts of the 81,920 a Starknet class may have (75,273 in version 1).
-- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token and a waiting period in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## Version 2 on Sepolia (December 2026)
 
-The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain serves it since that day. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. No real sign-in to this class and no upgrade to it has been tried on the hosted keychain yet.
+The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain serves it since that day. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. One real sign-in, with Facebook, has created an account of this class there. A waiting period, kept sessions and the upgrade have not been tried on the hosted keychain yet.
 
 The runs below were made on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
 
