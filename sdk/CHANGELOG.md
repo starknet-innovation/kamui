@@ -14,6 +14,10 @@ Changed:
 
 - `browserRecoverBackend` also accepts proofs of StarkWare's next proof circuit (`V2_HEADER_9EC459A7`, new export). A network accepts one circuit at a time, so your prover must still match it.
 
+Fixed:
+
+- `paymasterInvoke` and `decodeOutsideExecution` write a call's arguments in hexadecimal. They were in decimal, which AVNU's paymaster reads as hexadecimal, so it refused every call with arguments; a call without any went through. What was signed does not change. Found by the first run against AVNU's software.
+
 ## 0.4.0 (2026-12-22)
 
 Added:

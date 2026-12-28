@@ -22,11 +22,13 @@ bun add @starknetfoundation/kamui-sdk starknet@11.12.0
 
 :::
 
-No alias or bundler setting is needed. The package works with Vite, Next.js, SvelteKit, Bun and plain Node.js 22.12 or later (starknet.js 11's minimum); CI builds a small app with each before a release. The current release is `0.3.0`; the [changelog](https://github.com/starknet-innovation/kamui/blob/main/sdk/CHANGELOG.md) lists what each version changed.
+No alias or bundler setting is needed. The package works with Vite, Next.js, SvelteKit, Bun and plain Node.js 22.12 or later (starknet.js 11's minimum); CI builds a small app with each before a release. The current release is `0.4.0`; the [changelog](https://github.com/starknet-innovation/kamui/blob/main/sdk/CHANGELOG.md) lists what each version changed.
 
 ## 2. Get sponsorship credentials
 
-Session calls are paid for by Kamui on behalf of **approved apps**. [Open an issue in the Kamui repository](https://github.com/starknet-innovation/kamui/issues) with your app's name, the origins it runs on and the network, and the Kamui team registers it (what registration sets and how the budget works: [Getting approved](/guide/sponsorship#getting-approved)). On Sepolia you can also [register the app yourself](/guide/sponsorship#registering-your-app-yourself) and ask only for the budget. You receive:
+This is for Sepolia. On mainnet your app pays for its users' calls through [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster), and needs no credentials from Kamui.
+
+On Sepolia, session calls are paid for by Kamui on behalf of **approved apps**. [Open an issue in the Kamui repository](https://github.com/starknet-innovation/kamui/issues) with your app's name, the origins it runs on and the network, and the Kamui team registers it (what registration sets and how the budget works: [Getting approved](/guide/sponsorship#getting-approved)). You can also [register the app yourself](/guide/sponsorship#registering-your-app-yourself) and ask only for the budget. You receive:
 
 - a public **app key** (`KAMUI_APP_KEY`), and
 - a private **sponsor token** (`KAMUI_SPONSOR_TOKEN`) that only your server may hold.

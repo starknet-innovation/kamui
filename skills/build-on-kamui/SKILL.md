@@ -20,7 +20,8 @@ file is taken from the docs' type-checked snippets; prefer those files over memo
 - Two entry points: the default one, and `@starknetfoundation/kamui-sdk/starknet-start` for the
   wallet-standard wallet.
 - Hosted keychains: `https://keychain.kamui.page` (mainnet) and `https://sepolia.kamui.page`
-  (Sepolia). No app has a sponsor budget on mainnet yet, so `/sponsor` refuses every call there.
+  (Sepolia). No app has a sponsor budget on mainnet, so `/sponsor` refuses every call there: on
+  mainnet the app pays through its own paymaster (docs, "Your own paymaster").
 - **Redirects by default.** The app navigates to the keychain and the answer comes back in the
   URL fragment of `redirectUri`. The page reloads. Popup mode is opt-in (`connectWithPopup`), is
   verified in Chrome, Safari, Firefox and Chrome on Android with an account already signed in, and the redirect flow must still work as the fallback.

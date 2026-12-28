@@ -92,7 +92,7 @@ Submitting it is a pull request to the Kamui repository; the review and what it 
 
 ## Sponsorship
 
-The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. On the hosted mainnet API no app has such an entry yet (its health page reports `sponsor: false`), so a game on mainnet today runs its own backend and relayer, as the run below did, pays through [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster), or waits for its app to be approved. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
+The game pays for its players' moves. On mainnet it does so through [its own paymaster](/guide/sponsorship#paying-with-your-own-paymaster), and its server route decides who and what it pays for. On Sepolia, Kamui can pay: the app's entry in Kamui's funding policy names its preset and sets how much may be spent per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. No app has such an entry on the hosted mainnet API (its health page reports `sponsor: false`). The run below used its own backend and relayer. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
 
 ## Adding to the game
 

@@ -113,6 +113,12 @@ describe('paymasterInvoke', () => {
     );
   });
 
+  // AVNU's service reads every felt as hexadecimal: '20' would be 0x20, and a long decimal is refused.
+  test('the typed data writes every argument in hexadecimal', () => {
+    const { Calls } = paymasterInvoke(ownerCall, SEPOLIA).typedData.message as { Calls: { Calldata: string[] }[] };
+    expect(Calls.map((call) => call.Calldata)).toEqual([['0x1'], ['0x789', '0x5', '0x0']]);
+  });
+
   test('another chain gives another hash, so the chain id must be the right one', () => {
     const mainnet = paymasterInvoke(ownerCall, '0x534e5f4d41494e').typedData;
     expect(typedData.getMessageHash(mainnet, ACCOUNT)).not.toBe(hashOf(ownerCall));

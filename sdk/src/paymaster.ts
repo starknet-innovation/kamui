@@ -140,11 +140,13 @@ export function decodeOutsideExecution(
     parsed.calls.map(({ selector, ...call }) => ({ ...call, entrypoint: selector })),
     OutsideExecutionVersion.V2,
   );
-  const message = typedData.message as Record<string, unknown> & { Calls: { Selector: string }[] };
+  const message = typedData.message as Record<string, unknown> & { Calls: { Selector: string; Calldata: string[] }[] };
   // getTypedData hashes entry point names. The payload already holds selectors: put them back
-  // instead of the hash of their hexadecimal spelling.
+  // instead of the hash of their hexadecimal spelling. It also writes the arguments in decimal,
+  // which AVNU's felt decoder reads as hexadecimal: put those back as they were signed too.
   message.Calls.forEach((call, index) => {
     call.Selector = parsed.calls[index]!.selector;
+    call.Calldata = parsed.calls[index]!.calldata;
   });
   // AVNU's felt decoder refuses JSON numbers. This changes how the bounds are written, not the
   // values that were signed.

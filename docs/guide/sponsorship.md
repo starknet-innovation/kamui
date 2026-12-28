@@ -1,6 +1,15 @@
 # Sponsorship
 
-Kamui pays the fees of session calls for **approved apps**. Your browser code signs a call with the session key; your **server** forwards it with your app's credential; Kamui checks the credential, the account and your budget, and submits it. An app that has a paymaster of its own can [pay with that](#paying-with-your-own-paymaster) instead, without approval from Kamui.
+Your users never pay a network fee for a session call. There are two ways to pay for them:
+
+| | Who pays | Use it |
+|---|---|---|
+| **[Your own paymaster](#paying-with-your-own-paymaster)** | You, through an account with a paymaster such as AVNU | **On mainnet.** No approval or budget from Kamui |
+| **Kamui's `/sponsor`**, the rest of this page | Kamui, within a budget it sets for your app | On Sepolia, to build and test. No app has a budget on mainnet |
+
+Your STRK never goes through Kamui: it has no route by which an app pays Kamui for its calls. In both cases Kamui still pays when a user approves, renews or revokes a session.
+
+With `/sponsor`, your browser code signs a call with the session key; your **server** forwards it with your app's credential; Kamui checks the credential, the account and your budget, and submits it.
 
 ```
 browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
@@ -17,7 +26,7 @@ browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
 | App key, e.g. `my_game_sepolia_01` | Your server. It is public, but only the server needs it. |
 | Sponsor token | Your server's secrets. **Never** in browser code, config served to the browser, Git or screenshots. Kamui stores only its SHA-256. |
 
-On Sepolia you can also [register your app yourself](#registering-your-app-yourself): you get the key and the token at once, then ask the Kamui team for a budget in the same way. Mainnet does not have this yet, and there is no dashboard. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
+On Sepolia you can also [register your app yourself](#registering-your-app-yourself): you get the key and the token at once, then ask the Kamui team for a budget in the same way. Mainnet does not have this yet, and there is no dashboard. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused. Use [your own paymaster](#paying-with-your-own-paymaster) there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
 
 ## Your sponsor route
 
@@ -91,9 +100,11 @@ Call both from your server only. They need the sponsor token, which must never r
 
 ## Paying with your own paymaster
 
-If you have an account with a paymaster that speaks [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md), it can pay for your users' calls in place of Kamui's `/sponsor`. You need no app key, sponsor token or Kamui budget. The wallet is the same; its `sponsor` option names another route.
+This is the way to pay for your users' calls on mainnet, and it works on Sepolia too. If you have an account with a paymaster that speaks [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md), it can pay for your users' calls in place of Kamui's `/sponsor`. You need no app key, sponsor token or Kamui budget. The wallet is the same; its `sponsor` option names another route.
 
 **[Your own paymaster](/examples/paymaster) is the complete example**, with the browser and the server to copy. Its route turns the signed call into the paymaster's request with [`paymasterInvoke`](/reference/sdk#paymasterinvoke-call-chainid-paymasterinvoke), and starknet.js's `PaymasterRpc.executeTransaction` sends it.
+
+**SDK version.** Up to 0.4.0, `paymasterInvoke` wrote a call's arguments in a form that AVNU's service refuses, so only calls without arguments went through. Use a later version.
 
 **What stays with Kamui.** Your paymaster pays for session calls and for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals). Approving, renewing or revoking the session itself still goes through Kamui: the keychain sends those transactions, and Kamui's backend pays for them.
 
@@ -110,7 +121,7 @@ What to know:
 - **Never call `buildTransaction`** (or starknet.js's `executePaymasterTransaction`, which does). The paymaster would build typed data of its own, and a session's nonce must be one of those reserved for it. The user has already signed; only `executeTransaction` is needed.
 - **Leave `caller` out of the wallet's `window`.** A call that names its caller is refused with `PAYMASTER_CALLER_MUST_BE_ANY`, since the paymaster's own relayer submits it.
 - **Use the right chain id.** The typed data includes it. With another network's id it does not match the signature.
-- **A passkey costs more to verify** than a device key or a session key. A one-off call approved with a passkey may exceed what a paymaster accepts: one service refused such a transaction in [our mainnet run](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md). Try one before you rely on it.
+- **A passkey costs more to verify** than a device key or a session key. It took about 90 million L2 gas against 2.3 million in [our run with AVNU's software](/examples/paymaster#what-is-tested), which paid for it. Another service refused such a transaction in [our mainnet run](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md), because it asked for more gas than the network allows. Try one before you rely on it.
 - **After `PAYMASTER_SUBMISSION_UNCERTAIN`**, check the chain before you sign the same work again: the transaction may have been sent.
 
 Without starknet.js, the request is one JSON-RPC POST, with `account`, `typedData` and `signature` from `paymasterInvoke`:
