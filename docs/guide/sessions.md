@@ -330,7 +330,7 @@ import { beginSignMessage, finishSignMessage, pendingRequestKind } from '@starkn
 
 location.assign(beginSignMessage({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', typedData }, localStorage));
 
-// after the redirect back. This needs an SDK later than 0.5.0: up to 0.5.0, pendingRequestKind ignores
+// after the redirect back. This needs SDK 0.5.1 or later: up to 0.5.0, pendingRequestKind ignores
 // the fragment, and this code could throw away the answer to a connection approved after an unanswered signature.
 if (pendingRequestKind(localStorage, location.hash) === 'signMessage') {
   try {
@@ -355,7 +355,7 @@ import { beginExecute, finishExecute, pendingRequestKind, sponsor } from '@stark
 location.assign(beginExecute({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', calls, send: 'app' }, localStorage));
 
 // after the redirect back:
-if (pendingRequestKind(localStorage) === 'execute') {
+if (pendingRequestKind(localStorage, location.hash) === 'execute') {
   const approved = finishExecute(location.hash, localStorage); // throws if denied
   history.replaceState(null, '', location.pathname); // a reload must not read it again
   if (approved?.call) await sponsor('/api/kamui/sponsor', approved.call);
