@@ -80,7 +80,7 @@ Removes the connection and any pending request. Does not revoke the session on c
 
 ### `pendingRequestKind(store, fragment?): 'connect' | 'execute' | 'signMessage' | null`
 
-Which answer the app is waiting for. Call it before `finishConnect`/`finishExecute`/`finishSignMessage` to pick the right one. After SDK 0.5.0, pass `location.hash` too: the answer names its request, so one the user walked away from cannot hide a later one of another kind.
+Which answer the app is waiting for. Call it before `finishConnect`/`finishExecute`/`finishSignMessage` to pick the right one. From SDK 0.5.1, pass `location.hash` too: the answer names its request, so one the user walked away from cannot hide a later one of another kind.
 
 ### `unmeteredSpendingEntrypoints(scope): ScopedCall[]`
 

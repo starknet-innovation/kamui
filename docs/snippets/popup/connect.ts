@@ -30,14 +30,8 @@ export type Start = {
 
 /** The one-off approval in `answer`, or null when it answers something else. Throws if the user refused it. */
 function readApproval(answer: string) {
-  if (pendingRequestKind(localStorage) !== 'execute') return null;
-  try {
-    return finishExecute(answer, localStorage);
-  } catch (error) {
-    // Still pending: the user left that approval unanswered, and this answers a later request.
-    if (pendingRequestKind(localStorage) === 'execute') return null;
-    throw error;
-  }
+  // The answer names its request (SDK 0.5.1 and later), so an approval left unanswered cannot claim it.
+  return pendingRequestKind(localStorage, answer) === 'execute' ? finishExecute(answer, localStorage) : null;
 }
 
 /** Call this first, once per load, on the page `redirectUri` names. Null means this window is the popup: draw nothing else. */

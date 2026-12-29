@@ -26,14 +26,8 @@ const here = () => `${location.origin}${location.pathname}`;
 
 /** The one-off approval in `fragment`, or null when it answers something else. Throws if the user refused it. */
 function readApproval(fragment: string) {
-  if (pendingRequestKind(localStorage) !== 'execute') return null;
-  try {
-    return finishExecute(fragment, localStorage);
-  } catch (error) {
-    // Still pending: the user left that approval unanswered, and this answers a later request.
-    if (pendingRequestKind(localStorage) === 'execute') return null;
-    throw error;
-  }
+  // The answer names its request (SDK 0.5.1 and later), so an approval left unanswered cannot claim it.
+  return pendingRequestKind(localStorage, fragment) === 'execute' ? finishExecute(fragment, localStorage) : null;
 }
 
 class Kamui {
