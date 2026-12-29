@@ -37,9 +37,9 @@ When your app's entry in Kamui's funding policy names your preset, `/sponsor` pa
 
 Open a pull request that adds `presets/<id>.json`. The format, the rules it is checked against, and what the reviewer looks for are in the folder's [README](https://github.com/starknet-innovation/kamui/blob/main/presets/README.md). In short:
 
-- `id` is the file name: lower-case letters, digits and hyphens.
-- `origins` are bare origins your app runs on. A loopback `http://localhost:<port>` origin is accepted for development if the reviewer agrees; the preset never applies to an origin it does not list.
-- Each network lists contracts, each with `address`, `name`, `description` and `methods`; each method has `entrypoint`, `name`, `description` and an optional `sponsored` flag.
+- `id` is the file name: 1 to 40 lower-case letters, digits and hyphens.
+- `origins` are the 1 to 8 bare origins your app runs on. Two presets cannot list the same origin on the same network. A loopback `http://localhost:<port>` origin is accepted for development if the reviewer agrees; the preset never applies to an origin it does not list.
+- Each network lists contracts, each with `address`, `name`, `methods` and an optional `description`; each method has `entrypoint`, `name`, and an optional `description` and `sponsored` flag. A network's scope is at most 64 methods in all, and none may be one of the [`BLOCKED_ENTRYPOINTS`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/constants.ts).
 - A token call (`transfer`, `approve`, `increase_allowance`, `increaseAllowance`) needs a spending limit for that token in `limits`, as in any request.
 - A [token call no limit covers](/guide/sessions#token-calls-outside-a-preset) is allowed, but call it out in the pull request and say why the app needs it in a session.
 - Names are at most 60 characters, descriptions at most 200. They are shown to users as written.

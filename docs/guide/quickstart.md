@@ -78,7 +78,7 @@ history.replaceState(null, '', location.pathname); // take the answer out of the
 import { RpcProvider } from 'starknet';
 import { beginExtend, sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
 
-const provider = new RpcProvider({ nodeUrl: 'https://your-sepolia-node.example/rpc/v0_9' });
+const provider = new RpcProvider({ nodeUrl: 'https://your-sepolia-node.example/rpc/v0_10' });
 
 if (!connection) throw new Error('Connect a Kamui account before sending a sponsored call.');
 
@@ -92,7 +92,7 @@ if (!prepared) {
 }
 ```
 
-`sessionCall` returns `null` once the session's calls are used up ([renewing a session](/guide/sessions#renewing-a-session)); See [Errors](/reference/errors#from-the-sponsor-route) for sponsor refusal codes and retry guidance.
+`sessionCall` returns `null` once the session's calls are used up ([renewing a session](/guide/sessions#renewing-a-session)). See [Errors](/reference/errors#from-the-sponsor-route) for sponsor refusal codes and retry guidance.
 
 That is the whole loop. Next: [what a session can and cannot do](/guide/sessions).
 

@@ -44,9 +44,10 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 | `preset` | Optional. The id of a [reviewed preset](/guide/presets), `[a-z0-9][a-z0-9-]{0,39}`. When the keychain has it for the request's origin and the account's network, the preset's scope and limits replace `session.calls` and `session.limits`. A preset the keychain does not have, or that does not list the origin, refuses the request. |
 | `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |
 | `session.publicKey` | The Stark public key (x coordinate) of the session key. You keep the private key. |
-| `session.validUntil`, `session.maxCalls` | Positive integers. `validUntil` is unix seconds. |
-| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. Unless a preset's scope replaces them, the keychain refuses [token calls no spending limit covers](/guide/sessions#token-calls-outside-a-preset). |
-| `session.limits` | Required for each token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is in `calls`. |
+| `session.validUntil`, `session.maxCalls` | Positive integers. `validUntil` is unix seconds and must be in the future. |
+| `session.maxFeePerTx` | Required, a hex string in fri. `"0x0"` makes the session [sponsored only](/guide/sessions). |
+| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. `to` may not be the user's account, and `entrypoint` may not be one of the [`BLOCKED_ENTRYPOINTS`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/constants.ts). Unless a preset's scope replaces them, the keychain refuses [token calls no spending limit covers](/guide/sessions#token-calls-outside-a-preset). |
+| `session.limits` | Required, a list; `[]` when the session calls no token. It needs an entry for each token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is in `calls`. In an entry, `token`, `maxPerCall` and `maxPerWindow` are hex strings, the amounts in the token's smallest unit, and `windowSeconds` is a positive integer. `maxPerWindow` must be above zero. |
 
 The keychain redirects to `redirectUri#kamui=<answer>`:
 
