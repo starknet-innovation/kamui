@@ -55,7 +55,7 @@
     },
     "sdk": {
       "name": "@starknetfoundation/kamui-sdk",
-      "version": "0.2.0",
+      "version": "0.5.1",
       "devDependencies": {
         "@noble/curves": "~2.4.0",
         "@noble/hashes": "~2.4.0",

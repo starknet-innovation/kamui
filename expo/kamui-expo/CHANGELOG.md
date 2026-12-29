@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.2 (2026-12-29)
 
 - Android: the return page says that Kamui has finished and to tap to go back to the app. It said "Almost done", which reads as "wait".
 - README: take the certificate fingerprint for `assetlinks.json` from the APK you built.
