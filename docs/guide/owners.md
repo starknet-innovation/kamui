@@ -15,7 +15,7 @@ Most apps never touch owners: they hold a session key and let the keychain deal 
 | `STARK_SNIP12` | A Starknet wallet (Ready, Braavos) | `[stark_pubkey, wallet_address]` | `[r, s]` over the SNIP-12 `Approval` typed data |
 | `EIP191_SECP256K1` | An Ethereum wallet (MetaMask, Rabby, Coinbase Wallet) through `personal_sign` | `[x_low, x_high, y_low, y_high]` | `[r_low, r_high, s_low, s_high, y_parity]` over the EIP-191 digest of the hash |
 
-The verifier for each kind is pinned in the account class; `KamuiReader.verifierClass(kind)` returns it, `0` for an unknown kind. `OWNER_KINDS` holds the four short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet", "Ethereum wallet". The four kinds are fixed per class: a new kind means a new account class, and an account keeps the class it was deployed with.
+The verifier for each kind is pinned in the account class; `KamuiReader.verifierClass(kind)` returns it, `0` for an unknown kind. `OWNER_KINDS` holds the four short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet", "Ethereum wallet". The four kinds are fixed per class: a new kind means a new account class, which an existing account gets only through an [upgrade](/guide/account-classes#upgrades-in-place), if its class can be upgraded.
 
 ### The sign-in is an owner too
 
@@ -79,7 +79,7 @@ An Ethereum wallet owns an account with its uncompressed secp256k1 point. The wa
 
 <<< @/snippets/owners/evm.ts
 
-From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. The verifier classes are pinned in the account class when it is compiled; there is no registry or proposal that can add a kind to an account once it is deployed. An account whose class lacks the EIP-191 verifier cannot gain it: adding an Ethereum owner or guardian then means a new Kamui account of a class that has it. Existing accounts keep their original class; [Account classes](/guide/account-classes) describes the move.
+From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. The verifier classes are pinned in the account class when it is compiled; there is no registry or proposal that can add a kind to an account once it is deployed. An account whose class lacks the EIP-191 verifier and cannot be upgraded never gains it: adding an Ethereum owner or guardian then means a new Kamui account of a class that has it. [Account classes](/guide/account-classes) describes the move.
 
 Signing uses `personal_sign` (kind `EIP191_SECP256K1`), which hashes our 32-byte hash behind the `\x19Ethereum Signed Message:\n32` prefix; the wallet shows that hash as hex, so the owner approves an opaque value, as with a Starknet wallet. The verifier recomputes the digest on chain from the hash the account passes it, recovers the point from `[r, s, y_parity]` and compares it with the stored one; `s` is folded to low form by `parseEvmSignature` before it leaves the page.
 
@@ -92,7 +92,7 @@ A new owner accepts first: `signNewOwnerWith(signer, account, anchor)` signs `po
 ## Version 2 of the class: two choices for the user
 
 ::: warning Not available yet
-Version 2 of the account class runs on no network yet. The keychain shows both choices only for an account that runs it, and both are off until the user makes them. `accountClassVersion(provider, account)` tells which version an account runs.
+The hosted keychains do not serve version 2 of the account class yet. The keychain shows both choices only for an account that runs it, and both are off until the user makes them. `accountClassVersion(provider, account)` tells which version an account runs.
 :::
 
 **Keeping the sessions when a key is added.** An owner who adds a passkey or a wallet can keep the sessions, so a player who adds a passkey is not cut off from the game. The call is `addOwnerKeepSessionsCall`, with the arguments of `addOwnerOfKindCall`. Only an owner that signs the addition has this choice. A sign-in on a new device, a recovery and a removal always end every session.

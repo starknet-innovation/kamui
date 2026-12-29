@@ -206,7 +206,9 @@ export const ask = async (question: string, yes: string): Promise<boolean> => (a
 
 /** `ask` with more than one way to say yes, the first the default. Null when the user cancels. */
 export function choose<T>(question: string, ways: readonly [label: string, value: T][]): Promise<T | null> {
-  const asker = document.activeElement instanceof HTMLButtonElement && view.contains(document.activeElement) ? document.activeElement : null;
+  // A button whose action already runs is disabled and has lost the focus: it still says so itself.
+  const focused = document.activeElement;
+  const asker = focused instanceof HTMLButtonElement && view.contains(focused) ? focused : view.querySelector<HTMLButtonElement>('button[data-running="true"]');
   const box = el('div', '', 'confirm');
   box.setAttribute('role', 'alertdialog');
   box.setAttribute('aria-label', t.confirm);

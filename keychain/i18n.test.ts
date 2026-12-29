@@ -85,6 +85,8 @@ test('every translation keeps every value it is given', () => {
     for (const [key, value] of Object.entries(table)) {
       if (typeof value !== 'function') continue;
       const names = parameters(value);
+      // A parameter the translation leaves out would pass the type check and never be looked for.
+      expect(names.length, `${locale}.${key} parameters`).toBe(parameters(en[key as keyof Strings] as never).length);
       const flags = new Set(['unidentified', 'notFungible']);
       const args = names.map((name, index) => (name === 'count' ? 2 : flags.has(name) ? false : `<${index}>`));
       const text = (value as (...args: unknown[]) => string)(...args);

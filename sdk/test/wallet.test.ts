@@ -2,7 +2,7 @@
 // load, and what it refuses to send. The page, the keychain and the node are faked in memory.
 import { describe, expect, test } from 'bun:test';
 import { hash, type TypedData } from 'starknet';
-import { KamuiSponsorError, KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, parseConnectRequest, parseExecuteRequest, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
+import { KamuiSponsorError, KamuiWallet, KamuiWalletError, beginSignMessage, callsOutsideSession, finishSignMessage, injectKamuiWallet, loadConnection, parseConnectRequest, parseExecuteRequest, sessionSignTypedData, storeConnection, toFragment, type KamuiWalletOptions, type SessionEnd } from '../src';
 import { ACCOUNT, APP, FUTURE, GAME, HANDED_BACK_NONCE, KEYCHAIN, SEPOLIA, TOKEN, TX, fakeNode, keychainAnswers, sessionRequest, signInMessage, world } from './wallet-helpers';
 
 const move = { contractAddress: GAME, entrypoint: 'move', calldata: [] };
@@ -392,6 +392,36 @@ describe('sending calls', () => {
 
 describe('one-off approvals', () => {
   const approve = { contractAddress: TOKEN, entrypoint: 'approve', calldata: [GAME, '0x1', '0x0'] };
+
+  test('an approval the user walked away from does not lose the answer to the next request', async () => {
+    const w = await connected();
+    void w.wallet.approveInKeychain([approve]);
+    // Back without answering, then a renewal, which the user approves.
+    const again = new KamuiWallet(w.options);
+    await again.resume();
+    void again.renew();
+    w.tab.fragment = keychainAnswers(w.tab.navigatedTo[2]!);
+    const back = new KamuiWallet(w.options);
+    expect((await back.resume())?.account).toBe(ACCOUNT);
+    expect(back.error).toBeNull();
+    expect(w.store.getItem('kamui.pending')).toBeNull();
+  });
+
+  test.each([true, false])('resume leaves the answer to a message the app asked for itself, for finishSignMessage (session alive: %p)', async (alive) => {
+    const w = await connected();
+    w.node.state.alive = alive;
+    const url = beginSignMessage({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, typedData: signInMessage() }, w.store);
+    const { id } = JSON.parse(w.store.getItem('kamui.pending.sign')!) as { id: string };
+    expect(url).toStartWith(`${KEYCHAIN}/sign#kamui=`);
+    const answer = toFragment({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', '0x2'] });
+    w.tab.fragment = answer;
+    const back = new KamuiWallet(w.options);
+    expect((await back.resume())?.account).toBe(alive ? ACCOUNT : undefined);
+    expect(loadConnection(w.store) !== null).toBe(alive);
+    expect(back.error).toBeNull();
+    expect(w.tab.fragment).toBe(answer);
+    expect(finishSignMessage(w.tab.fragment, w.store)).toEqual({ account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', '0x2'] });
+  });
 
   test('approveInKeychain leaves the page; the next load reports the transaction', async () => {
     const w = await connected();

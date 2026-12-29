@@ -498,6 +498,15 @@ function ownSentence(error: unknown, message: string): Explained {
 /** The service's codes after which a transaction may be on its way all the same. */
 const UNCERTAIN_CODES = /^(WALLET_SUBMISSION_UNCERTAIN|PAYMASTER_SUBMISSION_UNCERTAIN|RPC_ERROR|UPSTREAM_UNAVAILABLE|API_UNAVAILABLE|BAD_GATEWAY|INTERNAL)$/;
 
+/** Errors thrown before anything was handed to the network, whatever their text says. */
+const unsent = new WeakSet<object>();
+
+/** Marks `error` as one after which nothing can be on its way, for `mayHaveBeenSent`. */
+export function neverSent<E extends object>(error: E): E {
+  unsent.add(error);
+  return error;
+}
+
 /**
  * Whether an error from sending a transaction (the SDK's `sponsor()`, or waiting for the network
  * afterwards) leaves it unknown if the transaction was sent. False only when something said that
@@ -506,6 +515,7 @@ const UNCERTAIN_CODES = /^(WALLET_SUBMISSION_UNCERTAIN|PAYMASTER_SUBMISSION_UNCE
  * code this page does not know, and a wait that ended without a receipt, are all uncertain.
  */
 export function mayHaveBeenSent(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && unsent.has(error)) return false;
   const message = messageOf(error).trim();
   if (/^REVERTED: (ACCEPTED_ON_L2|ACCEPTED_ON_L1|PRE_CONFIRMED|RECEIVED)$/.test(message)) return false;
   const sponsored = /^sponsor: ?(.*)$/s.exec(message);

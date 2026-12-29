@@ -23,11 +23,11 @@ A bug with no security effect goes in a [normal issue](https://github.com/starkn
 
 **Kamui has had no outside audit.** The contracts have been reviewed with AI tools only. That is not a substitute for an independent audit, and neither are the tests. This covers the contracts, the keychain, the SDK, the Expo package and the services.
 
-Kamui runs on Starknet **mainnet** (`https://keychain.kamui.page`) and on Starknet **Sepolia** (`https://sepolia.kamui.page`). On mainnet, real funds are at risk. An account deployed there today cannot change its class, so a flaw in the account contract cannot be fixed for an existing account. Keep only what you can afford to lose on one.
+Kamui runs on Starknet **mainnet** (`https://keychain.kamui.page`) and on Starknet **Sepolia** (`https://sepolia.kamui.page`). On mainnet, real funds are at risk. An account of the first mainnet class cannot change it, so a flaw in that contract cannot be fixed for it. An account of the current class can be upgraded in place, but only to a class the Foundation has announced and an owner of the account has approved, with 48 hours of notice for each; see [Account classes](docs/guide/account-classes.md#upgrades-in-place). Keep only what you can afford to lose on one.
 
 ## Versions
 
-Fixes go to `main`, and from there to the hosted keychain and services and to the next SDK release on npm. Older SDK versions and commits get no separate fixes. A fix in the account contract reaches only accounts created with the new class.
+Fixes go to `main`, and from there to the hosted keychain and services and to the next SDK release on npm. Older SDK versions and commits get no separate fixes. A fix in the account contract is a new class: new accounts get it, an account of an upgradeable class gets it when its owner approves the upgrade, and an account of the first class never does.
 
 ## Known limits
 

@@ -24,6 +24,18 @@ export const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f42
 export const provider = new RpcProvider({ nodeUrl: RPC_URL });
 const here = () => `${location.origin}${location.pathname}`;
 
+/** The one-off approval in `fragment`, or null when it answers something else. Throws if the user refused it. */
+function readApproval(fragment: string) {
+  if (pendingRequestKind(localStorage) !== 'execute') return null;
+  try {
+    return finishExecute(fragment, localStorage);
+  } catch (error) {
+    // Still pending: the user left that approval unanswered, and this answers a later request.
+    if (pendingRequestKind(localStorage) === 'execute') return null;
+    throw error;
+  }
+}
+
 class Kamui {
   status = $state<'loading' | 'disconnected' | 'connected'>('loading');
   connection = $state<Connection | null>(null);
@@ -38,11 +50,8 @@ class Kamui {
     let fresh: Connection | null = null;
     let approved: ReturnType<typeof finishExecute> = null;
     try {
-      if (pendingRequestKind(localStorage) === 'execute') {
-        approved = finishExecute(location.hash, localStorage);
-      } else {
-        fresh = finishConnect(location.hash, localStorage);
-      }
+      approved = readApproval(location.hash);
+      if (!approved) fresh = finishConnect(location.hash, localStorage);
     } catch (error) {
       this.error = (error as Error).message;
     }
@@ -60,13 +69,16 @@ class Kamui {
     }
 
     const current = fresh ?? loadConnection(localStorage);
-    if (current && (await isConnectionAlive(current, provider))) {
-      this.connection = current;
-      this.status = 'connected';
-    } else {
-      forgetConnection(localStorage);
-      this.status = 'disconnected';
+    try {
+      const alive = current !== null && (await isConnectionAlive(current, provider));
+      if (current && !alive) forgetConnection(localStorage);
+      this.connection = alive ? current : null;
+    } catch (error) {
+      // The node did not answer, which says nothing about the session: keep it for the next load.
+      // A failed send is the more important message.
+      this.error ??= `could not check the session: ${(error as Error).message}`;
     }
+    this.status = this.connection ? 'connected' : 'disconnected';
   }
 
   connect() {

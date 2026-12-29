@@ -99,6 +99,24 @@ const vaultKeys = (page: Page) =>
     return keys;
   });
 
+/** The IV of each cancelled-recovery record in the vault: a new one every time a record is stored. */
+const cancelledRecords = (page: Page) =>
+  page.evaluate(async () => {
+    const db: IDBDatabase = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('kamui-keychain');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const range = IDBKeyRange.bound('cancelled-recovery:', 'cancelled-recovery;');
+    const records = await new Promise<{ iv: Uint8Array }[]>((resolve, reject) => {
+      const request = db.transaction('vault').objectStore('vault').getAll(range);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return records.map(({ iv }) => String(iv)).join(' ');
+  });
+
 async function setup(context: BrowserContext): Promise<World> {
   const world = newWorld();
   await installFakes(context, world);
@@ -277,11 +295,15 @@ test.describe('show and cancel a pending recovery: the account page', () => {
     await cancelOne(page);
     expect(BigInt(world.sponsorRequests[0]!.account)).toBe(BigInt(LEGACY_ACCOUNT));
     // A change of its owners is said once too.
+    const before = await cancelledRecords(page);
+    expect(before).not.toBe('');
     world.legacyAnchor += 1n;
     await open(page);
     await expect(sentences(box(page, CHANGED)).nth(1)).toHaveText(
       `This is your previous account, ${short(LEGACY_ACCOUNT)}.`,
     );
+    // It is stored as said right after the page is drawn: leaving before that would say it again.
+    await expect.poll(() => cancelledRecords(page)).not.toBe(before);
     await open(page);
     await expect(page.locator('.recovery-notice')).toHaveText(['', '']);
   });
@@ -751,7 +773,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     foreignOwner(world);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await accountPage(page);
-    await expect(box(page, CHANGED)).toBeVisible();
+    await expect(box(page, CHANGED)).toBeVisible(signingIn);
   });
 
   test('a passkey in place of the device key is stored before the change is followed, and not announced', async ({
@@ -826,7 +848,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     // Signing in again shows the owners, with the notice this device could not show.
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await accountPage(page);
-    await expect(box(page, CHANGED)).toBeVisible();
+    await expect(box(page, CHANGED)).toBeVisible(signingIn);
   });
 
   test('a record that cannot be read does not break the page', async ({ page }) => {

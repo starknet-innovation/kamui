@@ -19,7 +19,7 @@ onMounted(() => { mounted.value = true; });
       <h1>Sign in with Google. Ship the game.</h1>
       <p>The wallet your players never install. One approval, then your game signs and pays. Open source, with the Starknet Foundation.</p>
       <p><a :href="withBase('/guide/quickstart')">Start building</a> <a :href="withBase('/guide/games')">See how a game does it</a></p>
-      <p class="k-landing-static-notice"><strong>Unaudited, early on mainnet.</strong> Kamui runs on Starknet mainnet (since 15 December 2026) and Sepolia. It is not audited, a deployed account cannot change its class, and its APIs may change. Keep only what you can afford to lose on a Kamui account. The rollout covers Google sign-in only. See <a :href="withBase('/guide/limitations')">Status and limitations</a> and <a :href="withBase('/guide/limitations#what-a-kamui-account-trusts')">what a Kamui account trusts</a>.</p>
+      <p class="k-landing-static-notice"><strong>Unaudited, early on mainnet.</strong> Kamui runs on Starknet mainnet (since 15 December 2026) and Sepolia. It is not audited, and its APIs may change. Keep only what you can afford to lose on a Kamui account. Sign-in on mainnet is Google only. See <a :href="withBase('/guide/limitations')">Status and limitations</a> and <a :href="withBase('/guide/limitations#what-a-kamui-account-trusts')">what a Kamui account trusts</a>.</p>
     </section>
     <ClientOnly>
       <Landing />

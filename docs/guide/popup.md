@@ -10,7 +10,7 @@ It is opt-in, and it falls back to the redirect when the browser blocks the popu
 
 1. **Call `relayPopupResult()` first** on the page `redirectUri` names. In the popup it hands the answer to the page that opened it, closes the window and returns `true`: draw nothing else. Everywhere else it returns `false`.
 2. **Call `connectWithPopup` / `executeWithPopup` / `signMessageWithPopup` directly from a click or key handler**, with nothing awaited before it. Browsers only allow a popup during a user action.
-3. **Keep the redirect path working.** A blocked popup becomes an ordinary redirect (the page leaves, the promise never settles), and the user comes back to `finishConnect` / `finishExecute` / `finishSignMessage` as in the [Quickstart](/guide/quickstart#_4-read-the-answer). Pass `{ fallback: 'none' }` to get a `blocked` rejection instead.
+3. **Keep the redirect path working.** A blocked popup becomes an ordinary redirect (the page leaves, the promise never settles), and the user comes back to `finishConnect` / `finishExecute` / `finishSignMessage` as in the [Quickstart](/guide/quickstart#_4-read-the-answer). A transaction approved with `send: 'app'` is not sent until your page sends it, so `start()` in the example reads both kinds of answer. Pass `{ fallback: 'none' }` to get a `blocked` rejection instead.
 
 The requirements for your page are the same as for redirects: it must send a referrer, and `redirectUri` must be on your page's origin. Do not open the popup with `noopener` or `noreferrer`.
 

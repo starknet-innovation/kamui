@@ -5,8 +5,8 @@ A phone app that connects a Kamui account once, in the phone's own browser, then
 The files on this page are the whole example. CI type-checks them, bundles them for iOS and Android, and generates both native projects. Full files: [`expo/example`](https://github.com/starknet-innovation/kamui/tree/main/expo/example).
 
 ::: warning New, and only for accounts with a passkey
-- **A new user cannot start on a phone.** Creating an account makes a proof that needs a computer. The user creates the account at the keychain on a computer and adds a [passkey](/guide/owners#passkeys) there; their password manager brings it to the phone. Say this in your app before the user taps Connect.
-- **Not audited, and not tried on a real phone.** It was tried in an Android emulator and an iPhone simulator, with a simulated passkey. See [What was tested](https://github.com/starknet-innovation/kamui/blob/main/expo/kamui-expo/README.md#what-was-tested).
+- **Most new users cannot start on a phone.** Creating an account makes a proof that needs a computer, or Chrome on an Android phone that reports 8 GB of memory. Everyone else creates the account at the keychain on a computer and adds a [passkey](/guide/owners#passkeys) there; their password manager brings it to the phone. Say this in your app before the user taps Connect.
+- **Not audited, and tried on one real phone only.** On a Galaxy S24 Ultra it connected through the mainnet keychain, with an account already signed in to in that phone's Chrome, came back to the app and signed a call. A call that is paid for was not tried there, and no real iPhone was. The rest ran in an Android emulator and an iPhone simulator, with a simulated passkey. See [What was tested](https://github.com/starknet-innovation/kamui/blob/main/expo/kamui-expo/README.md#what-was-tested).
 :::
 
 ## What you need

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { KamuiServiceError, KamuiSponsorError } from '../sdk/src';
-import { declined, explain } from './src/explain';
+import { declined, explain, mayHaveBeenSent, neverSent } from './src/explain';
 
 test('service fields take priority over message text, and raw details survive', () => {
   const message = 'user rejected request';
@@ -133,4 +133,10 @@ test('a spent budget says when to try again: the wait the service named, or late
   expect(explain(new KamuiSponsorError('FUNDING_CAP', 429, { retryAfterMs: 3_570_000 })).title).toBe(
     'Kamui has paid for as many transactions as it can for now. Try again in 60 minutes.',
   );
+});
+
+test('an error from before anything went out is certain, whatever it says', () => {
+  const cancelled = new Error('The operation either timed out or was not allowed.');
+  expect(mayHaveBeenSent(cancelled)).toBe(true);
+  expect(mayHaveBeenSent(neverSent(cancelled))).toBe(false);
 });

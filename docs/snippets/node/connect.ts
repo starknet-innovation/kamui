@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import type { ProviderInterface } from 'starknet';
 import {
   beginConnect,
+  beginExtend,
   finishConnect,
   forgetConnection,
   isConnectionAlive,
@@ -33,10 +34,21 @@ export async function connect(options: NodeConnectOptions): Promise<Connection> 
   const stored = loadConnection(options.store);
   if (stored && (await isConnectionAlive(stored, options.provider))) return stored;
   forgetConnection(options.store);
-  return approveInBrowser(options);
+  return approveInBrowser(options, beginConnect);
 }
 
-function approveInBrowser({ provider: _provider, store, port = 8765, ...request }: NodeConnectOptions): Promise<Connection> {
+/**
+ * Asks the user to renew a session that is out of calls or about to end: same key, a new deadline
+ * and a fresh count of calls. A session out of calls is still live, so `connect` returns it as it is.
+ */
+export function renew(connection: Connection, options: NodeConnectOptions): Promise<Connection> {
+  return approveInBrowser(options, (request, store) => beginExtend(connection, request, store));
+}
+
+function approveInBrowser(
+  { provider: _provider, store, port = 8765, ...request }: NodeConnectOptions,
+  begin: typeof beginConnect,
+): Promise<Connection> {
   const origin = `http://localhost:${port}`;
   const html = (body: string) => `<!doctype html><meta charset="utf-8"><title>Kamui</title><body>${body}</body>`;
 
@@ -45,7 +57,7 @@ function approveInBrowser({ provider: _provider, store, port = 8765, ...request 
       const path = new URL(req.url ?? '/', origin).pathname;
 
       if (req.method === 'GET' && path === '/start') {
-        const url = beginConnect({ ...request, redirectUri: `${origin}/callback` }, store);
+        const url = begin({ ...request, redirectUri: `${origin}/callback` }, store);
         res.writeHead(200, { 'content-type': 'text/html', 'referrer-policy': 'strict-origin-when-cross-origin' });
         res.end(html(`<p>Opening Kamui…</p><script>location.assign(${JSON.stringify(url)})</script>`));
         return;

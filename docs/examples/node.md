@@ -20,7 +20,7 @@ The keychain only answers pages on the origin it redirects to, and allows `http:
 4. The keychain sends the browser back to `/callback`. The answer is in the URL fragment, which browsers never send to servers, so the page posts it to `/answer`.
 5. The script reads the answer, stores the connection and closes the server.
 
-Next time the script runs, it reuses the stored session if it is still alive on chain.
+Next time the script runs, it reuses the stored session if it is still alive on chain. A session that has used all its calls is alive too: `sessionCall` returns `null` for it, and `renew` asks the user for more, in the same way. A bot that runs unattended should ask before that, while someone is there to approve.
 
 ## Basic setup
 

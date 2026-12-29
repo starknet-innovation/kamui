@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Added:
+
+- `pendingRequestKind(store, fragment)`: with the page's fragment, the kind of the request the answer in it is for.
+
+Fixed:
+
+- `KamuiWallet.resume()` lost an answer when an older request of another kind was still pending. A user who left a one-off approval unanswered and then approved a renewal or a new session came back to `the answer is not for this request`.
+- `KamuiWallet.resume()` lost the answer to a `beginSignMessage` of the app's own. It now leaves it in the address, for `finishSignMessage`.
+
 ## 0.5.0 (2026-12-28)
 
 Added:

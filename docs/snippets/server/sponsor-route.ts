@@ -35,6 +35,10 @@ export async function POST(request: Request): Promise<Response> {
     body: JSON.stringify({ account: body.account, calldata: body.calldata }),
     signal: AbortSignal.timeout(40_000),
   });
-  // { transaction_hash } on success, { error: CODE } otherwise.
-  return new Response(upstream.body, { status: upstream.status, headers: { 'content-type': 'application/json' } });
+  // { transaction_hash } on success, { error: CODE } otherwise. `retry-after` says how long a spent
+  // budget lasts: the SDK reads it into the error's `retryAfterMs`.
+  const headers = new Headers({ 'content-type': 'application/json' });
+  const retryAfter = upstream.headers.get('retry-after');
+  if (retryAfter) headers.set('retry-after', retryAfter);
+  return new Response(upstream.body, { status: upstream.status, headers });
 }

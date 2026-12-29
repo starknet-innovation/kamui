@@ -10,7 +10,7 @@ type Feature = { title: string; body: string; video: string; poster: string; lin
 const FEATURES: Feature[] = [
   {
     title: 'Sign in with Google or a passkey. No seed phrase.',
-    body: "A player's account is a Starknet smart account owned by a key on their device. Google sign-in creates it in a few minutes, a passkey can replace that key, and there is nothing to install. For now a new player needs a desktop Chromium browser, such as Chrome, to create an account.",
+    body: "A player's account is a Starknet smart account owned by a key on their device. Google sign-in creates it in a few minutes, a passkey can replace that key, and there is nothing to install. For now a new player needs a computer, or an Android phone with 8 GB of memory and Chrome, to create an account.",
     video: withBase('/media/t1.mp4'),
     poster: withBase('/media/t1.webp'),
     link: LINKS.owners,

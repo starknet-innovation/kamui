@@ -33,7 +33,11 @@ async function sponsor(request: Request): Promise<Response> {
     body: JSON.stringify({ account: body.account, calldata: body.calldata }),
     signal: AbortSignal.timeout(40_000),
   });
-  return new Response(upstream.body, { status: upstream.status, headers: { 'content-type': 'application/json' } });
+  // `retry-after` says how long a spent budget lasts: the SDK reads it into the error's `retryAfterMs`.
+  const headers = new Headers({ 'content-type': 'application/json' });
+  const retryAfter = upstream.headers.get('retry-after');
+  if (retryAfter) headers.set('retry-after', retryAfter);
+  return new Response(upstream.body, { status: upstream.status, headers });
 }
 
 const server = Bun.serve({

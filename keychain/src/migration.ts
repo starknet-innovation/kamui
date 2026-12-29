@@ -6,7 +6,7 @@
 // protect the new account again. Passkeys, guardians and sessions stay with the old account.
 // See docs/guide/account-classes.md.
 import type { Call } from 'starknet';
-import type { LoginProvider } from '../../sdk/src';
+import { sponsor, type LoginProvider } from '../../sdk/src';
 import { sameFelt, u256Calldata } from '../../sdk/src/utils';
 import { isLegacyClass, sweepTokenList } from './account-classes';
 import { readBalances, type Balance } from './balances';
@@ -164,8 +164,11 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
         async (): Promise<false | void> => {
           if (!(await ask(t.moveQuestion(inWords(toMove), ltr(short(from.account))), t.yesMoveIt))) return false;
           status(t.movingFunds);
-          const submit = ownerSubmission(signingFor(previous!.owner, previous!.account), () =>
-            status(t.waitingForStarknet),
+          // Only Kamui pays for this one: it moves the whole STRK balance, so nothing is left for a fee.
+          const submit = ownerSubmission(
+            signingFor(previous!.owner, previous!.account),
+            () => status(t.waitingForStarknet),
+            (url, call) => sponsor(url, call),
           );
           const calls: Call[] = toMove.map((entry) => ({
             contractAddress: entry.token,

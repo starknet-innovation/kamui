@@ -1,6 +1,6 @@
 import type { ScopedCall } from '../sessions.js';
 import { sameFelt } from '../utils.js';
-import { fromFragment, KEYCHAIN_PROTOCOL_VERSION } from './wire.js';
+import { fragmentId, fromFragment, KEYCHAIN_PROTOCOL_VERSION } from './wire.js';
 
 /** Where the app keeps a pending request and its connection. `sessionStorage` fits. */
 export type KeyValueStore = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
@@ -90,15 +90,28 @@ export function saveConnection(connection: Connection, store: KeyValueStore): bo
   return true;
 }
 
-export function forgetConnection(store: KeyValueStore): void {
+/** Removes the connection only: the answers the app still waits for can be read. */
+export function removeConnection(store: KeyValueStore): void {
   store.removeItem(CONNECTION);
+}
+
+export function forgetConnection(store: KeyValueStore): void {
+  removeConnection(store);
   for (const key of Object.values(pendingKeys)) store.removeItem(key);
 }
 
-/** Which answer the app is waiting for, if any. Tells it which `finish…` to call. */
-export function pendingRequestKind(store: KeyValueStore): 'connect' | 'execute' | 'signMessage' | null {
-  if (store.getItem(pendingKeys.signMessage)) return 'signMessage';
-  if (store.getItem(pendingKeys.execute)) return 'execute';
-  if (store.getItem(pendingKeys.connect)) return 'connect';
+/**
+ * Which answer the app is waiting for, if any. Tells it which `finish…` to call.
+ *
+ * Pass the page's `fragment`: the answer in it names its request, and null means that it answers
+ * none of the pending ones. Without it, a request the user walked away from can hide a later one
+ * of another kind.
+ */
+export function pendingRequestKind(store: KeyValueStore, fragment?: string): keyof Pending | null {
+  const id = fragment === undefined ? undefined : fragmentId(fragment);
+  for (const kind of ['signMessage', 'execute', 'connect'] as const) {
+    const pending = store.getItem(pendingKeys[kind]);
+    if (pending && (id === undefined || (JSON.parse(pending) as { id: string }).id === id)) return kind;
+  }
   return null;
 }

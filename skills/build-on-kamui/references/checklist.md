@@ -18,7 +18,7 @@ Run each row against a local keychain or the hosted Sepolia keychain, with the a
 | Wrong sponsor token on the server | `APP_AUTH_REQUIRED`; the server logs it, the user sees "the app cannot pay right now", never the code |
 | Time out the sponsor route on purpose, then retry | The app checks the chain (`isConnectionAlive`, the next nonce) before sending the same work again |
 | Serve the page with `Referrer-Policy: no-referrer` | The keychain refuses the request; put the policy back to the browser default |
-| Open the app on a phone | Connect works; the first-ever sign-in is refused with a sentence that says to use a desktop Chromium browser |
+| Open the app on a phone | Connect works; the first-ever sign-in is offered only in Chrome on an Android phone that reports 8 GB of memory; on other phones the keychain offers a passkey and says to use a computer |
 | Dark and light system themes, 390 px wide and 1024 px wide | The connect state, the error sentences and the session chip are readable in all four |
 
 If the app also holds the sponsor credential in a Node process (a bot or a game server), add:

@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is the next account class, which is not deployed. The class live on Starknet mainnet and Sepolia is an earlier one: see the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 2 of the account class, which the hosted keychains do not serve. They create accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`), and still serve the class before it, which cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -77,7 +77,7 @@ An account moves to a later class in place: same address, same storage.
 
 1. The admin of the version list announces the move `(from, to)`. It can be used 48 hours later, and withdrawn at any time.
 2. Any owner calls `propose_upgrade`. The move must be on the list. The new class is not asked anything yet. Another 48 hours start. `UpgradeProposed` names the class.
-3. Any owner can cancel. Any change of owners ends the proposal, and it expires after 14 days. Guardians cannot cancel it.
+3. Any owner can cancel. Any change of owners ends the proposal, and it expires 14 days after its 48 hours have passed, so 16 days after it was made. Guardians cannot cancel it.
 4. After both delays anyone can call `execute_upgrade`. The new class must be a Kamui account with a higher version, or the call reverts. The class is replaced, the new class runs its migration once, and the account compares identity, login state, owners and guardians before and after. A difference undoes everything.
 
 Login proofs based at or before the block of the upgrade are refused afterwards (`UPGRADED_SINCE_PROOF`). An account with no owner cannot approve an upgrade. The comparison calls the views of the new class, so it finds mistakes in an honest class; it is no protection against a dishonest one. It covers a waiting recovery of either kind, and that ended sessions stay ended. It does not cover session records, spending policies, used nonces, the owner counter, the last guardian recovery time or waiting proposals: compare the storage names of both classes for those.
@@ -184,7 +184,7 @@ Declaring version 2 takes a request of about 2.1 MB. One public Sepolia node ref
 
 ## First Sepolia runs (November 2026, earlier classes)
 
-The class before this one has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
+The class before version 1 has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
 
 On 2026-11-12 the class at commit `ac8e8a8` was declared on Sepolia (`0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc`) and run end to end with a real proof: a login, an owner adding and removing a key, an owner-approved session with a spending policy, and sponsored and self-paid session transactions, with the refusals checked. An earlier class (commit `f067f32`, before the spending policy) was run the same way with two logins. Results are in [`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived) (runs 3 and 4).
 

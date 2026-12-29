@@ -37,13 +37,31 @@ What the backend checks before it pays for a move (`services/backend/src/service
 
 Apps see a new account address for a user who moved, as they would for a new user. Sessions granted to the old account stay with it and keep working against it until they expire or are revoked; a user who wants to keep using your app from the new account connects again.
 
+## Upgrades in place
+
+An account of an upgradeable class can move to a later class and keep its address, tokens, owners, guardians and sessions. The current class on mainnet and on Sepolia is upgradeable (it calls itself version 1); the class before it on each network is not. **No upgrade is offered today**: the keychain's `/config.json` has an empty `upgrades` list on both networks.
+
+When one is offered, nothing happens to an account by itself:
+
+1. The Foundation announces the move from one class to another in a list on the chain. It can be used 48 hours later, and withdrawn at any time.
+2. An owner of the account approves it in the keychain. Another 48 hours start.
+3. Until it is carried out, any owner can cancel it. Any change of the owners ends it. It also expires 14 days after that second wait, so 16 days after the owner approved it. Guardians cannot cancel it.
+4. After both waits, anyone can carry it out. The new class must be a Kamui account of a higher version, and the account compares its identity, login state, owners and guardians before and after: a difference undoes everything.
+
+The comparison finds mistakes, not bad intent. An owner who approves an upgrade trusts the new class with the account. [contracts/README.md](https://github.com/starknet-innovation/kamui/blob/main/contracts/README.md#upgrades) says what the comparison covers.
+
+In an app, the address does not change, so there is nothing to migrate. `accountClassVersion(provider, account)` returns the version an account runs, or `null` for a class from before versions.
+
 ## Operator steps for a class change
+
+These are the steps for a new current class. Offering an upgrade in place also needs the move on the network's list, an entry in `CLASS_UPGRADES` (`packages/shared/src/class-registry.ts`), and `<CHAIN>_KAMUI_UPGRADE_CLASS_HASHES` if the relayer pays for it.
+
 
 1. Declare the new class on the chain (`declare-account.ts`, or by hand) and, on `SN_MAIN`, add it to `class-registry.ts` with its registry, its executor and `production: true`. On every network, add it to `PENDING_RECOVERY_CLASSES` in `sdk/src/pending-recovery.ts` with its registry, after checking that its storage names are the ones listed there: for a class that is not in that table, the keychain says it could not check for a pending recovery.
 2. In `deployments.env` and the backend's environment, set `<CHAIN>_KAMUI_ACCOUNT_CLASS_HASH` to the new class and add the old one to `<CHAIN>_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES`; list any token besides STRK and ETH your users should be able to move in `<CHAIN>_SWEEP_TOKENS`.
 3. Restart the backend and the keychain. The backend's recovery database is bound to `chainId:classHash`; a binding to a legacy class opens as it is, and is logged as `recovery_db_legacy_binding` with both values. It is not rewritten, so the previous image still opens the database if the deployment is rolled back; keep that class in the legacy list for as long as the database is bound to it. A binding to a class that is neither is still refused (`RECOVERY_DB_NETWORK_MISMATCH`).
 4. Keep the old class in the legacy list for as long as you want its users to be able to sign in and move. Removing it leaves their accounts on the chain, reachable through any SDK, but the keychain and the backend stop serving them.
 
-## What this does not do
+## What a move does not do
 
 Owners, guardians and sessions are not copied: each is bound to the account address and the owner anchor, and copying them would need a contract change. Tokens outside the list, and anything that is not an ERC20 balance, stay where they are; a user moves those with any wallet that can sign for the old account. The user pays nothing; the move is sponsored only toward the user's own new account.

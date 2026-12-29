@@ -5,7 +5,7 @@ import { DISCORD_ISS } from '@kamui/shared/discord';
 import { FACEBOOK_ISS } from '@kamui/shared/facebook';
 import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { hash } from 'starknet';
-import { cancelGuardianRecoveryCall, KamuiReader, MAX_LOGIN_DELAY_SECONDS, sponsor } from '../../sdk/src';
+import { cancelGuardianRecoveryCall, KamuiReader, MAX_LOGIN_DELAY_SECONDS } from '../../sdk/src';
 import {
   cancelOverrideRecoveryCall,
   readPendingRecoveries,
@@ -17,6 +17,7 @@ import { batchProvider, config, provider } from './context';
 import { mayHaveBeenSent, short } from './explain';
 import { t } from './i18n';
 import type { Signing } from './owner';
+import { sendChange } from './paying';
 import {
   afterShown,
   anchorAfter,
@@ -307,7 +308,7 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
         [kind === 'override' ? cancelOverrideRecoveryCall(record.account) : cancelGuardianRecoveryCall(record.account)],
         Math.floor(Date.now() / 1000) + 600,
       ),
-    send: (call) => sponsor(`${config.apiUrl}/wallet/sponsor`, call),
+    send: (call) => sendChange(signing, `${config.apiUrl}/wallet/sponsor`, call),
     async settledIn(transaction) {
       status(t.waitingForStarknet);
       const receipt = await acceptedReceipt(transaction);

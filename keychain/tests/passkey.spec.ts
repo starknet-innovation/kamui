@@ -360,7 +360,7 @@ test.describe('passkeys', () => {
     world.kindOwners = [];
     world.anchor += 1n;
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByText(APPLE_ACCOUNT)).toBeVisible();
+    await expect(page.getByText(APPLE_ACCOUNT)).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
     await confirm(page, true);
     await expect(page.getByText('passkey', { exact: true })).toBeVisible();
