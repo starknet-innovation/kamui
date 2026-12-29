@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is version 3 of the account class, which is not declared on any network. The hosted Sepolia keychain creates accounts of version 2 since 28 December 2026, frozen at commit `ad6c089` (hashes in `account-classes-v2.txt`). The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 3 of the account class (hashes in `account-classes-v3.txt`). The hosted Sepolia keychain creates accounts with it since 29 December 2026, and still serves version 2, frozen at commit `ad6c089` (hashes in `account-classes-v2.txt`). The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -170,11 +170,11 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
 - Room to grow: the compiled account is 79,430 felts of the 81,920 a Starknet class may have (78,886 in version 2, 75,273 in version 1).
-- On a live network, version 3 at all. Of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+- On a live network, of version 3: an upgrade to it, and a session whose allowance it closes. Of version 2, which version 3 builds on: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## Version 2 on Sepolia (December 2026)
 
-The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain serves it since that day. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. One real sign-in, with Facebook, has created an account of this class there. A waiting period, kept sessions and the upgrade have not been tried on the hosted keychain yet.
+The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain created accounts with it from that day until version 3 replaced it a day later. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. One real sign-in, with Facebook, has created an account of this class there. A waiting period, kept sessions and an upgrade have not been tried on the hosted keychain yet.
 
 The runs below were made on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
 

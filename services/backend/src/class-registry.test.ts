@@ -77,11 +77,12 @@ test('a legacy class only has to be in the table: the proof class is served next
   expect(mainnetLegacyClassRefusal(undefined)).toEqual({ event: 'class_registry_unknown' });
 });
 
-test('Sepolia offers the move from version 1 to version 2 of the account class; mainnet offers none', async () => {
+test('Sepolia offers the moves from versions 1 and 2 to version 3 of the account class; mainnet offers none', async () => {
   // Each file lists the mainnet class, then the Sepolia one.
   const sepolia = async (file: string) => (await Bun.file(`${import.meta.dir}/../../../contracts/${file}`).text()).trim().split('\n')[1]!;
   expect(CLASS_UPGRADES.SN_SEPOLIA).toEqual([
-    { from: await sepolia('next-account-classes.txt'), to: await sepolia('account-classes-v2.txt'), changes: expect.any(String) },
+    { from: await sepolia('next-account-classes.txt'), to: await sepolia('account-classes-v3.txt'), changes: expect.any(String) },
+    { from: await sepolia('account-classes-v2.txt'), to: await sepolia('account-classes-v3.txt'), changes: expect.any(String) },
   ]);
   expect(CLASS_UPGRADES.SN_MAIN).toEqual([]);
 });

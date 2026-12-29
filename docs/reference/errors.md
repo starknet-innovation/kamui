@@ -215,7 +215,7 @@ The relayer sends `execute_upgrade`, which the account accepts from anyone once 
 
 ### `/recovery/login`: finishing a login that waited
 
-For an account whose owners set a waiting period for logins (account class version 2, on Sepolia only so far).
+For an account whose owners set a waiting period for logins (account class version 2 or later, on Sepolia only so far).
 
 | Code | Status | Meaning |
 |---|---|---|

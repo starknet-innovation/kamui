@@ -54,16 +54,27 @@ export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> =
  */
 export type ClassUpgrade = { from: string; to: string; changes: string };
 
+const ALLOWANCES_CLOSE =
+  "When a connected app lets another contract spend your tokens, what is left of that permission now ends with the app's transaction.";
+
 export const CLASS_UPGRADES: Readonly<Record<'SN_MAIN' | 'SN_SEPOLIA', readonly ClassUpgrade[]>> = {
   SN_MAIN: [],
   SN_SEPOLIA: [
     {
-      // Version 1 (contracts/next-account-classes.txt) to version 2 (contracts/account-classes-v2.txt).
+      // Version 1 (contracts/next-account-classes.txt) to version 3 (contracts/account-classes-v3.txt).
+      // One entry for each class: the keychain offers the first that matches.
       from: '0x67a287da0481280c175d1b20c83fd4f140054f4c327b1d00efa98d92deed849',
-      to: '0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7',
+      to: '0x50a4bf1f8c4491c31e02b237d6ccadb9e727c1f98f9227e33ddd71ba2d5e2b8',
       changes:
         'You can choose a waiting period for sign-ins on a new device, so that you have time to cancel one that is not yours. ' +
-        'You can also keep your apps connected when you add a passkey or a wallet.',
+        'You can also keep your apps connected when you add a passkey or a wallet. ' +
+        ALLOWANCES_CLOSE,
+    },
+    {
+      // Version 2 (contracts/account-classes-v2.txt) to version 3.
+      from: '0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7',
+      to: '0x50a4bf1f8c4491c31e02b237d6ccadb9e727c1f98f9227e33ddd71ba2d5e2b8',
+      changes: ALLOWANCES_CLOSE,
     },
   ],
 };

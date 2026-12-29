@@ -65,7 +65,7 @@ A spending limit is keyed by the session and one token, and the account checks i
 
 - Other functions that move or release tokens, such as `transfer_from` and `permit`, are not counted. The keychain refuses the ones it knows by name [outside a preset](#token-calls-outside-a-preset); it does not recognize a function with another name, `burn` included.
 - A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
-- An allowance is counted when it is granted, not while it is open. One the spender does not use stays open after the window, and after the session. That is why the keychain refuses the three functions that grant one [outside a preset](#token-calls-outside-a-preset). An account of class version 3, which no network serves yet, sets what is left of such an allowance to zero at the end of the session's transaction. That includes what an owner had allowed the same spender on the same token before, so an app with a reviewed preset puts the approval and the call that uses it in one `execute`. It does not clear an approval for one NFT on a contract that is both a token and an NFT collection.
+- An allowance is counted when it is granted, not while it is open. One the spender does not use stays open after the window, and after the session. That is why the keychain refuses the three functions that grant one [outside a preset](#token-calls-outside-a-preset). An account of class version 3, on Sepolia only so far, sets what is left of such an allowance to zero at the end of the session's transaction. That includes what an owner had allowed the same spender on the same token before, so an app with a reviewed preset puts the approval and the call that uses it in one `execute`. It does not clear an approval for one NFT on a contract that is both a token and an NFT collection.
 - NFT contracts: the second argument of `approve(to, token_id)` is not an amount, so a limit set on an NFT contract bounds nothing. The keychain's check relies on what the contract says about itself.
 
 So a limit bounds what the session itself moves out of the account through the token's own transfer and approval functions. Keep contracts that hold an allowance from the account out of a session's scope unless you accept that exposure, and never present a limit to users as a cap on everything the session can cost them.
@@ -188,7 +188,7 @@ A session stops working when:
 
 - it reaches `validUntil`;
 - the user revokes it, or revokes all sessions, from the keychain's account page;
-- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop. On [version 2 of the account class](/guide/owners#version-2-of-the-class-two-choices-for-the-user), an owner that adds a passkey or a wallet can keep the sessions.
+- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop. From [version 2 of the account class](/guide/owners#version-2-of-the-class-two-choices-for-the-user) on, an owner that adds a passkey or a wallet can keep the sessions.
 
 Check before you rely on a stored session, and offer to reconnect when it is gone:
 

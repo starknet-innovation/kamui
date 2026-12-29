@@ -70,7 +70,7 @@ Two kinds of recovery wait seven days before they give the account a new owner: 
 
 ## The waiting period for new devices
 
-Only for an account that runs version 2 of the class, which only the hosted Sepolia keychain serves, not mainnet; the page asks the account (`get_login_delay`) and shows nothing when it has no such entry point.
+Only for an account that runs version 2 or 3 of the class, which only the hosted Sepolia keychain serves, not mainnet; the page asks the account (`get_login_delay`) and shows nothing when it has no such entry point.
 
 - **The setting** (`src/login-delay.ts`), under the guardians: off, 24 hours, 3 days or 7 days. A change takes 48 hours, or the period in force if that is longer; until then it can be dropped, and any change of the owners drops it, which the questions about owners say.
 - **The device that waits** (`src/login-waiting.ts`). After the proof is sent, the page says when the device can join. The key and the account stay in the vault as a pending sign-in, so the page comes back on every visit, also when Starknet cannot be read, and also on a device whose earlier key was removed. Once the period is over, "Finish signing in" sends the key's signature to `/recovery/login`. Signing in again on the same device uses the same key: nothing is proved twice and the wait does not start again. A sign-in that was cancelled or ran out is said to be over. During a move to a new account there is no such page: the user signs in to it again when the wait is over.

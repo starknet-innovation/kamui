@@ -92,7 +92,7 @@ A new owner accepts first: `signNewOwnerWith(signer, account, anchor)` signs `po
 ## Version 2 of the class: two choices for the user
 
 ::: warning On Sepolia only
-The hosted Sepolia keychain creates accounts of version 2 since 28 December 2026. Mainnet does not serve it. The keychain shows both choices only for an account that runs it, and both are off until the user makes them. They were tried on a separate Sepolia setup with test sign-ins, not yet on the hosted keychain. `accountClassVersion(provider, account)` tells which version an account runs.
+Version 3, which the hosted Sepolia keychain creates accounts with, has both choices too. Mainnet serves neither version. The keychain shows them only for an account that runs version 2 or 3, and both are off until the user makes them. They were tried on a separate Sepolia setup with test sign-ins, not yet on the hosted keychain. `accountClassVersion(provider, account)` tells which version an account runs.
 :::
 
 **Keeping the sessions when a key is added.** An owner who adds a passkey or a wallet can keep the sessions, so a player who adds a passkey is not cut off from the game. The call is `addOwnerKeepSessionsCall`, with the arguments of `addOwnerOfKindCall`. Only an owner that signs the addition has this choice. A sign-in on a new device, a recovery and a removal always end every session.
@@ -109,4 +109,4 @@ The hosted Sepolia keychain creates accounts of version 2 since 28 December 2026
 - **Sessions are unchanged.** A session signs `[session_pubkey, r, s, valid_until]` whatever kinds of owners approved it.
 - **Owner-signed messages may be envelopes.** `finishSignMessage` and `signMessageWithPopup` return `[r, s]` from a device key or a 5 to 128 felt envelope from a passkey or a wallet. Verify with `verifyMessageSignature`, which asks the account, and store the array as it came.
 - **Show owners by kind.** `KamuiReader.ownersDetailed()` returns `{ slot, kind, pubkey }` for each owner and `ownerKindName(kind)` the word for it; `owners()` still returns the keys the account lists, oldest first.
-- **A change of owners ends every session**, including a passkey added or removed on another device. On version 2 of the class, the user can keep the sessions when they add a key. `watchSession` reports it as `owners-changed`.
+- **A change of owners ends every session**, including a passkey added or removed on another device. From version 2 of the class on, the user can keep the sessions when they add a key. `watchSession` reports it as `owners-changed`.
