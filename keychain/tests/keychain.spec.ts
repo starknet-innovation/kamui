@@ -743,6 +743,19 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
 
+  test('approve on a token cannot be approved in a session, even with a limit', async ({ page, context }) => {
+    const world = await setup(context);
+    world.tokens.set(BigInt(OTHER_TOKEN), { symbol: 'GOLD', decimals: 6 });
+    await signIn(page);
+    await requestFrom(page, APP, {
+      calls: [{ to: OTHER_TOKEN, entrypoint: 'approve' }],
+      limits: [{ token: OTHER_TOKEN, maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 }],
+    });
+    await expect(page.getByText('stays allowed after the session ends')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    expect(world.sponsorRequests).toHaveLength(0);
+  });
+
   test('a token that cannot be read is refused, and can be approved once it answers', async ({ page, context }) => {
     const world = await setup(context);
     world.tokens.set(BigInt(OTHER_TOKEN), { symbol: 'GOLD', decimals: 6 });
@@ -774,7 +787,7 @@ test.describe('connection requests', () => {
     await context.route((url) => url.href === first, (route) => (refused++, route.fulfill({ status: 503, body: 'down', headers: { 'access-control-allow-origin': '*' } })));
     await signIn(page);
     const limit = { maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 };
-    await requestFrom(page, APP, { calls: [{ to: OTHER_TOKEN, entrypoint: 'approve' }], limits: [{ token: OTHER_TOKEN, ...limit }] });
+    await requestFrom(page, APP, { calls: [{ to: OTHER_TOKEN, entrypoint: 'transfer' }], limits: [{ token: OTHER_TOKEN, ...limit }] });
     await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
     await requestFrom(page, APP, { calls: [{ to: nft, entrypoint: 'approve' }], limits: [{ token: nft, ...limit }] });
     await expect(page.getByText('which is not a token Kamui can set a limit for')).toBeVisible();

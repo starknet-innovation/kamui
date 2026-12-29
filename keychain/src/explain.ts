@@ -544,6 +544,8 @@ export function explainProblem(problem: string): string {
   if ((match = /^no spending limit for (\S+) on (0x[0-9a-fA-F]+)$/.exec(problem))) return t.problemNoLimit(ltr(match[1]!), ltr(short(match[2]!)));
   if ((match = /^no spending limit covers (\S+) on (0x[0-9a-fA-F]+)(, which is not a fungible token)?: /.exec(problem)))
     return t.problemUncovered(ltr(match[1]!), ltr(short(match[2]!)), match[3] !== undefined);
+  if ((match = /^what (\S+) on (0x[0-9a-fA-F]+) allows would outlive the session: /.exec(problem)))
+    return t.problemOutlives(ltr(match[1]!), ltr(short(match[2]!)));
   if ((match = /^could not check that (0x[0-9a-fA-F]+) is a fungible token, /.exec(problem))) return t.problemCouldNotCheckToken(ltr(short(match[1]!)));
   if ((match = /^the keychain has no preset named "(.+)"$/.exec(problem))) return t.problemUnknownPreset(ltr(match[1]!));
   if ((match = /^the preset "(.+)" is not for (.+)$/.exec(problem))) return t.problemPresetOrigin(ltr(match[1]!), ltr(match[2]!));

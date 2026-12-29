@@ -275,6 +275,7 @@ export type Strings = {
   problemSelfCall: string;
   problemNoLimit: (entrypoint: string, token: string) => string;
   problemUncovered: (entrypoint: string, token: string, notFungible: boolean) => string;
+  problemOutlives: (entrypoint: string, token: string) => string;
   problemCouldNotCheckToken: (token: string) => string;
   problemUnknownPreset: (preset: string) => string;
   problemPresetOrigin: (preset: string, origin: string) => string;
@@ -559,6 +560,7 @@ export type Strings = {
   // token-calls.ts: session scope entries no spending limit protects
   uncoveredUnreadable: (entrypoint: string) => string;
   uncoveredCanMove: (entrypoint: string) => string;
+  uncoveredOutlives: (entrypoint: string) => string;
 
   // wallets.ts: wallets as owners
   walletAlreadyOwner: string;

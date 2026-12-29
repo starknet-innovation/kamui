@@ -52,7 +52,8 @@ The keychain refuses these requests whatever the user clicks:
 A request is outside a reviewed preset when it names none, sets `override: true`, or names one with no scope for the account's network. The keychain then refuses a scope that lists:
 
 - **a name no limit counts**: any entry point in [`UNMETERED_SPENDING_ENTRYPOINTS`](/reference/sdk#constants), such as `transfer_from`, `permit` or `set_approval_for_all`, on any contract;
-- **`transfer`, `approve`, `increase_allowance` or `increaseAllowance` on a contract that does not show it is a fungible token**, even with a limit. The contract must answer `decimals()` with a number up to 36 and must not report ERC-721 or ERC-1155 through `supports_interface` or `supportsInterface`. STRK is accepted without this check. If the keychain cannot read the contract, it refuses; the user can reload the page to try again.
+- **`approve`, `increase_allowance` or `increaseAllowance`**, even with a limit. What a session allows and the spender does not take stays allowed after the session expires or is revoked ([below](#what-a-spending-limit-covers));
+- **`transfer` on a contract that does not show it is a fungible token**, even with a limit. The contract must answer `decimals()` with a number up to 36 and must not report ERC-721 or ERC-1155 through `supports_interface` or `supportsInterface`. STRK is accepted without this check. If the keychain cannot read the contract, it refuses; the user can reload the page to try again.
 
 A renewal follows the same rule. The refusal comes from the keychain, not from the SDK: `beginConnect` does not throw, and your app gets [`refused by the keychain: ...`](/reference/errors#from-the-keychain).
 
@@ -64,6 +65,7 @@ A spending limit is keyed by the session and one token, and the account checks i
 
 - Other functions that move or release tokens, such as `transfer_from` and `permit`, are not counted. The keychain refuses the ones it knows by name [outside a preset](#token-calls-outside-a-preset); it does not recognize a function with another name, `burn` included.
 - A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
+- An allowance is counted when it is granted, not while it is open. One the spender does not use stays open after the window, and after the session. That is why the keychain refuses the three functions that grant one [outside a preset](#token-calls-outside-a-preset).
 - NFT contracts: the second argument of `approve(to, token_id)` is not an amount, so a limit set on an NFT contract bounds nothing. The keychain's check relies on what the contract says about itself.
 
 So a limit bounds what the session itself moves out of the account through the token's own transfer and approval functions. Keep contracts that hold an allowance from the account out of a session's scope unless you accept that exposure, and never present a limit to users as a cap on everything the session can cost them.

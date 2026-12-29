@@ -366,6 +366,8 @@ export const es: Strings = {
     `El sitio no fijó un límite de gasto para ${entrypoint} en el token ${token}. Kamui solo aprueba una llamada a un token con un límite.`,
   problemUncovered: (entrypoint: string, token: string, notFungible: boolean) =>
     `El sitio pidió llamar a '${entrypoint}' en ${token}${notFungible ? ', que no es un token al que Kamui pueda ponerle un límite' : ''}, sin preguntarte cada vez. Ningún límite de gasto te protege ahí. El sitio puede pedirte que lo apruebes una transacción a la vez.`,
+  problemOutlives: (entrypoint: string, token: string) =>
+    `El sitio pidió llamar a '${entrypoint}' en ${token} sin preguntarte cada vez. Permite que otros gasten tus tokens, y lo que no gasten en el momento sigue permitido cuando termina la sesión. En su lugar, el sitio puede pedirte que lo apruebes transacción por transacción.`,
   problemCouldNotCheckToken: (token: string) =>
     `Kamui no pudo comprobar que ${token} sea un token sobre el que funcione un límite de gasto. Recarga esta página para intentarlo de nuevo.`,
   problemUnknownPreset: (preset: string) =>
@@ -747,6 +749,8 @@ export const es: Strings = {
     `Kamui no pudo comprobar si un límite de gasto te protege cuando este sitio llama a '${entrypoint}'. Recarga esta página para comprobarlo de nuevo.`,
   uncoveredCanMove: (entrypoint: string) =>
     `Este sitio puede mover o entregar tus tokens o NFT con '${entrypoint}' sin volver a preguntarte, y ningún límite de gasto se le aplica.`,
+  uncoveredOutlives: (entrypoint: string) =>
+    `Este sitio puede permitir que otros gasten tus tokens con '${entrypoint}' sin volver a preguntarte. Lo que no gasten en el momento sigue permitido cuando termina la sesión.`,
 
   // wallets.ts
   walletAlreadyOwner: 'Esta billetera ya es propietaria de tu cuenta.',

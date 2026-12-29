@@ -88,7 +88,9 @@ maintainer of the keychain who is not the preset's author. The reviewer checks:
 4. Spending limits are present for every token call a limit can cover, and sized for the app's use.
 5. Every [token call no limit covers](../docs/guide/sessions.md#token-calls-outside-a-preset) is
    called out in the pull request, with why the app needs it in a session and not as a one-off
-   approval. This includes `transfer` and `approve` on a contract that is not a fungible token.
+   approval. This includes `transfer` and `approve` on a contract that is not a fungible token,
+   and `approve`, `increase_allowance` and `increaseAllowance` on any token: what they allow
+   outlives the session.
    The method's description says what the call can move.
 6. `sponsored` is set only where the submitter has a sponsorship agreement (see
    `docs/guide/sponsorship.md`).

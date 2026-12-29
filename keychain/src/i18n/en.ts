@@ -353,6 +353,8 @@ export const en: Strings = {
     `The site set no spending limit for ${entrypoint} on the token ${token}. Kamui approves a token call only with a limit.`,
   problemUncovered: (entrypoint: string, token: string, notFungible: boolean) =>
     `The site asked to call '${entrypoint}' on ${token}${notFungible ? ', which is not a token Kamui can set a limit for' : ''}, without asking you each time. No spending limit protects you there. The site can ask you to approve it one transaction at a time instead.`,
+  problemOutlives: (entrypoint: string, token: string) =>
+    `The site asked to call '${entrypoint}' on ${token}, without asking you each time. It lets others spend your tokens, and what they do not spend at once stays allowed after the session ends. The site can ask you to approve it one transaction at a time instead.`,
   problemCouldNotCheckToken: (token: string) =>
     `Kamui could not check that ${token} is a token a spending limit works on. Reload this page to try again.`,
   problemUnknownPreset: (preset: string) =>
@@ -721,6 +723,8 @@ export const en: Strings = {
     `Kamui could not check whether a spending limit protects you when this site calls '${entrypoint}'. Reload this page to check again.`,
   uncoveredCanMove: (entrypoint: string) =>
     `This site can move or hand over your tokens or NFTs with '${entrypoint}' without asking you again, and no spending limit applies to it.`,
+  uncoveredOutlives: (entrypoint: string) =>
+    `This site can let others spend your tokens with '${entrypoint}' without asking you again. What they do not spend at once stays allowed after the session ends.`,
 
   // wallets.ts: wallets as owners
   walletAlreadyOwner: 'This wallet is already an owner of your account.',

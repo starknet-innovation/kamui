@@ -55,7 +55,7 @@ test('each contract is read once, and only for the calls a limit could cover', a
   const calls = [
     { to: '0x7', entrypoint: 'move' },
     { to: TOKEN, entrypoint: 'transfer' },
-    { to: '0x06', entrypoint: 'approve' },
+    { to: '0x06', entrypoint: 'transfer' },
   ];
   expect(await uncoveredTokenCalls(calls, kindOf)).toEqual([]);
   expect(read).toEqual([TOKEN]);
@@ -113,14 +113,26 @@ test('every unmetered entry point is refused, for a new session and for a renewa
 });
 
 test('a metered entry point is refused with its limit when the contract is not a fungible token or cannot be read', async () => {
+  expect((await approval('transfer', 'fungible')).problems).toEqual([]);
   for (const entrypoint of ['approve', 'transfer', 'increase_allowance', 'increaseAllowance']) {
-    expect((await approval(entrypoint, 'fungible')).problems).toEqual([]);
     expect((await approval(entrypoint, 'other')).problems).toEqual([
       `no spending limit covers ${entrypoint} on ${TOKEN}, which is not a fungible token: ask for it as a one-off approval`,
     ]);
     expect((await approval(entrypoint, 'unreadable')).problems).toEqual([
       `could not check that ${TOKEN} is a fungible token, for ${entrypoint}: try again`,
     ]);
+  }
+});
+
+test('an entry that lets others spend is refused on a fungible token too, with its limit, and a renewal as well', async () => {
+  for (const entrypoint of ['approve', 'increase_allowance', 'increaseAllowance']) {
+    for (const exists of [false, true]) {
+      const model = await approval(entrypoint, 'fungible', { exists });
+      expect(model.problems).toEqual([
+        `what ${entrypoint} on ${TOKEN} allows would outlive the session: ask for it as a one-off approval`,
+      ]);
+      await expect(model.approve()).rejects.toThrow('would outlive the session');
+    }
   }
 });
 
@@ -143,11 +155,23 @@ test('only a reviewed preset may list one, not its override nor a network it doe
     request: { preset: 'game' },
   });
   expect(elsewhere.problems).toHaveLength(1);
+
+  // The same for one that lets others spend: allowed after a review, with a warning on the screen.
+  const shop = {
+    contracts: [{ address: TOKEN, name: 'Coin', methods: [{ entrypoint: 'approve', name: 'Pay' }] }],
+    limits: [{ token: TOKEN, maxPerCall: '0x64', maxPerWindow: '0x64', windowSeconds: 60 }],
+  };
+  const pays = await approval('move', 'fungible', {
+    presets: preset({ SN_SEPOLIA: shop }),
+    request: { preset: 'game' },
+  });
+  expect(pays.problems).toEqual([]);
+  expect(pays.uncovered).toEqual([{ call: { to: TOKEN, entrypoint: 'approve' }, why: 'outlives' }]);
 });
 
 test('each refusal reads as a sentence', () => {
   const call = { to: TOKEN, entrypoint: 'approve' };
-  for (const why of ['unmetered', 'not-fungible', 'unreadable'] as const) {
+  for (const why of ['unmetered', 'not-fungible', 'unreadable', 'outlives'] as const) {
     const problem = uncoveredProblem({ call, why });
     expect(explainProblem(problem)).not.toBe(problem);
   }

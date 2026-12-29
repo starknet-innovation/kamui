@@ -352,6 +352,8 @@ export const ar: Strings = {
     `لم يضع الموقع حد إنفاق لـ ${entrypoint} على الرمز المميز ${token}. لا يوافق Kamui على استدعاء رمز مميز إلا بحد.`,
   problemUncovered: (entrypoint: string, token: string, notFungible: boolean) =>
     `طلب الموقع استدعاء '${entrypoint}' على ${token}${notFungible ? '، وهو ليس رمزًا مميزًا يمكن لـ Kamui وضع حد له' : ''}، دون أن يسألك في كل مرة. لا يحميك أي حد إنفاق هناك. يمكن للموقع أن يطلب منك الموافقة عليه معاملة واحدة في كل مرة بدلًا من ذلك.`,
+  problemOutlives: (entrypoint: string, token: string) =>
+    `طلب الموقع استدعاء '${entrypoint}' على ${token} دون أن يسألك في كل مرة. يسمح ذلك لآخرين بإنفاق رموزك المميزة، وما لا ينفقونه فورًا يبقى مسموحًا به بعد انتهاء الجلسة. يمكن للموقع بدلًا من ذلك أن يطلب موافقتك على كل معاملة على حدة.`,
   problemCouldNotCheckToken: (token: string) =>
     `لم يتمكن Kamui من التحقق من أن ${token} رمز مميز يعمل عليه حد الإنفاق. أعد تحميل هذه الصفحة للمحاولة مرة أخرى.`,
   problemUnknownPreset: (preset: string) =>
@@ -712,6 +714,8 @@ export const ar: Strings = {
     `لم يتمكن Kamui من التحقق مما إذا كان حد الإنفاق يحميك عندما يستدعي هذا الموقع '${entrypoint}'. أعد تحميل هذه الصفحة للتحقق مرة أخرى.`,
   uncoveredCanMove: (entrypoint: string) =>
     `يمكن لهذا الموقع نقل رموزك المميزة أو NFT أو تسليمها باستخدام '${entrypoint}' دون أن يسألك مرة أخرى، ولا ينطبق عليه أي حد إنفاق.`,
+  uncoveredOutlives: (entrypoint: string) =>
+    `يمكن لهذا الموقع أن يسمح لآخرين بإنفاق رموزك المميزة باستخدام '${entrypoint}' دون أن يسألك مرة أخرى. وما لا ينفقونه فورًا يبقى مسموحًا به بعد انتهاء الجلسة.`,
 
   // wallets.ts
   walletAlreadyOwner: 'هذه المحفظة مالك لحسابك بالفعل.',
