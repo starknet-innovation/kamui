@@ -16,6 +16,8 @@
 //! - Setting a policy starts a fresh window with nothing spent.
 //! - A tracked call whose calldata is too short to hold an amount is refused when a policy
 //!   exists.
+//! - What a session grants is counted here, used or not, and what is left of it is set to zero at
+//!   the end of the transaction (`allowances.cairo`).
 //! - Policies are stored apart from sessions and outlive them. A leftover policy can only
 //!   restrict a session key that is registered again.
 //! - Only the four functions below count. A session that must not move a token in another way

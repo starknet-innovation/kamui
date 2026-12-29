@@ -1,4 +1,4 @@
-//! Test-only contracts for upgrades. First a made-up later class, version 3: the same account plus
+//! Test-only contracts for upgrades. First a made-up later class, version 4: the same account plus
 //! one field and one view.
 
 #[starknet::contract(account)]
@@ -172,7 +172,7 @@ pub mod KamuiAccountV2 {
 
     impl Upgrades of UpgradeConfig<ContractState> {
         fn version() -> u32 {
-            3
+            4
         }
 
         /// Every upgrade cuts off login proofs made by the old class's `prove_jwt`.
@@ -232,7 +232,7 @@ pub mod RenamedStorage {
     }
     #[external(v0)]
     fn account_class_version(self: @ContractState) -> (felt252, u32) {
-        (kamui::upgrade::ACCOUNT_CLASS_MAGIC, 3)
+        (kamui::upgrade::ACCOUNT_CLASS_MAGIC, 4)
     }
     #[external(v0)]
     fn migrate_account(ref self: ContractState, data: Array<felt252>) {}

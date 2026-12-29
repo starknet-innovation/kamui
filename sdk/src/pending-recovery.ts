@@ -31,7 +31,7 @@ const SOCIAL_V2: Layout = {
   revocationCount: 'Social_pending_revocation_count',
 };
 
-/** Version 2 has logins that wait in the same record, for a period the owners chose. */
+/** Versions 2 and 3 have logins that wait in the same record, for a period the owners chose. */
 const SOCIAL_V2_WITH_LOGINS: Layout = { ...SOCIAL_V2, isLogin: 'Social_pending_is_login' };
 
 /**
@@ -65,6 +65,15 @@ export const PENDING_RECOVERY_CLASSES: Readonly<Record<string, { registry: strin
     layout: SOCIAL_V2_WITH_LOGINS,
   },
   '0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7': {
+    registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
+    layout: SOCIAL_V2_WITH_LOGINS,
+  },
+  // Version 3 (contracts/account-classes-v3.txt): mainnet, then Sepolia.
+  '0x3896668f96ec7de5e033e95418cc0f4d5ba5c91ec82fca5e88e55da7d349278': {
+    registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
+    layout: SOCIAL_V2_WITH_LOGINS,
+  },
+  '0x50a4bf1f8c4491c31e02b237d6ccadb9e727c1f98f9227e33ddd71ba2d5e2b8': {
     registry: '0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2',
     layout: SOCIAL_V2_WITH_LOGINS,
   },

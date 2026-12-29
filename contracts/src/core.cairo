@@ -46,6 +46,7 @@ pub mod KamuiCoreComponent {
     use starknet::storage::{Map, StorageMapReadAccess, StorageMapWriteAccess};
     use starknet::{get_block_timestamp, get_caller_address, get_contract_address, get_tx_info};
     use crate::owners::{OWNER_ENVELOPE_TAG, OwnersComponent};
+    use crate::session::allowances::close_allowances;
     use crate::session::component::SessionKeyComponent;
     use crate::session::interface::SESSION_KEY_INTERFACE_ID;
     use crate::session::spending::SpendingPolicyComponent;
@@ -81,7 +82,8 @@ pub mod KamuiCoreComponent {
         /// policies (SNIP-41 Part H) are applied here, so that what a session spends is only
         /// recorded if the transaction goes through. The expiry is checked again here: during
         /// `__validate__` the network rounds the time down to the hour. In that hour the calls fail
-        /// but the account still pays the fee, within the session's limits.
+        /// but the account still pays the fee, within the session's limits. What a session's calls
+        /// leave open of the allowances they granted is set to zero (`session/allowances.cairo`).
         fn __execute__(
             ref self: ComponentState<TContractState>, calls: Array<Call>,
         ) -> Array<Span<felt252>> {
@@ -90,13 +92,18 @@ pub mod KamuiCoreComponent {
             // A 4-element signature is a session's: `[session_pubkey, r, s, valid_until]`. An
             // owner envelope starts with the tag and is never a session.
             let signature = get_tx_info().unbox().signature;
-            if signature.len() == 4 && *signature.at(0) != OWNER_ENVELOPE_TAG {
+            let is_session = signature.len() == 4 && !is_owner_envelope(signature);
+            if is_session {
                 let session = get_dep_component!(@self, Session);
                 assert(session.is_open(signature), Errors::INVALID_SESSION);
                 let mut spending = get_dep_component_mut!(ref self, Spending);
                 spending.check_and_update_spending(*signature.at(0), calls.span());
             }
-            execute_calls(calls.span())
+            let results = execute_calls(calls.span());
+            if is_session {
+                close_allowances(calls.span());
+            }
+            results
         }
 
         /// Tagged envelope: an owner of any kind. 2 elements: a STARK owner key. 4 elements:
@@ -227,7 +234,11 @@ pub mod KamuiCoreComponent {
                 spending.check_and_update_spending(*signature.at(0), outside_execution.calls);
             }
 
-            execute_calls(outside_execution.calls)
+            let results = execute_calls(outside_execution.calls);
+            if is_session {
+                close_allowances(outside_execution.calls);
+            }
+            results
         }
 
         fn is_valid_outside_execution_nonce(

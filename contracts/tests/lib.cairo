@@ -3,6 +3,7 @@ pub mod kms_k1_vector;
 pub mod mocks;
 pub mod secp256k1_fixture;
 pub mod snip12_fixture;
+pub mod test_allowances;
 pub mod test_aud;
 pub mod test_class_list;
 pub mod test_combinations;

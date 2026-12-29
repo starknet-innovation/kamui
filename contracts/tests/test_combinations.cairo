@@ -466,11 +466,11 @@ fn a_second_approved_move_dies_with_the_class_it_started_from() {
 #[test]
 fn both_classes_state_the_constant_and_their_version() {
     let env = setup();
-    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 2));
-    assert_eq!(raw(env.account, selector!("Upgrade_version")), 2);
-    upgraded(env);
     assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 3));
     assert_eq!(raw(env.account, selector!("Upgrade_version")), 3);
+    upgraded(env);
+    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 4));
+    assert_eq!(raw(env.account, selector!("Upgrade_version")), 4);
 }
 
 /// `WrongMagic` has the entry point and a high version, but not the constant.
