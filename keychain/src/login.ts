@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, canRunProver, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, startProving, type ProofMetrics } from './proving';
+import { browserProver, assertBrowserProvingSupported, assertCanRunProver, canRunProver, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, startProving, type ProofMetrics } from './proving';
 import type { EarlyWorkers } from './early-workers';
 import { beginProving, diedWhileProving } from './proving-session';
 import { chainIdFelt, hasThreads } from '../server-config';
@@ -974,7 +974,11 @@ async function proveAndSubmit(
       provider,
       backend: browserRecoverBackend({
         apiUrl: config.apiUrl, provider, classHash: record.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
-        assertSupported: () => assertProvingAvailable(Boolean(measuring)),
+        assertSupported: () => {
+          assertProvingAvailable(Boolean(measuring));
+          // Here, not only when the proof starts: a new account is deployed and paid for in between.
+          assertCanRunProver(config.prover);
+        },
         onStatus: tell,
         onSubmitting: () => {
           cancel.remove(); // A broadcast cannot be cancelled by closing a Worker.

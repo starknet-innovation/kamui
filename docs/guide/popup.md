@@ -52,5 +52,7 @@ While the popup is open, the keychain (and an issuer that does not isolate its p
   | Firefox 162 on a Mac | 16 s | same |
   | Chrome 159 on an Android phone | 20 s | opened as a new tab on the approval screen, closed itself and returned to the page |
 
-  Each approval put one session grant on chain, paid by Kamui. A popup that has to run the Google sign-in inside it is still not verified.
+  Each approval put one session grant on chain, paid by Kamui.
+
+  On 29 December 2026 (UTC) the same page opened the popup in an incognito window of Chrome 159 on a Mac, with no account signed in. The Google sign-in and the login proof ran inside the popup, and the login was on chain 71 seconds after the click. Kamui's limit on what it pays for one account stopped the session approval, so the user denied the request: the answer reached the page and the popup's promise settled with it. An approval after a Google sign-in inside the popup is not verified yet, nor is that sign-in in the other browsers.
 - **The wallet interface uses it only when asked.** `KamuiWallet` redirects by default; `mode: 'popup'` makes `connect`, `renew` and `approveInKeychain` settle through a popup. The Starknet Start wallet (`KamuiStandardWallet`) follows the `KamuiWallet` it wraps.

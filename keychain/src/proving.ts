@@ -305,6 +305,13 @@ export function startProving(prover: ProverName): EarlyWorkers {
 /** Whether this page can run the module it would load: threads, or memory64. */
 export const canRunProver = (prover: ProverName) =>
   provingRuntimeAvailable(prover) && (proverBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64));
+/**
+ * Refuses on the page that proves when it cannot run the module. The sign-in was offered for the
+ * threads this page should have (`expectedBuild`), and it may not have got them.
+ */
+export function assertCanRunProver(prover: ProverName) {
+  if (!canRunProver(prover)) throw new Error(UNSUPPORTED);
+}
 
 export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void; workers?: EarlyWorkers }): ClientProver {
   return async (request, anchor) => {
@@ -333,8 +340,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
     const run = async () => {
       if (args.signal?.aborted) abort();
       check();
-      // Offered for the threads this page should have (`expectedBuild`), and it did not get them.
-      if (!canRunProver(args.prover)) throw new Error(UNSUPPORTED);
+      assertCanRunProver(args.prover);
       const claims = decodeIdToken(request.jwt);
       assertTokenLastsForProving(claims);
       const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {

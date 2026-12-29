@@ -94,6 +94,8 @@ test('a browser that was to get threads and got neither those nor memory64 says 
   });
   await signIn(page);
   await expect(page.getByRole('alert')).toContainText('computer', signingIn);
+  // Said before anything is paid for: the account was not created.
+  expect(made.deployed).toBe(false);
   expect(made.recoverRequests).toHaveLength(0);
 });
 
