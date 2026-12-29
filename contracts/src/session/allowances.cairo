@@ -11,8 +11,8 @@
 //! - A contract that cannot answer `allowance` or that keeps the allowance open makes the
 //!   transaction fail. That includes `approve` on an ERC-721, whose argument is a token and not an
 //!   amount: an owner has to do it.
-//! - A contract that is both an ERC-20 and an ERC-721 is not covered: its `approve` may name one NFT
-//!   while `allowance` says zero, and that approval stays. The keychain refuses `approve` in a
+//! - A contract that is both an ERC-20 and an ERC-721 is not covered: its `approve` may name one
+//!   NFT while `allowance` says zero, and that approval stays. The keychain refuses `approve` in a
 //!   session outside a reviewed preset for this reason too.
 //! - It applies with or without a policy, on both execution paths, and never to an owner's calls.
 //! - Only what the session itself grants through `approve`, `increase_allowance` and
