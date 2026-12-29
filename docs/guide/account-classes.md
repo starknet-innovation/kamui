@@ -47,7 +47,7 @@ An account of an upgradeable class can move to a later class and keep its addres
 | Also served | the first class | version 1 and the first class |
 | Upgrade offered | **none** | versions 1 and 2 to version 3 |
 
-The keychain's `/config.json` lists what it offers under `upgrades`. On Sepolia, an upgrade to version 3 can be carried out from 31 December 2026 at the earliest. An upgrade from version 1 to version 2 was tried on a separate Sepolia setup with shorter waits; one to version 3 only in local tests, and none yet on the hosted keychain. [Owners](/guide/owners#version-2-of-the-class-two-choices-for-the-user) says what version 2 added. Version 3 keeps that and [closes the allowances a session grants](/guide/sessions#what-a-spending-limit-covers). An upgrade does not close the ones granted before it.
+The keychain's `/config.json` lists what it offers under `upgrades`. On Sepolia, an upgrade to version 3 can be carried out from 31 December 2026, 20:55 UTC at the earliest. An upgrade from version 1 to version 2 was tried on a separate Sepolia setup with shorter waits; one to version 3 only in local tests, and none yet on the hosted keychain. [Owners](/guide/owners#version-2-of-the-class-two-choices-for-the-user) says what version 2 added. Version 3 keeps that and [closes the allowances a session grants](/guide/sessions#what-a-spending-limit-covers). An upgrade does not close the ones granted before it.
 
 When one is offered, nothing happens to an account by itself:
 
