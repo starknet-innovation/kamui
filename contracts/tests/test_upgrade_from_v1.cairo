@@ -1,6 +1,8 @@
-//! From the frozen version 1 to this class, with version 1's own bytecode. This source no longer
-//! builds version 1, so these run only through `scripts/test-upgrade-from-v1.sh`, which builds it
-//! from its commit, checks its class hash and adds it to the test artifacts as `KamuiAccountV1`.
+//! From the frozen versions 1 and 2 to this class, with their own bytecode. This source no longer
+//! builds them, so these run only through `scripts/test-upgrade-from-v1.sh`, which builds them from
+//! their commits and adds them to the test artifacts as `KamuiAccountV1` and
+//! `KamuiAccountFrozenV2`.
+//! `setup_from` checks their class hashes.
 use kamui::class_list::IAccountClassListDispatcherTrait;
 use kamui::guardians::{IGuardiansDispatcherTrait, RECOVERY_DELAY};
 use kamui::owners::IOwnersDispatcherTrait;
@@ -21,6 +23,7 @@ use snforge_std::{
     ContractClassTrait, DeclareResultTrait, declare, get_class_hash, load, start_cheat_block_number,
     start_cheat_chain_id_global,
 };
+use starknet::account::Call;
 use starknet::{ClassHash, ContractAddress, SyscallResultTrait};
 use super::test_guardians::{add_stark_guardian, g1, guardians, initiated, warp};
 use super::test_login_delay::{DAY, delays, set_error, try_login};
@@ -34,10 +37,18 @@ use super::test_upgrade::{
 
 /// An account of version 1, with the move to this class announced.
 fn setup_v1() -> (Env, ClassHash) {
+    setup_from("KamuiAccountV1", "next-account-classes.txt", 1)
+}
+
+fn setup_v2() -> (Env, ClassHash) {
+    setup_from("KamuiAccountFrozenV2", "account-classes-v2.txt", 2)
+}
+
+fn setup_from(name: ByteArray, hashes: ByteArray, version: u32) -> (Env, ClassHash) {
     start_cheat_chain_id_global(CHAIN_ID);
-    let env = setup_class("KamuiAccountV1");
+    let env = setup_class(name);
     declare_verifiers();
-    let frozen = read_txt(@FileTrait::new("next-account-classes.txt"));
+    let frozen = read_txt(@FileTrait::new(hashes));
     let sepolia: ContractAddress = 0x1703c326749ecdaa0cbcd96e9fab2a5d2e9af0b0217a7628e979602d4e15649
         .try_into()
         .unwrap();
@@ -47,7 +58,7 @@ fn setup_v1() -> (Env, ClassHash) {
         0
     };
     assert_eq!(get_class_hash(env.account).into(), *frozen.at(line));
-    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 1));
+    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, version));
     deploy_list();
     let v2 = class("KamuiAccount");
     list().announce(get_class_hash(env.account), v2);
@@ -60,14 +71,25 @@ fn upgrade(env: Env, v2: ClassHash) {
     warp(TIMELOCK_ADD);
     execute(env, op, v2);
     assert_eq!(get_class_hash(env.account), v2);
-    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 2));
-    assert_eq!(*load(env.account, selector!("Upgrade_version"), 1).at(0), 2);
+    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 3));
+    assert_eq!(*load(env.account, selector!("Upgrade_version"), 1).at(0), 3);
 }
 
 #[test]
 #[ignore]
 fn address_state_and_tokens_stay() {
     let (env, v2) = setup_v1();
+    address_state_and_tokens_stay_from(env, v2);
+}
+
+#[test]
+#[ignore]
+fn address_state_and_tokens_stay_from_version_2() {
+    let (env, v3) = setup_v2();
+    address_state_and_tokens_stay_from(env, v3);
+}
+
+fn address_state_and_tokens_stay_from(env: Env, v2: ClassHash) {
     let holder = array![env.account.into()];
     let deploy = |name: ByteArray| -> ContractAddress {
         let (address, _) = declare(name)
@@ -167,4 +189,57 @@ fn guardians_from_before_it_still_count() {
     upgrade(env, v2);
     let (kind, pubkey, weight) = guardians(env).get_guardian(id);
     assert_eq!((kind, pubkey, weight), (KIND_STARK, array![g1().public_key], 1));
+}
+
+/// The waiting period an owner of version 2 chose is in force after the upgrade.
+#[test]
+#[ignore]
+fn a_waiting_period_of_version_2_stays() {
+    let (env, v3) = setup_v2();
+    assert_eq!(set_error(env, DAY), 'OK');
+    warp(LOGIN_DELAY_NOTICE);
+    let chosen = delays(env).get_login_delay();
+    upgrade(env, v3);
+    assert_eq!(delays(env).get_login_delay(), chosen);
+    assert_eq!(try_login(env, attacker(), 100), 'OK');
+    assert!(!owners(env.account).is_owner(attacker().public_key));
+}
+
+/// The old class leaves a session's allowance open, and the upgrade does not close it. What the
+/// same session grants afterwards ends with its transaction.
+fn a_session_leaves_nothing_open_after(env: Env, v3: ClassHash) {
+    let valid_until = add_spending_session(env);
+    let (coin, _) = declare("Coin")
+        .unwrap_syscall()
+        .contract_class()
+        .deploy(@array![env.account.into()])
+        .unwrap_syscall();
+    let approve = |spender: felt252| -> Span<Call> {
+        let calldata = array![spender, 9, 0].span();
+        array![Call { to: coin, selector: selector!("approve"), calldata }].span()
+    };
+    let open = |spender: felt252| -> u256 {
+        IERC20Dispatcher { contract_address: coin }
+            .allowance(env.account, spender.try_into().unwrap())
+    };
+    assert!(session_sends(env, approve('before'), 0, valid_until).is_ok());
+    assert_eq!(open('before'), 9);
+    upgrade(env, v3);
+    assert_eq!(open('before'), 9);
+    assert!(session_sends(env, approve('after'), 1, valid_until).is_ok());
+    assert_eq!(open('after'), 0);
+}
+
+#[test]
+#[ignore]
+fn a_session_of_version_1_leaves_nothing_open_after_it() {
+    let (env, v3) = setup_v1();
+    a_session_leaves_nothing_open_after(env, v3);
+}
+
+#[test]
+#[ignore]
+fn a_session_of_version_2_leaves_nothing_open_after_it() {
+    let (env, v3) = setup_v2();
+    a_session_leaves_nothing_open_after(env, v3);
 }

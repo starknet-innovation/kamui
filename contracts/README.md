@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is version 2 of the account class. The hosted Sepolia keychain creates accounts with it since 28 December 2026; mainnet does not serve it. The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 3 of the account class, which is not declared on any network. The hosted Sepolia keychain creates accounts of version 2 since 28 December 2026, frozen at commit `ad6c089` (hashes in `account-classes-v2.txt`). The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -19,7 +19,7 @@ This source is version 2 of the account class. The hosted Sepolia keychain creat
 | `src/core.cairo` | `KamuiCoreComponent`: `__validate__`, `__execute__`, `is_valid_signature` and Kamui's own SNIP-9 `execute_from_outside_v2`, for owner and session signatures. |
 | `src/session/` | `SessionKeyComponent` and `SpendingPolicyComponent` (Part H), written from SNIP-41 (starknet-io/SNIPs PR 180 at `ae0970c`). The choices they make where the SNIP is open are listed at the top of `component.cairo` and `spending.cairo`. |
 | `src/jwt/`, `src/social/` | From keep-starknet-strange/social-account (MIT), with changes, and `src/jwt/rsa4096.cairo`, which is new. `THIRD_PARTY.md` lists what changed in each file. |
-| `account-classes-v2.txt`, `next-account-classes.txt` | Class hashes of versions 2 and 1 of the account, mainnet then Sepolia. Version 2 is what this source builds. Version 1 is frozen at commit `433aad6`: its hashes never change. |
+| `account-classes-v3.txt`, `account-classes-v2.txt`, `next-account-classes.txt` | Class hashes of versions 3, 2 and 1 of the account, mainnet then Sepolia. Version 3 is what this source builds. Versions 2 and 1 are frozen at commits `ad6c089` and `433aad6`: their hashes never change. |
 | `tests/mocks.cairo`, `tests/account_v2.cairo` | Test contracts, which `scarb build` does not compile. `DevAccount` is the same core, owners and sessions with a first owner key set at deployment, for devnets. `KamuiAccountV2` is a made-up later class for the upgrade tests. |
 
 ## One class per network
@@ -115,6 +115,8 @@ SNIP-41 Part H, as written. The owner can give a session a limit per token: a ma
 
 As the SNIP says, a token with no policy is unrestricted for the session. The contract does not force a policy to exist, so whoever approves a session (the keychain) must set one for every token the session may call.
 
+A limit counts what a session grants with `approve`, `increase_allowance` and `increaseAllowance`, not what is still open. Up to version 2, an allowance the spender did not use stayed open: unused ones added up over the windows and could be taken after the session had ended. From version 3 (`src/session/allowances.cairo`), what is left of an allowance a session's call granted is set to zero at the end of the transaction, with or without a policy, so a session approves and uses it in one transaction. What an owner had given the same spender on the same token goes with it. A session can no longer call `approve` on a contract without `allowance`, such as an ERC-721. An upgrade does not close allowances granted before it. An `approve` for one NFT on a contract that is both an ERC-20 and an ERC-721 can stay open too. The keychain therefore keeps refusing these three functions in a session outside a reviewed preset, whatever the class.
+
 ## Build and test
 
 The pinned tools (see `.tool-versions`) must come first on `PATH`:
@@ -127,7 +129,7 @@ snforge test
 
 The tests also run for the Sepolia class: `snforge test --no-default-features --features sepolia`.
 
-`scripts/test-upgrade-from-v1.sh [mainnet|sepolia]` builds the frozen version 1 from its commit and upgrades accounts of it to the class of this source: address, owners, guardians, sessions with what they spent, recoveries that wait, used nonces and tokens. A plain `snforge test` lists those tests as ignored.
+`scripts/test-upgrade-from-v1.sh [mainnet|sepolia]` builds the frozen versions 1 and 2 from their commits and upgrades accounts of them to the class of this source: address, owners, guardians, sessions with what they spent, recoveries that wait, used nonces and tokens. A plain `snforge test` lists those tests as ignored.
 
 The tests cover sessions and outside execution, upgrades and the version list, 4096-bit keys, login tokens made stale by an owner change, owners, recovery and registry revocations, spending policies, the registry and its administrator, the signer kinds and verifier classes (`tests/test_signers.cairo`, with fixtures a JavaScript signer produced in `scripts/gen-*-fixture.mjs`), guardians, and upstream's own tests (`tests/upstream_*.cairo` run against `KamuiAccount`, and the unit tests in `src/jwt`). CI runs `scarb fmt --check`, `scarb build`, `snforge test` and the upgrade from version 1.
 
@@ -167,8 +169,8 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 ## Not done
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
-- Room to grow: the compiled account is 78,886 felts of the 81,920 a Starknet class may have (75,273 in version 1).
-- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+- Room to grow: the compiled account is 79,430 felts of the 81,920 a Starknet class may have (78,886 in version 2, 75,273 in version 1).
+- On a live network, version 3 at all. Of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## Version 2 on Sepolia (December 2026)
 
