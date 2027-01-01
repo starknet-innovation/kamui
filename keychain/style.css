@@ -17,6 +17,8 @@
 
 * { box-sizing: border-box; }
 html { background: var(--k-bg); }
+/* What the keyboard moves to stops above the sticky status line. */
+html { scroll-padding-bottom: 48px; }
 body {
   /* 1.5 leaves room above a letter with two stacked diacritics (Vietnamese ế, ộ) and below Thai vowels. */
   font: 15px/1.5 var(--k-font-body-all);
@@ -46,30 +48,39 @@ body::before {
   pointer-events: none;
   animation: k-drift 40s linear infinite;
 }
+/* A grid of dots over it, in the hairline colour, fading towards the edges. */
+body::after {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(var(--k-line) 1px, transparent 1px) 0 0 / 28px 28px;
+  mask: radial-gradient(ellipse 70% 70% at 50% 50%, #000 40%, transparent);
+  pointer-events: none;
+}
 @keyframes k-drift { to { rotate: 360deg; } }
 @media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
 
 main { max-width: 620px; margin: 48px auto; padding: 0 20px; }
 
+/* The name, in a pill with the official Starknet symbol (index.html). The gap is wider than the
+   symbol's clear space, a quarter of its height. */
 h1 {
-  font: var(--k-weight-display) 22px/1 var(--k-font-display-all);
-  letter-spacing: var(--k-tracking-display);
+  font: var(--k-weight-display) 15px/1 var(--k-font-display-all);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  width: fit-content;
   margin: 0 0 28px;
+  padding: 6px;
+  padding-inline-end: 15px;
+  border: 1px solid var(--k-line);
+  border-radius: 99px;
+  background: var(--k-surface);
 }
-/* The mark: two arcs of the gradient. */
-h1::before {
-  content: '';
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: conic-gradient(from 180deg, var(--k-accent), var(--k-accent-2), transparent 70%);
-  mask: radial-gradient(circle, transparent 42%, #000 46%, #000 70%, transparent 74%);
-}
+.sn-symbol { flex: none; }
 h2 {
-  font: var(--k-weight-display) 24px/1.3 var(--k-font-display-all);
+  font: var(--k-weight-display) 25px/1.25 var(--k-font-display-all);
   letter-spacing: var(--k-tracking-display);
   margin: 28px 0 10px;
 }
@@ -81,6 +92,7 @@ button {
   /* A line tall enough for stacked diacritics; the padding keeps the button its former height. */
   font: 600 15px/1.3 var(--k-font-body-all);
   color: var(--k-ink);
+  min-height: 46px;
   padding: 10.75px 18px;
   margin: 8px 0 0;
   margin-inline-end: 8px;
@@ -134,12 +146,13 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 .warn, .error, .recovery, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
 .warn { background: var(--k-warn-bg); border-color: var(--k-warn-line); }
 .error, .recovery { background: var(--k-danger-bg); border-color: var(--k-danger-line); }
+.error > :first-child { margin-top: 0; }
+.error > :last-child { margin-bottom: 0; }
+.error ul { margin: 6px 0; }
 .error details, .recovery details { margin-top: 6px; font-size: 13px; }
 .error summary, .recovery summary { cursor: pointer; color: var(--k-mute); }
 .reviewed, .done { background: var(--k-ok-bg); border-color: var(--k-ok-line); }
-.reviewed::before { content: '✓  '; color: var(--k-ok); font-weight: 700; }
 /* A pending recovery (src/recovery-notice.ts): above everything else on the page. */
-.recovery-notice:empty + h2 { margin-top: 0; }
 .recovery-notice > :first-child { margin-top: 0; }
 .recovery-notice > :last-child { margin-bottom: 28px; }
 .recovery-title { margin-top: 0; font-weight: 600; font-size: 17px; line-height: 1.4; }
@@ -147,9 +160,7 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 /* Beside a button, so it is drawn like one. */
 .recovery a.back { font: 600 15px/1 var(--k-font-body); padding: 13px 18px; }
 .recovery-notice div.warn > p:first-child { margin-top: 0; }
-.contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
-.contract-name { margin: 0 0 4px; font-weight: 600; }
-#status:empty { background: transparent; }
+#status:empty { background: transparent; pointer-events: none; }
 #status {
   color: var(--k-mute);
   min-height: 1.5em;
@@ -162,7 +173,7 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 }
 ul { padding-inline-start: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
-input[type='text'] { font: 14px/1.4 var(--k-font-mono); box-sizing: border-box; width: 100%; padding: 10px 12px; color: var(--k-ink); background: var(--k-surface); border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); }
+input:not([type='file']) { min-height: 46px; font: 14px/1.4 var(--k-font-mono); box-sizing: border-box; width: 100%; padding: 10px 12px; color: var(--k-ink); background: var(--k-surface); border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); }
 input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 
 /* A session: a card whose border carries a slow travelling light. */
@@ -200,12 +211,8 @@ input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 .confirm { background: var(--k-surface-2); border-color: var(--k-line-strong); box-shadow: var(--k-shadow); animation: k-rise var(--k-dur) var(--k-ease); }
 .confirm p { margin: 0 0 6px; }
 
-/*
- * The Starknet mark under the page: the official symbol from the media kit (its clear space is a
- * quarter of its height on every side; the gap here is larger).
- */
-.on-starknet { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 auto 32px; padding: 6px; color: var(--k-mute); font-size: 13px; }
-.on-starknet .sn-symbol { flex: none; }
+/* The line under the page. */
+.on-starknet { text-align: center; margin: 0 auto 32px; padding: 6px; color: var(--k-mute); font-size: 13px; }
 
 /* The account page's "Protect this account" list. */
 .checklist { list-style: none; padding: 0; margin: 8px 0 4px; }
@@ -218,26 +225,192 @@ input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* A link drawn as a secondary button: "Back to the account", "Open the app". */
-a.back { display: inline-block; padding: 9px 16px; margin: 8px 0 0; margin-inline-end: 8px; border-radius: var(--k-radius-m); border: 1px solid var(--k-line-strong); background: var(--k-surface); color: inherit; text-decoration: none; transition: border-color var(--k-dur-fast) var(--k-ease); }
+a.back { display: inline-block; min-height: 46px; box-sizing: border-box; font: 600 15px/1.3 var(--k-font-body-all); padding: 12.25px 18px; margin: 8px 0 0; margin-inline-end: 8px; border-radius: var(--k-radius-m); border: 1px solid var(--k-line-strong); background: var(--k-surface); color: inherit; text-decoration: none; transition: border-color var(--k-dur-fast) var(--k-ease); }
 a.back:hover { border-color: var(--k-accent); }
 .done p { margin: 0 0 4px; }
-ol.steps { padding-inline-start: 24px; margin: 8px 0; }
-ol.steps li { margin: 4px 0; color: var(--k-mute); }
+/* The steps of a sign-in: a tick on those that are over, a turning ring on the one that runs. */
+ol.steps { list-style: none; margin: 14px 0; padding: 4px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+ol.steps li { position: relative; padding-block: 13px; padding-inline-start: 34px; color: var(--k-mute); }
+ol.steps li + li { border-top: 1px solid var(--k-line); }
+ol.steps li::before { content: ''; position: absolute; inset-inline-start: 0; top: 14px; width: 20px; height: 20px; border: 1.5px solid var(--k-line-strong); border-radius: 50%; }
+ol.steps li.over { color: var(--k-ok); }
+ol.steps li.over::before { border-color: var(--k-ok); }
+/* A glyph, drawn the same way in either direction: only its place follows the text. */
+ol.steps li.over::after { content: ''; position: absolute; inset-inline-start: 7.5px; top: 18.5px; width: 5px; height: 9px; border: solid var(--k-ok); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 ol.steps li[aria-current="step"] { color: var(--k-ink); font-weight: 600; }
+ol.steps li[aria-current="step"]::before { border-color: var(--k-accent); border-top-color: transparent; animation: k-turn 1s linear infinite; }
+@keyframes k-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { ol.steps li[aria-current="step"]::before { animation: none; } }
 
-/* Sign-in page: one primary action, the rest folded under "More ways to sign in". */
+/* Something that opens: a line with a chevron, and what it holds. */
+summary { cursor: pointer; }
+.fold > summary, .reviewed > summary { display: flex; align-items: center; gap: 12px; min-height: 46px; list-style: none; font-weight: 600; }
+.fold > summary::-webkit-details-marker, .reviewed > summary::-webkit-details-marker { display: none; }
+.fold > summary::after, .reviewed > summary::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: auto 4px;
+  border: solid var(--k-mute);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--k-dur-fast) var(--k-ease);
+}
+.fold[open] > summary::after, .reviewed[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+summary:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px; border-radius: var(--k-radius-s); }
+.fold { margin: 14px 0; padding: 0 14px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.fold > .inside { padding-bottom: 12px; }
+.fold > .inside > :first-child { margin-top: 0; }
+.fold > .inside > :last-child { margin-bottom: 0; }
+.reviewed { padding-block: 0; }
+.reviewed > summary::before { content: '✓'; color: var(--k-ok); font-weight: 700; }
+.reviewed > .inside { padding-bottom: 12px; }
+.reviewed > .inside p { margin: 0; }
+
+/* What a reviewed session may call, one line per call. */
+.scope { margin: 14px 0; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+:is(.scope, .sections) > .fold { margin: 0; border: 0; border-radius: 0; background: none; }
+:is(.scope, .sections) > .fold + .fold { border-top: 1px solid var(--k-line); }
+:is(.scope, .sections) > .fold > summary { min-height: 60px; padding-block: 8px; }
+.scope .what { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.scope .words > * { display: block; }
+.scope .words > code { width: fit-content; }
+.scope .note { font-weight: 400; font-size: 13.5px; line-height: 1.4; }
+.icon { flex: none; box-sizing: border-box; width: 36px; height: 36px; padding: 8px; border-radius: 11px; background: var(--k-surface-2); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+[dir='rtl'] .icon.call { transform: scaleX(-1); }
+
+/*
+ * A page with a decision (src/ui.ts actions): the buttons stay at the foot of the window while the
+ * page scrolls under them. In a window too low to spare the room they stay at the end of the page.
+ */
+.with-actions main { display: flex; flex-direction: column; max-width: 500px; min-height: 100vh; min-height: 100dvh; margin-block: 0; padding-top: 20px; }
+.with-actions #view { flex: 1; display: flex; flex-direction: column; }
+.with-actions .on-starknet { width: 100%; margin: auto 0 12px; }
+.actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 10px;
+  margin-inline: -20px;
+  padding: 14px 20px max(16px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--k-line);
+  background: var(--k-bg);
+}
+.actions > * { grid-column: 1 / -1; margin: 0; }
+.actions > button { grid-column: auto; }
+.actions > button:only-of-type { grid-column: 1 / -1; }
+.actions > .error { max-height: 40vh; overflow-y: auto; }
+.actions > #status { position: static; min-height: 0; padding: 0; text-align: center; }
+.actions > #status:empty { position: absolute; }
+.actions > a.back { margin: 0; text-align: center; background: var(--k-gradient); color: var(--k-on-accent); border-color: transparent; box-shadow: var(--k-glow); }
+html:has(> .with-actions) { scroll-padding-bottom: 170px; }
+/* More to read before the decision (src/ui.ts holdUntilSeen): the page fades under the bar, with an arrow down. */
+.actions:has(> [data-unread])::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 100%;
+  height: 44px;
+  background: linear-gradient(transparent, var(--k-bg));
+  pointer-events: none;
+}
+.actions:has(> [data-unread])::after {
+  content: '';
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  border: solid var(--k-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+@media (max-height: 440px) {
+  .actions { position: static; }
+  .actions::before, .actions::after { display: none; }
+  html:has(> .with-actions) { scroll-padding-bottom: 0; }
+}
+
+/* A request page: who asks, large; then each part under a small heading. */
+.kind { font: 500 11px/1.6 var(--k-font-mono-all); letter-spacing: 0.22em; text-transform: uppercase; color: var(--k-accent); text-align: center; margin: 0 0 6px; }
+[dir='rtl'] .kind { letter-spacing: 0; font-size: 13px; }
+.kind + .origin { margin: 0; text-align: center; font-size: 25px; line-height: 1.2; }
+.kind + .origin bdi { background: linear-gradient(90deg, var(--k-accent), var(--k-accent-2)); background-clip: text; -webkit-background-clip: text; -webkit-box-decoration-break: clone; box-decoration-break: clone; color: transparent; }
+@media (forced-colors: active) { .kind + .origin bdi { background: none; color: CanvasText; } }
+.checks { text-align: center; text-wrap: balance; margin: 8px 0 14px; }
+.with-actions h2:not(.kind, .title) { font: 600 13px/1.5 var(--k-font-body-all); letter-spacing: 0; color: var(--k-mute); margin: 18px 0 0; }
+.with-actions #view > table, .with-actions #view > .warn, .with-actions #view > .error, .with-actions #view > .reviewed, .with-actions #view > .scope, .with-actions #view > .fold { margin: 8px 0; }
+.with-actions #view > table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); padding: 4px 14px; }
+:is(.with-actions, .wide) th { letter-spacing: 0; text-transform: none; font-weight: 400; }
+:is(.with-actions, .wide) td:last-child:not(:only-child) { padding-inline-end: 0; }
+/* Two columns, a name and its value: the value at the far end, unless it is a whole address. */
+:is(.with-actions, .wide) table:not(:has(th)) td:first-child { color: var(--k-mute); }
+:is(.with-actions, .session) table:not(:has(th)) td:last-child:not(:has(> .long)) { text-align: end; }
+/* An amount wraps between its words, not inside them. */
+:is(.with-actions, .wide) th ~ th, :is(.with-actions, .wide) table:has(th) bdi { overflow-wrap: break-word; }
+
+/* A page about one thing: its heading in the middle, over a mark when the page only says something. */
+.one-thing main { max-width: 500px; }
+.title { font-size: 30px; line-height: 1.15; letter-spacing: var(--k-tracking-display); text-align: center; text-wrap: balance; margin: 8px auto 12px; width: fit-content; background: linear-gradient(90deg, var(--k-accent), var(--k-accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: 0.1em; }
+@media (forced-colors: active) { .title { background: none; color: CanvasText; } }
+.title + .note, .lead { text-align: center; text-wrap: balance; }
+.ring { width: 64px; height: 64px; margin: auto auto 22px; padding-top: 13px; text-align: center; border: 1px solid var(--k-line-strong); border-radius: 50%; background: var(--k-surface); box-shadow: 0 0 0 10px var(--k-surface-2); }
+.ring .icon { background: none; padding: 4px; }
+.one-thing #view > button, .one-thing #view > div > button.primary { width: 100%; margin-inline: 0; }
+.error.calm { background: var(--k-surface); border-color: var(--k-line-strong); }
+.actions.stacked > button { grid-column: 1 / -1; }
+.actions > .fold { padding: 0; border: 0; background: none; }
+.actions > .fold > summary { min-height: 44px; }
+
+/*
+ * The account page: what needs the user first, then its sections, one box of lines that open.
+ * Side by side where both fit; one over the other on a phone.
+ */
+.wide main { max-width: 560px; }
+.columns { display: grid; gap: 20px; }
+.columns > * { min-width: 0; }
+.first > .title { margin: 4px 0 6px; font-size: 32px; }
+.first > table :is(tbody, tr, td) { display: block; padding-block: 0; }
+.first > table code { font-size: 12px; padding: 0; border: 0; background: none; color: var(--k-mute); }
+.first > table button { display: block; margin-top: 10px; }
+.card { margin: 16px 0 0; padding: 18px 18px 14px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.card h2 { font-size: 20px; margin: 22px 0 6px; }
+.card > h2:first-child { margin-top: 0; }
+.card > button.primary { width: 100%; margin-inline: 0; }
+.checklist li:last-child { border-bottom: 0; }
+.checklist a { display: block; width: fit-content; min-height: 44px; box-sizing: border-box; margin-top: 8px; padding: 11px 16px; border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); color: var(--k-ink); font: 600 14px/1.4 var(--k-font-body-all); text-decoration: none; }
+.checklist a:hover { border-color: var(--k-accent); }
+.sections { align-self: start; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.sections summary h2 { flex: 1; min-width: 0; margin: 0; font: 600 15.5px/1.35 var(--k-font-body-all); letter-spacing: 0; }
+.sections td { vertical-align: middle; }
+.sections td button { margin-block: 0; }
+.sections .session { background: var(--k-bg); }
+.sections .session h2 { font: 600 13px/1.5 var(--k-font-body-all); letter-spacing: 0; color: var(--k-mute); margin: 14px 0 0; }
+@media (min-width: 900px) {
+  .wide main { max-width: 1040px; }
+  .columns { grid-template-columns: 1fr 1fr; gap: 32px; }
+}
+
+/* Sign-in page: one primary action, the rest folded under it. */
 h3 { font-size: 15px; margin: 20px 0 4px; }
-.signin-primary { margin: 12px 0 0; }
-.signin-primary button { display: block; width: 100%; max-width: 360px; margin: 10px 0 0; min-height: 44px; }
-.signin-primary .note { margin: 12px 0 0; }
-.signin-passkey { margin-top: 8px; }
-.signin-passkey button { min-height: 44px; }
-details.more { margin: 24px 0 0; border-top: 1px solid var(--k-line); padding-top: 4px; }
-details.more > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 10px 0; }
-details.more > summary:hover { text-decoration: underline; }
-details.more h3 { margin-top: 12px; }
+summary h3 { margin: 0; }
+.signin-primary { margin: 4px 0 6px; }
+.signin-primary button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 50px; margin: 10px 0 0; }
+.signin-primary .note { margin: 14px 0 0; font-size: 13.5px; text-align: center; text-wrap: balance; }
+.mark { width: 19px; height: 19px; flex: none; fill: currentColor; }
+/* The other services' buttons are plain, so Google and Apple do not compete with a gradient. */
+.signin-primary button.primary:not(.via-google, .via-apple, :disabled) { background: var(--k-surface); color: var(--k-ink); border-color: var(--k-line-strong); box-shadow: none; }
+/* Google's mark keeps its colours, on white in either theme, as its sign-in rules ask. */
+button.primary.via-google:not(:disabled) { background: #fff; color: #1f1f1f; border-color: var(--k-line-strong); box-shadow: none; }
+
 @media (max-width: 480px) {
   main { margin: 20px auto; padding: 0 16px; }
-  button, a.back { min-height: 44px; }
-  .signin-primary button { max-width: none; }
+  .actions { margin-inline: -16px; padding-inline: 16px; }
+  .with-actions #view > table, .fold { padding-inline: 12px; }
+  :is(.with-actions, .wide) table:has(th) :is(td, th) { padding-inline-end: 8px; }
+  :is(.with-actions, .wide) table:has(th) code.short { font-size: 11px; padding-inline: 4px; }
+  h1 { margin-bottom: 22px; }
 }

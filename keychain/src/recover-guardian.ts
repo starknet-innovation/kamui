@@ -24,7 +24,7 @@ import {
 import { hash, num, type TypedData } from 'starknet';
 import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
-import { ask, button, clearErrors, code, el, errorNode, guardLeaving, noteDone, ownerKindWords, sameFelt, short, show, status } from './ui';
+import { actions, ask, button, clearErrors, code, el, errorNode, guardLeaving, noteDone, ownerKindWords, ring, sameFelt, short, show, stacked, status, title } from './ui';
 import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, observePendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
 import { count, formatNumber, relative } from './time';
@@ -109,7 +109,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
   label.htmlFor = input.id;
   const result = el('div');
   show(
-    el('h2', t.recoverWithGuardian),
+    title(t.recoverWithGuardian),
     el('p', t.recoverIntro, 'note'),
     label,
     input,
@@ -150,7 +150,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
       return false;
     }, true),
     result,
-    button(t.back, () => resume()),
+    actions(button(t.back, () => resume())),
   );
 }
 
@@ -262,7 +262,8 @@ async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiRe
 /** Where a recovery this device started stands, and the button that completes it. */
 async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume): Promise<void> {
   const reader = new KamuiReader(provider, record.account);
-  const nodes: Node[] = [el('h2', t.recoveryInProgress), el('p', t.recoveryAccountAndKey(ltr(short(record.account)), ltr(short(record.device.publicKey))), 'note')];
+  const nodes: Node[] = [ring('clock'), title(t.recoveryInProgress), el('p', t.recoveryAccountAndKey(ltr(short(record.account)), ltr(short(record.device.publicKey))), 'note')];
+  const controls: Node[] = [];
   const check = button(t.checkAgain, async () => {
     const current = await loadPendingGuardianRecovery();
     return current ? showRecoveryStatus(current, resume) : resume();
@@ -282,7 +283,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
         : readyAt > now
           ? t.approvedOnceReadable(inWords(readyAt))
           : t.waitPassedUnreadable, 'note'),
-      check,
+      actions(check),
     );
     check.className = 'primary';
     show(...nodes);
@@ -298,13 +299,12 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   };
   switch (state.phase) {
     case 'completed':
-      nodes.push(el('p', t.recoveryIsComplete), button(t.openAccount, () => finish(), true));
+      nodes.push(el('p', t.recoveryIsComplete));
+      controls.push(button(t.openAccount, () => finish(), true));
       break;
     case 'ended':
-      nodes.push(
-        el('p', t.recoveryNotInFlight, 'warn'),
-        button(t.startOver, async () => { await clearPendingGuardianRecovery(); await showGuardianRecovery(resume); }),
-      );
+      nodes.push(el('p', t.recoveryNotInFlight, 'warn'));
+      controls.push(button(t.startOver, async () => { await clearPendingGuardianRecovery(); await showGuardianRecovery(resume); }));
       break;
     case 'uncertain':
       // The initiation may still be on its way to the chain. If it lands, the key made here is
@@ -313,13 +313,13 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
         el('p', record.phase === 'legacy'
           ? t.legacyRecordUncertain
           : t.recoveryNotShownYet(state.expiresAt ? relative(state.expiresAt) : undefined), 'warn'),
-        check,
       );
+      controls.push(check);
       check.className = 'primary';
       break;
     case 'expired':
-      nodes.push(
-        el('p', t.recoveryTimeRanOut, 'warn'),
+      nodes.push(el('p', t.recoveryTimeRanOut, 'warn'));
+      controls.push(
         button(t.clearAndStartOver, async () => {
           await clearExpired(record.account);
           await clearPendingGuardianRecovery();
@@ -328,14 +328,12 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       );
       break;
     case 'waiting':
-      nodes.push(
-        el('p', t.guardiansApprovedWaiting(inWords(state.readyAt)), 'note'),
-        check,
-      );
+      nodes.push(el('p', t.guardiansApprovedWaiting(inWords(state.readyAt)), 'note'));
+      controls.push(check);
       break;
     case 'finalizable':
-      nodes.push(
-        el('p', t.waitPassed),
+      nodes.push(el('p', t.waitPassed));
+      controls.push(
         button(t.completeRecovery, async () => {
           status(t.completingRecovery);
           const tx = await relay({ account: record.account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: [record.device.publicKey] });
@@ -354,7 +352,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   // usually the account's only owner. The page then offers only "Open the account", which keeps it
   // as this device's login.
   if (state.phase !== 'completed') {
-    nodes.push(button(t.giveUpRecovery, async () => {
+    controls.push(button(t.giveUpRecovery, async () => {
       if (!(await ask(t.giveUpQuestion, t.yesGiveUp))) return false;
       // The recovery may have completed since this page was drawn (from another tab): read again.
       if (await reader.isOwner(record.device.publicKey)) {
@@ -365,5 +363,5 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       await resume();
     }));
   }
-  show(...nodes);
+  show(...nodes, stacked(...controls));
 }

@@ -22,7 +22,7 @@ Status and gaps:
 
 | Need | Today |
 |---|---|
-| Sign-in on a phone the user has not used before | **New account: only an Android phone whose Chrome reports 8 GB** is offered the proof (one 12 GB phone created an account on mainnet in about three minutes); iPhones, iPads and smaller phones are blocked. **Existing account**: a passkey added on a computer and synced to the phone signs in without a proof (tested on an iPad Air and an iPhone 12 against mainnet) |
+| Sign-in on a phone the user has not used before | **New account: only an Android phone whose Chrome reports 8 GB** is offered the proof (one 12 GB phone created an account on mainnet in about three minutes); iPads that report 8 cores are offered it on Sepolia only, for testing; iPhones, other iPads and smaller phones are blocked. **Existing account**: a passkey added on a computer and synced to the phone signs in without a proof (tested on an iPad Air and an iPhone 12 against mainnet) |
 | Custom URL schemes (`mygame://kamui`) as `redirectUri` | **Refused**. Only `https:` (or `http:` on a loopback host) |
 | Opening the keychain URL directly from the app | **Refused**: no referrer. Needs a bounce page on your domain |
 | Native session signing (Swift, Kotlin, Rust, C#) | **No SDK**. You implement Stark ECDSA, the SNIP-12 outside-execution hash and Kamui's session signature yourself (see [Protocol](/reference/protocol#signing-session-calls)) |

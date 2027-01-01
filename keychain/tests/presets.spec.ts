@@ -4,7 +4,7 @@
 // the fakes do not run.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, finishConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { KEYCHAIN, installApp, installFakes, signingIn, newWorld, type World } from './fakes';
+import { KEYCHAIN, installApp, installFakes, signingIn, newWorld, unfold, type World } from './fakes';
 
 const APP = 'http://localhost:5196';
 const OTHER_SITE = 'http://localhost:5195';
@@ -62,11 +62,15 @@ test.describe('reviewed presets', () => {
     await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.locator('.reviewed')).toContainText('checked what "Example Game" may call');
-    await expect(page.getByText('Game board')).toBeVisible();
-    await expect(page.getByText('Where moves are recorded.')).toBeVisible();
-    await expect(page.getByText('0x2f8ce9fc…f43dfc')).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Move move', exact: true })).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Moves your piece one square.', exact: true })).toBeVisible();
+    // The name and what it does are in sight; the contract, its address and the entry point open.
+    const move = page.locator('.scope > .fold');
+    await expect(move.getByText('Move', { exact: true })).toBeVisible();
+    await expect(move.getByText('Moves your piece one square.')).toBeVisible();
+    await expect(move.getByText('0x2f8ce9fc…f43dfc')).toBeHidden();
+    await unfold(page, 'Moves your piece');
+    await expect(move.getByText('Where moves are recorded.')).toBeVisible();
+    await expect(move.getByRole('row', { name: 'Game board 0x2f8ce9fc…f43dfc' })).toBeVisible();
+    await expect(move.getByRole('row', { name: 'Function move' })).toBeVisible();
     await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
 
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -79,8 +83,11 @@ test.describe('reviewed presets', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     const session = page.locator('.session');
+    await unfold(page, 'Sessions');
     await expect(session.getByText('Reviewed by Kamui: Example Game.')).toBeVisible();
-    await expect(session.getByRole('cell', { name: 'Move move', exact: true })).toBeVisible();
+    await expect(session.getByText('Moves your piece one square.')).toBeVisible();
+    await unfold(session, 'Moves your piece');
+    await expect(session.getByRole('row', { name: 'Function move' })).toBeVisible();
   });
 
   test('a preset with a spending limit shows the limit as its own section', async ({ page, context }) => {
@@ -89,7 +96,9 @@ test.describe('reviewed presets', () => {
     const store = await requestFrom(page, OTHER_SITE, { preset: 'paid-game' });
 
     await expect(page.locator('.reviewed')).toContainText('"Paid Game"');
-    await expect(page.getByRole('cell', { name: 'Pay an entry fee transfer', exact: true })).toBeVisible();
+    await expect(page.getByText('Pay an entry fee', { exact: true })).toBeVisible();
+    await unfold(page, 'Pay an entry fee');
+    await expect(page.getByRole('row', { name: 'Function transfer' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Spending limits' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
     await expect(page.getByText('1.5 STRK every hour')).toBeVisible();

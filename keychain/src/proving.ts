@@ -57,11 +57,19 @@ type Device = {
   userAgentData?: { mobile?: unknown; platform?: unknown };
   deviceMemory?: unknown;
   maxTouchPoints?: unknown;
+  hardwareConcurrency?: unknown;
   userAgent?: unknown;
 };
 const device = () => globalThis.navigator as Device | undefined;
 /** The memory a phone must report for the threaded module. A phone sold with 8 GB reports 8. */
 const PHONE_MEMORY_GB = 8;
+/**
+ * The cores an iPad must report. No browser there reports the memory. WebKit reports 4 below eight
+ * cores and 8 from there on, which leaves out every iPhone so far and the iPads with less.
+ */
+const IPAD_CORES = 8;
+/** Where an iPad is offered the login proof. Mainnet waits for results of whole sign-ins (issue #16). */
+const IPAD_CHAINS = ['SN_SEPOLIA'];
 
 /**
  * The module of `prover` this page proves with. Threads need a release that has them and a page
@@ -89,6 +97,13 @@ export function onPhone(): boolean {
   if (hints) return hints.mobile === true || hints.platform === 'Android';
   return Number(maxTouchPoints) > 0 && /Android|iPhone|iPad|iPod|Macintosh/.test(String(userAgent));
 }
+/** An iPad, in any of its browsers: all are WebKit, without client hints, and most say it is a Mac. */
+function onIpad(): boolean {
+  return onPhone() && !device()?.userAgentData && /iPad|Macintosh/.test(String(device()?.userAgent));
+}
+/** An iPad that may make the proof. Those of 2018 and 2020 with 8 cores can have 4 or 6 GB, so the page warns first. */
+const ipadProves = (chain?: string) =>
+  onIpad() && Number(device()?.hardwareConcurrency) >= IPAD_CORES && IPAD_CHAINS.includes(chain ?? '');
 /**
  * How many threads the threaded module gets: up to eight, one per core. By itself it takes four at
  * most. Measured on a computer and a phone in CLIENT_PROVING.md.
@@ -98,18 +113,18 @@ export function provingThreads(prover: ProverName): { threads?: number } {
   return { threads: Math.min(8, Math.max(2, globalThis.navigator?.hardwareConcurrency || 2)) };
 }
 /**
- * Whether this browser can make the login proof with `prover`.
+ * Whether this browser can make the login proof with `prover`, for an account on `chain`.
  *
  * The standard module needs a Worker, WebAssembly memory64, and not a phone. It is measured on
  * desktop Chromium with about 8 GB of memory (CLIENT_PROVING.md). Chrome on Android has memory64,
  * and Safari has it since 27.3, on iPhones too, so phones are ruled out by themselves (`onPhone`).
  *
  * The threaded module needs no memory64 and is offered on a phone too, if it reports the memory.
- * Only Chromium reports it.
+ * Only Chromium reports it, so an iPad goes by its cores (`ipadProves`).
  */
-export function provingSupported(prover: ProverName): boolean {
+export function provingSupported(prover: ProverName, chain?: string): boolean {
   if (!provingRuntimeAvailable(prover)) return false;
-  if (expectedBuild(prover) === 'threads') return !onPhone() || Number(device()?.deviceMemory) >= PHONE_MEMORY_GB;
+  if (expectedBuild(prover) === 'threads') return !onPhone() || Number(device()?.deviceMemory) >= PHONE_MEMORY_GB || ipadProves(chain);
   return device()?.userAgentData ? device()!.userAgentData!.mobile !== true : !onPhone();
 }
 /** What the prover needs to start at all, phone or not: a Worker, and WebAssembly threads or memory64. */
@@ -123,7 +138,7 @@ const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_R
 const UNSUPPORTED = 'Recovery proving requires a recent browser on a computer, with WebAssembly threads or memory64 and enough memory (at least 8 GB device RAM recommended).';
 export function assertBrowserProvingSupported(endpoint: string, chain: string, anyDevice = false, prover: ProverName = DEFAULT_PROVER) {
   if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
-  if (!(anyDevice ? provingRuntimeAvailable(prover) : provingSupported(prover))) throw new Error(UNSUPPORTED);
+  if (!(anyDevice ? provingRuntimeAvailable(prover) : provingSupported(prover, chain))) throw new Error(UNSUPPORTED);
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
 const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -302,9 +317,13 @@ export function startProving(prover: ProverName): EarlyWorkers {
   const { threads } = provingThreads(prover);
   return startEarlyWorkers({ assets: PROVERS[prover].assets, ...(build === 'threads' && threads ? { threads: { expectedWasm, threads } } : {}) });
 }
-/** Whether this page can run the module it would load: threads, or memory64. */
+/**
+ * Whether this page can run the module it would load: threads, or memory64. An iPad is offered the
+ * proof for the threaded module only, the one that was measured there.
+ */
 export const canRunProver = (prover: ProverName) =>
-  provingRuntimeAvailable(prover) && (proverBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64));
+  provingRuntimeAvailable(prover) &&
+  (proverBuild(prover) === 'threads' || (WebAssembly.validate(MEMORY64) && !(hasThreads(prover) && onIpad())));
 /**
  * Refuses on the page that proves when it cannot run the module. The sign-in was offered for the
  * threads this page should have (`expectedBuild`), and it may not have got them.

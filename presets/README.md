@@ -14,7 +14,7 @@ It does not change whether approval happens.
 
 | Where | Effect |
 |---|---|
-| Keychain, approval screen | A connect request that names the preset, from an origin it lists, on a network it covers, is shown with the preset's names and descriptions and a "reviewed" mark. The preset's scope and spending limits replace the request's. Addresses and entry points stay visible. Token calls no spending limit covers are allowed, with a warning. |
+| Keychain, approval screen | A connect request that names the preset, from an origin it lists, on a network it covers, is shown with the preset's names and descriptions and a "reviewed" mark. The preset's scope and spending limits replace the request's. Each call's contract, address and entry point open from its line. Token calls no spending limit covers are allowed, with a warning. |
 | Keychain, account page | Sessions approved for an origin the preset lists are shown with the same names. |
 | Backend, `POST /sponsor` | When the app's entry in the funding policy (or budgets file) names the preset, the relayer pays only for calls to functions marked `"sponsored": true` on the current network. Anything else is refused with `CALL_NOT_SPONSORED`, whoever holds the app credential. |
 

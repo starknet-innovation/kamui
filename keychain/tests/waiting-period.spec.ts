@@ -1,7 +1,7 @@
 // Version 2 of the account class: the waiting period for sign-ins on a new device, and keeping the
 // sessions when an owner is added. In a real browser against the fakes in tests/fakes.ts.
 import { expect, test, type Page } from '@playwright/test';
-import { installApp, installFakes, newWorld, runVersion2, selectorOf, signingIn, type World } from './fakes';
+import { installApp, installFakes, newWorld, runVersion2, selectorOf, signingIn, unfold, type World } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
 
 const DAY = 86_400;
@@ -67,12 +67,14 @@ test.describe('the waiting period on the account page', () => {
     await signIn(page);
     await accountPage(page);
     await expect(heading(page, 'Waiting period for new devices')).toHaveCount(0);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Add a passkey and keep this device's key" }).click();
     await expect(page.getByRole('alertdialog').getByRole('button')).toHaveText(['Yes, add a passkey', 'Cancel']);
   });
 
   test('it is off until an owner asks for one, and the request can be dropped', async ({ page }) => {
     const world = await signedIn(page);
+    await unfold(page, 'Waiting period for new devices');
     await expect(page.getByText('There is no waiting period: a new device joins at once.')).toBeVisible();
     await page.getByRole('button', { name: 'Wait 3 days' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('The change itself takes effect after 2 days.');
@@ -90,6 +92,7 @@ test.describe('the waiting period on the account page', () => {
 
   test('turning a period of 7 days off waits 7 days', async ({ page }) => {
     await signedIn(page, 7 * DAY);
+    await unfold(page, 'Waiting period for new devices');
     await expect(page.getByText('A new device waits 7 days.')).toBeVisible();
     await page.getByRole('button', { name: 'No waiting period' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('takes effect after 7 days');
@@ -209,6 +212,7 @@ test.describe('sessions when a passkey is added', () => {
       await installSoftwareAuthenticator(page.context());
       const world = await signedIn(page);
       addSession(world);
+      await unfold(page, 'Protect this account with a passkey');
       await page.getByRole('button', { name: "Add a passkey and keep this device's key" }).click();
       const dialog = page.getByRole('alertdialog');
       await expect(dialog.getByRole('button')).toHaveText([
@@ -229,6 +233,7 @@ test.describe('sessions when a passkey is added', () => {
     world.loginDelay!.next = { delay: DAY, at: now() + DAY };
     await page.reload();
     await accountPage(page);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Add a passkey and keep this device's key" }).click();
     await expect(page.getByRole('alertdialog')).toContainText(
       'It also drops the change of the waiting period you asked for.',

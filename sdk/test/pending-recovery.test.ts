@@ -242,6 +242,7 @@ describe('show and cancel a pending recovery', () => {
   test.each([
     'next-account-classes.txt',
     'account-classes-v2.txt',
+    'account-classes-v3.txt',
   ])('the classes of %s are in the table for both networks', (file) => {
     const hashes = readFileSync(new URL(`../../contracts/${file}`, import.meta.url), 'utf8')
       .trim()
@@ -252,8 +253,8 @@ describe('show and cancel a pending recovery', () => {
       const { registry, layout } = PENDING_RECOVERY_CLASSES[hash]!;
       expect(source).toContain(registry);
       expect(layout.pending).toStartWith('Social_');
-      // Only version 2 has logins that wait.
-      expect(layout.isLogin).toBe(file === 'account-classes-v2.txt' ? 'Social_pending_is_login' : undefined);
+      // Version 1 has no logins that wait.
+      expect(layout.isLogin).toBe(file === 'next-account-classes.txt' ? undefined : 'Social_pending_is_login');
       if (layout.isLogin) expect(source).toContain(`${layout.isLogin}: bool`);
     }
   });

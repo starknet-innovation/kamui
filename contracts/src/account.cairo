@@ -10,9 +10,10 @@
 //! guardian recoveries, guardian proposals and upgrade proposals end too, and a login token issued
 //! before the change makes no new proof.
 //!
-//! Version 2 of the class. It adds two choices, both off by default: a waiting period before a
-//! login adds a device (`set_login_delay`), and an owner that adds a key can keep the sessions
-//! (`add_owner_keep_sessions`). Version 1 is commit 433aad6.
+//! Version 3 of the class. An allowance a session grants ends with its transaction
+//! (`src/session/allowances.cairo`). Version 2 (commit ad6c089) added two choices, both off by
+//! default: a waiting period before a login adds a device (`set_login_delay`), and an owner that
+//! adds a key can keep the sessions (`add_owner_keep_sessions`). Version 1 is commit 433aad6.
 //!
 //! An owner can move the account to a later class that the version list allows
 //! (`src/upgrade.cairo`). Not audited.
@@ -185,7 +186,7 @@ pub mod KamuiAccount {
 
     impl Upgrades of UpgradeConfig<ContractState> {
         fn version() -> u32 {
-            2
+            3
         }
 
         /// Every upgrade cuts off login proofs made by the old class's `prove_jwt`. An override
@@ -200,6 +201,7 @@ pub mod KamuiAccount {
         }
 
         /// Nothing to do: what version 2 added is zero in an account of version 1, and zero is off.
+        /// Version 3 added no storage. Allowances its sessions granted before stay open.
         fn migrate(ref self: ContractState, from_version: u32, data: Span<felt252>) {}
     }
 

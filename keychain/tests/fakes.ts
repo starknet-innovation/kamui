@@ -4,7 +4,7 @@ import { installProverFake } from './prover-fake';
 // interception: a chain with one account, the backend's /recover and /sponsor, the session
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
-import type { BrowserContext, Page, Route } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
 import { ACCOUNT_CLASS_MAGIC, CLASS_LIST_ADDRESSES, GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, newOwnerMessageHash, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
@@ -1246,6 +1246,25 @@ export async function installApp(context: BrowserContext, origin: string) {
 
 export const selectorOf = selector;
 
+
+/**
+ * Opens a folded part of a page by the words of its line, as a person would, if it is closed. A
+ * click while an action draws the page again is lost, and a person clicks again.
+ */
+export async function unfold(within: Page | Locator, words: string | RegExp): Promise<void> {
+  const line = within.locator('summary').filter({ hasText: words });
+  const open = () => line.evaluate((node) => (node.parentElement as HTMLDetailsElement).open);
+  await expect(async () => {
+    if (!(await open())) await line.click();
+    expect(await open()).toBe(true);
+  }).toPass();
+}
+
+/** Goes to the end of a request, as a person would: what is asked is seen before it can be approved. */
+export async function readToTheEnd(page: Page): Promise<void> {
+  await page.locator('.actions').waitFor();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+}
 
 /** Opens the sign-in options for guardians and recovery files. */
 export async function moreWaysToSignIn(page: Page): Promise<void> {

@@ -17,6 +17,7 @@ pub mod signer {
     pub mod webauthn_p256;
 }
 pub mod session {
+    pub mod allowances;
     pub mod component;
     pub mod interface;
     pub mod packing;

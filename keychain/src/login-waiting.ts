@@ -7,7 +7,7 @@ import { config, provider } from './context';
 import { t } from './i18n';
 import { answer, pendingRequest } from './request';
 import { inWords, localTime, reached } from './time';
-import { button, el, guardLeaving, show, status } from './ui';
+import { button, el, guardLeaving, ring, show, stacked, status, title } from './ui';
 import { loadPendingAccount, loadPendingDevice, savePendingAccount, type AccountRecord } from './vault';
 
 export type WaitingSignIn = { device: KeyPair; account: AccountRecord; waiting: WaitingLogin };
@@ -66,12 +66,15 @@ export function showWaitingSignIn(
   const request = pendingRequest()?.request;
   status('');
   show(
-    el('h2', t.loginWaitingHeading),
+    ring('clock'),
+    title(t.loginWaitingHeading),
     el('p', ready ? t.loginWaitingReady(localTime(waiting.endsAt)) : t.loginWaitingUntil(inWords(waiting.readyAt))),
     el('p', t.loginWaitingKeep, 'note'),
-    ...(ready ? [button(t.finishSignIn, finish, true)] : []),
-    check,
-    button(t.signInAnotherWay, () => otherWays()),
-    ...(request ? [button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' }))] : []),
+    stacked(
+      ...(ready ? [button(t.finishSignIn, finish, true)] : []),
+      check,
+      button(t.signInAnotherWay, () => otherWays()),
+      ...(request ? [button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' }))] : []),
+    ),
   );
 }

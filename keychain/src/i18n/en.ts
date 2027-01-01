@@ -368,7 +368,7 @@ export const en: Strings = {
   noBrowserProving:
     'Accounts cannot be created on this site yet. If you already have an account, sign in with your passkey, or recover it with a guardian. To create one, use a Kamui site that offers Google or Apple sign-in.',
   browserCannotProve: (services: string) =>
-    `This browser cannot create a Kamui account or add itself to one with ${services}: that needs desktop Chrome or Edge on a computer. If you already have an account, use a passkey you added to it. A passkey saved in iCloud Keychain or Google Password Manager is on your phone too. To create an account, open this page on a computer.`,
+    `This browser cannot create a Kamui account or add itself to one with ${services}: that works in a recent Chrome, Edge, Firefox or Safari on a computer, and on some phones and tablets with enough memory. If you already have an account, use a passkey you added to it. A passkey saved in iCloud Keychain or Google Password Manager is on your phone too. To create an account, open this page on a computer.`,
   fileTooLarge: 'This is not a Kamui recovery file: it is too large.',
   fileNotRecoveryFile: (reason: string) => `This is not a Kamui recovery file (${reason}).`,
   fileOtherNetwork: 'This recovery file is for another network and cannot be used here.',
@@ -420,7 +420,7 @@ export const en: Strings = {
   firstSignInNote:
     'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent browser, with 8 GB of memory recommended.',
   firstSignInNotePhone:
-    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. Your phone does work that uses much of its memory for about one to three minutes: close other tabs and apps first.',
+    'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. This device does work that uses much of its memory for about one to three minutes: close other tabs and apps first. If it runs short of memory, the page closes and you sign in again.',
   storageCanDisappear:
     "Browser storage can disappear. If this browser loses this device's key (Safari after inactivity, a private window, clearing website data), you sign in again; a recovery file does not bring the key back.",
   alreadyHaveAccount: 'Already have an account?',
@@ -449,7 +449,7 @@ export const en: Strings = {
   stepCreatingNormal: 'usually a minute or two, never more than 20',
   stepVerifying: 'Verifying your sign-in in this browser',
   stepVerifyingNormal: 'usually a few minutes on a desktop computer, never more than 20',
-  stepVerifyingNormalPhone: 'usually about one to three minutes on a phone, never more than 20',
+  stepVerifyingNormalPhone: 'usually about one to three minutes on a phone or tablet, never more than 20',
   stepAdding: 'Adding this device to your account',
   stepAddingNormal: 'usually a minute or two, never more than 20',
   statusLookingUp: 'Looking up your account…',
@@ -465,7 +465,7 @@ export const en: Strings = {
   signingInTitle: (step: string, of: string) => `Kamui: signing in, step ${step} of ${of}`,
   keepPageOpen: 'Keep this page open. Signing in on a new device takes a few minutes the first time.',
   keepPageOpenPhone:
-    'Keep this page open and the screen on, and do not switch to another app. Verifying your sign-in takes about one to three minutes on a phone.',
+    'Keep this page open and the screen on, and do not switch to another app. Verifying your sign-in takes about one to three minutes on a phone or tablet.',
   runningElsewhere: 'A sign-in is running in another tab of this browser. Let it finish there, then reload this page.',
   tryAgain: 'Try again',
   newAccountQuestion: (service: string | undefined, previous: string, next: string) =>
@@ -800,7 +800,7 @@ export const en: Strings = {
     'Kamui could not check which site this session was first approved for. Approve only if you came from the site above.',
   whatItMayCall: 'What it may call',
   reviewedPreset: (name: string) =>
-    `Reviewed by Kamui: its maintainers checked what "${name}" may call. The names below come from that review; the addresses are shown with them.`,
+    `Reviewed by Kamui: its maintainers checked what "${name}" may call. The names below come from that review; open one to see its address.`,
   presetOtherNetwork: (preset: string) =>
     `Kamui's review of "${preset}" does not cover this Starknet network. What follows is the site's own request.`,
   presetOverride: 'This site asked for more than Kamui reviewed for it. What follows is unverified.',

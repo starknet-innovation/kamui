@@ -1,7 +1,16 @@
 // NFTs on the account page, in a real browser against the fakes in tests/fakes.ts. The test server
 // lists two collections (NFT_COLLECTIONS in playwright.config.ts).
 import { expect, test, type Page } from '@playwright/test';
-import { ACCOUNT, installFakes, newWorld, selectorOf, signingIn, type FakeCollection, type World } from './fakes';
+import {
+  ACCOUNT,
+  installFakes,
+  newWorld,
+  selectorOf,
+  signingIn,
+  unfold,
+  type FakeCollection,
+  type World,
+} from './fakes';
 
 const ART = 0x721an;
 const ITEMS = 0x1155an;
@@ -39,6 +48,7 @@ async function openNfts(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+  await unfold(page, 'NFTs');
   await page.getByRole('button', { name: 'Show my NFTs' }).click();
 }
 
@@ -299,6 +309,7 @@ for (const words of LANGUAGES) {
       await expect(page.locator('html')).toHaveAttribute('dir', words.dir);
       await page.getByRole('button', { name: words.signIn }).click();
       await expect(page.getByRole('heading', { name: words.account, exact: true })).toBeVisible(signingIn);
+      await unfold(page, 'NFT');
       await page.getByRole('button', { name: words.show }).click();
       await page.getByRole('button', { name: words.send, exact: true }).click();
 

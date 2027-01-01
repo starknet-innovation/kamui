@@ -37,7 +37,7 @@ import { REQUEST, answer, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
 import { showHome } from './home';
 import { checkRecovery, ownersChangedSentence, recoveryNotice } from './recovery-notice';
-import { button, el, errorNode, show, status } from './ui';
+import { actions, button, errorNode, ring, show, stacked, status, title } from './ui';
 import { explain } from './explain';
 import { t } from './i18n';
 
@@ -124,11 +124,18 @@ async function main() {
 function fail(error: unknown) {
   status('');
   const explained = explain(error);
-  const nodes: Node[] = [el('h2', explained.cancelled ? t.signInCancelled : t.somethingWentWrong), errorNode(error)];
+  const box = errorNode(error);
+  if (explained.cancelled) box.classList.add('calm');
   const pending = pendingRequest();
-  if (pending) nodes.push(button(t.goBackToSite, () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true));
-  nodes.push(button(t.startAgain, () => location.assign('/')));
-  show(...nodes);
+  const again = button(t.startAgain, () => location.assign('/'), !pending);
+  show(
+    ring(explained.cancelled ? 'cross' : 'alert'),
+    title(explained.cancelled ? t.signInCancelled : t.somethingWentWrong),
+    box,
+    pending
+      ? stacked(button(t.goBackToSite, () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true), again)
+      : actions(again),
+  );
 }
 
 main().catch(fail);

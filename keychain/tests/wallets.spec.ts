@@ -6,7 +6,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { ec, typedData as snip12 } from 'starknet';
 import { OWNER_KINDS, eip191Digest, evmPubkeyFelts, guardianOpId, hexToBytes } from '../../sdk/src';
-import { CHAIN_ID, KEYCHAIN, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
+import { CHAIN_ID, KEYCHAIN, installFakes, signingIn, newWorld, selectorOf, unfold, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -81,6 +81,7 @@ test.describe('wallets as owners', () => {
   test('a signed-in device adds a Starknet wallet as a co-owner', async ({ page }) => {
     const world = await setup(page, { ethereum: false });
     await expect(page.getByRole('heading', { name: 'Wallets' })).toBeVisible();
+    await unfold(page, 'Wallets');
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true }).click();
     await confirm(page);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible({ timeout: 15_000 });
@@ -90,6 +91,7 @@ test.describe('wallets as owners', () => {
     const owner = world.kindOwners[0]!;
     expect(BigInt(owner.kind)).toBe(BigInt(OWNER_KINDS.STARK_SNIP12));
     expect(owner.pubkey.map(BigInt)).toEqual([BigInt(WALLET_PUB), BigInt(WALLET_ADDRESS)]);
+    await unfold(page, 'Owners');
     await expect(page.getByRole('cell', { name: 'Starknet wallet' })).toBeVisible();
     // Already an owner: refused on the page, nothing sent.
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true }).click();
@@ -100,6 +102,7 @@ test.describe('wallets as owners', () => {
 
   test('a Starknet wallet on another network is refused before anything is signed or sent', async ({ page }) => {
     const world = await setup(page, { ethereum: false, walletChain: '0x534e5f4d41494e' });
+    await unfold(page, 'Wallets');
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true }).click();
     await confirm(page);
     await expect(page.getByText('Fake Wallet is on another network.', { exact: false })).toBeVisible();
@@ -109,8 +112,10 @@ test.describe('wallets as owners', () => {
 
   test('an account without an EIP-191 verifier offers only Starknet wallets', async ({ page }) => {
     const world = await setup(page, { eip191Lookup: 'unavailable' });
+    await unfold(page, 'Wallets');
     await expect(page.getByText(/move to a new Kamui account with EIP-191 support/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toHaveCount(0);
+    await unfold(page, 'Guardians');
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian', exact: true })).toBeVisible();
@@ -119,24 +124,30 @@ test.describe('wallets as owners', () => {
 
   test('an EIP-191 lookup failure leaves account management available and can be retried', async ({ page }) => {
     const world = await setup(page, { eip191Lookup: 'failed' });
+    await unfold(page, 'Wallets');
     await expect(page.getByText('Could not check Ethereum wallet support. Reload this page to try again.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true })).toBeVisible();
+    await unfold(page, 'Guardians');
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toHaveCount(0);
+    await unfold(page, 'Guardians');
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian', exact: true })).toHaveCount(0);
     expect(world.sponsorRequests).toHaveLength(0);
 
     world.eip191Lookup = undefined;
     await page.reload();
+    await unfold(page, 'Wallets');
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toBeVisible();
+    await unfold(page, 'Guardians');
     await expect(page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian', exact: true })).toBeVisible();
   });
 
   test('a signed-in device adds an Ethereum wallet directly as a co-owner', async ({ page }) => {
     const world = await setup(page, { starknet: false });
     await expect(page.getByRole('heading', { name: 'Wallets' })).toBeVisible();
+    await unfold(page, 'Wallets');
     await page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true }).click();
     await confirm(page);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible({ timeout: 15_000 });
@@ -146,11 +157,13 @@ test.describe('wallets as owners', () => {
     const owner = world.kindOwners[0]!;
     expect(BigInt(owner.kind)).toBe(BigInt(OWNER_KINDS.EIP191_SECP256K1));
     expect(owner.pubkey.map(BigInt)).toEqual(evmPubkeyFelts(ETH_POINT).map(BigInt));
+    await unfold(page, 'Owners');
     await expect(page.getByRole('cell', { name: 'Ethereum wallet' })).toBeVisible();
   });
 
   test('an Ethereum wallet proposed as a guardian can still be finished after a reload', async ({ page }) => {
     const world = await setup(page, { starknet: false });
+    await unfold(page, 'Guardians');
     await page.getByRole('button', { name: 'Add an Ethereum wallet as a guardian' }).click();
     await confirm(page);
     await expect(page.getByText('Adding Ethereum wallet as a guardian is proposed', { exact: false })).toBeVisible();

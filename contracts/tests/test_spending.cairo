@@ -60,7 +60,7 @@ fn execute_self_paid(env: Env, calls: Array<Call>) {
 }
 
 /// Executes `calls` as a sponsored session transaction, at the session's `offset`-th nonce.
-fn execute_sponsored(env: Env, calls: Array<Call>, offset: felt252) {
+pub fn execute_sponsored(env: Env, calls: Array<Call>, offset: felt252) {
     let base = ISessionKeyManagerExtDispatcher { contract_address: env.account }
         .get_session_nonce_base(session_key().public_key);
     let now = starknet::get_block_timestamp();

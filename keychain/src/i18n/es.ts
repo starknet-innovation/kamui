@@ -381,7 +381,7 @@ export const es: Strings = {
   noBrowserProving:
     'Todavía no se pueden crear cuentas en este sitio. Si ya tienes una cuenta, inicia sesión con tu llave de acceso, o recupérala con un guardián. Para crear una, usa un sitio de Kamui que ofrezca inicio de sesión con Google o Apple.',
   browserCannotProve: (services: string) =>
-    `Este navegador no puede crear una cuenta de Kamui ni agregarse a una con ${services}: eso requiere Chrome o Edge de escritorio en una computadora. Si ya tienes una cuenta, usa una llave de acceso que le hayas agregado. Una llave de acceso guardada en el Llavero de iCloud o en el Administrador de contraseñas de Google también está en tu teléfono. Para crear una cuenta, abre esta página en una computadora.`,
+    `Este navegador no puede crear una cuenta de Kamui ni agregarse a una con ${services}: eso funciona en un Chrome, Edge, Firefox o Safari reciente en una computadora, y en algunos teléfonos y tabletas con suficiente memoria. Si ya tienes una cuenta, usa una llave de acceso que le hayas agregado. Una llave de acceso guardada en el Llavero de iCloud o en el Administrador de contraseñas de Google también está en tu teléfono. Para crear una cuenta, abre esta página en una computadora.`,
   fileTooLarge: 'Esto no es un archivo de recuperación de Kamui: es demasiado grande.',
   fileNotRecoveryFile: (reason: string) => `Esto no es un archivo de recuperación de Kamui (${reason}).`,
   fileOtherNetwork: 'Este archivo de recuperación es de otra red y no se puede usar aquí.',
@@ -435,7 +435,7 @@ export const es: Strings = {
   firstSignInNote:
     'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Requiere un navegador reciente, con 8 GB de memoria recomendados.',
   firstSignInNotePhone:
-    'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Tu teléfono hace un trabajo que usa gran parte de su memoria durante uno a tres minutos: cierra antes otras pestañas y aplicaciones.',
+    'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Este dispositivo hace un trabajo que usa gran parte de su memoria durante uno a tres minutos: cierra antes otras pestañas y aplicaciones. Si le falta memoria, la página se cierra y tienes que iniciar sesión otra vez.',
   storageCanDisappear:
     'El almacenamiento del navegador puede borrarse. Si este navegador pierde la clave de este dispositivo (Safari tras un tiempo sin uso, una ventana privada, borrar los datos del sitio), vuelves a iniciar sesión; un archivo de recuperación no recupera la clave.',
   alreadyHaveAccount: '¿Ya tienes una cuenta?',
@@ -464,7 +464,7 @@ export const es: Strings = {
   stepCreatingNormal: 'normalmente uno o dos minutos, nunca más de 20',
   stepVerifying: 'Verificando tu inicio de sesión en este navegador',
   stepVerifyingNormal: 'normalmente unos minutos en una computadora de escritorio, nunca más de 20',
-  stepVerifyingNormalPhone: 'normalmente de uno a tres minutos en un teléfono, nunca más de 20',
+  stepVerifyingNormalPhone: 'normalmente de uno a tres minutos en un teléfono o una tableta, nunca más de 20',
   stepAdding: 'Agregando este dispositivo a tu cuenta',
   stepAddingNormal: 'normalmente uno o dos minutos, nunca más de 20',
   statusLookingUp: 'Buscando tu cuenta…',
@@ -480,7 +480,7 @@ export const es: Strings = {
   signingInTitle: (step: string, of: string) => `Kamui: iniciando sesión, paso ${step} de ${of}`,
   keepPageOpen: 'Mantén esta página abierta. Iniciar sesión en un dispositivo nuevo tarda unos minutos la primera vez.',
   keepPageOpenPhone:
-    'Mantén esta página abierta y la pantalla encendida, y no cambies a otra aplicación. Verificar tu inicio de sesión tarda de uno a tres minutos en un teléfono.',
+    'Mantén esta página abierta y la pantalla encendida, y no cambies a otra aplicación. Verificar tu inicio de sesión tarda de uno a tres minutos en un teléfono o una tableta.',
   runningElsewhere:
     'Hay un inicio de sesión en curso en otra pestaña de este navegador. Deja que termine ahí y luego recarga esta página.',
   tryAgain: 'Intentar de nuevo',
@@ -828,7 +828,7 @@ export const es: Strings = {
     'Kamui no pudo revisar para qué sitio se aprobó primero este permiso de sesión. Apruébalo solo si vienes del sitio de arriba.',
   whatItMayCall: 'Qué puede llamar',
   reviewedPreset: (name: string) =>
-    `Revisado por Kamui: sus responsables revisaron qué puede llamar "${name}". Los nombres de abajo vienen de esa revisión; las direcciones se muestran junto a ellos.`,
+    `Revisado por Kamui: sus responsables revisaron qué puede llamar "${name}". Los nombres de abajo vienen de esa revisión; abre uno para ver su dirección.`,
   presetOtherNetwork: (preset: string) =>
     `La revisión de Kamui de "${preset}" no cubre esta red de Starknet. Lo que sigue es la solicitud propia del sitio.`,
   presetOverride: 'Este sitio pidió más de lo que Kamui revisó para él. Lo que sigue no está verificado.',

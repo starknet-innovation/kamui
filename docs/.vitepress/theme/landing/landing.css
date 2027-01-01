@@ -7,8 +7,7 @@
 @import 'tailwindcss/utilities.css' layer(utilities) important;
 @source './';
 
-/* Kamui tokens. Accent, ok, warn and type are the keychain's (keychain/theme/tokens.css); the
-   surfaces are near black, like Starknet's social presence, instead of the keychain's Infinite Blue. */
+/* Kamui tokens: the values of the keychain's dark theme (keychain/theme/tokens.css). */
 :root {
   --k-bg: #0a0a0b;
   --k-surface: #151517;

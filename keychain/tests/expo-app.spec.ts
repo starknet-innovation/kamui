@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { popupRedirectUri, beginConnect, finishConnect, type KeyValueStore } from '../../sdk/src';
 import { kamuiAppPages } from '../../expo/kamui-expo/src/server';
-import { ACCOUNT, KEYCHAIN, installFakes, newWorld, signingIn } from './fakes';
+import { ACCOUNT, KEYCHAIN, installFakes, newWorld, signingIn, unfold } from './fakes';
 
 const APP = 'http://localhost:5199';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -99,9 +99,11 @@ test.describe('a phone app', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Add a passkey and keep this device's key" }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();

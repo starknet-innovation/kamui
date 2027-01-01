@@ -190,6 +190,65 @@ test('a phone in Spanish reads all of it in Spanish', async ({ page, context }) 
   await expect(page.getByRole('alert')).toContainText('Este dispositivo no se agregó a tu cuenta.');
 });
 
+/** An iPad as its browsers show it: a Mac with a touch screen, no client hints and no memory size. */
+const ipad = (context: BrowserContext, cores = 8) =>
+  context.addInitScript((hardwareConcurrency) => {
+    const values = {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.5 Safari/605.1.15',
+      maxTouchPoints: 5,
+      hardwareConcurrency,
+      userAgentData: undefined,
+      deviceMemory: undefined,
+    };
+    for (const [name, value] of Object.entries(values))
+      Object.defineProperty(navigator, name, { value, configurable: true });
+  }, cores);
+
+test('an iPad with 8 cores is warned about memory before Google, and signs in', async ({ page, context }) => {
+  const made = await world(context);
+  await ipad(context);
+  await page.goto('/');
+  await expect(
+    page.getByText('close other tabs and apps first. If it runs short of memory, the page closes'),
+  ).toBeVisible();
+  expect(made.issuerVisits).toBe(0);
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+  expect(made.recoverRequests.length).toBeGreaterThan(0);
+});
+
+test('an iPad proves with 8 threads; if the page is closed, it says so and offers the sign-in again', async ({
+  page,
+  context,
+}) => {
+  await world(context);
+  await ipad(context);
+  await controller(context, PROVING);
+  await signIn(page);
+  await expect(page.getByText('usually about one to three minutes on a phone or tablet')).toBeVisible(signingIn);
+  await expect.poll(() => started(page)).toEqual({ build: 'threads', expectedWasm: WASM.threads, threads: 8 });
+  // The system closes a page without an event, so its mark stays (src/proving-session.ts).
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem('kamui.keychain.proving', '1'));
+  await page.reload();
+  await expect(page.getByText('This page was closed while it was verifying your sign-in')).toBeVisible(signingIn);
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page.getByText('usually about one to three minutes on a phone or tablet')).toBeVisible(signingIn);
+});
+
+test('an iPad with fewer cores is offered no Google sign-in', async ({ page, context }) => {
+  const made = await world(context);
+  await ipad(context, 4);
+  await page.goto('/');
+  await expect(page.locator('#browser-cannot-prove')).toContainText(
+    'Firefox or Safari on a computer, and on some phones and tablets',
+  );
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+  expect(made.issuerVisits).toBe(0);
+});
+
 test('a phone with less memory is offered no Google sign-in', async ({ page, context }) => {
   chromiumOnly();
   const made = await world(context);

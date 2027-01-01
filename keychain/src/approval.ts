@@ -25,7 +25,7 @@ import { amountText, limitRows, lookUpTokens, spendingLimits, tokenCaution, toke
 import { isolate, ltr } from './bidi';
 import { count, formatNumber, localTime, localTimeWithZone, relative } from './time';
 import { t } from './i18n';
-import { addressCode, button, code, el, networkName, raw, sameFelt, show, status, table } from './ui';
+import { actions, addressCode, button, code, el, fold, holdUntilSeen, networkName, raw, sameFelt, show, status, table } from './ui';
 import { explainProblem } from './explain';
 
 //
@@ -33,27 +33,32 @@ import { explainProblem } from './explain';
 // account's owner must know whatever is asked (`notice`, src/recovery-notice.ts); it blocks nothing.
 //
 
-/**
- * The first lines of a request screen: who asks, and which account on which network would
- * answer (A2, A3). The address is shown short with the full value as its title, as everywhere.
- */
-function requestHead(title: string, origin: string, request: { appName?: string }, record: AccountRecord): Node[] {
+/** The first lines of a request screen: who asks (A2). */
+function requestHead(title: string, origin: string, request: { appName?: string }): Node[] {
   return [
-    el('h2', title),
+    el('h2', title, 'kind'),
     el('p', ltr(origin), 'origin'),
-    el('p', request.appName ? t.callsItself(isolate(request.appName)) : t.checkTheSite, 'note'),
+    el('p', request.appName ? t.callsItself(isolate(request.appName)) : t.checkTheSite, 'note checks'),
+  ];
+}
+/** How many nodes `requestHead` makes: a refusal goes right after them. */
+const HEAD = 3;
+
+/**
+ * Which account on which network would answer (A3), folded at the end of what is asked. The
+ * address is shown short with the full value as its title, as everywhere.
+ */
+const requestDetails = (record: AccountRecord): Node =>
+  fold(t.details, [
     table([], [
       [t.rowYourAccount, addressCode(record.account)],
       [t.rowNetwork, networkName(record.chainId)],
     ]),
-  ];
-}
-/** How many nodes `requestHead` makes: a refusal goes right after them. */
-const HEAD = 4;
+  ]);
 
 /**
- * A refused request: the refusal and the way back to the site come first, right under the head,
- * and what was asked stays below for the record. The site gets the raw first reason (it switches
+ * A refused request: the refusal comes first, right under the head, the way back to the site is
+ * the page's one action, and what was asked stays below for the record. The site gets the raw first reason (it switches
  * on it); the person reading gets `items`. `notice` is about the account, not the request.
  */
 function showRefused(notice: Node, nodes: Node[], heading: string, items: string[], request: { id: string; redirectUri: string }, problems: string[]) {
@@ -65,9 +70,9 @@ function showRefused(notice: Node, nodes: Node[], heading: string, items: string
     notice,
     ...nodes.slice(0, HEAD),
     box,
-    refusalLink(request, `refused by the keychain: ${problems[0]}`),
     el('p', t.belowIsWhatWasAsked, 'note'),
     ...nodes.slice(HEAD),
+    actions(refusalLink(request, `refused by the keychain: ${problems[0]}`)),
   );
 }
 
@@ -137,8 +142,12 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
         session.calls,
       );
 
+  const limitNodes = spendingLimits(
+    limits.map((limit) => ({ token: limit.token, maxPerCall: BigInt(limit.maxPerCall), maxPerWindow: BigInt(limit.maxPerWindow), windowSeconds: limit.windowSeconds })),
+    tokenOf,
+  );
   const nodes: Node[] = [
-    ...requestHead(renewal ? t.sessionRenewal : t.connectionRequest, origin, request, record),
+    ...requestHead(renewal ? t.sessionRenewal : t.connectionRequest, origin, request),
     el(
       'p',
       renewal
@@ -150,46 +159,42 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       : []),
     ...earlier.notes,
     ...(existing ? [existing] : []),
+    ...(limits.length ? [el('h2', t.spendingLimitsHeading), ...limitNodes] : []),
+    el('p', t.sessionCanSign),
     el('h2', t.whatItMayCall),
     ...(reviewed
-      ? [el('p', t.reviewedPreset(isolate(reviewed.preset.name)), 'reviewed')]
+      ? [fold(t.reviewedByKamui(isolate(reviewed.preset.name)), [el('p', t.reviewedPreset(isolate(reviewed.preset.name)))], 'reviewed')]
       : resolution?.status === 'chain'
         ? [el('p', t.presetOtherNetwork(ltr(request.preset!)), 'warn')]
         : resolution?.status === 'ok'
           ? [el('p', t.presetOverride, 'warn')]
           : []),
-    ...scopeNodes(session.calls, reviewed?.chain ?? null),
+    ...scopeNodes(session.calls, reviewed?.chain ?? null, limits.map((limit) => limit.token)),
     ...(reviewed ? uncovered.map((entry) => el('p', uncoveredWarning(entry), 'warn')) : []),
     el('h2', t.limitsHeading),
     table([], limitRows(session.validUntil, session.maxCalls, BigInt(session.maxFeePerTx))),
+    requestDetails(record),
   ];
-
-  if (limits.length) {
-    nodes.push(
-      el('h2', t.spendingLimitsHeading),
-      ...spendingLimits(
-        limits.map((limit) => ({ token: limit.token, maxPerCall: BigInt(limit.maxPerCall), maxPerWindow: BigInt(limit.maxPerWindow), windowSeconds: limit.windowSeconds })),
-        tokenOf,
-      ),
-    );
-  }
-
-  nodes.push(
-    el('p', t.sessionCanSign, 'note'),
-  );
 
   if (problems.length) return showRefused(await notice, nodes, t.willNotApprove, problems.map(explainProblem), request, problems);
 
   const approve = button(t.approve, async () => {
     answer(request, await submit());
   }, true);
-  nodes.push(approve, button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
-  show(await notice, ...nodes);
+  const deny = button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) }));
+  show(await notice, ...nodes, actions(deny, approve));
+  // The limits bound a session, so it can be approved before all of it is read, but not before the
+  // last of them is, or its last warning: a token no limit covers, a request that is not the reviewed one.
+  const mustSee = nodes.filter((node): node is Element => node instanceof Element && (limitNodes.includes(node) || node.matches('.warn') || !!node.querySelector('.warn')));
+  holdUntilSeen(approve, mustSee.at(-1));
 }
 
 //
 // Transaction approval
 //
+
+/** The end of what a call does. The last row of a token call only says again, in full, the amount of the line above the table. */
+const lastFact = (facts: HTMLTableElement, kind: string): Element | undefined => [...facts.rows].at(kind === 'other' ? -1 : -2);
 
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
   status(t.readingRequest);
@@ -201,11 +206,12 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
-    ...requestHead(t.transactionRequest, origin, request, record),
+    ...requestHead(t.transactionRequest, origin, request),
     ...earlier.notes,
     el('p', t.fullAuthority, 'warn'),
   ];
 
+  let lastCall: Element | undefined;
   request.calls.forEach((call, index) => {
     nodes.push(el('h2', request.calls.length > 1 ? t.callOf(formatNumber(index + 1), formatNumber(request.calls.length)) : t.columnWhatItDoes));
     const what = described[index]!;
@@ -234,14 +240,17 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
         [t.rowAmount, t.amountSmallestUnit(amount, ltr(what.amount.toString()))],
       );
     }
-    nodes.push(table([], rows));
+    const facts = table([], rows);
+    lastCall = lastFact(facts, what.kind);
+    nodes.push(facts);
   });
+  nodes.push(requestDetails(record));
 
   if (problems.length) return showRefused(await notice, nodes, t.willNotApproveTransaction, reasons, request, problems);
   if (unpaid) return showRefused(await notice, nodes, t.appNotSetUp, [], request, [NOT_PAID]);
 
   if (request.send === 'app') {
-    nodes.push(el('p', t.handBackNote(ltr(origin)), 'note'));
+    nodes.splice(-1, 0, el('p', t.handBackNote(ltr(origin)), 'note'));
   }
 
   const approve = button(t.approve, async () => {
@@ -257,14 +266,16 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
       show(
         el('h2', t.transactionSent),
         el('p', t.transactionNoReference(ltr(origin))),
-        refusalLink(request, 'the transaction was sent but the keychain could not get its hash'),
+        actions(refusalLink(request, 'the transaction was sent but the keychain could not get its hash')),
       );
       return;
     }
     answer(request, { ok: true, transactionHash });
   }, true);
-  nodes.push(approve, button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, request, reader) })));
-  show(await notice, ...nodes);
+  const deny = button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, request, reader) }));
+  show(await notice, ...nodes, actions(deny, approve));
+  // Nothing bounds a transaction: every call is seen first, down to who the last one pays.
+  holdUntilSeen(approve, lastCall);
 }
 
 //
@@ -293,24 +304,23 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   const domain = data.domain as Record<string, unknown>;
   const earlier = await earlierNotes(record, new KamuiReader(provider, record.account), request);
 
+  const message = table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), raw('span', field.type), code(field.value)]));
   const nodes: Node[] = [
-    ...requestHead(t.signatureRequest, origin, request, record),
+    ...requestHead(t.signatureRequest, origin, request),
     ...earlier.notes,
     el('p', t.signMessageWarning, 'warn'),
     el('h2', t.whoMessageIsFor),
     el('p', t.siteWrittenValues, 'note'),
     table([], Object.keys(domain).map((key) => [raw('span', key), code(domainText(domain[key]))])),
     el('h2', t.messageHeading(ltr(String(data.primaryType)))),
-    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), raw('span', field.type), code(field.value)])),
+    message,
     el('h2', t.messageHash),
     el('p', t.messageHashNote, 'note'),
     table([], [[t.rowHash, code(typedDataHash(data, record.account))]]),
   ];
 
   // Everything that goes into the hash, as the site wrote it, for anyone who wants to check.
-  const rawData = el('details');
-  rawData.append(el('summary', t.fullTypedData), raw('pre', JSON.stringify(data, null, 2)));
-  nodes.push(rawData);
+  nodes.push(fold(t.fullTypedData, [raw('pre', JSON.stringify(data, null, 2))]), requestDetails(record));
 
   if (problems.length) return showRefused(await notice, nodes, t.willNotSign, reasons, request, problems);
 
@@ -318,6 +328,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     status(t.signing);
     answer(request, await approve());
   }, true);
-  nodes.push(sign, button(t.deny, () => answer(request, { ok: false, error: 'denied by the user' })));
-  show(await notice, ...nodes);
+  const deny = button(t.deny, () => answer(request, { ok: false, error: 'denied by the user' }));
+  show(await notice, ...nodes, actions(deny, sign));
+  holdUntilSeen(sign, message);
 }

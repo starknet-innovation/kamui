@@ -12,6 +12,7 @@ import {
   ownersChanged,
   selectorOf,
   signingIn,
+  unfold,
   type World,
 } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
@@ -56,6 +57,7 @@ async function withOtherDevice(page: Page): Promise<World> {
 }
 
 async function removeOther(page: Page) {
+  await unfold(page, 'Owners');
   await page.getByRole('button', { name: 'Remove', exact: true }).first().click();
   await page.getByRole('button', { name: /^Yes/ }).click();
 }
@@ -173,8 +175,10 @@ test.describe('the account pays when the budget is spent', () => {
   }) => {
     await installSoftwareAuthenticator(page.context(), { verified: true });
     const world = await signedIn(page);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('button', { name: /^Yes/ }).click();
+    await unfold(page, 'Owners');
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
     hold(world, 5n * ONE);
     spend(world);
@@ -202,11 +206,14 @@ test.describe('the account pays when the budget is spent', () => {
   test('a passkey signs the transaction it pays for', async ({ page }) => {
     await installSoftwareAuthenticator(page.context(), { verified: true });
     const world = await signedIn(page);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('button', { name: /^Yes/ }).click();
+    await unfold(page, 'Owners');
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
     hold(world, 5n * ONE);
     spend(world);
+    await unfold(page, 'Sessions');
     await page.getByRole('button', { name: 'Revoke all sessions' }).click();
     await page.getByRole('button', { name: /^Yes/ }).click();
     await pay(page).click();

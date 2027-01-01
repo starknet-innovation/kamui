@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_KINDS } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, signingIn, landHeldInitiation, moreWaysToSignIn, newWorld, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, signingIn, landHeldInitiation, moreWaysToSignIn, newWorld, unfold, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -81,6 +81,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     expect(world.guardianRecoveryRequests[1]!.action).toBe('finalize');
     expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
+    await unfold(page, 'Owners');
     await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
 
@@ -105,6 +106,7 @@ test.describe('guardian recovery', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Cancel this recovery' }).click();
     await expect(page.getByText('Recovery cancelled.')).toBeVisible();
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
 
@@ -137,6 +139,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toHaveCount(0);
     // The owners table itself still offers the removal.
+    await unfold(page, 'Owners');
     await expect(page.getByRole('row').filter({ hasText: 'Device key' }).getByRole('button', { name: 'Remove' })).toHaveCount(1);
   });
 
@@ -208,6 +211,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('button', { name: 'Give up this recovery' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Open the account' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await unfold(page, 'Owners');
     await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
   });
 
@@ -403,6 +407,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toBeVisible();
     const other = await context.newPage();
     await other.goto('/');
+    await unfold(other, 'Sign out');
     await other.getByRole('button', { name: 'Sign out', exact: true }).click();
     await other.getByRole('button', { name: 'Yes, sign out' }).click();
     await expect(other.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();

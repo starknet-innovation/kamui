@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RpcError, RpcProvider } from 'starknet';
-import { assertBrowserProvingSupported, createVirtualTransaction, pinnedBuild, PROVER_PROFILES, provingSupported, provingThreads, readAtNewBlock } from './src/proving';
+import { canRunProver, assertBrowserProvingSupported, createVirtualTransaction, pinnedBuild, PROVER_PROFILES, provingSupported, provingThreads, readAtNewBlock } from './src/proving';
 import { hasThreads, isolationHeaders, MAINNET_PROVER_RPC, PROVERS, proverSetting, type ProverName, SEPOLIA_PROVER_RPC } from './server-config';
 
 const args = ['0x123', '0x456', ['0x1'], '0x0'] as const;
@@ -200,6 +200,51 @@ describe('which module a browser proves with', () => {
     // A computer with a touch screen is not one.
     browser({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0', maxTouchPoints: 10 });
     expect(provingSupported('v2.0.1')).toBe(true);
+  });
+
+  test('on Sepolia an iPad that reports 8 cores is offered the threaded module, and nothing else on iOS is', () => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15';
+    const ipads = [
+      `${mac} Version/26.5 Safari/605.1.15`,
+      `${mac} CriOS/158 Version/11.1.1 Safari/605.1.15`,
+      'Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 CriOS/158.0.0.0 Mobile/15E148 Safari/604.1',
+    ];
+    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/27.3 Mobile/15E148 Safari/604.1';
+    for (const userAgent of ipads) {
+      const ipad = { userAgent, maxTouchPoints: 5, hardwareConcurrency: 8 };
+      browser(ipad, { isolated: false, memory64: false });
+      expect(provingSupported('v2.3.1', 'SN_SEPOLIA')).toBe(true);
+      expect(provingSupported('v2.0.1', 'SN_SEPOLIA')).toBe(false);
+      // Mainnet waits for the results on Sepolia.
+      expect(provingSupported('v2.3.1', 'SN_MAIN')).toBe(false);
+      expect(provingSupported('v2.3.1')).toBe(false);
+      for (const hardwareConcurrency of [4, undefined]) {
+        browser({ ...ipad, hardwareConcurrency }, { isolated: false });
+        expect(provingSupported('v2.3.1', 'SN_SEPOLIA')).toBe(false);
+      }
+      browser(ipad, { isolated: false, threads: false });
+      expect(provingSupported('v2.3.1', 'SN_SEPOLIA')).toBe(false);
+    }
+    // An iPhone reports 4, and one that asks for desktop sites also says it is a Mac.
+    for (const userAgent of [iphone, ipads[0]!]) {
+      browser({ userAgent, maxTouchPoints: 5, hardwareConcurrency: 4 }, { isolated: false });
+      expect(provingSupported('v2.3.1', 'SN_SEPOLIA')).toBe(false);
+    }
+    // An iPhone or an Android phone without client hints is out by its name, whatever cores it reports.
+    for (const userAgent of [iphone, 'Mozilla/5.0 (Android 16; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0']) {
+      browser({ userAgent, maxTouchPoints: 5, hardwareConcurrency: 8 });
+      expect(provingSupported('v2.3.1', 'SN_SEPOLIA')).toBe(false);
+    }
+  });
+
+  test('an iPad whose page got no threads does not fall back to the standard module', () => {
+    const ipad = { ...safari, maxTouchPoints: 5, hardwareConcurrency: 8 };
+    browser(ipad);
+    expect(canRunProver('v2.3.1')).toBe(true);
+    browser(ipad, { isolated: false });
+    expect(canRunProver('v2.3.1')).toBe(false);
+    browser(safari, { isolated: false });
+    expect(canRunProver('v2.3.1')).toBe(true);
   });
 
   test('only a release with threads isolates the page', () => {

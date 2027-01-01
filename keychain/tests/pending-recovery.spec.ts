@@ -19,10 +19,12 @@ import {
   installFakes,
   landPending,
   newWorld,
+  readToTheEnd,
   ownersChanged,
   selectorOf,
   snapshot,
   signingIn,
+  unfold,
   type World,
 } from './fakes';
 import { short } from '../src/explain';
@@ -409,6 +411,7 @@ test.describe('show and cancel a pending recovery: above a request', () => {
       await cancelOne(page);
       expect(await request.allInnerTexts()).toEqual(before);
       expect(world.sponsorRequests).toHaveLength(1);
+      await readToTheEnd(page);
       await page.getByRole('button', { name: approve, exact: true }).click();
       await page.waitForURL(`${APP}/**`);
       expect(finish(new URL(page.url()).hash, store)).toBeTruthy();
@@ -420,6 +423,7 @@ test.describe('show and cancel a pending recovery: above a request', () => {
       const store = memoryStore();
       await arrive(page, url(store));
       await expect(sentences(box(page, OVERRIDE)).nth(1)).toHaveText('It can get control at any moment.');
+      await readToTheEnd(page);
       await page.getByRole('button', { name: approve, exact: true }).click();
       await page.waitForURL(`${APP}/**`);
       expect(finish(new URL(page.url()).hash, store)).toBeTruthy();
@@ -661,8 +665,10 @@ test.describe('show and cancel a pending recovery: a cancel that does not go as 
   test('a passkey cancels, and a dismissed prompt leaves the box', async ({ page }) => {
     await passkeys(page);
     const world = await signedIn(page);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
+    await unfold(page, 'Owners');
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
     startOverride(world);
     await open(page);
@@ -686,6 +692,7 @@ test.describe('show and cancel a pending recovery: a cancel that does not go as 
     expect(world.sponsorRequests.at(-1)!.signature.length).toBeGreaterThan(2);
 
     // A device that signed in with the passkey does not know which service the account is from.
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await page.getByRole('button', { name: 'Use a passkey' }).click();
@@ -718,6 +725,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     const world = await afterCancel(page);
     world.owners.push('0x666');
     await open(page);
+    await unfold(page, 'Owners');
     await page.getByRole('row').filter({ hasText: '0x666' }).getByRole('button', { name: 'Remove' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(page.getByText('Owner removed.')).toBeVisible();
@@ -733,6 +741,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     world.owners.push('0x666');
     await open(page);
     world.beforeSponsored = () => foreignOwner(world);
+    await unfold(page, 'Owners');
     await page.getByRole('row').filter({ hasText: '0x666' }).getByRole('button', { name: 'Remove' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(box(page, CHANGED)).toBeVisible();
@@ -743,6 +752,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     world.owners.push('0x888');
     await open(page);
     world.inSameBlock = () => foreignOwner(world);
+    await unfold(page, 'Owners');
     await page.getByRole('row').filter({ hasText: '0x888' }).getByRole('button', { name: 'Remove' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(box(page, CHANGED)).toBeVisible();
@@ -757,6 +767,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
       world.behind = before;
       world.missingBlockReads = 3;
     };
+    await unfold(page, 'Owners');
     await page.getByRole('row').filter({ hasText: '0x888' }).getByRole('button', { name: 'Remove' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(page.getByText('Owner removed.')).toBeVisible();
@@ -768,6 +779,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
 
   test('signing out keeps the record', async ({ page }) => {
     const world = await afterCancel(page);
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     foreignOwner(world);
@@ -783,6 +795,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
     const world = await afterCancel(page);
     expect(await vaultKeys(page)).toContain('device');
     world.blockReadsHeld = true;
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect.poll(() => vaultKeys(page), { timeout: 8_000 }).not.toContain('device');
@@ -794,6 +807,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
   test('two changes made here in one transaction are not announced', async ({ page }) => {
     await passkeys(page);
     await afterCancel(page);
+    await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     await expect(page.getByText('Done: this device now signs with the passkey')).toBeVisible();
@@ -802,6 +816,7 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
 
   test('a new sign-in is stored before the change is followed', async ({ page }) => {
     const world = await afterCancel(page);
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
     world.blockReadsHeld = true;
@@ -813,8 +828,11 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
   });
 
   test('a new sign-in here, whole or interrupted, is not announced', async ({ page }) => {
+    // Three sign-ins: about 20 s in WebKit on CI, and over the usual 30 s when it is the first test to run.
+    test.setTimeout(60_000);
     const world = await afterCancel(page);
     const signInAgain = async () => {
+      await unfold(page, 'Sign out');
       await page.getByRole('button', { name: 'Sign out' }).click();
       await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
       await page.getByRole('button', { name: 'Continue with Google' }).click();

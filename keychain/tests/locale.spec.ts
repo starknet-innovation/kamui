@@ -292,7 +292,7 @@ test.describe('a browser in Arabic', () => {
     expect(await page.evaluate(() => new Intl.NumberFormat('ar', { useGrouping: false }).format(20))).toBe('20');
     await expect(page.getByText('بحد أقصى 20، يدفعها Kamui كلها')).toBeVisible();
 
-    // Approve is still first in the DOM: the mirroring is the stylesheet's, not the markup's.
+    // Deny is still first in the DOM: the mirroring is the stylesheet's, not the markup's.
     const approve = page.getByRole('button', { name: 'موافقة' });
     const deny = page.getByRole('button', { name: 'رفض' });
     await expect(approve).toBeVisible();
@@ -302,7 +302,7 @@ test.describe('a browser in Arabic', () => {
       .evaluateAll((buttons) =>
         buttons.map((button) => button.textContent?.trim()).filter((text) => text === 'موافقة' || text === 'رفض'),
       );
-    expect(order).toEqual(['موافقة', 'رفض']);
+    expect(order).toEqual(['رفض', 'موافقة']);
 
     // Arabic letters fit their lines: no heading or button clips its text.
     const clipped = await page

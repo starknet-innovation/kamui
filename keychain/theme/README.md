@@ -79,7 +79,7 @@ Every property below must be set in `:root`. A theme block may override any subs
 | `--k-accent` | color | Links, focus rings, the first stop of the gradient |
 | `--k-accent-2` | color | The second stop of the gradient |
 | `--k-on-accent` | color | Text on a primary button |
-| `--k-gradient` | image | Primary buttons, the mark next to "Kamui", the session border light |
+| `--k-gradient` | image | Primary buttons, the session border light |
 | `--k-ok`, `--k-ok-bg`, `--k-ok-line` | color | The green "Reviewed" box: text, background, border |
 | `--k-warn`, `--k-warn-bg`, `--k-warn-line` | color | The yellow warning box |
 | `--k-danger`, `--k-danger-bg`, `--k-danger-line` | color | The red error box |
@@ -111,16 +111,18 @@ may be added with a fallback in `style.css`, so an older theme folder keeps work
 - Font files are loaded at server startup. The server disables caching so operators can
   replace a font under the same name on the next deployment.
 - Copy, layout and the order of elements are the keychain's code, not the theme. The Starknet
-  symbol at the foot of the page is markup in `index.html`: do not recolour or redraw it, and add
+  symbol at the top of the page is markup in `index.html`: do not recolour or redraw it, and add
   no Starknet Foundation logo without the Foundation's files.
 
 ## The reference theme
 
 Two themes ship: `dark` (codename Threshold) and `light` (codename Misaki). Their colours and
 typeface follow the Starknet Brand Guidelines 2023 (the brand book and logo kit linked from
-starknet.io/media-kit): Infinite Blue `#0C0C4F` and White Flare `#FBFBFB` as the two
-backgrounds, the Nebula gradient `#EC796B` to `#D672EF` as the accent, the Tier A and Tier B
-supporting palette for lines, secondary text and status, and Inter as the typeface. Status
+starknet.io/media-kit): the Nebula gradient `#EC796B` to `#D672EF` as the accent, White Flare
+`#FBFBFB` as the light background and the dark theme's text, Infinite Blue `#0C0C4F` as the light
+theme's text, the Tier A and Tier B
+supporting palette for status, and Inter as the typeface. The dark theme sits on near black
+(`#0A0A0B`), like the home page of the docs. Status
 colours are functional. The light theme darkens the accent and secondary text for contrast.
 The variable WOFF2 fonts use the SIL Open Font License.
 [Inter license](fonts/inter-OFL.txt) and [JetBrains Mono license](fonts/jetbrains-mono-OFL.txt).

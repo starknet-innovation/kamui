@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is version 2 of the account class. The hosted Sepolia keychain creates accounts with it since 28 December 2026; mainnet does not serve it. The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 3 of the account class (hashes in `account-classes-v3.txt`). The hosted Sepolia keychain creates accounts with it since 29 December 2026, and still serves version 2, frozen at commit `ad6c089` (hashes in `account-classes-v2.txt`). The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -19,7 +19,7 @@ This source is version 2 of the account class. The hosted Sepolia keychain creat
 | `src/core.cairo` | `KamuiCoreComponent`: `__validate__`, `__execute__`, `is_valid_signature` and Kamui's own SNIP-9 `execute_from_outside_v2`, for owner and session signatures. |
 | `src/session/` | `SessionKeyComponent` and `SpendingPolicyComponent` (Part H), written from SNIP-41 (starknet-io/SNIPs PR 180 at `ae0970c`). The choices they make where the SNIP is open are listed at the top of `component.cairo` and `spending.cairo`. |
 | `src/jwt/`, `src/social/` | From keep-starknet-strange/social-account (MIT), with changes, and `src/jwt/rsa4096.cairo`, which is new. `THIRD_PARTY.md` lists what changed in each file. |
-| `account-classes-v2.txt`, `next-account-classes.txt` | Class hashes of versions 2 and 1 of the account, mainnet then Sepolia. Version 2 is what this source builds. Version 1 is frozen at commit `433aad6`: its hashes never change. |
+| `account-classes-v3.txt`, `account-classes-v2.txt`, `next-account-classes.txt` | Class hashes of versions 3, 2 and 1 of the account, mainnet then Sepolia. Version 3 is what this source builds. Versions 2 and 1 are frozen at commits `ad6c089` and `433aad6`: their hashes never change. |
 | `tests/mocks.cairo`, `tests/account_v2.cairo` | Test contracts, which `scarb build` does not compile. `DevAccount` is the same core, owners and sessions with a first owner key set at deployment, for devnets. `KamuiAccountV2` is a made-up later class for the upgrade tests. |
 
 ## One class per network
@@ -115,6 +115,8 @@ SNIP-41 Part H, as written. The owner can give a session a limit per token: a ma
 
 As the SNIP says, a token with no policy is unrestricted for the session. The contract does not force a policy to exist, so whoever approves a session (the keychain) must set one for every token the session may call.
 
+A limit counts what a session grants with `approve`, `increase_allowance` and `increaseAllowance`, not what is still open. Up to version 2, an allowance the spender did not use stayed open: unused ones added up over the windows and could be taken after the session had ended. From version 3 (`src/session/allowances.cairo`), what is left of an allowance a session's call granted is set to zero at the end of the transaction, with or without a policy, so a session approves and uses it in one transaction. What an owner had given the same spender on the same token goes with it. A session can no longer call `approve` on a contract without `allowance`, such as an ERC-721. An upgrade does not close allowances granted before it. An `approve` for one NFT on a contract that is both an ERC-20 and an ERC-721 can stay open too. The keychain therefore keeps refusing these three functions in a session outside a reviewed preset, whatever the class.
+
 ## Build and test
 
 The pinned tools (see `.tool-versions`) must come first on `PATH`:
@@ -127,7 +129,7 @@ snforge test
 
 The tests also run for the Sepolia class: `snforge test --no-default-features --features sepolia`.
 
-`scripts/test-upgrade-from-v1.sh [mainnet|sepolia]` builds the frozen version 1 from its commit and upgrades accounts of it to the class of this source: address, owners, guardians, sessions with what they spent, recoveries that wait, used nonces and tokens. A plain `snforge test` lists those tests as ignored.
+`scripts/test-upgrade-from-v1.sh [mainnet|sepolia]` builds the frozen versions 1 and 2 from their commits and upgrades accounts of them to the class of this source: address, owners, guardians, sessions with what they spent, recoveries that wait, used nonces and tokens. A plain `snforge test` lists those tests as ignored.
 
 The tests cover sessions and outside execution, upgrades and the version list, 4096-bit keys, login tokens made stale by an owner change, owners, recovery and registry revocations, spending policies, the registry and its administrator, the signer kinds and verifier classes (`tests/test_signers.cairo`, with fixtures a JavaScript signer produced in `scripts/gen-*-fixture.mjs`), guardians, and upstream's own tests (`tests/upstream_*.cairo` run against `KamuiAccount`, and the unit tests in `src/jwt`). CI runs `scarb fmt --check`, `scarb build`, `snforge test` and the upgrade from version 1.
 
@@ -167,12 +169,33 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 ## Not done
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
-- Room to grow: the compiled account is 78,886 felts of the 81,920 a Starknet class may have (75,273 in version 1).
-- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+- Room to grow: the compiled account is 79,430 felts of the 81,920 a Starknet class may have (78,886 in version 2, 75,273 in version 1).
+- On a live network, of version 3: an upgrade to the class whose hash is in `account-classes-v3.txt` (a [test build](#version-3-on-sepolia-december-2026) has done one from version 1 and one from version 2). Of version 2, which version 3 builds on: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, a Starknet wallet as an owner, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+
+## Version 3 on Sepolia (December 2026)
+
+The Sepolia class of `account-classes-v3.txt` was [declared](https://sepolia.voyager.online/tx/0x13a1ce0bdd08cca1b190d95e6649244b1107067edf98c2196ec5525c9a45ad7) on 29 December 2026 for 72.75 STRK, and the hosted keychain serves it since that day. The moves from [version 1](https://sepolia.voyager.online/tx/0x44068fd72cd124ef9563433c47b599d63045884abae0515f20efff683de996a) and [version 2](https://sepolia.voyager.online/tx/0x3ea17515189e24b60ecde4f8487fbbdc06588889dee3c4283849651bdee7d43) are on Sepolia's class list and can be used from 31 December 2026, 20:55 UTC. No account has been upgraded to this class yet.
+
+An account of this class, created by a Google sign-in on the hosted keychain, ran a session with a limit on STRK of 100 units per call and 150 per hour (a unit is 10^-18 STRK) on 30 December 2026. The hosted keychain does not let a session call `approve` outside a reviewed preset, so the calls were signed by a script with an [Ethereum key added as an owner](https://sepolia.voyager.online/tx/0x581fb1c21640579c3dd8a0d945a4d16662876c8a730256e671113493ea384a5) there. The account paid for them. The allowances were read after each transaction:
+
+- That owner [opened the session and approved 1000 units to A](https://sepolia.voyager.online/tx/0x4bba94a806c81f5c64c73178e350e12e982655c4000380189304a1423b93c83). An owner's approval stays: A had 1000.
+- The session [approved 100 to B, which nobody used](https://sepolia.voyager.online/tx/0x38bd8bb2d0b9c3a9e9d5762e70178f7ace2edc5ab85f4166a93f321a36b689a). B had 0 at the end of the transaction, and A still 1000.
+- The session [approved 20 to the account itself and used 5](https://sepolia.voyager.online/tx/0x7a42c81090ea0c1810c68516a057c8a4fba12122dedc999b417a4fa4d0a216c) with `transfer_from` in the same transaction. The 15 left went to 0.
+- The session [increased B by 10 and approved 20 to A](https://sepolia.voyager.online/tx/0x4def7919e530e03834b654a5474021f51abc090bdb9d6812f329aa15d704349). Both ended at 0, so the owner's 1000 for A went too, as documented.
+- Fee estimates, not sent, refused 101 units in one call, 100 more in the hour, and the session after its owner [revoked it](https://sepolia.voyager.online/tx/0x54a05624fa1c9f0818855fcbc5f6bcaac9994393bc99059c385e5a330a88492).
+
+The runs below used a test build. They were made on Sepolia on 30 and 31 December 2026, on a separate setup with its own registry and class list. The [test build](https://sepolia.voyager.online/tx/0x160a3d0b6c0e2cc981a5d4824213148783f5afb8b58156d5eb54302767d1671) of version 3 differs from the hosted class in those two addresses only, so its waits are the real ones. The class list and the test build of version 1 had waits of about 4 minutes; the account of version 2 waited the real 48 hours. The proofs were real; a test issuer signed the login tokens.
+
+- An account of version 1 [upgraded in place](https://sepolia.voyager.online/tx/0x18d9bb0fc00043c529bec4d331a994f6999304d917399588cd84761065bd7f1). Its address, identity, owners, session, amount spent and balance did not change.
+- The session it had before the upgrade [approved 0.003 STRK that nobody used](https://sepolia.voyager.online/tx/0x236cc5a0406312a65ccb13d62bb76deaef44b31adf5ebb536b096b18d336bfa). The account set that allowance to zero in the same transaction, and the 0.003 STRK still counted toward the session's limit.
+- An allowance of 0.003 STRK that a session had granted before the upgrade was not closed by it. It stayed open until [an owner cleared it](https://sepolia.voyager.online/tx/0x2a04d5d6dafc42b2ea4801651db4b83eddf7b58d29c5c82a97fb0dc81b05cfa).
+- A [login on another device](https://sepolia.voyager.online/tx/0x4359eee51d5b58a72be0bb840dc7863a9459326b560fa40379abd02852d08b9) after the upgrade added its owner and ended the session, as before.
+- An account of version 2 [upgraded in place](https://sepolia.voyager.online/tx/0x1c1a71a799f473c3f5924b9dae0ddbd4fd4cac3bab0904e66587e98a44aedaf) too, and again its address, identity, owners, session, amount spent and balance did not change. The same three steps gave the same results: an [unused approval](https://sepolia.voyager.online/tx/0x329d0735ab1968ae51297fbb191b2cbd587e9d5762fc77ff8badc413a903ae6) ended at zero, an allowance from before the upgrade stayed open until [an owner cleared it](https://sepolia.voyager.online/tx/0x15c1d7017a7ea04975c6531d86bd9e41a0a751377ab6e134efb89997fa7c11d), and a [login on another device](https://sepolia.voyager.online/tx/0xe4f92914ffd17a3721884a0bf6919e4c6b0968b035b5dfad3ca587c11d443) added its owner and ended the session.
+- A new account of version 3 did its [first login](https://sepolia.voyager.online/tx/0x42e441ec9308b1661c9756df714ce6bf1c2dfd3bcaaa107a0fe17170364a52b) and a [second one from another device](https://sepolia.voyager.online/tx/0x42551cdee72d93cd1bd1db0497d7092c4a1b75599e9a6e4a8a13edce95de12). Its session's [unused approval](https://sepolia.voyager.online/tx/0x6dd86e01af4d4f6c1a4091b457e6eea6f6b1a6332dead64b6fba904148fce7c) ended at zero too.
 
 ## Version 2 on Sepolia (December 2026)
 
-The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain serves it since that day. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. One real sign-in, with Facebook, has created an account of this class there. A waiting period, kept sessions and the upgrade have not been tried on the hosted keychain yet.
+The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain created accounts with it from that day until version 3 replaced it a day later. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. One real sign-in, with Facebook, has created an account of this class there. A waiting period, kept sessions and an upgrade have not been tried on the hosted keychain yet.
 
 The runs below were made on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
 

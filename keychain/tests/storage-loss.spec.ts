@@ -1,7 +1,7 @@
 // Explicit deletion models the consequence of storage loss. It does NOT exercise Safari ITP
 // or its seven-Safari-use-day clock. The contract, issuers and services below are fakes.
 import { expect, test, type Page } from '@playwright/test';
-import { ACCOUNT, installFakes, signingIn, moreWaysToSignIn, newWorld } from './fakes';
+import { ACCOUNT, installFakes, signingIn, moreWaysToSignIn, newWorld, unfold } from './fakes';
 
 async function signIn(page: Page) {
   await page.goto('/');
@@ -34,6 +34,7 @@ test('full browser storage loss keeps on-chain owners and sessions until a new s
   world.sessions.set('0x111', { validUntil: BigInt(Math.floor(Date.now() / 1000) + 3600), maxCalls: 10n, maxFee: 0n, scope: [], policies: new Map() });
   await expect(page.getByText('Keep this file outside the browser.', { exact: false })).toBeVisible();
   await deleteFixtureStorage(page);
+  await unfold(page, 'Details');
   await expect(page.getByText('Browser storage can disappear.', { exact: false })).toBeVisible();
   expect(world.owners).toEqual([oldOwner]);
   expect(world.epoch).toBe(epochBefore);

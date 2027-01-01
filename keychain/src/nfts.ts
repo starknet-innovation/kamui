@@ -18,7 +18,20 @@ import {
 import { isolate, ltr, plainText } from './bidi';
 import { t } from './i18n';
 import { sendOnce } from './submissions';
-import { addressCode, button, code, el, networkName, noteDone, show, status, table } from './ui';
+import {
+  actions,
+  addressCode,
+  button,
+  code,
+  el,
+  networkName,
+  noteDone,
+  show,
+  stacked,
+  status,
+  table,
+  title,
+} from './ui';
 
 type Page = Pick<HomeAccount, 'signing' | 'record'>;
 /** One NFT, or some units of one, about to be sent. */
@@ -122,7 +135,7 @@ function showNftForm(page: Page, chosen: Chosen, back: () => Promise<void>, type
   amount.input.inputMode = 'numeric';
   amount.input.value = '1';
   show(
-    el('h2', t.nftSendHeading),
+    title(t.nftSendHeading),
     table(
       [],
       [
@@ -132,19 +145,21 @@ function showNftForm(page: Page, chosen: Chosen, back: () => Promise<void>, type
     ),
     ...recipient.nodes,
     ...(several ? amount.nodes : []),
-    button(
-      t.nftReview,
-      async () => {
-        const to = parseRecipient(recipient.input.value, page.record.account, collection.address);
-        const count = several ? parseWhole(amount.input.value) : 1n;
-        if (!count || count > nft.amount) throw new Error(t.nftAmountWrong(ltr(String(nft.amount))));
-        status(t.nftCheckingAddress);
-        const isAccount = await recipientIsAccount(provider, to);
-        showNftApproval(page, chosen, { id: nft.id, amount: count }, to, isAccount, back);
-      },
-      true,
+    actions(
+      button(t.cancel, back),
+      button(
+        t.nftReview,
+        async () => {
+          const to = parseRecipient(recipient.input.value, page.record.account, collection.address);
+          const count = several ? parseWhole(amount.input.value) : 1n;
+          if (!count || count > nft.amount) throw new Error(t.nftAmountWrong(ltr(String(nft.amount))));
+          status(t.nftCheckingAddress);
+          const isAccount = await recipientIsAccount(provider, to);
+          showNftApproval(page, chosen, { id: nft.id, amount: count }, to, isAccount, back);
+        },
+        true,
+      ),
     ),
-    button(t.cancel, back),
   );
   recipient.input.focus();
 }
@@ -169,7 +184,7 @@ function showNftApproval(
   const collectionCell = el('span', `${isolate(name)} `);
   collectionCell.append(code(collection.address));
   show(
-    el('h2', t.nftApproveHeading),
+    title(t.nftApproveHeading),
     el('p', t.nftApproveWarning, 'warn'),
     ...(isAccount ? [] : [el('p', t.nftNotAnAccount, 'warn')]),
     table(
@@ -186,29 +201,31 @@ function showNftApproval(
         [t.nftRowFee, t.nftFeePaid],
       ],
     ),
-    button(
-      t.approve,
-      async () => {
-        const { transaction, markAnswered } = await sendOnce(
-          record,
-          request,
-          signing,
-          new KamuiReader(provider, record.account),
-          [nftTransferCall(collection, record.account, to, sent)],
-          `${config.apiUrl}/wallet/sponsor`,
-          t.nftSending,
-          'transaction',
-        );
-        await markAnswered();
-        // The collection's own word, read after the transfer. A failed read changes nothing.
-        const left = await readHeld(provider, collection, record.account, sent.id).catch(() => null);
-        if (collection.standard === 'erc721' && left) throw new Error(t.nftStillHere);
-        noteDone(done, transaction ? { hash: transaction, chainId: record.chainId } : undefined);
-        await back();
-      },
-      true,
+    stacked(
+      button(
+        t.approve,
+        async () => {
+          const { transaction, markAnswered } = await sendOnce(
+            record,
+            request,
+            signing,
+            new KamuiReader(provider, record.account),
+            [nftTransferCall(collection, record.account, to, sent)],
+            `${config.apiUrl}/wallet/sponsor`,
+            t.nftSending,
+            'transaction',
+          );
+          await markAnswered();
+          // The collection's own word, read after the transfer. A failed read changes nothing.
+          const left = await readHeld(provider, collection, record.account, sent.id).catch(() => null);
+          if (collection.standard === 'erc721' && left) throw new Error(t.nftStillHere);
+          noteDone(done, transaction ? { hash: transaction, chainId: record.chainId } : undefined);
+          await back();
+        },
+        true,
+      ),
+      button(t.nftChange, () => showNftForm(page, chosen, back, to)),
+      button(t.cancel, back),
     ),
-    button(t.nftChange, () => showNftForm(page, chosen, back, to)),
-    button(t.cancel, back),
   );
 }

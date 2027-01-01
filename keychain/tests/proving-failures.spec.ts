@@ -9,7 +9,7 @@ test('a browser that cannot make the proof is offered no Google sign-in, says wh
   const sends: string[] = [];
   page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.goto('/');
-  await expect(page.locator('#browser-cannot-prove')).toContainText('needs desktop Chrome or Edge on a computer');
+  await expect(page.locator('#browser-cannot-prove')).toContainText('works in a recent Chrome, Edge, Firefox or Safari on a computer');
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
   await expect(page.locator('#recovery-file')).toHaveCount(0);
   await expect(page.locator('#no-browser-proving')).toHaveCount(0);

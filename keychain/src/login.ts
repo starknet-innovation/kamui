@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, assertCanRunProver, canRunProver, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, startProving, type ProofMetrics } from './proving';
+import { browserProver, assertBrowserProvingSupported, assertCanRunProver, canRunProver, expectedBuild, onPhone, provingRuntimeAvailable, provingSupported, startProving, type ProofMetrics } from './proving';
 import type { EarlyWorkers } from './early-workers';
 import { beginProving, diedWhileProving } from './proving-session';
 import { chainIdFelt, hasThreads } from '../server-config';
@@ -48,7 +48,7 @@ import { FACEBOOK_ISS } from '@kamui/shared/facebook';
 import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, signInButton, status } from './ui';
+import { actions, ask, button, el, fold, guardLeaving, noteDone, sameFelt, short, show, signInButton, status, title } from './ui';
 import { elapsedWords, formatNumber, inWords, reached } from './time';
 import { ltr, plainText, setText } from './bidi';
 import { t } from './i18n';
@@ -65,9 +65,12 @@ const browserProving = () => config.browserProving !== false;
  * This site offers Google or Apple sign-in and this browser can make the proof it needs. Checked
  * before the sign-in starts, so a phone is never sent to Google only to fail after it.
  */
-const offersSignIn = () => browserProving() && provingSupported(config.prover);
-/** This page is on a phone that can make the proof itself, with the release's threads. */
-const provesOnPhone = () => onPhone() && proverBuild(config.prover) === 'threads';
+const offersSignIn = () => browserProving() && provingSupported(config.prover, config.chain ?? 'SN_SEPOLIA');
+/**
+ * This sign-in's proof is made on a phone or tablet, with the release's threads. By what the page
+ * that proves will use: on an iPad, the one that offers the sign-in is not isolated yet.
+ */
+const provesOnPhone = () => onPhone() && expectedBuild(config.prover) === 'threads';
 
 /**
  * The Sepolia test setting of issue #44: a sign-in that makes the login proof and stops before
@@ -391,8 +394,7 @@ const offeredProviders = (): LoginProvider[] =>
 export function showSignIn(resume: Resume, reason = '') {
   const pending = pendingRequest();
   const request = pending?.request;
-  const page = el('div', '', 'signin');
-  const nodes: Node[] = [el('h2', t.signIn)];
+  const nodes: Node[] = [title(t.signIn)];
   if (pending) {
     const origin = new URL(pending.request.redirectUri).origin;
     const asks = pending.kind === 'connect' ? t.pendingConnect : pending.kind === 'execute' ? t.pendingExecute : t.pendingSign;
@@ -438,7 +440,7 @@ export function showSignIn(resume: Resume, reason = '') {
   const primary = el('div', '', 'signin-primary');
   if (offersSignIn()) {
     primary.append(
-      el('p', t.continueToCreate(signInServices())),
+      el('p', t.continueToCreate(signInServices()), 'lead'),
       ...offeredProviders().map((via) => signInButton(via, CONTINUE_WITH[via](), signIn(via))),
     );
     primary.append(
@@ -453,20 +455,15 @@ export function showSignIn(resume: Resume, reason = '') {
     note.id = 'browser-cannot-prove';
     primary.append(note);
   }
-  primary.append(
-    el('p', t.storageCanDisappear, 'note'),
-  );
-  nodes.push(primary);
+  nodes.push(primary, fold(t.details, [el('p', t.storageCanDisappear, 'note')]));
 
-  // The fast path for someone who already has an account: no wait, no session ended.
+  // The fast path for someone who already has an account: no wait, no session ended. In sight at
+  // the foot of the page; the page's main action where nothing else can sign in.
+  const controls: Node[] = [];
+  if (request) controls.push(button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' })));
   if (webAuthnAvailable()) {
-    const passkey = el('div', '', 'signin-passkey');
-    passkey.append(
-      el('h3', t.alreadyHaveAccount),
-      el('p', t.passkeyFastPath, 'note'),
-      button(t.usePasskey, () => signInWithPasskey(resume)),
-    );
-    nodes.push(passkey);
+    controls.unshift(fold(el('h3', t.alreadyHaveAccount), [el('p', t.passkeyFastPath, 'note')]));
+    controls.push(button(t.usePasskey, () => signInWithPasskey(resume), !offersSignIn()));
   }
   if (measureOffered() && !request) {
     const measure = el('div', '', 'signin-measure');
@@ -479,18 +476,17 @@ export function showSignIn(resume: Resume, reason = '') {
     if (config.discordClientId) measure.append(' ', button(t.measureWithDiscord, () => withSignInLock(() => startLogin('discord', null, resume, { measure: true }))));
     nodes.push(measure);
   }
-  if (request) nodes.push(button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' })));
 
   // Everything else folds away, so the page is one decision for a first-time user. Where there
   // is no Google or Apple sign-in these are the only ways in, so they start open; so do they
   // when a guardian recovery is in progress from this device.
-  const more = el('details', '', 'more');
-  more.append(el('summary', t.moreWaysToSignIn));
+  const ways = el('div');
+  const more = fold(t.moreWaysToSignIn, [ways], 'fold more');
   more.open = !offersSignIn();
   const guardianNote = el('p', '', 'note');
   const guardianButton = button(t.recoverWithGuardian, () => showGuardianRecovery(resume));
   guardianNote.hidden = true;
-  more.append(
+  ways.append(
     el('h3', t.lostKeyAndPasskeys),
     el('p', t.guardiansCanHelp, 'note'),
     guardianNote,
@@ -504,7 +500,7 @@ export function showSignIn(resume: Resume, reason = '') {
     more.open = true;
   });
   // A recovery file only serves a Google or Apple sign-in.
-  if (offersSignIn()) more.append(
+  if (offersSignIn()) ways.append(
     el('h3', t.haveRecoveryFile),
     el('p', t.chooseRecoveryFile(signInServices()), 'note'),
     label,
@@ -512,8 +508,7 @@ export function showSignIn(resume: Resume, reason = '') {
     fileNote,
   );
   nodes.push(more);
-  page.append(...nodes);
-  show(page);
+  show(...nodes, ...(controls.length ? [actions(...controls)] : []));
 }
 
 /**
@@ -555,7 +550,7 @@ const stepOf = (text: string): number | undefined => {
  */
 function signInProgress(): { nodes: Node[]; note: (text: string) => void; stop: () => void } {
   const steps = signInSteps();
-  const heading = el('h2', t.signingIn);
+  const heading = title(t.signingIn);
   const list = el('ol', '', 'steps');
   list.setAttribute('aria-label', t.signInStepsLabel);
   const items = steps.map((step) => el('li', step.name));
@@ -567,6 +562,7 @@ function signInProgress(): { nodes: Node[]; note: (text: string) => void; stop: 
     items.forEach((item, index) => {
       const step = steps[index]!;
       item.removeAttribute('aria-current');
+      item.className = index < current && !skipped.has(index) ? 'over' : '';
       if (index === current) {
         item.setAttribute('aria-current', 'step');
         setText(item, t.stepRunning(step.name, elapsedWords(Date.now() - since), step.normal));
@@ -708,7 +704,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   if (!browserProving()) throw new Error(t.noBrowserProving);
 
   const progress = signInProgress();
-  show(...progress.nodes);
+  show(...progress.nodes, actions());
   // Every status text goes to the line under the page and to the step list above it.
   const tell = (text: string) => {
     const line = sdkStatus(text);
@@ -938,10 +934,10 @@ async function measureProof(
   const pre = el('pre', JSON.stringify(result, null, 2));
   pre.id = 'proof-measurement';
   show(
-    el('h2', t.proofMeasured),
+    title(t.proofMeasured),
     el('p', t.proofMeasuredIn(formatNumber(Math.round(result.wall_ms / 1000))), 'note'),
     pre,
-    button(t.backToSignIn, () => location.assign('/')),
+    actions(button(t.backToSignIn, () => location.assign('/'))),
   );
   status('');
 }
@@ -960,7 +956,7 @@ async function proveAndSubmit(
   tell(t.statusChecking);
   const proving = new AbortController();
   const cancel = button(t.cancelSignIn, () => proving.abort());
-  view.append(cancel);
+  (view.querySelector(':scope > .actions') ?? view).append(cancel);
   // Leaving the page now would lose minutes of proving, or a submission in flight.
   const unguard = guardLeaving();
   const prove = browserProver({

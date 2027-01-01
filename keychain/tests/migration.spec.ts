@@ -12,6 +12,7 @@ import {
   newWorld,
   selectorOf,
   signingIn,
+  unfold,
   type World,
 } from './fakes';
 
@@ -263,6 +264,7 @@ test.describe('moving to a new account', () => {
     // A reload keeps the new account, with the funds shown as moved; signing out is warned about the previous key.
     await page.reload();
     await expect(page.getByText('Your funds were moved to this account.')).toBeVisible();
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('also signed in to the account this one replaces');
     await page

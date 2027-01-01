@@ -125,8 +125,9 @@ produces for the same data.
 
 Invariants, each with a test:
 
-- Threshold is never 0 while guardians exist and never above the total weight; it follows
-  removals down. No guardians, no recovery.
+- Threshold is never 0 while guardians exist and never above the total weight: a
+  removal that would leave less weight than the threshold is refused until the threshold is
+  lowered. No guardians, no recovery.
 - Approvals: distinct guardian ids, each verified by its own kind, weights summed against the
   threshold, `expires_at` in `(now, now + 24h]`.
 - One pending recovery at a time; 12 hours between initiations; finalize in

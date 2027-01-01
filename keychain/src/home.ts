@@ -29,7 +29,7 @@ import { movingSection } from './migration';
 import { nftSection } from './nfts';
 import { loadUpgrades, upgradeNodes } from './upgrades';
 import { checkRecovery, ownChange, ownersChangeShown, recoveryNotice, type RecoveryCheck } from './recovery-notice';
-import { addressCode, ask, button, choose, copyable, el, noteDone, ownerKindWords, sameFelt, short, show, status, table, takeDone } from './ui';
+import { addressCode, ask, button, choose, copyable, el, noteDone, ownerKindWords, reveal, sameFelt, section, short, show, status, table, takeDone, title } from './ui';
 import { count, formatNumber, localTime } from './time';
 import { isolate, ltr, setText, textNodes } from './bidi';
 import { t } from './i18n';
@@ -53,6 +53,8 @@ async function sessionsSection(page: HomeAccount, resume: Resume): Promise<Node[
   const { sessions, registryReachable } = await loadSessions(signing, record, reader, () => {
     setText(full, t.registryFull);
     full.hidden = false;
+    const around = full.closest('details');
+    if (around) around.open = true;
   });
   const tokenOf = await lookUpTokens(sessions.flatMap((session) => [...session.limits.map((limit) => limit.token), ...session.unlimited]));
 
@@ -76,7 +78,7 @@ async function sessionsSection(page: HomeAccount, resume: Resume): Promise<Node[
       // Named by the reviewed preset for the site, when there is one (presets/README.md).
       const reviewed = presetForOrigin(presets, session.origin, record.chainId);
       if (reviewed) box.append(el('p', t.reviewedByKamui(isolate(reviewed.preset.name)), 'note'));
-      box.append(...scopeNodes(session.calls, reviewed?.chain ?? null));
+      box.append(...scopeNodes(session.calls, reviewed?.chain ?? null, session.limits.map((limit) => limit.token)));
       box.append(...liveSessionWarnings(session.calls).map((words) => el('p', words, 'warn')));
     }
     if (session.scopeEntries !== session.calls.length) {
@@ -356,6 +358,7 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
     if (!done && link) {
       const a = el('a', link.label);
       a.href = link.href;
+      a.addEventListener('click', () => reveal(link.href.slice(1)));
       item.append(' ', a);
     }
     return item;
@@ -556,23 +559,41 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     ...upgrade.warning,
     ...recovered,
     ...(changesPaid ? [] : [el('p', t.accountChangesUnpaid, 'warn')]),
-    el('h2', t.yourAccount),
-    table([], [[t.rowAddress, copyable(record.account)]]),
-    ...upgrade.section,
-    // An account on a legacy class, or the new account of a move in progress: the move's steps.
-    ...(await movingSection(page, resume, protect.allDone(), upgrades.upgradeable)),
-    ...protect.nodes,
-    ...nftSection(page, changesPaid, () => showHome(signing, record, resume)),
+  ];
+  // What needs the user is always in sight: the address, an upgrade, a move, and the checklist.
+  const first = el('div', '', 'first');
+  first.append(title(t.yourAccount), table([], [[t.rowAddress, copyable(record.account)]]));
+  // An account on a legacy class, or the new account of a move in progress: the move's steps.
+  const moving = await movingSection(page, resume, protect.allDone(), upgrades.upgradeable);
+  for (const part of [upgrade.section, moving, protect.nodes]) {
+    if (!part.length) continue;
+    const card = el('div', '', 'card');
+    card.append(...part);
+    first.append(card);
+  }
+
+  const redraw = () => showHome(signing, record, resume);
+  const ownersNodes: Node[] = [
     el('h2', t.ownersHeading(formatNumber(owners.length), formatNumber(MAX_OWNERS))),
     table(['', t.columnKey, ''], ownerRows),
     el('p', t.ownersNote, 'note'),
   ];
-  if (canAddPasskey && owners.length < MAX_OWNERS) nodes.push(...passkeyNodes(page, resume));
-  nodes.push(...(await walletsSection(page, resume)));
-  nodes.push(...(await guardiansSection(page, resume, proposed, guardianState)));
-  nodes.push(...loginDelaySection(page, () => showHome(signing, record, resume)));
-  nodes.push(...(await sessionsSection(page, resume)));
-  nodes.push(...recoveryFileSection(record, protect.refresh));
+  // The first passkey is a section of its own; another one is added from the owners.
+  const passkey = canAddPasskey && owners.length < MAX_OWNERS ? passkeyNodes(page, resume) : [];
+  const ownSection = passkey[0] instanceof HTMLHeadingElement;
+  if (!ownSection) ownersNodes.push(...passkey);
+  const sections = el('div', '', 'sections');
+  sections.append(
+    ...section('sessions', 'link', await sessionsSection(page, resume)),
+    ...section('nfts', 'image', nftSection(page, changesPaid, redraw)),
+    ...section('owners', 'device', ownersNodes),
+    ...section('passkey', 'key', ownSection ? passkey : []),
+    ...section('wallets', 'wallet', await walletsSection(page, resume)),
+    // A change of the guardians that waits is in sight until it is finished.
+    ...section('guardians', 'shield', await guardiansSection(page, resume, proposed, guardianState), guardianState.pending.length > 0),
+    ...section('delay', 'clock', loginDelaySection(page, redraw)),
+    ...section('file', 'file', recoveryFileSection(record, protect.refresh)),
+  );
 
   const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
   // Without browser proving (mainnet today) Google and Apple sign-in are not offered, so a lost
@@ -586,7 +607,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // Forgetting removes the account record, and with it the recovery file this device holds.
   const fileWarning = record.pepperFile ? ` ${t.fileDeletedToo}` : '';
   const previousWarning = await previousAccountWarning(record);
-  nodes.push(
+  sections.append(...section('sign-out', 'leave', [
     el('h2', t.signOut),
     el('p', passkeyHere
       ? t.signOutPasskeyNote
@@ -599,8 +620,10 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       await forget();
       await resume();
     }),
-  );
-  show(...nodes);
+  ]));
+  const columns = el('div', '', 'columns');
+  columns.append(first, sections);
+  show(...nodes, columns);
   await ownersChangeShown(record, recoveryCheck);
   await previousNotice?.shown();
 }

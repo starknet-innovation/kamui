@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { OWNER_KINDS, guardianOpId, ownerCommitment } from '../../sdk/src';
-import { CHAIN_ID, KEYCHAIN, installFakes, signingIn, newWorld, selectorOf, type World } from './fakes';
+import { CHAIN_ID, KEYCHAIN, installFakes, signingIn, newWorld, selectorOf, unfold, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -75,6 +75,7 @@ test.describe('guardians', () => {
     const world = await setup(page, { locked: true });
     // The whole page is drawn, the wallet is offered, and it was not asked for anything.
     await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
+    await unfold(page, 'Guardians');
     await expect(page.getByText('Your account has no guardians.')).toBeVisible();
     const add = page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' });
     await expect(add).toBeVisible();
@@ -99,6 +100,7 @@ test.describe('guardians', () => {
   test('a wallet that signs with several keys is not proposed: its recovery approval would be refused', async ({ page }) => {
     const world = await setup(page, { multiSigner: true });
     const add = page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' });
+    await unfold(page, 'Guardians');
     await expect(add).toBeVisible();
     // Drawing the page did not ask the wallet to sign.
     expect(await page.evaluate(() => (window as any).walletSignRequests ?? 0)).toBe(0);
@@ -113,6 +115,7 @@ test.describe('guardians', () => {
   test('a Starknet wallet becomes a guardian after the timelock, the threshold is shown, and the owner vetoes a recovery', async ({ page }) => {
     const world = await setup(page);
     await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
+    await unfold(page, 'Guardians');
     await expect(page.getByText('Your account has no guardians.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' }).click();
@@ -149,6 +152,7 @@ test.describe('guardians', () => {
     expect(world.pendingRecovery.active).toBe(false);
 
     // It is the only guardian, so removing it is a 48-hour proposal.
+    await unfold(page, 'Guardians');
     await page.getByRole('button', { name: 'Remove' }).last().click();
     await expect(page.getByRole('alertdialog').getByText('Remove this Starknet wallet as a guardian? It is your last one, so the removal takes 48 hours. After that no guardian can recover your account.', { exact: true })).toBeVisible();
     await confirm(page);
@@ -160,6 +164,7 @@ test.describe('guardians', () => {
     const world = await setup(page);
     // The account has made 40 proposals before this one: far past any fixed range of counts.
     world.proposalCount = 40;
+    await unfold(page, 'Guardians');
     await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' }).click();
     await confirm(page);
     await expect(page.getByText('Adding Fake Wallet (Starknet wallet) as a guardian is proposed; it can be completed in 48 hours (')).toBeVisible();
@@ -173,6 +178,7 @@ test.describe('guardians', () => {
     world.generation += 1;
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
+    await unfold(page, 'Guardians');
     await expect(page.getByRole('button', { name: 'Finish: adding Fake Wallet (Starknet wallet) as a guardian' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toBeVisible();
   });
@@ -184,6 +190,7 @@ test.describe('guardians', () => {
     world.guardians = [guardian('0x111', 2), guardian('0x222', 1), guardian('0x333', 1)];
     world.guardianThreshold = 3;
     await page.reload();
+    await unfold(page, 'Guardians');
     await expect(page.getByText('a recovery needs approvals whose weights add up to 3, out of 4 for all of them', { exact: false })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Weight' })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Require / })).toHaveCount(0);
@@ -193,6 +200,7 @@ test.describe('guardians', () => {
     world.guardians = [guardian('0x111', 1), guardian('0x222', 1), guardian('0x333', 1)];
     world.guardianThreshold = 2;
     await page.reload();
+    await unfold(page, 'Guardians');
     await expect(page.getByText('2 of 3 guardians must approve a recovery.')).toBeVisible();
     // The checklist counts them.
     await expect(page.getByRole('listitem').filter({ hasText: '3 guardians can recover this account' })).toBeVisible();
@@ -207,6 +215,7 @@ test.describe('guardians', () => {
     world.guardians = [guardian('0x111'), guardian('0x222')];
     world.guardianThreshold = 2;
     await page.reload();
+    await unfold(page, 'Guardians');
     await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('Remove this device key as a guardian? Without it your other guardians could not reach the number who must approve, so this also proposes to require 1 of the 1 left, which takes 48 hours. Come back then and finish both together: with only the first one done, this guardian could start a recovery with fewer approvals.');
     await confirm(page);
@@ -235,6 +244,7 @@ test.describe('guardians', () => {
     world.guardians = [guardian('0x111'), guardian('0x222')];
     world.guardianThreshold = 20;
     await page.reload();
+    await unfold(page, 'Guardians');
     await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('this also proposes to require a total weight of 10');
     await confirm(page);
@@ -256,6 +266,7 @@ test.describe('guardians', () => {
     const remove = (key: string) => page.getByRole('row').filter({ hasText: key }).getByRole('button', { name: 'Remove' });
     const elapse = () => { for (const op of world.pendingOps.values()) op.validAfter = Math.floor(Date.now() / 1000) - 1; };
     // Two removals, which share the proposal of threshold 20.
+    await unfold(page, 'Guardians');
     await remove('0x222').click();
     await confirm(page);
     await expect(page.getByText('Removing device key (guardian 2) is proposed', { exact: false })).toBeVisible();
@@ -288,6 +299,7 @@ test.describe('guardians', () => {
     world.guardians = [guardian('0x111'), guardian('0x222')];
     world.guardianThreshold = 1;
     await page.reload();
+    await unfold(page, 'Guardians');
     await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
     await expect(page.getByRole('alertdialog').getByText('Remove this device key as a guardian? The removal takes 24 hours.', { exact: true })).toBeVisible();
     await confirm(page);
@@ -308,6 +320,7 @@ test.describe('guardians', () => {
     world.guardians = [undefined, { kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x' + BigInt(WALLET_PUB).toString(16), '0x' + BigInt(WALLET_ADDRESS).toString(16)], weight: 1 }];
     world.guardianThreshold = 1;
     await page.reload();
+    await unfold(page, 'Guardians');
     await expect(page.getByRole('cell', { name: 'Starknet wallet' })).toBeVisible();
     await expect(page.getByText('1 of 1 guardian must approve a recovery.')).toBeVisible();
   });
