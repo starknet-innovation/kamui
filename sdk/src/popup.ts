@@ -28,14 +28,17 @@ import {
   beginExtend,
   beginSignMessage,
   finishConnect,
+  finishConnectApproval,
   finishExecute,
   finishSignMessage,
   fragmentId,
+  type ConnectApproval,
   type ConnectOptions,
   type Connection,
   type ExecuteApproval,
   type KeyValueStore,
 } from './keychain.js';
+import { SESSION_APPROVAL } from './keychain/storage.js';
 
 /** Added to `redirectUri` in popup mode: tells the app's page that it is the popup. */
 export const POPUP_MARKER = 'kamui_popup';
@@ -233,6 +236,18 @@ function viaPopup<T>(
 }
 
 /**
+ * The store an answer is read against: the request from this page's memory, and what comes of it
+ * (the connection, an approval still to be sent) in the app's own.
+ */
+function popupStore(pending: KeyValueStore, store: KeyValueStore): KeyValueStore {
+  return {
+    getItem: (key) => pending.getItem(key),
+    setItem: (key, value) => store.setItem(key, value),
+    removeItem: (key) => (key === SESSION_APPROVAL ? store : pending).removeItem(key),
+  };
+}
+
+/**
  * App side: connects through the keychain in a popup. Resolves with the connection, which is
  * also saved in `store` as `finishConnect` would. The page is not reloaded.
  *
@@ -251,7 +266,23 @@ export function connectWithPopup(options: ConnectOptions, store: KeyValueStore, 
     // The pending request, with the session's private key, is read from this page's memory;
     // only the connection is written to the app's store.
     (fragment, pending) =>
-      finishConnect(fragment, { getItem: (key) => pending.getItem(key), setItem: (key, value) => store.setItem(key, value), removeItem: (key) => pending.removeItem(key) }),
+      finishConnect(fragment, popupStore(pending, store)),
+    options.redirectUri,
+    store,
+    popup,
+  );
+}
+
+/**
+ * `connectWithPopup`, or `extendWithPopup` when there is a `previous` connection, for a request that
+ * may be made with `send: 'app'`: resolves as `finishConnectApproval` does.
+ */
+export function connectApprovalWithPopup(previous: Connection | null, options: ConnectOptions, store: KeyValueStore, popup: PopupOptions = {}): Promise<ConnectApproval> {
+  return viaPopup(
+    (redirectUri, pending) =>
+      previous ? beginExtend(previous, { ...options, redirectUri }, pending) : beginConnect({ ...options, redirectUri }, pending),
+    (fragment, pending) =>
+      finishConnectApproval(fragment, popupStore(pending, store)),
     options.redirectUri,
     store,
     popup,
@@ -263,7 +294,7 @@ export function extendWithPopup(connection: Connection, options: ConnectOptions,
   return viaPopup(
     (redirectUri, pending) => beginExtend(connection, { ...options, redirectUri }, pending),
     (fragment, pending) =>
-      finishConnect(fragment, { getItem: (key) => pending.getItem(key), setItem: (key, value) => store.setItem(key, value), removeItem: (key) => pending.removeItem(key) }),
+      finishConnect(fragment, popupStore(pending, store)),
     options.redirectUri,
     store,
     popup,

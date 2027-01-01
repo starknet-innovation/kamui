@@ -34,6 +34,9 @@ test('a session is recorded only after the account shows the submitted key', asy
       events.push(endpoint);
       return { transaction: '0x7', markAnswered: async () => void events.push('answered') };
     },
+    handBack: async () => {
+      throw new Error('not asked for');
+    },
     recordSession: async (session) => {
       events.push(session.origin);
     },
@@ -47,6 +50,38 @@ test('a session is recorded only after the account shows the submitted key', asy
   visible = true;
   expect(await approval.approve()).toEqual({ ok: true, ...record });
   expect(events).toEqual(['read 0x5', '/wallet/sponsor', 'read 0x5', 'https://game.example', 'answered']);
+});
+
+test('with send: app, a session approval is handed back unsent and recorded at once', async () => {
+  const events: string[] = [];
+  let landed = false;
+  const deps: Parameters<typeof sessionApproval>[3] = {
+    lookUpTokens,
+    tokenKind,
+    readSession: async () => ({ exists: landed }),
+    recordedOrigin: async () => null,
+    submit: async () => {
+      throw new Error('Kamui must not send it');
+    },
+    handBack: async (calls, session) => {
+      events.push(`${calls.map((call) => call.entrypoint)} for ${session?.origin}`);
+      const markAnswered = async () => void events.push('answered');
+      if (landed) return { transaction: null, markAnswered };
+      return {
+        call: { contractAddress: record.account, entrypoint: 'execute_from_outside_v2', calldata: ['0x8'] },
+        markAnswered,
+      };
+    },
+    recordSession: async (session) => void events.push(`recorded ${session.publicKey}`),
+  };
+  const asked = { ...connect, send: 'app' as const };
+  const approval = await sessionApproval(asked, record, {}, deps);
+  expect(await approval.approve()).toEqual({ ok: true, ...record, calldata: ['0x8'] });
+  expect(events).toEqual(['add_or_update_scoped_session_key for https://game.example', 'recorded 0x5', 'answered']);
+
+  // The same request after the site sent it: the session is there, with nothing left to hand back.
+  landed = true;
+  expect(await approval.approve()).toEqual({ ok: true, ...record });
 });
 
 test('a renewal for a different origin cannot be approved', async () => {
@@ -63,6 +98,7 @@ test('a renewal for a different origin cannot be approved', async () => {
       readSession: async () => ({ exists: true }),
       recordedOrigin: async () => 'https://original.example',
       submit: unexpected,
+      handBack: unexpected,
       recordSession: unexpected,
     },
   );

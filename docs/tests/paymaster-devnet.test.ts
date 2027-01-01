@@ -13,8 +13,11 @@ import {
   createSessionCalls,
   newKeyPair,
   ownerOutsideExecution,
+  parseConnectRequest,
+  sessionFromWire,
   sponsor,
-  storeConnection,
+  toFragment,
+  type KamuiWalletOptions,
   type KeyValueStore,
 } from '@starknetfoundation/kamui-sdk';
 import { Account, PaymasterRpc, RpcProvider, json, type Call } from 'starknet';
@@ -144,33 +147,11 @@ describe.skipIf(!devnetUp)('the paymaster example on devnet', () => {
     };
 
     const owner = newKeyPair();
-    const session = newKeyPair();
     const validUntil = Math.floor(Date.now() / 1000) + 3600;
     const accountClass = await declare('DevAccount');
     const account = await deploy(accountClass, [owner.publicKey]);
     target = await deploy(await declare('Target'), []);
     const calls = [{ to: target, entrypoint: 'ping' }];
-    // The session the user approves in the keychain, signed here by the account's owner.
-    const grant = createSessionCalls(
-      account,
-      {
-        sessionPublicKey: session.publicKey,
-        validUntil,
-        maxCalls: 20,
-        maxFeePerTx: 0n,
-        scope: { kind: 'contracts', calls },
-      },
-      [],
-    );
-    const approval = ownerOutsideExecution({
-      chainId,
-      account,
-      calls: grant,
-      ownerPrivateKey: owner.privateKey,
-      window: { executeBefore: validUntil },
-    });
-    expect(await succeeded((await setup.execute(approval)).transaction_hash)).toBe(true);
-
     service = standInPaymaster(second!);
     handler = paymasterRoute({
       chainId,
@@ -181,23 +162,22 @@ describe.skipIf(!devnetUp)('the paymaster example on devnet', () => {
       }),
       accountClasses: [accountClass],
       paidCalls: calls,
+      paysApprovals: true,
       isAllowed: playerLimits({
         playerOf: async (request) => (request.headers.get('cookie') === 'player=ana' ? { id: 'ana', account } : null),
         callsPerMinute: 8,
       }),
     });
 
+    let fragment = '';
     const data = new Map<string, string>();
     const store: KeyValueStore = {
       getItem: (key) => data.get(key) ?? null,
       setItem: (key, value) => void data.set(key, value),
       removeItem: (key) => void data.delete(key),
     };
-    storeConnection(
-      { account, chainId, classHash: accountClass, session: { ...session, validUntil, maxCalls: 20, calls } },
-      store,
-    );
-    wallet = new KamuiWallet({
+    const asked: string[] = [];
+    const options: KamuiWalletOptions = {
       keychainUrl: 'https://keychain.example',
       provider,
       store,
@@ -206,14 +186,37 @@ describe.skipIf(!devnetUp)('the paymaster example on devnet', () => {
         return post(call);
       },
       page: {
-        fragment: () => '',
-        clearFragment: () => {},
+        fragment: () => fragment,
+        clearFragment: () => void (fragment = ''),
         redirectUri: () => 'https://game.test/',
-        navigate: () => {},
+        navigate: (url) => void asked.push(url),
       },
-      session: { appName: 'Paymaster test', validUntil, maxCalls: 20, calls },
+      session: { appName: 'Paymaster test', validUntil, maxCalls: 20, calls, send: 'app' },
+    };
+    // The keychain's part: the owner signs the approval of the session the wallet asks for, and it
+    // goes back unsent. Nobody but the paymaster ever sends it.
+    void new KamuiWallet(options).connect();
+    while (asked.length === 0) await Bun.sleep(1);
+    const request = parseConnectRequest(new URL(asked[0]!).hash, 'https://game.test/')!;
+    const { params, limits } = sessionFromWire(request.session);
+    const approval = ownerOutsideExecution({
+      chainId,
+      account,
+      calls: createSessionCalls(account, params, limits),
+      ownerPrivateKey: owner.privateKey,
+      window: { executeBefore: Math.floor(Date.now() / 1000) + 600 },
     });
-    expect(await wallet.resume()).not.toBeNull();
+    fragment = toFragment({
+      v: 1,
+      id: request.id,
+      ok: true,
+      account,
+      chainId,
+      classHash: accountClass,
+      calldata: approval.calldata as string[],
+    });
+    wallet = new KamuiWallet(options);
+    expect((await wallet.resume())?.session.publicKey).toBe(request.session.publicKey);
   }, TIMEOUT);
 
   afterAll(() => service?.stop(true));

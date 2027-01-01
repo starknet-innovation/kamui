@@ -1,3 +1,4 @@
+import type { Call } from 'starknet';
 import type { ScopedCall } from '../sessions.js';
 import { sameFelt } from '../utils.js';
 import { fragmentId, fromFragment, KEYCHAIN_PROTOCOL_VERSION } from './wire.js';
@@ -28,6 +29,7 @@ export type Connection = {
 };
 
 const CONNECTION = 'kamui.connection';
+export const SESSION_APPROVAL = 'kamui.approval';
 
 const pendingKeys = {
   connect: 'kamui.pending',
@@ -90,6 +92,30 @@ export function saveConnection(connection: Connection, store: KeyValueStore): bo
   return true;
 }
 
+/** A session the user approved and the keychain handed back unsent: `call` puts it on the account. */
+export type SessionApproval = { connection: Connection; call: Call };
+
+export function storeSessionApproval(approval: SessionApproval, store: KeyValueStore): void {
+  store.setItem(SESSION_APPROVAL, JSON.stringify(approval));
+}
+
+/**
+ * The session approval this app has not seen land yet (`finishConnectApproval`), if its signature
+ * still holds: the account takes it for ten minutes. One that is too old is forgotten.
+ */
+export function loadSessionApproval(store: KeyValueStore, now = Math.floor(Date.now() / 1000)): SessionApproval | null {
+  const text = store.getItem(SESSION_APPROVAL);
+  if (!text) return null;
+  const approval = JSON.parse(text) as SessionApproval;
+  if (Number(BigInt((approval.call.calldata as string[])[3]!)) > now) return approval;
+  forgetSessionApproval(store);
+  return null;
+}
+
+export function forgetSessionApproval(store: KeyValueStore): void {
+  store.removeItem(SESSION_APPROVAL);
+}
+
 /** Removes the connection only: the answers the app still waits for can be read. */
 export function removeConnection(store: KeyValueStore): void {
   store.removeItem(CONNECTION);
@@ -97,6 +123,7 @@ export function removeConnection(store: KeyValueStore): void {
 
 export function forgetConnection(store: KeyValueStore): void {
   removeConnection(store);
+  forgetSessionApproval(store);
   for (const key of Object.values(pendingKeys)) store.removeItem(key);
 }
 

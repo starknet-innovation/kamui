@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+Added:
+
+- `send: 'app'` on a connect request (`ConnectOptions.send`, and the `session` of `KamuiWallet`): your app pays for approving and renewing its sessions, through its own paymaster, instead of Kamui. The keychain hands the signed approval back; `finishConnectApproval` reads it, `sendSessionApproval` sends it and waits for the session, and `loadSessionApproval` finds one that had not landed before a reload. `connectApprovalWithPopup` is the popup form. `KamuiWallet` does all of it, and sends a refused approval again on the next `connect()` or `renew()`. A keychain that does not know the field sends the approval itself, as before.
+- `approvedSession({ account, calls })`: which session a signed call approves, for the server that is asked to pay for it.
+
 ## 0.5.1 (2026-12-29)
 
 Added:

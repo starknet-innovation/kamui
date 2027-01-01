@@ -82,7 +82,8 @@ async function earlierNotes(record: AccountRecord, reader: KamuiReader, request:
   const notes = earlier.map((notice) => {
     const { at, session, pendingUntil } = notice;
     if (pendingUntil !== undefined && notice.handedBack) {
-      return el('p', t.earlierHandedBack(localTime(at), localTimeWithZone(pendingUntil)), 'warn');
+      const words = session ? t.earlierHandedBackSession : t.earlierHandedBack;
+      return el('p', words(localTime(at), localTimeWithZone(pendingUntil)), 'warn');
     }
     if (pendingUntil !== undefined) {
       const words = session ? t.earlierMayLandSession : t.earlierMayLandTransaction;
@@ -130,6 +131,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       recordedOrigin: (key) => recordedOrigin(signing, record, key),
       recordSession: (session) => recordSession(signing, record, session),
       submit: (calls, endpoint, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}${endpoint}`, t.approvingSession, 'session', recorded),
+      handBack: (calls, recorded) => signForSite(record, submissionRequest, signing, reader, calls, t.approvingSession, recorded),
     });
   // What was sent for this site earlier and never answered, then (B16) a first connection from a
   // site that already has a session here: the site may have lost its key, or be asking twice.
@@ -173,6 +175,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(reviewed ? uncovered.map((entry) => el('p', uncoveredWarning(entry), 'warn')) : []),
     el('h2', t.limitsHeading),
     table([], limitRows(session.validUntil, session.maxCalls, BigInt(session.maxFeePerTx))),
+    ...(request.send === 'app' && !problems.length ? [el('p', t.handBackSessionNote(ltr(origin)), 'note')] : []),
     requestDetails(record),
   ];
 

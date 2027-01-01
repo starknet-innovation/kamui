@@ -3,10 +3,12 @@ import type { ProviderInterface, TypedData } from 'starknet';
 import {
   OWNER_KINDS,
   callsFromWire,
+  createSessionCalls,
   outsideExecutionCall,
   ownerEnvelope,
   parseConnectRequest,
   parseExecuteRequest,
+  sessionFromWire,
   toFragment,
   type KamuiPage,
   type KamuiSessionRequest,
@@ -119,6 +121,11 @@ export function keychainAnswers(url: string, answer: 'approve' | { error: string
     return toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, calldata: signed.calldata as string[] });
   }
   const request = parseConnectRequest(target.hash, `${APP}/play`)!;
+  if (answer === 'approve' && request.send === 'app') {
+    const { params, limits } = sessionFromWire(request.session);
+    const signed = outsideExecutionCall(ACCOUNT, createSessionCalls(ACCOUNT, params, limits), HANDED_BACK_NONCE, { executeBefore: FUTURE }, ownerEnvelope(0, OWNER_KINDS.STARK, ['0x1', '0x2']));
+    return toFragment({ v: 1, id: request.id, ok: true, account: ACCOUNT, chainId: SEPOLIA, classHash: CLASS_HASH, calldata: signed.calldata as string[] });
+  }
   return toFragment(
     answer === 'approve'
       ? { v: 1, id: request.id, ok: true, account: ACCOUNT, chainId: SEPOLIA, classHash: CLASS_HASH }

@@ -13,9 +13,12 @@ import {
   finishSignMessage,
   typedDataHash,
   exportPepper,
+  approvedSession,
   finishConnect,
+  finishConnectApproval,
   finishExecute,
   ownerKey,
+  parseOutsideExecution,
   parsePepperFile,
   pepperFileMatchesLogin,
   serializePepperFile,
@@ -1107,6 +1110,36 @@ test.describe('transaction requests', () => {
     await expect(page.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
     await expect(page.getByText('was signed and given back to the site')).toHaveCount(0);
     await expect(page.getByText("may never have received Kamui's answer")).toHaveCount(0);
+  });
+
+  test('with send: app, a session approval comes back unsent, and the session counts once the site has sent it', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP, { send: 'app' });
+    await expect(page.getByText(`If you approve, Kamui signs this approval and gives it back to ${APP}, which sends it and pays the network fee.`)).toBeVisible();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await page.waitForURL(`${APP}/**`);
+    const answered = finishConnectApproval(new URL(page.url()).hash, store)!;
+    if (!answered.call) throw new Error('expected a handed-back approval');
+    const signed = parseOutsideExecution(answered.call.calldata as string[]);
+    expect(approvedSession({ account: ACCOUNT, calls: signed.calls })).toMatchObject({
+      publicKey: answered.connection.session.publicKey,
+      scope: [{ contractAddress: GAME }],
+    });
+    // Nothing went to Kamui's relayer, and the account has no session yet.
+    expect(world.sponsorRequests).toHaveLength(0);
+    expect(world.sessions.size).toBe(0);
+
+    // The site's next request is told that the first may still go through.
+    await requestFrom(page, APP);
+    await expect(page.getByText('Your earlier session approval for this site')).toContainText('was signed and given back to the site, which may still send it until');
+
+    // It lands: the account page lists the session under the site it was approved for.
+    world.usedNonces.add(`0x${BigInt(signed.nonce).toString(16)}`);
+    const { publicKey, validUntil, maxCalls } = answered.connection.session;
+    world.sessions.set(`0x${BigInt(publicKey).toString(16)}`, { validUntil: BigInt(validUntil), maxCalls: BigInt(maxCalls), maxFee: 0n, scope: [{ to: BigInt(GAME), selector: selectorOf('move') }], policies: new Map() });
+    await page.goto(`${KEYCHAIN}/`);
+    await expect(page.getByText(APP).first()).toBeVisible();
   });
 
   test('an allowance is described as letting someone else spend', async ({ page, context }) => {

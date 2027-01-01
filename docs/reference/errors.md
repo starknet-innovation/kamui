@@ -37,6 +37,8 @@ The SDK uses `POLL_TIMEOUT` and `SUBMISSION_UNAVAILABLE` when recovery could sti
 | `the keychain could not complete the request` | Sign-in or the transaction failed, and the user went back to your site |
 | `an answer arrived but nothing was asked` | No pending request in the store (other tab, cleared storage, different store) |
 | `the answer is not for this request` | The answer's `id` does not match the pending request |
+| `this session is not on the account yet: …` | `finishConnect` read the answer to a request with `send: 'app'`. Use `finishConnectApproval` |
+| `the session approval was undone on chain`, `the session approval has not landed yet` | From `sendSessionApproval`. After the first, ask the user again. After the second, call it again: the account takes the approval once |
 | `the answer is malformed` | The answer is missing a field, or a handed-back transaction is not one owner-signed `execute_from_outside_v2` within the request's bounds |
 
 The two `denied by the user, but …` reasons start with `denied by the user`; an app that only needs to know that the user said no can match that prefix, but should not treat them as "nothing happened".

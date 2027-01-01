@@ -798,6 +798,8 @@ export const es: Strings = {
   belowIsWhatWasAsked: 'Abajo está lo que pidió el sitio. No se aprobó nada de eso.',
   earlierHandedBack: (at: string, until: string) =>
     `Tu transacción anterior para este sitio (${at}) se firmó y se devolvió al sitio, que todavía puede enviarla hasta ${until}. Si esta solicitud pide lo mismo, espera hasta entonces y recarga esta página: aprobar ahora podría hacerlo dos veces.`,
+  earlierHandedBackSession: (at: string, until: string) =>
+    `Tu aprobación anterior de un permiso de sesión para este sitio (${at}) se firmó y se devolvió al sitio, que todavía puede enviarla hasta ${until}. Si esta solicitud pide lo mismo, espera hasta entonces y recarga esta página: aprobar ahora podría hacerlo dos veces.`,
   earlierMayLandSession: (at: string, until: string) =>
     `Tu aprobación anterior de un permiso de sesión para este sitio (${at}) se envió, pero la ventana se cerró antes de que Starknet la confirmara, y todavía puede completarse hasta ${until}. Si esta solicitud pide lo mismo, espera hasta entonces y recarga esta página: aprobar ahora podría hacerlo dos veces.`,
   earlierMayLandTransaction: (at: string, until: string) =>
@@ -859,6 +861,8 @@ export const es: Strings = {
     'Kamui no aprobará esta solicitud. Las claves de dispositivo, los permisos de sesión y los límites solo se pueden cambiar aquí en Kamui, nunca desde un sitio.',
   handBackNote: (origin: string) =>
     `Si apruebas, Kamui firma esta transacción y se la devuelve a ${origin}, que la envía y paga la comisión de la red. Puede completarse una sola vez, exactamente como se muestra, en un plazo de 10 minutos.`,
+  handBackSessionNote: (origin: string) =>
+    `Si apruebas, Kamui firma esta aprobación y se la devuelve a ${origin}, que la envía y paga la comisión de la red. El permiso de sesión empieza cuando se envía, en un plazo de 10 minutos.`,
   transactionSent: 'Transacción enviada',
   transactionNoReference: (origin: string) =>
     `Tu transacción se completó en Starknet, pero el servicio de Kamui nunca entregó su referencia, así que Kamui no puede pasársela a ${origin}. Vuelve al sitio: ahí se ve lo que hizo la transacción.`,

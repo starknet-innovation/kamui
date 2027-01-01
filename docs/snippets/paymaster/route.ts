@@ -23,7 +23,10 @@ export const POST = paymasterRoute({
   // each of its `legacyClasses` if you also pay for accounts of older classes.
   accountClasses: setting('KAMUI_ACCOUNT_CLASSES').split(','),
   paidCalls: [{ to: GAME, entrypoint: 'ping' }],
+  // Also pay when a player approves or renews a session for these calls. See `send` in wallet.ts.
+  paysApprovals: true,
   // Anyone can post here. Nobody is paid for until you write `playerOf`: read your login (a cookie,
-  // a bearer token) and return the player's id with the Kamui account you linked to it.
-  isAllowed: playerLimits({ playerOf: async () => null, callsPerMinute: 30 }),
+  // a bearer token) and return the player's id with the Kamui account you linked to it, or null
+  // as the account of a player who has not linked one yet.
+  isAllowed: playerLimits({ playerOf: async () => null, callsPerMinute: 30, approvalsPerDay: 3 }),
 });

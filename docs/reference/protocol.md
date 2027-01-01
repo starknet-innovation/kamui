@@ -42,6 +42,7 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 | `appName` | Optional, at most 60 characters. Shown as text next to the origin. |
 | `lang` | Optional. The app's language, a BCP 47 tag of at most 35 characters matching `[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*` (`es`, `es-MX`, `pt-BR`). The keychain shows its screens in that language when it has it (exact tag, then the base language) and the browser's `navigator.languages` lists that language too, in any region; otherwise it follows the browser's languages, then English. An app cannot put the approval screen in a language the player does not read. A value that is not well formed is ignored, never refused. A right-to-left language the keychain has a table for lays the screens out right to left. `GET {keychainUrl}/config.json` lists the languages the keychain has in `locales`. The same field is accepted on [execute](#execute) and [sign](#sign-a-message) requests. |
 | `preset` | Optional. The id of a [reviewed preset](/guide/presets), `[a-z0-9][a-z0-9-]{0,39}`. When the keychain has it for the request's origin and the account's network, the preset's scope and limits replace `session.calls` and `session.limits`. A preset the keychain does not have, or that does not list the origin, refuses the request. |
+| `send` | Optional, and `"app"` is its only value: the keychain signs the approval and hands it back, and your app sends it and pays for it. See [Sending the approval yourself](#sending-the-approval-yourself). |
 | `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |
 | `session.publicKey` | The Stark public key (x coordinate) of the session key. You keep the private key. |
 | `session.validUntil`, `session.maxCalls` | Positive integers. `validUntil` is unix seconds and must be in the future. |
@@ -60,6 +61,14 @@ The keychain redirects to `redirectUri#kamui=<answer>`:
 `calls` is present when a preset's scope replaced the request's: it is what the session covers. Check that `id` matches the request you sent before trusting the answer.
 
 An `error` is one of the [keychain reasons](/reference/errors#from-the-keychain). Two of them (`denied by the user, but the request had already been sent` and `… may still go through`) mean the session or transaction may exist even though the answer is not `ok`.
+
+### Sending the approval yourself
+
+Without `send`, the keychain puts the session on the account through Kamui's backend, which pays for it, and the session exists when the user comes back.
+
+With `"send": "app"`, the keychain signs the approval and sends nothing. The answer has one more field, `calldata`: the calldata of `execute_from_outside_v2` on `account`, with `caller` = `ANY_CALLER`, `execute_before` ten minutes after the approval, and an owner's signature. The session exists once that call has landed, so do not treat the user as connected before. It calls `add_or_update_scoped_session_key` on `account`, then `set_spending_policy` once for each limit, and nothing else. Send it through your own paymaster, or from any account you fund: Kamui's `/sponsor` does not take calls to the account itself. The account accepts it once.
+
+The same request approved again before the call lands or expires answers with the same `calldata`; once it has landed, without `calldata`. A keychain older than this field ignores it, sends the approval itself and answers without `calldata` too, so read both answers.
 
 ### Renewing
 

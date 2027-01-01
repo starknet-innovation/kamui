@@ -337,11 +337,12 @@ export async function sendOnce(
 }
 
 /**
- * For a site that sends the transaction itself (`send: 'app'`): the signed call, kept like any
+ * For a site that sends the transaction or the session approval itself (`send: 'app'`): the signed call, kept like any
  * other approval, so the same request answers with the same call (the same outside nonce) until
  * it lands or its window closes. It is marked as handed over: the keychain cannot know whether
  * the site sent it, so a later Deny does not tell the site a plain no. An attempt that already
- * landed answers with its transaction instead, as `sendOnce` does.
+ * landed answers with its transaction instead, as `sendOnce` does. `session` is what the calls
+ * approve, kept so a later visit finds the session once it has landed.
  */
 export async function signForSite(
   record: AccountRecord,
@@ -350,12 +351,13 @@ export async function signForSite(
   reader: KamuiReader,
   calls: Call[],
   saying: string,
+  session?: RegistrySession,
 ): Promise<
   | { call: Call; transaction?: never; markAnswered: () => Promise<void> }
   | { call?: never; transaction: string | null; markAnswered: () => Promise<void> }
 > {
   const key = submissionKey(record, request);
-  const attempt = await prepare(key, request, signing, reader, calls, saying);
+  const attempt = await prepare(key, request, signing, reader, calls, saying, session);
   const markAnswered = async () => {
     await update(key, attempt.nonce, (current) =>
       current.settlement && !current.settlement.reported

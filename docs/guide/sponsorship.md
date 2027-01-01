@@ -7,7 +7,7 @@ Your users never pay a network fee for a session call. There are two ways to pay
 | **[Your own paymaster](#paying-with-your-own-paymaster)** | You, through an account with a paymaster such as AVNU | **On mainnet.** No approval or budget from Kamui |
 | **Kamui's `/sponsor`**, the rest of this page | Kamui, within a budget it sets for your app | On Sepolia, to build and test. No app has a budget on mainnet |
 
-Your STRK never goes through Kamui: it has no route by which an app pays Kamui for its calls. In both cases Kamui still pays when a user approves, renews or revokes a session.
+Your STRK never goes through Kamui: it has no route by which an app pays Kamui for its calls. Kamui also pays when a user approves, renews or revokes a session. With your own paymaster you can [pay for approvals and renewals](#paying-for-session-approvals) yourself, so that Kamui's limits on them do not apply to your users.
 
 With `/sponsor`, your browser code signs a call with the session key; your **server** forwards it with your app's credential; Kamui checks the credential, the account and your budget, and submits it.
 
@@ -106,7 +106,30 @@ This is the way to pay for your users' calls on mainnet, and it works on Sepolia
 
 **SDK version.** Up to 0.4.0, `paymasterInvoke` wrote a call's arguments in a form that AVNU's service refuses, so only calls without arguments went through. Use 0.5.0 or later.
 
-**What stays with Kamui.** Your paymaster pays for session calls and for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals). Approving, renewing or revoking the session itself still goes through Kamui: the keychain sends those transactions, and Kamui's backend pays for them.
+**What stays with Kamui.** Your paymaster pays for session calls, for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals) and, if you ask for it, for approving and renewing the session itself. Creating the account, signing in on a new device and revoking a session still go through Kamui, which pays for them within its own limits.
+
+### Paying for session approvals
+
+Add `send: 'app'` to the session you ask for. The keychain then hands the signed approval back instead of sending it, and the wallet posts it to your `sponsor` route:
+
+```ts
+const kamui = new KamuiWallet({
+  keychainUrl, provider,
+  sponsor: '/api/paymaster',
+  session: () => ({ appName: 'My game', validUntil, maxCalls, calls, send: 'app' }),
+});
+```
+
+The user sees that your site sends the approval and pays for it. `connect` and `renew` settle, and `resume` returns the session, once the account has it. If your route refuses, the wallet keeps the signed approval for its ten minutes, and the next `connect` or `renew` sends it again without asking the user. Without the wallet, use [`finishConnectApproval` and `sendSessionApproval`](/reference/sdk#finishconnectapproval-fragment-store-connectapproval-null).
+
+It needs SDK 0.6.0. A keychain that does not know `send` yet sends the approval itself and Kamui pays, with no change in your code.
+
+Your route has to accept it, and decide for which users:
+
+- **Pay only for your own sessions.** An approval is a call to the user's account, not to your contract. [`approvedSession`](/reference/sdk#approvedsession-account-calls-approvedsession-null) reads what the session may call; the example pays when all of it is in `paidCalls`.
+- **A new user's account is not linked to your login yet.** The approval is the first thing your server sees of it. The example pays for a signed-in player's first approvals without a linked account, three a day.
+- **It costs more than a call**, and much more when the user approves with a passkey (see below).
+- **Kamui's [ceilings](/guide/sessions#sizing-a-session) on a session's length and calls do not apply**, since Kamui does not pay. What the keychain refuses stays the same.
 
 ::: warning Your route decides what you pay for
 Anyone can post to the route, and the paymaster sees only your key. The example refuses calls outside `paidCalls`, and accounts whose class is not in `accountClasses`. Its `limits.ts` pays only for a signed-in player's own account, a set number of times a minute, and once per signed call; it pays for nobody until you connect it to your login. If you write your own checks:

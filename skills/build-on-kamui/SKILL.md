@@ -82,6 +82,11 @@ history.replaceState(null, '', location.pathname);
    `finishConnect` throws when the user denied the request or the answer does not match the
    pending request. Show that as a sentence, not as the thrown text.
 
+   To pay for the approval through the app's own paymaster, add `send: 'app'` to the request,
+   read the answer with `finishConnectApproval` and send its `call` with `sendSessionApproval`.
+   `KamuiWallet` does both when its `session` has `send: 'app'`. The route must accept it: see
+   "Paying for session approvals" in the Sponsorship page. Kamui's own `/sponsor` refuses it.
+
 3. Send a sponsored call. `sessionCall` signs with the session key and reserves the next
    outside-execution nonce; `sponsor` posts it to your route and returns the transaction hash:
 

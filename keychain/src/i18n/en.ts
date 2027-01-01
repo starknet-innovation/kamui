@@ -770,6 +770,8 @@ export const en: Strings = {
   belowIsWhatWasAsked: 'Below is what the site asked for. None of it was approved.',
   earlierHandedBack: (at: string, until: string) =>
     `Your earlier transaction for this site (${at}) was signed and given back to the site, which may still send it until ${until}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`,
+  earlierHandedBackSession: (at: string, until: string) =>
+    `Your earlier session approval for this site (${at}) was signed and given back to the site, which may still send it until ${until}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`,
   earlierMayLandSession: (at: string, until: string) =>
     `Your earlier session approval for this site (${at}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${until}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`,
   earlierMayLandTransaction: (at: string, until: string) =>
@@ -831,6 +833,8 @@ export const en: Strings = {
     'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.',
   handBackNote: (origin: string) =>
     `If you approve, Kamui signs this transaction and gives it back to ${origin}, which sends it and pays the network fee. It can go through once, exactly as shown, within 10 minutes.`,
+  handBackSessionNote: (origin: string) =>
+    `If you approve, Kamui signs this approval and gives it back to ${origin}, which sends it and pays the network fee. The session starts once it is sent, within 10 minutes.`,
   transactionSent: 'Transaction sent',
   transactionNoReference: (origin: string) =>
     `Your transaction went through on Starknet, but Kamui's service never handed over its reference, so Kamui cannot pass it to ${origin}. Go back to the site: what the transaction did is visible there.`,

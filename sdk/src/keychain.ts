@@ -31,6 +31,7 @@ export {
 export * from './keychain/requests.js';
 export {
   type KeyValueStore, type Connection, storeConnection, loadConnection, saveConnection, forgetConnection, pendingRequestKind,
+  type SessionApproval, loadSessionApproval, forgetSessionApproval,
 } from './keychain/storage.js';
 export * from './keychain/connect.js';
 export * from './keychain/approvals.js';

@@ -8,6 +8,7 @@ Full-page redirects, like an OAuth login (`../sdk/src/keychain.ts`):
 
 1. The app creates a session key and sends the user to `/connect` with a request: where to come back to, and what the session should be allowed to do.
 2. The keychain signs the user in if needed, shows the request, and on approval has the account register the session.
+   With `send: 'app'` in the request it signs the approval and hands it back instead, and the app sends it and pays for it. The session is recorded at once and counts when it lands.
 3. The keychain sends the user back with the account address. The app then signs calls with its session key and has them sponsored. The keychain is not involved again until the session ends.
 
 For anything a session does not cover, the app sends the user to `/execute` with the calls it wants. The keychain shows them, and on approval signs them once with the account's full authority. By default it sends the transaction through `/api/sponsor` and the user comes back with its hash. With `send: 'app'` it sends nothing: the user comes back with the signed call, and the app's own server sends it with the app's credential. The signed call is kept like any other approval (`src/submissions.ts`, `signForSite`), so the same request gets the same call back until it lands or its ten minutes run out.

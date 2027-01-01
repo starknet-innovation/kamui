@@ -1,6 +1,7 @@
 // The paymaster route example, with a fake paymaster behind starknet.js's own PaymasterRpc.
 import { expect, spyOn, test } from 'bun:test';
 import {
+  createSessionCalls,
   newKeyPair,
   outsideExecutionHash,
   ownerOutsideExecution,
@@ -80,6 +81,35 @@ test('pays for a session call: the signed typed data, in sponsored mode, with th
 test('pays for a call an owner approved in the keychain', async () => {
   const args = { chainId: CHAIN, account: ACCOUNT, calls: [ping], window: { executeBefore } };
   expect(await route().pay(ownerOutsideExecution({ ...args, ownerPrivateKey: key.privateKey }))).toBe('0xabc');
+});
+
+test('pays for the approval of a session for its own calls, where the app asked for it', async () => {
+  const approval = (...entrypoints: string[]) =>
+    ownerOutsideExecution({
+      chainId: CHAIN,
+      account: ACCOUNT,
+      calls: createSessionCalls(
+        ACCOUNT,
+        {
+          sessionPublicKey: key.publicKey,
+          validUntil: executeBefore,
+          maxCalls: 5,
+          maxFeePerTx: 0n,
+          scope: { kind: 'contracts', calls: entrypoints.map((entrypoint) => ({ to: GAME, entrypoint })) },
+        },
+        [],
+      ),
+      window: { executeBefore },
+      ownerPrivateKey: key.privateKey,
+    });
+  const seen: string[] = [];
+  const isAllowed: PaymasterRouteOptions['isAllowed'] = async (_request, _invoke, what) => seen.push(what) > 0;
+  expect(await route({ paysApprovals: true, isAllowed }).pay(approval('ping'))).toBe('0xabc');
+  await route({ paysApprovals: true, isAllowed }).pay(signed([ping]));
+  expect(seen).toEqual(['approval', 'calls']);
+  // A session that may do more than the app pays for, and any approval where it was not turned on.
+  expect(await codeOf(route({ paysApprovals: true }).pay(approval('ping', 'stop')))).toBe('CALL_NOT_SPONSORED');
+  expect(await codeOf(route().pay(approval('ping')))).toBe('CALL_NOT_SPONSORED');
 });
 
 test('refuses what the app does not mean to pay for, before the paymaster hears of it', async () => {

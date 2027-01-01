@@ -14,6 +14,12 @@ const isPositiveInt = (value: unknown): value is number => typeof value === 'num
 /** The request's language, when it names a well-formed one; anything else is dropped, not refused. */
 const langOf = (data: any): { lang?: string } => (isLanguageTag(data.lang) ? { lang: data.lang } : {});
 
+/** Who sends what the user approves: the keychain, or with `send: 'app'` the app. */
+function sendOf(data: any): { send?: 'app' } {
+  if (data.send !== undefined && data.send !== 'app') throw new Error('keychain: bad send');
+  return data.send === 'app' ? { send: 'app' } : {};
+}
+
 /**
  * What every request must get right before the keychain looks at what it asks for: the version,
  * the id, where the answer goes, and that it came from a page on that same origin.
@@ -86,6 +92,7 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
   if (!isHex(s.maxFeePerTx)) throw new Error('keychain: bad fee cap');
   if (data.preset !== undefined && (typeof data.preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(data.preset))) throw new Error('keychain: bad preset id');
   if (data.override !== undefined && (typeof data.override !== 'boolean' || data.preset === undefined)) throw new Error('keychain: bad preset override');
+  const send = sendOf(data);
   if (!Array.isArray(s.calls) || (s.calls.length === 0 && data.preset === undefined)) throw new Error('keychain: the session names no contract');
   for (const call of s.calls) {
     if (!isHex(call?.to) || typeof call?.entrypoint !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(call.entrypoint)) {
@@ -107,6 +114,7 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
     ...langOf(data),
     ...(data.preset !== undefined ? { preset: data.preset } : {}),
     ...(data.override !== undefined ? { override: data.override } : {}),
+    ...send,
     session: {
       publicKey: s.publicKey,
       validUntil: s.validUntil,
@@ -162,8 +170,7 @@ export function parseExecuteRequest(fragment: string, referrer: string): Execute
     }
     calls.push({ to: call.to, entrypoint: call.entrypoint, calldata: [...call.calldata] });
   }
-  if (data.send !== undefined && data.send !== 'app') throw new Error('keychain: bad send');
-  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, ...langOf(data), calls, ...(data.send === 'app' ? { send: 'app' as const } : {}) };
+  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, ...langOf(data), calls, ...sendOf(data) };
 }
 
 /**

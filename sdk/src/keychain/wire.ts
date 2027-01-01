@@ -39,11 +39,20 @@ export type ConnectRequest = {
   preset?: string;
   /** With `preset`: use the request's own scope even where the preset has one. Shown as unverified. */
   override?: boolean;
+  /**
+   * `'app'`: the keychain signs the approval and hands it back unsent, and the app sends it through
+   * its own sponsor route and pays for it. Without it the keychain sends it and Kamui pays.
+   */
+  send?: 'app';
 };
 
 export type ConnectResult =
-  /** `calls` is present when a preset's scope replaced the request's: what the session covers. */
-  | { v: 1; id: string; ok: true; account: string; chainId: string; classHash: string; calls?: ScopedCall[] }
+  /**
+   * `calls` is present when a preset's scope replaced the request's: what the session covers.
+   * `calldata` is present when the approval was handed back unsent (`send: 'app'`): the owner-signed
+   * calldata of `execute_from_outside_v2` on `account`. The session exists once that has landed.
+   */
+  | { v: 1; id: string; ok: true; account: string; chainId: string; classHash: string; calls?: ScopedCall[]; calldata?: string[] }
   | { v: 1; id: string; ok: false; error: string };
 
 /** One call of an execute request, as it travels: calldata as hex felts. */
