@@ -62,11 +62,12 @@ async function removeOther(page: Page) {
   await page.getByRole('button', { name: /^Yes/ }).click();
 }
 
-/** Replaces this device's key. A section opened before the page is drawn again can be closed by it, so that is waited for. */
+/** Replaces this device's key. A section opened before the page is drawn again can be closed by it, so that is waited for:
+ * by its words, as the sign-in left a message of its own. */
 async function replaceKeyWithPasskey(page: Page) {
   await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
   await page.getByRole('button', { name: /^Yes/ }).click();
-  await expect(page.locator('.done')).toBeVisible(signingIn);
+  await expect(page.locator('.done')).toContainText('this device now signs with the passkey', signingIn);
   await unfold(page, 'Owners');
   await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
 }
