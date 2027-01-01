@@ -62,6 +62,16 @@ async function removeOther(page: Page) {
   await page.getByRole('button', { name: /^Yes/ }).click();
 }
 
+/** Replaces this device's key. A section opened before the page is drawn again can be closed by it, so that is waited for:
+ * by its words, as the sign-in left a message of its own. */
+async function replaceKeyWithPasskey(page: Page) {
+  await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
+  await page.getByRole('button', { name: /^Yes/ }).click();
+  await expect(page.locator('.done')).toContainText('this device now signs with the passkey', signingIn);
+  await unfold(page, 'Owners');
+  await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+}
+
 /** Opens a site's connection request, and returns what the site needs to read the answer. */
 async function requested(page: Page): Promise<KeyValueStore> {
   const data = new Map<string, string>();
@@ -176,10 +186,7 @@ test.describe('the account pays when the budget is spent', () => {
     await installSoftwareAuthenticator(page.context(), { verified: true });
     const world = await signedIn(page);
     await unfold(page, 'Protect this account with a passkey');
-    await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
-    await page.getByRole('button', { name: /^Yes/ }).click();
-    await unfold(page, 'Owners');
-    await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
+    await replaceKeyWithPasskey(page);
     hold(world, 5n * ONE);
     spend(world);
     await requested(page);
@@ -207,10 +214,7 @@ test.describe('the account pays when the budget is spent', () => {
     await installSoftwareAuthenticator(page.context(), { verified: true });
     const world = await signedIn(page);
     await unfold(page, 'Protect this account with a passkey');
-    await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
-    await page.getByRole('button', { name: /^Yes/ }).click();
-    await unfold(page, 'Owners');
-    await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
+    await replaceKeyWithPasskey(page);
     hold(world, 5n * ONE);
     spend(world);
     await unfold(page, 'Sessions');
