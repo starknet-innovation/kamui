@@ -116,7 +116,8 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `APP_GRANT_SPENT` | 403 | The total granted to your app is used up, counted at the signed maximum fee. Waiting does not bring it back | Ask the Kamui team for more, or [use your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster) | no |
 | `APP_GRANT_ENDED` | 403 | Your app's grant is past its end date | Ask the Kamui team to extend it | no |
 | `APPS_NOT_AVAILABLE` | 404 | The `/apps` route is not turned on for this deployment | Ask the Kamui team | no |
-| `APP_MANAGED_BY_OPERATOR` | 409 | `/apps/token/rotate`: your app is registered in the operator's file, where a token cannot be replaced by a request | Ask the Kamui team for a new token | no |
+| `APP_MANAGED_BY_OPERATOR` | 409 | `/apps/token/rotate` and `/apps/pass`: your app is registered in the operator's file, where a token cannot be replaced by a request and there are no sign-up passes | Ask the Kamui team for a new token, or to move your app | no |
+| `APP_SIGNUPS_DISABLED` | 403 | `/apps/pass`: your app has no [sign-up allowance](/guide/sponsorship#your-own-sign-up-allowance), or is suspended | Let the user sign in without a pass; ask the Kamui team for an allowance | no |
 | `BAD_GRACE_SECONDS` | 400 | `/apps/token/rotate`: `graceSeconds` is not a whole number from 0 to 86400 | Fix the field, or leave it out for one hour | no |
 | `APP_LIMIT_REACHED` | 409 | `/apps/signup`: the account has registered five apps already | Use one of them, or ask the Kamui team | no |
 | `APP_OWNER_REQUIRED` | 403 | `/apps/token/reset`: no app with this key was registered by this account | Sign with the account that registered the app | no |

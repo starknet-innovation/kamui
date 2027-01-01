@@ -14,6 +14,10 @@ const isPositiveInt = (value: unknown): value is number => typeof value === 'num
 /** The request's language, when it names a well-formed one; anything else is dropped, not refused. */
 const langOf = (data: any): { lang?: string } => (isLanguageTag(data.lang) ? { lang: data.lang } : {});
 
+/** The sign-up pass, or nothing when it is malformed: a user is not turned away for it. */
+const passOf = (data: any): { pass?: string } =>
+  typeof data.pass === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(data.pass) ? { pass: data.pass } : {};
+
 /** Who sends what the user approves: the keychain, or with `send: 'app'` the app. */
 function sendOf(data: any): { send?: 'app' } {
   if (data.send !== undefined && data.send !== 'app') throw new Error('keychain: bad send');
@@ -115,6 +119,7 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
     ...(data.preset !== undefined ? { preset: data.preset } : {}),
     ...(data.override !== undefined ? { override: data.override } : {}),
     ...send,
+    ...passOf(data),
     session: {
       publicKey: s.publicKey,
       validUntil: s.validUntil,

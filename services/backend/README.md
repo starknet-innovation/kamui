@@ -11,7 +11,7 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 | `POST /recover` | Disabled on the public API: `410 CLIENT_PROVING_REQUIRED`. |
 | `POST /recover/status` | Takes `{ jobId }` and returns a running job, its successful result, or its terminal error. |
 | `POST /relay` | Takes a client-generated `jobId` and completed pinned V2 proof, validates recovery bindings, and returns `202 { jobId }`. A durable job journals the paid recovery before broadcast. No JWT or pepper is sent to this route. Overrides are not accepted for now: `override: true` is `400 OVERRIDE_NOT_SUPPORTED`. |
-| `POST /deploy/authenticated` | Authenticates the token and device nonce, derives the account and confirms the pepper before a capped paid deployment; returns a polled durable job. No server proving. |
+| `POST /deploy/authenticated` | Authenticates the token and device nonce, derives the account and confirms the pepper before a capped paid deployment; returns a polled durable job. No server proving. It and `/relay` take an optional `pass`, a sign-up pass of the app the user came from. |
 | `POST /deploy` | Legacy unauthenticated deployment is disabled: `410 AUTHENTICATED_DEPLOYMENT_REQUIRED`. |
 | `POST /wallet/sponsor` | Funds only exact account-self management calls with a current owner signature, unused nonce and separate durable wallet limits; no app bearer. Two transfers are paid for as well: a move to the user's new account, and one NFT from a collection in `NFT_COLLECTIONS` ([FUNDING.md](FUNDING.md)). `propose_upgrade` and `cancel_upgrade` are paid only alone, for an account at an address a served class at birth gives, and a proposal only to a class in `KAMUI_UPGRADE_CLASS_HASHES` whose move is on the network's class list. A cancellation is paid for even when that setting is empty. |
 | `POST /wallet/upgrade/execute` | `{account, opId, newClass, data?}` => `{transaction_hash}`. The relayer sends `execute_upgrade` for a proposal that is ready, under the same upgrade checks and the `wallet` limits; one paid attempt per proposal and clock hour. |
@@ -19,6 +19,7 @@ It started as upstream's backend (keep-starknet-strange/social-account, MIT). Th
 | `POST /recovery/login` | `{account, newPubkey, signature}` => `{transaction_hash}`. The relayer finishes a login that waited, for an account whose owners set a waiting period (`set_login_delay`, account class version 2). Checked on chain first: that key's login waits and its time is up. Funded and attempted like a guardian step. |
 | `POST /sponsor` | The relayer pays for an `execute_from_outside_v2` call on a Kamui account, out of a budget. The default Kamui relayer, or the optional AVNU transport (Sepolia by default; any other chain needs `PAYMASTER_MAINNET=enabled`, see `PAYMASTER.md`). |
 | `POST /apps/usage`, `POST /apps/token/rotate` | An app reads its own limits and usage, or replaces its sponsor token, with the credential it sends to `/sponsor`. `404 APPS_NOT_AVAILABLE` unless `SPONSOR_APPS=true` ([FUNDING.md](FUNDING.md), "Apps in the database"). |
+| `POST /apps/pass` | A one-time pass for a new user of the app, `{ pass, expiresAt }`: the account creation and sign-in made with it count against the app's own sign-up limits. Same credential, same setting ([FUNDING.md](FUNDING.md), "Sign-up passes"). |
 | `POST /registry/sessions`, `/list`, `/remove` | The session registry: which sessions an account approved, and for which site. |
 | `GET /health/api`, `/health/rotator`, `/live` | Health. `/live` depends on nothing. |
 | `GET /metrics` | Prometheus text, on its own port (9464). |
@@ -43,7 +44,7 @@ Why: the client picks the pepper it sends, and the pepper decides which account 
 
 Every POST route goes through the same wrapper (`src/services/api/app.ts`):
 
-1. **Rate limits**, before the body is read: attempts per minute per client, then for everyone. Defaults: recover 6 / 60, poll 120 / 6000, relay 10 / 120, deploy 6 / 60, sponsor 30 / 600, registry 60 / 1200, apps 30 / 300, signup 5 / 60 (`RATE_LIMITS`). A `/sponsor` request with a credential accepted in the last ten minutes, of an app that has a budget, is counted per app instead of per client: sponsorapp 300 / 1200. A refusal is `429 RATE_LIMITED`. These bound attempts; the hourly caps and budgets behind them bound spending.
+1. **Rate limits**, before the body is read: attempts per minute per client, then for everyone. Defaults: recover 6 / 60, poll 120 / 6000, relay 10 / 120, deploy 6 / 60, sponsor 30 / 600, registry 60 / 1200, apps 30 / 300, pass 120 / 600, signup 5 / 60 (`RATE_LIMITS`). A `/sponsor` request with a credential accepted in the last ten minutes, of an app that has a budget, is counted per app instead of per client: sponsorapp 300 / 1200. A refusal is `429 RATE_LIMITED`. These bound attempts; the hourly caps and budgets behind them bound spending.
 2. **The handler**, which checks everything it can from the request alone before calling anything.
 3. **Deadlines** on every outbound call: issuer keys 5 s, pepper service 10 s, each RPC request 30 s (`RPC_TIMEOUT_MS`; `RPC_FALLBACK_URL` names an optional second node), health probes 3 s.
 

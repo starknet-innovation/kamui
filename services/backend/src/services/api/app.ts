@@ -30,7 +30,7 @@ import { sponsorUpgradeExecution, sponsorWalletManagement } from '../recovery/wa
 
 /** Attempts per minute: one client, and everyone together. */
 export type RouteLimit = { perClient: number; global: number };
-export type RouteName = 'recover' | 'poll' | 'relay' | 'deploy' | 'sponsor' | 'registry' | 'apps' | 'signup' | 'sponsorapp';
+export type RouteName = 'recover' | 'poll' | 'relay' | 'deploy' | 'sponsor' | 'registry' | 'apps' | 'pass' | 'signup' | 'sponsorapp';
 
 /**
  * Defaults. They bound attempts, not successes: budgets and hourly caps sit behind them.
@@ -44,6 +44,8 @@ export const DEFAULT_LIMITS: Record<RouteName, RouteLimit> = {
   sponsor: { perClient: 30, global: 600 },
   registry: { perClient: 60, global: 1200 },
   apps: { perClient: 30, global: 300 },
+  // /apps/pass: a game's server asks once for each new player, all from one address.
+  pass: { perClient: 120, global: 600 },
   signup: { perClient: 5, global: 60 },
   // /sponsor from an app whose credential was accepted before: per app, in place of `sponsor`.
   // A game's server sends every player's call from one address.
@@ -131,7 +133,7 @@ export function buildApp(deps: AppDeps) {
     '/recover': { limit: 'recover', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], handler: async () => { throw new HttpError(410, 'CLIENT_PROVING_REQUIRED'); } },
     '/recover/status': { limit: 'poll', fields: ['jobId'], handler: async (b) => { await jobs.reconcile(ctx.provider, b.jobId); return jobs.status(b.jobId); } },
     '/deploy': { limit: 'deploy', fields: ['aud', 'identity'], handler: async () => { throw new HttpError(410, 'AUTHENTICATED_DEPLOYMENT_REQUIRED'); } },
-    '/deploy/authenticated': { limit: 'deploy', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], status: 202, handler: async (b: RecoverRequest & { jobId: string }, client) => {
+    '/deploy/authenticated': { limit: 'deploy', fields: ['jobId', 'jwt', 'account', 'newPubkey', 'blinding', 'pepper'], status: 202, handler: async (b: RecoverRequest & { jobId: string; pass?: string }, client) => {
       // A first deployment only makes sense where a proof can then be relayed.
       assertProofProfileAvailable(deps.chain, ctx.classHash);
       if (!jobs.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
@@ -168,6 +170,10 @@ export function buildApp(deps: AppDeps) {
     '/apps/token/rotate': { limit: 'apps', fields: [], handler: async (b: { graceSeconds?: unknown }, _client, req) => {
       if (!deps.sponsor.funding.rotateAppToken) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
       return deps.sponsor.funding.rotateAppToken(req.headers.get(APP_KEY_HEADER), req.headers.get(SPONSOR_TOKEN_HEADER), parseGraceSeconds(b.graceSeconds));
+    } },
+    '/apps/pass': { limit: 'pass', fields: [], handler: async (_b, _client, req) => {
+      if (!deps.sponsor.funding.createSignupPass) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+      return deps.sponsor.funding.createSignupPass(req.headers.get(APP_KEY_HEADER), req.headers.get(SPONSOR_TOKEN_HEADER));
     } },
     // Signed by the Starknet account that owns the app (sponsor/signup.ts). 404 unless SPONSOR_APPS_SIGNUP=true.
     '/apps/signup': { limit: 'signup', fields: ['account', 'name'], handler: async (b: SignedAppRequest) => signUp(b, signupContext()) },
@@ -252,7 +258,7 @@ export function buildApp(deps: AppDeps) {
         log('error', 'request_failed', { route: path, status: 500, error: errorCode(e) });
         response = json({ error: 'INTERNAL' }, 500);
       }
-      if (['/recover', '/recover/status', '/relay', '/deploy/authenticated', '/apps/usage', '/apps/token/rotate', '/apps/signup', '/apps/token/reset'].includes(path)) response.headers.set('cache-control', 'no-store');
+      if (['/recover', '/recover/status', '/relay', '/deploy/authenticated', '/apps/usage', '/apps/token/rotate', '/apps/pass', '/apps/signup', '/apps/token/reset'].includes(path)) response.headers.set('cache-control', 'no-store');
       if (path !== '/metrics' && path !== '/live') metrics.requests.inc({ route: path, outcome: outcome(response.status) });
       return response;
     },

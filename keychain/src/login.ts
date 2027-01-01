@@ -942,6 +942,12 @@ async function measureProof(
   status('');
 }
 
+/** The sign-up pass of the site that sent the user here, if it sent one. */
+function signupPass(): { pass?: string } {
+  const pending = pendingRequest();
+  return pending?.kind === 'connect' && pending.request.pass !== undefined ? { pass: pending.request.pass } : {};
+}
+
 /** Proves the login and submits it, with a cancel button while proving and a leave guard throughout. */
 async function proveAndSubmit(
   /** `classHash` is the class at birth: it gives the address. */
@@ -970,6 +976,7 @@ async function proveAndSubmit(
       provider,
       backend: browserRecoverBackend({
         apiUrl: config.apiUrl, provider, classHash: record.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
+        ...signupPass(),
         assertSupported: () => {
           assertProvingAvailable(Boolean(measuring));
           // Here, not only when the proof starts: a new account is deployed and paid for in between.

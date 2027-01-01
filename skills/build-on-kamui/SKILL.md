@@ -87,6 +87,10 @@ history.replaceState(null, '', location.pathname);
    `KamuiWallet` does both when its `session` has `send: 'app'`. The route must accept it: see
    "Paying for session approvals" in the Sponsorship page. Kamui's own `/sponsor` refuses it.
 
+   If the app has a sign-up allowance, its server gets a one-time pass for each new user from
+   `/api/apps/pass` and the page adds it to the request as `pass`, fetched before the click: see
+   "Your own sign-up allowance" in the Sponsorship page. Sign-in works without one.
+
 3. Send a sponsored call. `sessionCall` signs with the session key and reserves the next
    outside-execution nonce; `sponsor` posts it to your route and returns the transaction hash:
 

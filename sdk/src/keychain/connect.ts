@@ -34,6 +34,13 @@ export type ConnectOptions = {
    * `sendSessionApproval`. Without it the keychain sends it and Kamui pays, within its own limits.
    */
   send?: 'app';
+  /**
+   * A one-time sign-up pass, which your server gets from Kamui's `/apps/pass` with your app's
+   * credential. If the user has to create an account or sign in first, that counts against your
+   * app's own sign-up allowance instead of the limits everyone shares. Kamui pays either way, and a
+   * pass that no longer works changes nothing else. Get it before the user clicks.
+   */
+  pass?: string;
 };
 
 /**
@@ -73,6 +80,7 @@ function connectUrl(options: ConnectOptions, key: { privateKey: string; publicKe
     ...(options.preset !== undefined ? { preset: options.preset } : {}),
     ...(options.override ? { override: true } : {}),
     ...(options.send === 'app' ? { send: 'app' as const } : {}),
+    ...(options.pass !== undefined ? { pass: options.pass } : {}),
     session: {
       publicKey: key.publicKey,
       validUntil: options.validUntil,

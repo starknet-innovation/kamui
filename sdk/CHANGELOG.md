@@ -5,6 +5,7 @@
 Added:
 
 - `send: 'app'` on a connect request (`ConnectOptions.send`, and the `session` of `KamuiWallet`): your app pays for approving and renewing its sessions, through its own paymaster, instead of Kamui. The keychain hands the signed approval back; `finishConnectApproval` reads it, `sendSessionApproval` sends it and waits for the session, and `loadSessionApproval` finds one that had not landed before a reload. `connectApprovalWithPopup` is the popup form. `KamuiWallet` does all of it, and sends a refused approval again on the next `connect()` or `renew()`. A keychain that does not know the field sends the approval itself, as before.
+- `pass` on a connect request (`ConnectOptions.pass`, and the `session` of `KamuiWallet`): a one-time sign-up pass that your server gets from Kamui's `/apps/pass`. A new user's account creation and sign-in then count against your app's own allowance instead of the limits all apps share; Kamui still pays. `browserRecoverBackend` takes a `pass` too, for a keychain of your own. An older keychain ignores it. `describeSponsorError` knows `APP_SIGNUPS_DISABLED`.
 - `approvedSession({ account, calls })`: which session a signed call approves, for the server that is asked to pay for it.
 
 ## 0.5.1 (2026-12-29)

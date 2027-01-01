@@ -6,7 +6,7 @@ The functions an app uses, from `@starknetfoundation/kamui-sdk` ([`sdk/src/keych
 
 ### `beginConnect(options, store): string`
 
-Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for); `lang` is the app's language as a BCP 47 tag (`es`, `es-MX`), which the keychain shows its screens in when it has it ([protocol](/reference/protocol#connect)). With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
+Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for); `lang` is the app's language as a BCP 47 tag (`es`, `es-MX`), which the keychain shows its screens in when it has it ([protocol](/reference/protocol#connect)). `pass` is a one-time [sign-up pass](/guide/sponsorship#your-own-sign-up-allowance) from your server. With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
 
 ### `finishConnect(fragment, store): Connection | null`
 

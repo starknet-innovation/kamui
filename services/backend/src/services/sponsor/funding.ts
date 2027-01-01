@@ -8,6 +8,7 @@ import { HttpError } from '../../http';
 import { log } from '../../log';
 import { accountingLock, APP_KEY, digest, failPolicy, FRI_MAX, type FundingLimit, isCredentialHash, parseFundingLimit as limit, PRESET_NAME } from './accounting';
 import { activeTokens, assertGrantAllows, authorizeStoredApp, readStoredApp, registerOwnedApp, resetOwnedToken, rotateStoredToken, spentByApp, type StoredApp, type StoredToken } from './apps';
+import { appOfPass, createPass, isSignupMark, type SignupPass, signupMark, type SignupStep, usePass } from './passes';
 
 export { APP_KEY, type FundingLimit } from './accounting';
 
@@ -29,7 +30,10 @@ export type FundingAnonymous = FundingLimit & { preset?: string };
 export type FundingPolicy = {
   global: FundingLimit;
   /** The budgets of WalletBudget are separate from `wallet`; DEFAULT_WALLET_BUDGETS holds for an absent one. */
-  operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit } & Partial<Record<WalletBudget, FundingLimit>>;
+  operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit } & Partial<Record<WalletBudget, FundingLimit>> & {
+    /** All sign-ups paid from the apps' own sign-up limits together (passes.ts). Absent: no app has any. */
+    signup?: FundingLimit;
+  };
   apps: Record<string, FundingApp>;
   /** Optional anonymous sponsor budget for local development/tests only; never accepted in FUNDING_POLICY_FILE. */
   anonymous?: FundingAnonymous;
@@ -84,8 +88,11 @@ const DEFAULT_WALLET_BUDGETS: Record<WalletBudget, FundingLimit> = {
 const isWalletBudget = (app: string | null): app is WalletBudget => (WALLET_BUDGETS as readonly (string | null)[]).includes(app);
 export type FundingDebit = {
   kind: FundingKind;
-  /** For a `wallet` debit with a budget of its own: counted there and in no other. */
-  budget?: WalletBudget;
+  /**
+   * For a `wallet` debit with a budget of its own, or a deployment or recovery an app's pass pays
+   * for: counted there and in no other.
+   */
+  budget?: WalletBudget | 'signup';
   account: string;
   maxFee: bigint;
   /** Deterministic signed hash where available; duplicate debits refuse another send. */
@@ -96,6 +103,7 @@ export type FundingDebit = {
   preset?: string | null;
   external?: boolean;
 };
+export type PassDebit = { kind: SignupStep; account: string; maxFee: bigint; id: string };
 /**
  * One paid guardian recovery relay. `base` names the step (account, action, recovery nonce);
  * attempts of one step are numbered from 0 and each is its own debit. The signed transaction's
@@ -128,6 +136,8 @@ export type AppUsage = {
   last30Days: { calls: number; maxFees: string };
   /** What the app may spend in all, and until when; null for an app without either. */
   grant: { used: string; total: string | null; endsAt: number | null } | null;
+  /** The app's sign-up limits and what is counted against them; null for an app without any. */
+  signups: { periodSeconds: number; used: number; limit: number; perAccount: number; maxFees: { used: string; limit: string }; oldestLeavesAt: number | null } | null;
   /** The tokens that work now, newest first. Empty for an app of the policy file. */
   tokens: StoredToken[];
 };
@@ -155,6 +165,15 @@ export interface FundingController {
   /** Whether the policy pays for owner management calls (`/wallet/sponsor`): global and wallet bounds all non-zero. Ignores a pause. */
   hasWalletEnabled?(): boolean;
   debit(request: FundingDebit): Promise<void>;
+  /** A one-time sign-up pass for a new player of a stored app (`/apps/pass`, passes.ts). */
+  createSignupPass?(appKey: string | null, credential: string | null): Promise<SignupPass>;
+  /** Whether the pass could pay for this step of this account now. The fee is not known yet, so the debit may still not fit. */
+  passCovers?(pass: string, account: string, step: SignupStep): Promise<boolean>;
+  /**
+   * Debits a deployment or recovery from the sign-up limits of the pass's app. False, with nothing
+   * debited, when the pass does not pay for it: the caller then uses the budget everyone shares.
+   */
+  debitPass?(request: PassDebit, pass: string): Promise<boolean>;
   /**
    * Forgets the debit of an attempt whose transaction the gateway refused at admission (the
    * relayer's nonce was not the next one), so nothing of it entered the pool and the attempt
@@ -235,7 +254,7 @@ export function parseFundingPolicy(v: any): FundingPolicy {
     if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !PRESET_NAME.test(entry.preset))) return failPolicy();
     apps[key] = { ...limit(entry), credentialHash: entry.credentialHash, ...(entry.preset !== undefined ? { preset: entry.preset } : {}) };
   }
-  return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet), ...Object.fromEntries(WALLET_BUDGETS.filter(name => v.operations[name] !== undefined).map(name => [name, limit(v.operations[name])])) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
+  return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet), ...Object.fromEntries(WALLET_BUDGETS.filter(name => v.operations[name] !== undefined).map(name => [name, limit(v.operations[name])])), ...(v.operations.signup === undefined ? {} : { signup: limit(v.operations.signup) }) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
 }
 export function loadFundingPolicy(path?: string): FundingPolicy {
   if (!path) return disabledFundingPolicy();
@@ -311,20 +330,21 @@ function assertWithinFeeCeiling(kind: FundingKind, scope: FundingScope, maxFee: 
 const boundOpen = (bound: FundingLimit | undefined): boolean =>
   !!bound && !!bound.txPerPeriod && !!bound.perAccountPerPeriod && !!bound.maxFeePerTx && !!bound.maxFeePerPeriod && !!bound.perAccountMaxFeePerPeriod;
 
-type FundingScope = 'global' | 'operation' | 'app' | WalletBudget;
+type FundingScope = 'global' | 'operation' | 'app' | 'signup' | WalletBudget;
 /** A bound that must be open and whose fee ceiling holds; `counted` when the debit also uses it up. */
 type FundingCheck = { bound: FundingLimit; scope: FundingScope; counted: boolean };
 
 /** The bounds of a debit, in the order they are checked. A debit with a budget of its own uses up that one only. */
 function fundingChecks(policy: FundingPolicy, request: FundingDebit, appBound: FundingLimit | undefined): FundingCheck[] {
   const own = request.budget;
-  if (own && request.kind !== 'wallet') throw new Error('FUNDING_DEBIT_INVALID');
+  const signup = own === 'signup';
+  if (own && (signup ? request.kind !== 'deployment' && request.kind !== 'recovery' : request.kind !== 'wallet')) throw new Error('FUNDING_DEBIT_INVALID');
   const counted = !own;
   return [
     { bound: policy.global, scope: 'global', counted },
     { bound: policy.operations[request.kind] ?? disabledFundingPolicy().operations.wallet!, scope: 'operation', counted },
-    ...(own ? [{ bound: policy.operations[own] ?? DEFAULT_WALLET_BUDGETS[own], scope: own, counted: true }] : []),
-    ...(request.kind === 'sponsor' ? [{ bound: appBound!, scope: 'app' as const, counted: true }] : []),
+    ...(own ? [{ bound: policy.operations[own] ?? (signup ? disabledFundingPolicy().global : DEFAULT_WALLET_BUDGETS[own]), scope: own, counted: true }] : []),
+    ...(request.kind === 'sponsor' || signup ? [{ bound: appBound!, scope: 'app' as const, counted: true }] : []),
   ];
 }
 
@@ -348,6 +368,12 @@ function assertBoundHasRoom(request: FundingDebit, { bound, scope }: FundingChec
 
 function walletEnabled(policy: FundingPolicy): boolean {
   return boundOpen(policy.global) && boundOpen(policy.operations.wallet);
+}
+
+/** Says why a pass did not pay. Never the pass, the account or the app. */
+function passUnused(step: SignupStep, reason: string): false {
+  log('info', 'signup_pass_unused', { step, reason });
+  return false;
 }
 
 const validCredential = (credential: string | null | undefined): credential is string =>
@@ -376,7 +402,12 @@ function resolveAppRule(policy: FundingPolicy, appKey: string | null | undefined
 
 const budgetLabel = (appKey: string) => 'app_' + digest(appKey).slice(0, 20);
 /** A suspended app keeps its limits on record and is paid for nothing. */
-const storedLimit = (app: StoredApp): FundingLimit => (app.suspended ? { ...app.limit, txPerPeriod: 0 } : app.limit);
+const storedLimit = (app: StoredApp, limit = app.limit): FundingLimit => (app.suspended ? { ...limit, txPerPeriod: 0 } : limit);
+/** The app's sign-up limits as they hold now, or null when nothing of its sign-ups can be paid. */
+const openSignups = (app: StoredApp | null): FundingLimit | null => {
+  const limit = app?.signupLimit ? storedLimit(app, app.signupLimit) : null;
+  return boundOpen(limit ?? undefined) ? limit : null;
+};
 
 /**
  * Release the debit of a recovery or deployment in the same SQL transaction that settles its job:
@@ -450,7 +481,22 @@ export class PostgresFunding implements FundingController {
       oldestLeavesAt: row.oldest === null ? null : Number(row.oldest) + limit.periodSeconds * 1000,
       last30Days: { calls: Number(row.month_n), maxFees: row.month_fee },
       grant: await this.grantUsage(stored),
+      signups: await this.signupUsage(stored, now),
       tokens: stored ? await activeTokens(this.sql, stored.appKey, now) : [],
+    };
+  }
+
+  private async signupUsage(app: StoredApp | null, now: number): Promise<AppUsage['signups']> {
+    const limit = app?.signupLimit;
+    if (!limit) return null;
+    const usage = await this.usage(this.sql, { bound: limit, scope: 'app', counted: true }, 'recovery', '', signupMark(app.appKey), now);
+    return {
+      periodSeconds: limit.periodSeconds,
+      used: usage.n,
+      limit: limit.txPerPeriod,
+      perAccount: limit.perAccountPerPeriod,
+      maxFees: { used: usage.fee.toString(), limit: limit.maxFeePerPeriod.toString() },
+      oldestLeavesAt: usage.oldest === null ? null : usage.oldest + limit.periodSeconds * 1000,
     };
   }
 
@@ -476,12 +522,70 @@ export class PostgresFunding implements FundingController {
     return resetOwnedToken(this.sql, owner, appKey, this.now());
   }
 
+  async createSignupPass(appKey: string | null, credential: string | null): Promise<SignupPass> {
+    if (!this.options.storedApps) throw new HttpError(404, 'APPS_NOT_AVAILABLE');
+    await this.authorizeApp(appKey, credential);
+    if (!this.isStoredKey(appKey)) throw new HttpError(409, 'APP_MANAGED_BY_OPERATOR');
+    const app = await this.storedAppFor(this.sql, appKey, credential);
+    if (!openSignups(app) || !boundOpen(this.policy.operations.signup)) throw new HttpError(403, 'APP_SIGNUPS_DISABLED');
+    return createPass(this.sql, appKey, this.now());
+  }
+
+  async passCovers(pass: string, account: string, step: SignupStep): Promise<boolean> {
+    if (!this.options.storedApps || !boundOpen(this.policy.operations.signup)) return false;
+    const now = this.now();
+    const appKey = await appOfPass(this.sql, pass, hex(account), step, now);
+    if (!appKey || !this.isStoredKey(appKey)) return false;
+    try {
+      await this.passApp(this.sql, { kind: step, account, maxFee: 0n }, appKey, now);
+      return true;
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      return false;
+    }
+  }
+
+  async debitPass(request: PassDebit, pass: string): Promise<boolean> {
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
+    if (!this.options.storedApps) return false;
+    const account = hex(request.account);
+    const id = storedDebitId(request.kind, request.id);
+    return this.sql.begin(async tx => {
+      await accountingLock(tx);
+      const now = this.now();
+      const appKey = await appOfPass(tx, pass, account, request.kind, now);
+      if (!appKey || !this.isStoredKey(appKey)) return passUnused(request.kind, 'SIGNUP_PASS_INVALID');
+      try {
+        await this.passApp(tx, request, appKey, now);
+      } catch (error) {
+        // Nothing is written yet. A spent, closed or suspended allowance is no reason to refuse a sign-in.
+        if (!(error instanceof HttpError)) throw error;
+        return passUnused(request.kind, error.message);
+      }
+      await this.refuseUnpayable(tx, id);
+      await this.insertDebit(tx, { ...request, budget: 'signup' }, id, account, signupMark(appKey), now);
+      await usePass(tx, pass, account, request.kind, id);
+      return true;
+    });
+  }
+
+  /** Refuses a debit that the sign-up limits of the app, of all apps together, or the app's grant do not allow. */
+  private async passApp(sql: SQL, request: Omit<PassDebit, 'id'>, appKey: string, now: number): Promise<void> {
+    const app = await readStoredApp(sql, appKey);
+    const limit = openSignups(app);
+    if (!app || !limit) throw new HttpError(403, 'APP_SIGNUPS_DISABLED');
+    await this.assertChecks(sql, { ...request, budget: 'signup' }, limit, hex(request.account), signupMark(appKey), now);
+    await assertGrantAllows(sql, app, request.maxFee, now);
+  }
+
   hasWalletEnabled(): boolean {
     return walletEnabled(this.policy);
   }
 
   async debit(request: FundingDebit): Promise<void> {
     if (!['sponsor', 'deployment', 'recovery', 'wallet'].includes(request.kind)) throw new Error('FUNDING_KIND_INVALID');
+    if (request.budget === 'signup') throw new Error('FUNDING_DEBIT_INVALID');
     if (typeof request.account !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(request.account) || typeof request.maxFee !== 'bigint' || request.maxFee < 0n || request.maxFee > FRI_MAX) throw new Error('FUNDING_DEBIT_INVALID');
     if (request.kind === 'sponsor') await this.authorizeApp(request.appKey, request.credential);
     if (request.external && !this.policy.allowExternalPaymaster) throw new HttpError(403, 'EXTERNAL_SPENDING_CONTROLS_REQUIRED');
@@ -573,29 +677,44 @@ export class PostgresFunding implements FundingController {
     });
   }
 
-  private async debitWithin(tx: SQL, request: FundingDebit, id: string, account: string, app: string | null, now: number): Promise<void> {
+  /** Refuses while spending is paused, and a debit that was made already. */
+  private async refuseUnpayable(tx: SQL, id: string): Promise<void> {
     const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
     if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
     if ((await tx`SELECT 1 FROM funding_debits WHERE id = ${id}`).length) throw new HttpError(409, 'FUNDING_ALREADY_DEBITED');
+  }
+
+  private async assertChecks(sql: SQL, request: FundingDebit, appBound: FundingLimit | undefined, account: string, app: string | null, now: number): Promise<void> {
+    for (const check of fundingChecks(this.policy, request, appBound)) {
+      assertBoundAllows(request, check);
+      if (check.counted) assertBoundHasRoom(request, check, await this.usage(sql, check, request.kind, account, app, now), now);
+    }
+  }
+
+  private insertDebit(tx: SQL, request: FundingDebit, id: string, account: string, app: string | null, now: number) {
+    return tx`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES (${id}, ${request.kind}, ${account}, ${app}, ${request.maxFee.toString()}, ${now}, ${request.external ?? false})`;
+  }
+
+  private async debitWithin(tx: SQL, request: FundingDebit, id: string, account: string, app: string | null, now: number): Promise<void> {
+    await this.refuseUnpayable(tx, id);
     // A stored app is read again here, under the lock: a budget cut or a token replaced since the
     // request came in already holds for this debit.
     const stored = request.kind === 'sponsor' && this.isStoredKey(request.appKey) ? await this.storedAppFor(tx, request.appKey, request.credential) : null;
     // The calls were checked against another preset: nothing is sent, and a retry is checked again.
     if (stored && request.preset !== undefined && (stored.preset ?? null) !== request.preset) throw new HttpError(503, 'RELAYER_BUSY', 1);
     const appBound = stored ? storedLimit(stored) : this.policy.apps[request.appKey ?? ''];
-    for (const check of fundingChecks(this.policy, request, appBound)) {
-      assertBoundAllows(request, check);
-      if (check.counted) assertBoundHasRoom(request, check, await this.usage(tx, check, request.kind, account, app, now), now);
-    }
+    await this.assertChecks(tx, request, appBound, account, app, now);
     if (stored) await assertGrantAllows(tx, stored, request.maxFee, now);
-    await tx`INSERT INTO funding_debits (id, kind, account, app, fee, created_at, external) VALUES (${id}, ${request.kind}, ${account}, ${app}, ${request.maxFee.toString()}, ${now}, ${request.external ?? false})`;
+    await this.insertDebit(tx, request, id, account, app, now);
   }
 
   /** Count, fees and oldest debit counted against a bound, in all and for one account. */
   private async usage(tx: SQL, { bound, scope }: FundingCheck, kind: FundingKind, account: string, app: string | null, now: number): Promise<WindowUsage> {
     const cutoff = now - bound.periodSeconds * 1000;
-    const counted = scope === 'global' ? tx`(app IS NULL OR app NOT IN ${tx([...WALLET_BUDGETS])})`
-      : scope === 'operation' ? tx`kind = ${kind} AND (app IS NULL OR app NOT IN ${tx([...WALLET_BUDGETS])})`
+    const shared = tx`(app IS NULL OR (app NOT IN ${tx([...WALLET_BUDGETS])} AND app NOT LIKE 'signup:%'))`;
+    const counted = scope === 'global' ? shared
+      : scope === 'operation' ? tx`kind = ${kind} AND ${shared}`
+      : scope === 'signup' ? tx`app LIKE 'signup:%'`
       : tx`app = ${app}`;
     const [row] = await tx`SELECT COUNT(*) AS n, COALESCE(SUM(fee), 0)::text AS fee, COUNT(*) FILTER (WHERE account = ${account}) AS account_n, COALESCE(SUM(fee) FILTER (WHERE account = ${account}), 0)::text AS account_fee, MIN(created_at)::text AS oldest, (MIN(created_at) FILTER (WHERE account = ${account}))::text AS account_oldest FROM funding_debits WHERE created_at > ${cutoff} AND ${counted}`;
     const oldest = (value: string | null) => (value === null ? null : Number(value));
@@ -637,8 +756,10 @@ type WindowUsage = { n: number; fee: bigint; oldest: number | null; accountN: nu
 /** Whether a debit is inside the window and counts against a bound of this scope. */
 function countsInScope(d: MemoryDebitRecord, cutoff: number, scope: FundingScope, kind: FundingKind, app: string | null): boolean {
   if (d.createdAt <= cutoff) return false;
-  if (scope === 'global') return !isWalletBudget(d.app);
-  if (scope === 'operation') return !isWalletBudget(d.app) && d.kind === kind;
+  const shared = !isWalletBudget(d.app) && !isSignupMark(d.app);
+  if (scope === 'global') return shared;
+  if (scope === 'operation') return shared && d.kind === kind;
+  if (scope === 'signup') return isSignupMark(d.app);
   return d.app === app;
 }
 

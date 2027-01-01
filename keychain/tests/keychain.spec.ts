@@ -1513,6 +1513,33 @@ test.describe('sessions', () => {
     return answer.connection.session.publicKey;
   }
 
+  test('the sign-up pass of a site goes with the new account and its sign-in, not with the approval or a later sign-in', async ({ page, context }) => {
+    await setup(context);
+    const passes: [string, unknown][] = [];
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() === 'POST' && pathname.startsWith('/api/')) passes.push([pathname, request.postDataJSON()?.pass]);
+    });
+    const pass = `kamui_pass_${'a'.repeat(43)}`;
+    const store = await requestFrom(page, APP, { pass });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await page.getByRole('button', { name: 'Approve' }).click(signingIn);
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(passes).toContainEqual(['/api/deploy/authenticated', pass]);
+    expect(passes).toContainEqual(['/api/relay', pass]);
+    expect(passes.filter(([path, value]) => value !== undefined && !['/api/deploy/authenticated', '/api/relay'].includes(path))).toEqual([]);
+
+    // Signing in again with no request from a site: the pass is gone with the request it came in.
+    await page.goto(`${KEYCHAIN}/`);
+    await unfold(page, 'Sign out');
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    passes.length = 0;
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: /^Sessions/ })).toBeVisible(signingIn);
+    expect(passes.filter(([path]) => path === '/api/relay')).toEqual([['/api/relay', undefined]]);
+  });
+
   test('an approved session is recorded, and listed with what the account says it may do', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);

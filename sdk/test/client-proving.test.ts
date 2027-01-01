@@ -156,6 +156,18 @@ describe('browser recovery orchestration', () => {
     expect(f.requests[0]!.body).toMatchObject(request());
     expect(f.requests[0]!.body.jobId).not.toBe(f.requests[2]!.body.jobId);
     expect(f.requests[2]!.body).not.toHaveProperty('jwt');
+    for (const r of f.requests) expect(r.body).not.toHaveProperty('pass');
+  });
+
+  test('a sign-up pass goes with the deployment and the proof, and with nothing else', async () => {
+    const f = setup(false);
+    const pass = 'kamui_pass_TEST_ONLY';
+    const backend = browserRecoverBackend({ apiUrl: 'https://api.test', classHash: CLASS, chainId: SEPOLIA, provider: f.provider, send: f.send, polling: { pollIntervalMs: 0 }, pass, prove: async (r, anchor) => {
+      expect(r).not.toHaveProperty('pass');
+      return proof(anchor);
+    } });
+    expect(await backend.recover(request())).toEqual({ transaction_hash: '0xb' });
+    expect(f.requests.map(r => [r.path, r.body.pass])).toEqual([['/deploy/authenticated', pass], ['/recover/status', undefined], ['/relay', pass], ['/recover/status', undefined]]);
   });
 
   test('the configured network decides: an RPC on another network, or a network without a profile, is refused before any request or proof', async () => {

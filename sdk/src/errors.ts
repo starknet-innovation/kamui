@@ -53,6 +53,7 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   APP_GRANT_ENDED: never('This app\'s sponsorship has ended.', 'The grant is past its end date. Ask the Kamui team to extend it, or pay with a paymaster of your own.'),
   APPS_NOT_AVAILABLE: never('This deployment does not serve app usage or token rotation.', 'An operator setting. `/sponsor` itself never answers this code.'),
   APP_MANAGED_BY_OPERATOR: never('This app\'s token can only be replaced by the operator.', 'The app is registered in the operator\'s file. Ask the Kamui team for a new token.'),
+  APP_SIGNUPS_DISABLED: never('This app has no sign-up allowance.', 'Let the user sign in without a pass, and ask the Kamui team for an allowance. `/sponsor` itself never answers this code.'),
   BAD_GRACE_SECONDS: never('The grace period is not valid.', '`graceSeconds` must be a whole number from 0 to 86400.'),
   APP_LIMIT_REACHED: never('This account has registered as many apps as it can.', 'One Starknet account can register five apps. Use one of them, or ask the Kamui team.'),
   APP_OWNER_REQUIRED: never('This account does not own this app.', 'Sign the request with the account that registered the app, and check the app key.'),

@@ -41,7 +41,7 @@ export function keychainOrigin(settings: { port: number; publicOrigin?: string }
 }
 
 /** The routes an app's server calls with its own sponsor token. The token is forwarded to no other. */
-export const sponsorTokenPosts: ReadonlySet<string> = new Set(['/sponsor', '/apps/usage', '/apps/token/rotate']);
+export const sponsorTokenPosts: ReadonlySet<string> = new Set(['/sponsor', '/apps/usage', '/apps/token/rotate', '/apps/pass']);
 const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/wallet/sponsor', '/wallet/upgrade/execute', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove', '/recovery/guardian', '/recovery/login', '/apps/signup', '/apps/token/reset', ...sponsorTokenPosts]);
 /** Explicit routes only: never expose metrics, operator commands, or legacy proving. */
 export function apiProxyAllowed(path: string, method: string): boolean {
