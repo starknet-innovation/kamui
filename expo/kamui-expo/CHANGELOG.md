@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2027-01-01)
+
+- Accepts `@starknetfoundation/kamui-sdk` 0.6 as well. With it, `send: 'app'` in `session` lets your app pay for the session's approval through its own paymaster, and `pass` takes a sign-up pass. No code changes.
+
 ## 0.1.2 (2026-12-29)
 
 - Android: the return page says that Kamui has finished and to tap to go back to the app. It said "Almost done", which reads as "wait".
