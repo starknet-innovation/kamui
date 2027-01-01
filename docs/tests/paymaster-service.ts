@@ -200,7 +200,7 @@ async function connectAndPay(label: string, approve: (approved: Call[]) => Promi
     player.execute(ping).then((sent) => sent.transaction_hash),
   );
   const again = await codeOf(post(approval!));
-  show(`${label}: the same approval again is not paid twice`, again !== 'paid', again);
+  show(`${label}: the same approval again is not paid twice`, again === 'SPONSOR_NONCE_IN_FLIGHT', again);
 }
 await connectAndPay('approved with the device key', byOwner);
 
