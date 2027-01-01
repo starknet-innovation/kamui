@@ -15,9 +15,8 @@ test('the proof class trusts the test registry and is not production; the two Fo
   expect(mainnetClassRegistry('0x' + PROOF_CLASS.slice(2).padStart(64, '0'))).toMatchObject({ registry: TEST_REGISTRY });
   expect(mainnetClassRegistry(FOUNDATION_CLASS)).toEqual({ registry: FOUNDATION_REGISTRY, production: true, executor: FOUNDATION_EXECUTOR, issuers: ['google'], note: expect.any(String) });
   expect(Object.entries(SN_MAIN_CLASS_REGISTRIES).filter(([, entry]) => entry.production).map(([cls]) => cls)).toEqual([FOUNDATION_CLASS, UPGRADEABLE_CLASS]);
-  // The same registry, executor and issuers: only the class differs.
-  const { note: _, ...foundation } = mainnetClassRegistry(FOUNDATION_CLASS)!;
-  expect(mainnetClassRegistry(UPGRADEABLE_CLASS)).toMatchObject(foundation);
+  // The same registry and executor, and two issuers more.
+  expect(mainnetClassRegistry(UPGRADEABLE_CLASS)).toEqual({ registry: FOUNDATION_REGISTRY, production: true, executor: FOUNDATION_EXECUTOR, issuers: ['google', 'discord', 'twitch'], note: expect.any(String) });
   for (const unknown of [undefined, '', 'class', '0x1234']) expect(mainnetClassRegistry(unknown)).toBeNull();
 });
 
@@ -55,6 +54,15 @@ test('the Foundation registry in the table is the one compiled into the mainnet 
   const both = (registry: string) => ({ SN_MAIN_REGISTRY_ADDRESS: registry, SN_MAIN_PINNED_REGISTRY_ADDRESS: registry });
   expect(mainnetStartupRefusal(FOUNDATION_CLASS, both(FOUNDATION_REGISTRY))).toBeNull();
   expect(mainnetStartupRefusal(FOUNDATION_CLASS, both(TEST_REGISTRY))).toEqual({ event: 'class_registry_mismatch', setting: 'SN_MAIN_REGISTRY_ADDRESS' });
+});
+
+test('version 1 takes Google, Discord and Twitch, and refuses Facebook and Apple; the first class takes Google only', () => {
+  const discord = { AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: 'd' }, twitch = { AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: 't' };
+  expect(mainnetIssuerRefusal(UPGRADEABLE_CLASS, { AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g', ...discord, ...twitch })).toBeNull();
+  expect(mainnetIssuerRefusal(UPGRADEABLE_CLASS, { AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: 'f' })).toBe('AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID');
+  expect(mainnetIssuerRefusal(UPGRADEABLE_CLASS, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a' })).toBe('AUTHORIZED_APPLE_RECOVERY_CLIENT_ID');
+  expect(mainnetIssuerRefusal(FOUNDATION_CLASS, discord)).toBe('AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID');
+  expect(mainnetIssuerRefusal(FOUNDATION_CLASS, twitch)).toBe('AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID');
 });
 
 test('an issuer whose keys the class registry does not hold is refused: C1 loaded Google only', () => {
