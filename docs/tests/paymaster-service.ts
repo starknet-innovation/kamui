@@ -1,5 +1,5 @@
 // The paymaster example against a real SNIP-29 service on Sepolia, or on a local fork of it: the
-// example's route, KamuiWallet and a deployed Kamui account. The service pays for about ten
+// example's route, KamuiWallet and a deployed Kamui account. The service pays for about fifteen
 // transactions. A script, not a test: it needs an account and a service.
 //
 //   RPC_URL=...  PAYMASTER_URL=...  PAYMASTER_API_KEY=...  (from docs/)
@@ -9,16 +9,20 @@
 // It adds a passkey owner to that account and removes it again. It prints no key.
 import {
   KamuiWallet,
+  type KamuiWalletOptions,
   addOwnerOfKindCall,
   createSessionCalls,
   newKeyPair,
   newOwnerMessageHash,
   ownerOutsideExecution,
   ownerOutsideExecutionWith,
+  parseConnectRequest,
   passkeyOwnerSigner,
   removeOwnerOfKindCall,
+  sessionFromWire,
   sponsor,
   storeConnection,
+  toFragment,
 } from '@starknetfoundation/kamui-sdk';
 import { readFileSync } from 'node:fs';
 import { PaymasterRpc, RpcProvider, constants, type Call } from 'starknet';
@@ -66,7 +70,7 @@ async function paid(label: string, work: Promise<string>): Promise<void> {
   }
 }
 
-const route = (key: string, paidCalls: { to: string; entrypoint: string }[]) =>
+const route = (key: string, paidCalls: { to: string; entrypoint: string }[], paysApprovals = false) =>
   paymasterRoute({
     chainId,
     provider,
@@ -77,12 +81,13 @@ const route = (key: string, paidCalls: { to: string; entrypoint: string }[]) =>
     }),
     accountClasses: [classHash],
     paidCalls,
+    paysApprovals,
     isAllowed: playerLimits({
       playerOf: async (request) => (request.headers.get('cookie') === 'player=ana' ? { id: 'ana', account } : null),
       callsPerMinute: 30,
     }),
   });
-const game = route(setting('PAYMASTER_API_KEY'), [...calls, { to: STRK, entrypoint: 'transfer' }]);
+const game = route(setting('PAYMASTER_API_KEY'), [...calls, { to: STRK, entrypoint: 'transfer' }], true);
 // Kamui's own backend pays for these. Here the service does, so the account needs no STRK.
 const ownerActions = ['add_or_update_scoped_session_key', 'add_owner_of_kind', 'remove_owner'];
 const setup = route(
@@ -141,6 +146,64 @@ show(
 );
 show('the game counted all six', (await count()) - before >= 6, String((await count()) - before));
 
+// --- The game pays for the approval itself ---------------------------------------------------------
+/** A connection with `send: 'app'`. `approve` is the keychain's part: the owner signs, nobody sends. */
+async function connectAndPay(label: string, approve: (approved: Call[]) => Promise<Call> | Call): Promise<void> {
+  const kept = new Map<string, string>();
+  const asked: string[] = [];
+  let fragment = '';
+  let approval: Call | undefined;
+  let approvalHash = '';
+  const options: KamuiWalletOptions = {
+    keychainUrl: 'https://keychain.example',
+    provider,
+    store: {
+      getItem: (name) => kept.get(name) ?? null,
+      setItem: (name, value) => void kept.set(name, value),
+      removeItem: (name) => void kept.delete(name),
+    },
+    sponsor: async (call) => {
+      const hash = await post(call);
+      if (!approval) [approval, approvalHash] = [call, hash];
+      return hash;
+    },
+    page: {
+      fragment: () => fragment,
+      clearFragment: () => void (fragment = ''),
+      redirectUri: () => 'https://game.test/',
+      navigate: (url) => void asked.push(url),
+    },
+    session: { appName: 'Paymaster check', validUntil, maxCalls: 20, calls, send: 'app' },
+  };
+  void new KamuiWallet(options).connect();
+  while (asked.length === 0) await Bun.sleep(1);
+  const request = parseConnectRequest(new URL(asked[0]!).hash, 'https://game.test/')!;
+  const { params, limits } = sessionFromWire(request.session);
+  const { calldata } = await approve(createSessionCalls(account, params, limits));
+  fragment = toFragment({
+    v: 1,
+    id: request.id,
+    ok: true,
+    account,
+    chainId,
+    classHash,
+    calldata: calldata as string[],
+  });
+  const player = new KamuiWallet(options);
+  const connected = await player.resume().catch((error) => String(error.code ?? error));
+  const live = connected !== null && typeof connected === 'object';
+  show(`${label}: the session is live`, live, live ? '' : String(connected));
+  if (!live) return;
+  await paid(`${label}: the approval`, Promise.resolve(approvalHash));
+  await paid(
+    `${label}: a call with that session`,
+    player.execute(ping).then((sent) => sent.transaction_hash),
+  );
+  const again = await codeOf(post(approval!));
+  show(`${label}: the same approval again is not paid twice`, again === 'SPONSOR_NONCE_IN_FLIGHT', again);
+}
+await connectAndPay('approved with the device key', byOwner);
+
 // --- Refusals ------------------------------------------------------------------------------------
 show('a visitor who is not signed in is refused', (await codeOf(post(byOwner([ping]), game, ''))) === 'FORBIDDEN');
 const wrongKey = await codeOf(post(byOwner([ping]), route('paymaster_wrong', calls)));
@@ -165,15 +228,10 @@ const slot = owners.findIndex(([kind, , ...pubkey]) => {
   const same = pubkey.every((felt, i) => BigInt(felt) === BigInt(passkey.pubkey[i] ?? -1));
   return BigInt(kind!) === BigInt(passkey.kind) && same;
 });
-const byPasskey = ownerOutsideExecutionWith({
-  chainId,
-  account,
-  calls: [ping],
-  signer: passkey,
-  slot,
-  window: inTenMinutes(),
-});
-await paid('a one-off call approved by a passkey', byPasskey.then(post));
+const byPasskey = (approved: Call[]) =>
+  ownerOutsideExecutionWith({ chainId, account, calls: approved, signer: passkey, slot, window: inTenMinutes() });
+await paid('a one-off call approved by a passkey', byPasskey([ping]).then(post));
+await connectAndPay('approved with a passkey', byPasskey);
 const remove = removeOwnerOfKindCall(account, passkey.kind, passkey.pubkey);
 await paid('cleanup: the owner removes the passkey', post(byOwner([remove]), setup));
 
