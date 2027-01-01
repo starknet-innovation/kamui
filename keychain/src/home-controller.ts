@@ -115,6 +115,9 @@ export function refuseGuardian(guardians: Identity[]) {
  */
 export function candidateLabel(label: string): string {
   if (label === 'Ethereum wallet') return t.kindEthereumWallet;
+  // A friend's wallet, known by its key (guardian-invite.ts).
+  const friend = /^(Starknet|Ethereum) wallet (0x\S+)$/.exec(label);
+  if (friend) return `${friend[1] === 'Starknet' ? t.kindStarknetWallet : t.kindEthereumWallet} ${ltr(friend[2]!)}`;
   const starknet = /^(.*) \(Starknet wallet\)$/.exec(label);
   return starknet ? t.walletLabel(isolate(starknet[1]!)) : isolate(label);
 }

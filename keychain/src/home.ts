@@ -11,9 +11,10 @@ import {
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
-import { accountActions, accountChangesPaid, candidateLabel, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
+import { actionsFor } from './account-actions';
+import { showInvitation } from './guardian-invite';
+import { accountChangesPaid, candidateLabel, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
 import { addPasskey } from './passkey-registration';
-import { ownerSubmission } from './owner-submission';
 import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, loadPrevious, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
 import { classNow } from './account-classes';
@@ -21,15 +22,15 @@ import { scopeNodes } from './presets';
 import { isSameOwner, signingFor, type Signing } from './owner';
 import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcceptance, starknetWallets } from './wallets';
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, starknetWalletGuardian, thresholdBeforeRemoval, totalWeight, type GuardianState } from './guardians';
-import { loadSessions, registryFor } from './sessions';
+import { loadSessions } from './sessions';
 import { liveSessionWarnings } from './token-calls';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { loginDelaySection } from './login-delay';
 import { movingSection } from './migration';
 import { nftSection } from './nfts';
 import { loadUpgrades, upgradeNodes } from './upgrades';
-import { checkRecovery, ownChange, ownersChangeShown, recoveryNotice, type RecoveryCheck } from './recovery-notice';
-import { addressCode, ask, button, choose, copyable, el, noteDone, ownerKindWords, reveal, sameFelt, section, short, show, status, table, takeDone, title } from './ui';
+import { checkRecovery, ownersChangeShown, recoveryNotice, type RecoveryCheck } from './recovery-notice';
+import { addressCode, ask, button, choose, copyable, el, ownerKindWords, reveal, sameFelt, section, short, show, status, table, takeDone, title } from './ui';
 import { count, formatNumber, localTime } from './time';
 import { isolate, ltr, setText, textNodes } from './bidi';
 import { t } from './i18n';
@@ -203,7 +204,10 @@ async function guardiansSection(page: HomeAccount, resume: Resume, proposed: Gua
   nodes.push(el('p', t.guardiansExplained(formatNumber(RECOVERY_DAYS)), 'note'));
   nodes.push(...guardianListNodes(state, record.account, send));
   nodes.push(...pendingGuardianNodes(state, send));
-  if (state.guardians.length < MAX_GUARDIANS) nodes.push(...addGuardianButtons(page, wallets, candidates.alreadyListed, propose));
+  if (state.guardians.length < MAX_GUARDIANS) {
+    nodes.push(...addGuardianButtons(page, wallets, candidates.alreadyListed, propose));
+    nodes.push(button(t.inviteGuardian, () => showInvitation(record, () => showHome(signing, record, resume))));
+  }
   return nodes;
 }
 
@@ -249,6 +253,9 @@ function guardianListNodes(state: GuardianState, account: string, send: SendCall
       ? el('p', t.thresholdCounted(formatNumber(state.threshold), count(state.guardians.length, t.guardianCount)), 'note')
       : el('p', t.thresholdWeighted(formatNumber(state.threshold), formatNumber(totalWeight(state.guardians))), 'note'),
   ];
+  // Each guardian added while one is enough is one more person who can start a recovery alone.
+  if (counted && state.guardians.length > 1 && state.threshold === 1 && !state.pending.some((p) => p.kind === 'threshold'))
+    nodes.push(el('p', t.oneIsEnough(formatNumber(state.guardians.length)), 'warn'));
   // On chain the threshold is a summed weight. It is offered as "N of M guardians" only when
   // every guardian weighs 1, where the two are the same thing.
   for (let n = 1; counted && n <= state.guardians.length; n++) {
@@ -498,13 +505,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     loadUpgrades(signing, record),
   ]);
   const { owners } = account;
-  const actions = accountActions(
-    record.account, reader,
-    ownerSubmission(signing, () => status(t.waitingForStarknet)),
-    (done, hash) => noteDone(done, { hash, chainId: record.chainId }),
-    (key) => registryFor(signing, record).remove(key),
-    (transaction) => ownChange(record, { transaction }),
-  );
+  const actions = actionsFor(signing, record, reader);
   const page: HomeAccount = { ...account, signing, record, reader, actions };
   // Any WebAuthn browser can register a passkey: on this device, a security key, a phone or a
   // password manager, which a platform-authenticator check does not see.

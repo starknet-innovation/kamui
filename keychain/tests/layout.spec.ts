@@ -1,7 +1,15 @@
 // Where things are on a page, at the sizes it is used at: phones, the popup the SDK opens
 // (480 x 720) and a desktop window. The words and the flows are checked in the other files.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { beginConnect, beginExecute, beginSignMessage, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
+import { guardianLink, readGuardianLinks } from '../src/guardian-links';
+import {
+  OWNER_KINDS,
+  beginConnect,
+  beginExecute,
+  beginSignMessage,
+  type ConnectOptions,
+  type KeyValueStore,
+} from '../../sdk/src';
 import {
   ACCOUNT,
   CHAIN_ID,
@@ -133,6 +141,169 @@ test.describe('signing in', () => {
     await expect(page.getByRole('button', { name: 'Start again' })).toBeInViewport({ ratio: 1 });
     expect(await flaws(page)).toEqual([]);
   });
+});
+
+test.describe('guardians on their own devices', () => {
+  // Landscape too: a call is on the same phone, and people turn it.
+  const ALL = { ...SIZES, 'a phone on its side': [664, 390] } as const;
+  // By place, not by words: the same steps in every language.
+  const main = (page: Page) => page.locator('.actions > button').first();
+
+  for (const locale of ['en-US', 'es-MX', 'ar']) {
+    for (const [name, [width, height]] of Object.entries(ALL)) {
+      test(`in ${locale} on ${name}, nothing is cut and the next step is in sight`, async ({ browser }) => {
+        const context = await browser.newContext({ locale, viewport: { width, height }, reducedMotion: 'reduce' });
+        const world = newWorld();
+        world.deployed = true;
+        world.owners = ['0x5151'];
+        world.guardians = [0x11, 0x22, 0x33].map((n) => ({
+          kind: OWNER_KINDS.STARK_SNIP12,
+          pubkey: [`0x${n}`, `0x${n}1`],
+          weight: 1,
+        }));
+        world.guardianThreshold = 2;
+        await installFakes(context, world);
+        await context.addInitScript(() => {
+          (window as any).starknet_w = {
+            id: 'w',
+            name: 'Argent and Ready Wallet',
+            request: () => new Promise(() => {}),
+          };
+          Object.defineProperty(Navigator.prototype, 'share', {
+            configurable: true,
+            value: async ({ text }: { text: string }) => void ((window as any).shared = text),
+          });
+        });
+        const page = await context.newPage();
+        const good = async () => {
+          expect(await flaws(page)).toEqual([]);
+          const cut = await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>('.digits, .actions button, .title, .tick')]
+              .filter((node) => node.scrollWidth > node.clientWidth + 1)
+              .map((node) => node.textContent),
+          );
+          expect(cut).toEqual([]);
+          // On its side a phone has no room for a bar that stays: the buttons end the page there.
+          if (height > 440) await expect(main(page)).toBeInViewport({ ratio: 1 });
+        };
+        // The device that asks. Its wallet never answers, so the page is reached from the request kept.
+        const device = await context.newPage();
+        await device.addInitScript(() => delete (window as any).starknet_w);
+        await device.goto('/');
+        const fold = device.locator('details.more');
+        if (!(await fold.evaluate((node) => (node as HTMLDetailsElement).open))) await fold.locator('summary').click();
+        await fold.locator('button').first().click();
+        await device.locator('#recover-account').fill(ACCOUNT);
+        await main(device).click();
+        await expect(device.locator('.digits')).toBeVisible();
+        await main(device).click();
+        const message: string = await device
+          .waitForFunction(() => (window as any).shared)
+          .then((value) => value.jsonValue());
+        const link = message.match(/https?:\/\/\S+/)![0];
+        await device.close();
+        await page.goto('/');
+        await page.locator('details.more button').first().click();
+        await expect(page.locator('.digits')).toBeVisible();
+        await page.locator('summary').last().click();
+        await good();
+
+        // The guardian: before the tick, after it, and the answer.
+        await page.goto(link);
+        await expect(page.getByRole('checkbox')).toBeVisible();
+        await good();
+        await page.getByRole('checkbox').check();
+        await good();
+        const request = readGuardianLinks(link)[0]!;
+        if (request.kind !== 'request') throw new Error(request.kind);
+        const { chainId, account, code } = request;
+        const answer = guardianLink(KEYCHAIN, {
+          kind: 'approval',
+          chainId,
+          account,
+          code,
+          guardianId: 0,
+          signature: ['0x1', '0x2'],
+        });
+        await page.evaluate((text) => sessionStorage.setItem('kamui.keychain.guardian-answer', text), answer);
+        await page.reload();
+        await expect(page.getByRole('checkbox')).toHaveCount(0);
+        await good();
+
+        // The answers come back, and the seven days.
+        await page.goto(answer);
+        await expect(page.locator('.checklist .checked')).toHaveCount(1);
+        await good();
+        await page.goto(
+          guardianLink(KEYCHAIN, {
+            kind: 'approval',
+            chainId,
+            account,
+            code,
+            guardianId: 1,
+            signature: ['0x1', '0x2'],
+          }),
+        );
+        await expect(page.locator('.ring')).toBeVisible();
+        await good();
+        await context.close();
+      });
+
+      test(`in ${locale} on ${name}, an invitation and its answer fit too`, async ({ browser }) => {
+        const context = await browser.newContext({ locale, viewport: { width, height }, reducedMotion: 'reduce' });
+        const world = newWorld();
+        await installFakes(context, world);
+        const page = await context.newPage();
+        const good = async () => {
+          expect(await flaws(page)).toEqual([]);
+          if (height > 440) await expect(main(page)).toBeInViewport({ ratio: 1 });
+        };
+        // The owner, signed in.
+        await page.goto('/');
+        await page.locator('.actions button, .sign-in button, button').first().click();
+        await expect(page.locator('#guardians')).toBeAttached(signingIn);
+        await page.locator('details', { has: page.locator('#guardians') }).evaluate((node) => {
+          (node as HTMLDetailsElement).open = true;
+        });
+        await page
+          .locator('details', { has: page.locator('#guardians') })
+          .locator('button')
+          .last()
+          .click();
+        await expect(page.locator('.title')).toBeVisible();
+        await good();
+        const link = { chainId: CHAIN_ID, account: ACCOUNT };
+        const answer = guardianLink(KEYCHAIN, {
+          ...link,
+          kind: 'acceptance',
+          guardianKind: OWNER_KINDS.STARK_SNIP12,
+          pubkey: ['0x11', '0x111'],
+        });
+        await page.goto(answer);
+        await expect(page.getByRole('checkbox')).toBeVisible();
+        await good();
+        await page.getByRole('checkbox').check();
+        await good();
+
+        // The friend: the invitation, and the answer to send.
+        await context.addInitScript(() => {
+          (window as any).starknet_w = {
+            id: 'w',
+            name: 'Argent and Ready Wallet',
+            request: () => new Promise(() => {}),
+          };
+        });
+        await page.goto(guardianLink(KEYCHAIN, { ...link, kind: 'invitation' }));
+        await expect(page.locator('.actions > button')).toHaveCount(1);
+        await good();
+        await page.evaluate((text) => sessionStorage.setItem('kamui.keychain.guardian-answer', text), answer);
+        await page.reload();
+        await expect(page.locator('.digits')).toBeVisible();
+        await good();
+        await context.close();
+      });
+    }
+  }
 });
 
 test.describe('a request', () => {

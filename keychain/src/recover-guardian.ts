@@ -2,53 +2,37 @@
 // browser finds which of its guardians are here (a Starknet wallet extension, an Ethereum
 // wallet), they approve a recovery onto a fresh key made here, the backend relays the
 // initiation, and seven days later this device completes it and signs in with that key.
-// Approvals from guardians on other devices are not combined here yet: the guardians present
-// must reach the threshold on their own.
+// When the guardians here are not enough, the others are asked by link (guardian-request.ts).
 import { isKnownClass } from './account-classes';
 import {
+  GUARDIAN_FINALIZE_WINDOW_SECONDS,
   GUARDIAN_MIN_INITIATION_INTERVAL_SECONDS,
   KamuiReader,
   OWNER_KINDS,
-  evmOwnerSigner,
   guardianRecoveryExpired,
   newKeyPair,
-  ownerKey,
-  readStarkPublicKey,
   signGuardianApprovalWith,
-  walletOwnerSigner,
   type GuardianApproval,
   type GuardianRecord,
-  type OwnerSigner,
   type PendingGuardianRecovery,
 } from '../../sdk/src';
-import { hash, num, type TypedData } from 'starknet';
+import { hash, num } from 'starknet';
 import { config, provider, signInServices } from './context';
+import { relay, RelayRefused } from './guardian-relay';
+import { askGuardians, openRecovery, startAsked, type RecoveryPages } from './guardian-request';
+import { presentGuardians, type Present } from './guardian-wallets';
 import { storedStarkOwner } from './owner';
-import { actions, ask, button, clearErrors, code, el, errorNode, guardLeaving, noteDone, ownerKindWords, ring, sameFelt, short, show, stacked, status, title } from './ui';
+import { actions, ask, button, checkRow, clearErrors, el, errorNode, guardLeaving, hold, noteDone, ownerKindWords, ring, short, show, stacked, status, title, whileShown } from './ui';
 import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, observePendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
-import { count, formatNumber, relative } from './time';
-import { isolate, ltr } from './bidi';
+import { count, formatNumber, localTime, relative } from './time';
+import { ltr } from './bidi';
 import { t } from './i18n';
 import { ownChange } from './recovery-notice';
-import { ethereumProvider, inWords, starknetWallets } from './wallets';
+import { inWords } from './wallets';
 
 type Resume = () => Promise<void>;
-type Present = { guardian: GuardianRecord; signer: OwnerSigner; label: string };
 const HEX = /^0x[0-9a-fA-F]{1,64}$/;
-
-/** The backend's own refusal of a relay. It refuses before it signs or sends anything, so nothing is on its way. */
-class RelayRefused extends Error {}
-
-async function relay(body: Record<string, unknown>): Promise<string> {
-  const res = await fetch(`${config.apiUrl}/recovery/guardian`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const answer = (await res.json().catch(() => ({}))) as { transaction_hash?: string; error?: string };
-  if (res.ok && answer.transaction_hash) return answer.transaction_hash;
-  const message = `Kamui could not send the recovery (${answer.error ?? res.status}).`;
-  // A 4xx with the API's error code is a refusal before the send; a 5xx or no answer may hide one.
-  if (res.status >= 400 && res.status < 500 && typeof answer.error === 'string') throw new RelayRefused(message);
-  throw new Error(message);
-}
 
 /**
  * When a recovery of the account was last started, from the account's storage: the contract has
@@ -60,45 +44,17 @@ async function lastInitiatedAt(account: string): Promise<number> {
   return Number(BigInt(typeof result === 'string' ? result : result.value));
 }
 
-/** The guardians of `account` this browser can sign for. */
-async function presentGuardians(account: string, chainId: string, guardians: GuardianRecord[]): Promise<Present[]> {
-  const present: Present[] = [];
-  for (const wallet of await starknetWallets()) {
-    try {
-      const [address] = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
-      if (!address || !sameFelt((await wallet.request({ type: 'wallet_requestChainId' })) as string, chainId)) continue;
-      const starkPublicKey = await readStarkPublicKey(provider, address);
-      if (!starkPublicKey) continue;
-      const guardian = guardians.find((g) => sameFelt(g.kind, OWNER_KINDS.STARK_SNIP12) && sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(OWNER_KINDS.STARK_SNIP12, [starkPublicKey, address])));
-      // Two extensions can expose the same account: one guardian is one approval and one weight.
-      if (!guardian || present.some((p) => p.guardian.id === guardian.id)) continue;
-      present.push({
-        guardian,
-        label: t.walletLabel(isolate(wallet.name)),
-        signer: walletOwnerSigner({ account, chainId, starkPublicKey, walletAddress: address, signTypedData: (data: TypedData) => wallet.request({ type: 'wallet_signTypedData', params: data }) as Promise<string[]> }),
-      });
-    } catch { /* this wallet is not usable here */ }
-  }
-  const ethereum = ethereumProvider();
-  if (ethereum && guardians.some((g) => sameFelt(g.kind, OWNER_KINDS.EIP191_SECP256K1))) {
-    try {
-      const [address] = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
-      if (address) {
-        const signer = evmOwnerSigner({ provider: ethereum, address });
-        // The key is only known from a signature: sign a statement bound to the account once.
-        await signer.sign(account);
-        const guardian = guardians.find((g) => sameFelt(g.kind, OWNER_KINDS.EIP191_SECP256K1) && sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(signer.kind, signer.pubkey)));
-        if (guardian && !present.some((p) => p.guardian.id === guardian.id)) present.push({ guardian, label: t.kindEthereumWallet, signer });
-      }
-    } catch { /* no Ethereum guardian here */ }
-  }
-  return present;
-}
+/** The pages of a recovery, for the ones that ask guardians on other devices (guardian-request.ts). */
+export const recoveryPages = (resume: Resume): RecoveryPages => ({
+  resume,
+  status: (record) => showRecoveryStatus(record, resume),
+  blockers: (account, pending, guardians) => recoveryBlockers(account, pending, guardians, resume),
+});
 
 /** The sign-in page's "Recover with a guardian". */
 export async function showGuardianRecovery(resume: Resume): Promise<void> {
   const record = await loadPendingGuardianRecovery();
-  if (record) return showRecoveryStatus(record, resume);
+  if (record) return openRecovery(record, recoveryPages(resume));
   const input = el('input');
   input.id = 'recover-account';
   input.placeholder = '0x…';
@@ -108,12 +64,8 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
   const label = el('label', t.accountAddress);
   label.htmlFor = input.id;
   const result = el('div');
-  show(
-    title(t.recoverWithGuardian),
-    el('p', t.recoverIntro, 'note'),
-    label,
-    input,
-    button(t.findGuardians, async (): Promise<false | void> => {
+  const why = el('p', t.addressFirst, 'why');
+  const find = button(t.findGuardians, async (): Promise<false | void> => {
       const account = input.value.trim();
       if (!HEX.test(account) || BigInt(account) === 0n) throw new Error(t.notAnAddress);
       clearErrors();
@@ -135,6 +87,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
       const present = await presentGuardians(account, chainId, guardians);
       status('');
       const weight = present.reduce((n, p) => n + p.guardian.weight, 0);
+      if (weight < threshold) return askGuardians({ account, chainId, classHash }, recoveryPages(resume));
       result.append(
         el('p', t.guardiansMustApprove(count(guardians.length, t.guardianCount), formatNumber(threshold)), 'note'),
         ...guardians.map((g) => {
@@ -142,15 +95,23 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
           return el('p', here ? t.guardianHere(formatNumber(g.id + 1), ownerKindWords(g.kind), here.label) : t.guardianNotHere(formatNumber(g.id + 1), ownerKindWords(g.kind)));
         }),
       );
-      if (weight < threshold) {
-        result.append(el('p', t.moreApprovalsNeeded(threshold - weight, formatNumber(threshold - weight)), 'warn'));
-        return false;
-      }
       result.append(button(t.approveAndStart, () => startRecovery(account, chainId, classHash, reader, present, resume), true));
       return false;
-    }, true),
+    }, true);
+  const check = () => {
+    const empty = !input.value.trim();
+    hold(find, empty);
+    why.hidden = !empty;
+  };
+  input.addEventListener('input', check);
+  check();
+  show(
+    title(t.recoverWithGuardian),
+    el('p', t.recoverIntro, 'note'),
+    label,
+    input,
     result,
-    actions(button(t.back, () => resume())),
+    stacked(why, find, button(t.back, () => resume())),
   );
 }
 
@@ -242,7 +203,8 @@ async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiRe
   if (matchesRecovery(record, pending)) {
     await observePendingGuardianRecovery(record.device, pending.readyAt);
   }
-  const now = Math.floor(Date.now() / 1000);
+  // The account compares its times with the block's, so this device's clock does not decide.
+  const now = block.timestamp;
   const initial = recoveryStatus(record, pending, alreadyOwner, now);
   if (initial.phase !== 'uncertain' || (record.phase !== 'initiating' && record.phase !== 'submitted')) return initial;
   const nonce = await reader.recoveryNonce(block.block_hash);
@@ -257,6 +219,17 @@ async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiRe
   } catch {
     return state;
   }
+}
+
+/** The three steps of a recovery that was started, with the days the second and the third end. */
+function recoverySteps(readyAt: number, waited: boolean): HTMLElement {
+  const list = el('ul', '', 'checklist');
+  list.append(
+    checkRow(true, t.stepApproved),
+    checkRow(waited, t.stepWait(localTime(readyAt))),
+    checkRow(false, t.stepComplete(localTime(readyAt + GUARDIAN_FINALIZE_WINDOW_SECONDS))),
+  );
+  return list;
 }
 
 /** Where a recovery this device started stands, and the button that completes it. */
@@ -316,6 +289,11 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       );
       controls.push(check);
       check.className = 'primary';
+      // Approvals that came from other people are not lost with an answer. Sending them again is
+      // safe: the account starts one recovery, and Kamui pays one attempt at a time.
+      if (record.phase === 'initiating' && record.asked) {
+        controls.push(button(t.sendAgain, () => startAsked(record, recoveryPages(resume))));
+      }
       break;
     case 'expired':
       nodes.push(el('p', t.recoveryTimeRanOut, 'warn'));
@@ -327,12 +305,20 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
         }, true),
       );
       break;
-    case 'waiting':
-      nodes.push(el('p', t.guardiansApprovedWaiting(inWords(state.readyAt)), 'note'));
-      controls.push(check);
+    case 'waiting': {
+      const complete = button(t.completeRecovery, () => showRecoveryStatus(record, resume), true);
+      hold(complete, true);
+      nodes.push(recoverySteps(state.readyAt, false), el('p', t.keepNewKey, 'note'));
+      // The browsers on Apple's engine drop a site's storage after seven days of use without a visit.
+      if (navigator.vendor.startsWith('Apple')) nodes.push(el('p', t.visitAgainBefore(localTime(Math.floor(Date.now() / 1000) + 6 * 86_400)), 'warn'));
+      // Not in the bar: on a small phone three buttons there would cover the steps.
+      nodes.push(check);
+      controls.push(el('p', t.worksAfterWait, 'why'), complete);
+      whileShown(complete, () => (state.readyAt <= Math.floor(Date.now() / 1000) ? showRecoveryStatus(record, resume) : undefined));
       break;
+    }
     case 'finalizable':
-      nodes.push(el('p', t.waitPassed));
+      nodes.push(recoverySteps(state.readyAt, true), el('p', t.waitPassed, 'note'));
       controls.push(
         button(t.completeRecovery, async () => {
           status(t.completingRecovery);

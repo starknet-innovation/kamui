@@ -89,12 +89,71 @@ export function holdUntilSeen(control: HTMLButtonElement, end: Element | undefin
     stop();
     delete control.dataset.unread;
     // While another button of the page runs, that one gives the buttons back.
-    control.disabled = !!view.querySelector('button[data-running="true"]');
+    control.disabled = control.dataset.held === 'true' || !!view.querySelector('button[data-running="true"]');
   };
   window.addEventListener('scroll', check, { passive: true, signal: listening.signal });
   window.addEventListener('resize', check, { signal: listening.signal });
   resized.observe(view);
   check();
+}
+
+/**
+ * Keeps `control` disabled while `held`: a field is empty, a box is not ticked, a moment has not
+ * come. The page says which, next to it.
+ */
+export function hold(control: HTMLButtonElement, held: boolean): void {
+  if (held) control.dataset.held = 'true';
+  else delete control.dataset.held;
+  // While another button of the page runs, that one gives the buttons back.
+  control.disabled = held || control.dataset.unread === 'true' || !!view.querySelector('button[data-running="true"]');
+}
+
+/** How often a page that waits for a moment looks at the clock. */
+const TICK_MS = 10_000;
+
+/**
+ * Runs `tick` every ten seconds and when the tab comes back into view (`returned`), for as long
+ * as `anchor` is on the page. Never while a button runs or a question is open: the page would be
+ * drawn again under it. A read that fails is tried again at the next turn.
+ */
+export function whileShown(anchor: Node, tick: (returned: boolean) => unknown, atOnce = false): void {
+  let turning = false;
+  const turn = async (returned: boolean) => {
+    if (!anchor.isConnected) return stop();
+    if (turning || document.hidden || view.querySelector('button[data-running="true"], .confirm')) return;
+    turning = true;
+    try {
+      await tick(returned);
+    } catch { /* the next turn tries again */ } finally {
+      turning = false;
+    }
+  };
+  const timer = setInterval(() => void turn(false), TICK_MS);
+  const back = () => void turn(true);
+  const stop = () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', back);
+  };
+  document.addEventListener('visibilitychange', back);
+  if (atOnce) void tick(false);
+}
+
+/** A row of a checklist: done, or still to do. */
+export function checkRow(done: boolean, text: string): HTMLLIElement {
+  const item = el('li', '', done ? 'checked' : 'todo');
+  if (done) item.append(el('span', t.doneMark, 'visually-hidden'));
+  item.append(...textNodes(text));
+  return item;
+}
+
+/** The code two people compare on a call (guardian-links.ts `checkCode`), and what to do with it. */
+export function checkCodeBox(digits: string, note: string, heading = true): HTMLElement {
+  const box = el('div', '', 'match');
+  if (heading) box.append(el('p', t.checkCodeLabel, 'match-label'));
+  const value = raw('p', digits, 'digits');
+  value.dir = 'ltr';
+  box.append(value, el('p', note, 'note'));
+  return box;
 }
 
 /** Something that opens on a click: `summary` is always in sight, `inside` once opened. */
@@ -343,12 +402,12 @@ export function signInButton(via: string, label: string, onClick: () => void | f
  * A button that disables every button on the page while its action runs. An action normally
  * ends by drawing another page or leaving this one. One that does neither (a declined
  * confirmation, a download) returns false, and the buttons work again, but for one that still
- * waits for the page to be read (`holdUntilSeen`).
+ * waits for the page to be read (`holdUntilSeen`) or for something else (`hold`).
  */
 export function button(label: string, onClick: () => void | false | Promise<void | false>, primary = false): HTMLButtonElement {
   const node = el('button', label, primary ? 'primary' : '');
   const enable = () => {
-    for (const b of view.querySelectorAll('button')) b.disabled = b.dataset.unread === 'true';
+    for (const b of view.querySelectorAll('button')) b.disabled = b.dataset.unread === 'true' || b.dataset.held === 'true';
   };
   node.onclick = async () => {
     if (node.dataset.running === 'true') return;

@@ -201,6 +201,26 @@ export async function loadPendingGuardianRecovery(): Promise<PendingGuardianReco
   return record && restoreRecovery(record);
 }
 
+/**
+ * Changes the kept recovery of `device` to what `change` makes of it, unless another tab changes
+ * it first: then `change` gets that one. Returns what is kept, null when nothing is.
+ */
+export async function changePendingGuardianRecovery(
+  device: KeyPair,
+  change: (current: PendingGuardianRecoveryRecord) => PendingGuardianRecoveryRecord,
+): Promise<PendingGuardianRecoveryRecord | null> {
+  const key = 'pending-guardian-recovery';
+  for (;;) {
+    const sealed = await get<Sealed>(key);
+    const saved = await unseal<StoredGuardianRecovery>(sealed);
+    if (!sealed || !saved) return null;
+    const current = restoreRecovery(saved);
+    if (current.device.publicKey !== device.publicKey) return current;
+    const next = change(current);
+    if (next === current || (await replaceSealed(key, sealed, await seal(storedRecovery(next))))) return next;
+  }
+}
+
 export async function clearPendingGuardianRecovery(): Promise<void> {
   await remove('pending-guardian-recovery');
 }
