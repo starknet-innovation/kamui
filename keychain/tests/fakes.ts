@@ -557,6 +557,7 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: str
     const r = world.pendingRecovery;
     return r && r.active && !same(contract, LEGACY_ACCOUNT) ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
   }],
+  ['initiate_guardian_recovery', checkInitiation],
   ['get_pending_op', pendingOp],
   ['get_login_delay', (world, _calldata, contract) => {
     if (!world.loginDelay || same(contract, LEGACY_ACCOUNT)) throw { code: 21, message: 'Requested entry point does not exist in the contract' };
@@ -956,6 +957,33 @@ function executeOp(world: World, opId: string) {
 const cors = { 'access-control-allow-origin': KEYCHAIN, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' };
 const json = (route: Route, body: unknown, status = 200, headers: Record<string, string> = {}) =>
   route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+
+/** `initiate_guardian_recovery` as a call that is not sent: the contract's checks, in its order. */
+function checkInitiation(world: World, calldata: string[]): string[] {
+  const refuse = (reason: string): never => {
+    throw { code: 40, message: 'Contract error', data: { revert_error: `0x${Buffer.from(`Guardians: ${reason}`).toString('hex')}` } };
+  };
+  const now = Math.floor(Date.now() / 1000) + (world.chainTimeOffset ?? 0);
+  let at = 2 + Number(BigInt(calldata[1]!));
+  const expiresAt = Number(BigInt(calldata[at++]!));
+  if (world.pendingRecovery?.active) refuse('recovery pending');
+  if (world.lastInitiatedAt && now < world.lastInitiatedAt + 43_200) refuse('too soon');
+  if (expiresAt <= now) refuse('approval expired');
+  if (expiresAt > now + 86_400) refuse('approval too long');
+  let weight = 0;
+  let left = Number(BigInt(calldata[at++]!));
+  while (left--) {
+    const guardian = world.guardians[Number(BigInt(calldata[at++]!))];
+    if (!guardian) refuse('unknown guardian');
+    const length = Number(BigInt(calldata[at++]!));
+    // The page checks a wallet's signature itself; here a bad one is one with a zero in it.
+    if (length < 2 || calldata.slice(at, at + length).slice(0, 2).some((felt) => BigInt(felt) === 0n)) refuse('bad approval');
+    at += length;
+    weight += guardian!.weight;
+  }
+  if (weight < world.guardianThreshold) refuse('below threshold');
+  return [];
+}
 
 /** The guardian recovery route's `initiate`: the approvals reach the threshold, and a recovery starts. */
 function initiateGuardianRecovery(world: World, route: Route, body: any) {

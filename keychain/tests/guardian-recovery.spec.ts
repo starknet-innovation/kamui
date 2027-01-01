@@ -53,7 +53,12 @@ test.describe('guardian recovery', () => {
     await expect(page.getByText('Guardian 1: Starknet wallet (Fake Wallet (Starknet wallet), in this browser)')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
-    await expect(page.getByText('The guardians approved. The recovery can be completed in 7 days (', { exact: false })).toBeVisible();
+    // The three steps, the first done, and why the button does not work yet.
+    await expect(page.locator('.checklist .checked')).toHaveText(['Done: Your guardians approved']);
+    await expect(page.getByRole('listitem').filter({ hasText: 'Seven days of waiting, until ' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Complete it here before ' })).toBeVisible();
+    await expect(page.getByText('This button works when the wait ends.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toBeDisabled();
     const started = world.guardianRecoveryRequests[0]!;
     expect(started.action).toBe('initiate');
     expect(BigInt(started.newKind)).toBe(BigInt(OWNER_KINDS.STARK));
@@ -69,13 +74,14 @@ test.describe('guardian recovery', () => {
     await page.reload();
     await expect(page.getByText(`A guardian recovery of the account`, { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
-    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toBeDisabled();
 
     // Seven days later. The page that can complete it can also look again first.
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
-    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toBeVisible();
+    await expect(page.locator('.checklist .checked')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
@@ -150,7 +156,7 @@ test.describe('guardian recovery', () => {
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your guardians approved')).toBeVisible();
 
     // The node stops answering.
     const down = (route: import('@playwright/test').Route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
@@ -167,7 +173,7 @@ test.describe('guardian recovery', () => {
     await page.context().unroute(`${RPC}/**`, down);
     await page.getByRole('button', { name: 'Check again' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page.getByText('A remaining owner of the account can still cancel it.', { exact: false })).toBeVisible();
+    await expect(page.getByText('An owner who still has access can cancel.', { exact: false })).toBeVisible();
     expect(world.guardianRecoveryRequests).toHaveLength(1);
   });
 
@@ -191,7 +197,7 @@ test.describe('guardian recovery', () => {
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your guardians approved')).toBeVisible();
     const newKey = world.guardianRecoveryRequests[0]!.newPubkey[0] as string;
 
     // Completed from another tab while this page still shows it in flight: the key made here is
@@ -215,16 +221,12 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
   });
 
-  test('an account without guardians, or with guardians elsewhere, is told so and nothing is sent', async ({ page }) => {
+  test('an account without guardians is told so and nothing is sent', async ({ page }) => {
     const world = await setup(page);
-    world.guardians = [{ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 }];
+    world.guardians = [];
     await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
-    await page.getByRole('button', { name: 'Find the guardians' }).click();
-    await expect(page.getByText('1 more approval would be needed from guardians on other devices', { exact: false })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve and start the recovery' })).toHaveCount(0);
-    world.guardians = [];
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await expect(page.getByText('This account has no guardians', { exact: false })).toBeVisible();
     expect(world.guardianRecoveryRequests).toHaveLength(0);
@@ -269,15 +271,21 @@ test.describe('guardian recovery', () => {
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
-    await expect(page.getByText('2 guardians; 2 must approve.')).toBeVisible();
-    await expect(page.getByText('1 more approval would be needed from guardians on other devices', { exact: false })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve and start the recovery' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Ask your guardians' })).toBeVisible();
+    await page.getByRole('button', { name: 'Approve with a wallet on this device' }).click();
+    await expect(page.getByRole('heading', { name: '1 of 2 approvals' })).toBeVisible();
+    expect(world.guardianRecoveryRequests).toHaveLength(0);
 
     // At a threshold the guardian reaches alone, it approves once.
     world.guardianThreshold = 1;
+    await page.getByRole('button', { name: 'Stop asking' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Yes, stop asking' }).click();
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your guardians approved')).toBeVisible();
     expect(world.guardianRecoveryRequests).toHaveLength(1);
     expect(world.guardianRecoveryRequests[0]!.approvals.map((a: { guardianId: number }) => a.guardianId)).toEqual([0]);
   });
@@ -321,7 +329,7 @@ test.describe('guardian recovery', () => {
     const newKey = world.heldInitiation.newPubkey[0] as string;
     landHeldInitiation(world);
     await page.getByRole('button', { name: 'Check again' }).click();
-    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your guardians approved')).toBeVisible();
     world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
     await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByRole('button', { name: 'Complete the recovery' }).click();
@@ -433,7 +441,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     landHeldInitiation(world);
     await page.getByRole('button', { name: 'Check again' }).click();
-    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your guardians approved')).toBeVisible();
 
     await page.context().route(`${RPC}/**`, route => route.fulfill({ status: 503, json: { error: 'down' } }));
     await page.getByRole('button', { name: 'Check again' }).click();

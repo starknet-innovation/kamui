@@ -1055,7 +1055,7 @@ export const es: Strings = {
   // recover-guardian.ts
   accountAddress: 'Dirección de la cuenta',
   recoverIntro:
-    'Si ya no tienes a ningún propietario de tu cuenta, sus guardianes pueden darte uno nuevo. Indica la cuenta; este navegador busca aquí a sus guardianes: una extensión de billetera de Starknet o una billetera de Ethereum. Cuando suficientes aprueban, una clave nueva creada en este dispositivo pasa a ser propietaria después de siete días, a menos que un propietario que quede lo cancele.',
+    'Si perdiste a todos los propietarios de tu cuenta, sus guardianes pueden darte uno nuevo. Escribe la dirección de tu cuenta.',
   findGuardians: 'Buscar a los guardianes',
   notAnAddress: 'Esa no es una dirección de Starknet.',
   readingTheAccount: 'Leyendo la cuenta…',
@@ -1066,8 +1066,6 @@ export const es: Strings = {
     `${guardians}; se necesita la aprobación de ${threshold}.`,
   guardianHere: (n: string, kind: string, label: string) => `Guardián ${n}: ${kind} (${label}, en este navegador)`,
   guardianNotHere: (n: string, kind: string) => `Guardián ${n}: ${kind} (no está en este navegador)`,
-  moreApprovalsNeeded: (count: number, n: string) =>
-    `Los guardianes de este navegador no pueden aprobar por sí solos: harían falta ${n} ${count === 1 ? 'aprobación más' : 'aprobaciones más'} de guardianes en otros dispositivos, y Kamui todavía no combina aprobaciones entre dispositivos. Abre esta página donde estén los demás guardianes.`,
   approveAndStart: 'Aprobar e iniciar la recuperación',
   back: 'Volver',
   earlierRecoveryExpired:
@@ -1110,8 +1108,6 @@ export const es: Strings = {
   recoveryTimeRanOut:
     'Se acabó el tiempo para completar esta recuperación: ya no puede agregar la clave creada aquí. Bórrala, y luego los guardianes pueden aprobar una nueva.',
   clearAndStartOver: 'Borrarla y empezar de nuevo',
-  guardiansApprovedWaiting: (when: string) =>
-    `Los guardianes aprobaron. La recuperación se puede completar ${when}; conserva el almacenamiento de este navegador hasta entonces, la clave nueva solo vive aquí. Un propietario que quede en la cuenta todavía puede cancelarla.`,
   waitPassed:
     'El periodo de espera ya pasó. Completar la recuperación agrega la clave de este dispositivo como propietaria y termina todos los permisos de sesión de la cuenta.',
   completeRecovery: 'Completar la recuperación',
@@ -1124,6 +1120,95 @@ export const es: Strings = {
   yesGiveUp: 'Sí, abandonarla',
   recoveryCompletedKept:
     'La recuperación está completa: la clave creada aquí ahora es propietaria de la cuenta, así que se conserva. Abre la cuenta para iniciar sesión con ella.',
+
+  // guardian-request.ts, guardian-page.ts: guardians on other devices
+  addressFirst: 'Primero escribe o pega la dirección.',
+  askGuardiansTitle: 'Pide ayuda a tus guardianes',
+  askGuardiansIntro:
+    'Envíales el enlace y llámalos. Cada uno aprueba en su propio dispositivo y te manda una respuesta.',
+  approvalsCount: (n: string, threshold: string) => `${n} de ${threshold} aprobaciones`,
+  approvalsWeight: (weight: string, threshold: string) => `Las aprobaciones suman ${weight} de ${threshold}`,
+  guardianApproved: (n: string, kind: string) => `Guardián ${n}: ${kind}, aprobó`,
+  guardianWaiting: (n: string, kind: string) => `Guardián ${n}: ${kind}, sin respuesta`,
+  checkCodeLabel: 'Comparen este código por teléfono',
+  checkCodeAsker: 'Léeselo a cada guardián por llamada. Debe ver el mismo.',
+  timeToApprove: (left: string, time: string) => `Todas las aprobaciones deben llegar en ${left} (hasta ${time}).`,
+  startsAlone: 'La recuperación inicia sola con la última aprobación.',
+  shareRequest: 'Compartir la solicitud',
+  shareRequestAgain: 'Compartirla de nuevo',
+  copyLink: 'Copiar el enlace',
+  linkCopied: 'Enlace copiado.',
+  requestMessage: (time: string) =>
+    `Perdí el acceso a mi cuenta de Kamui y necesito tu aprobación como mi guardián. Por favor llámame antes de aprobar. El enlace sirve hasta ${time}:`,
+  approveHere: 'Aprobar con una billetera de este dispositivo',
+  noGuardianHere:
+    'Ninguna billetera de este navegador es de un guardián que falte por aprobar. Si tienes varias cuentas en tu billetera, elige la correcta y vuelve a intentarlo.',
+  pasteAnswer: 'Pega una respuesta',
+  addAnswer: 'Agregar la respuesta',
+  answerAdded: 'Aprobación agregada.',
+  answerKnown: 'Este guardián ya había aprobado.',
+  startRecovery: 'Iniciar la recuperación',
+  sendAgain: 'Enviarla de nuevo',
+  worksWhen: (when: string) => `Este botón funciona ${when}.`,
+  approvalsKept: (time: string) =>
+    `Tus aprobaciones siguen guardadas en este dispositivo. Tienes hasta ${time} para volver a intentarlo.`,
+  waitPastDeadline: (when: string) =>
+    `Kamui puede volver a intentarlo ${when}, cuando estas aprobaciones ya hayan vencido. Pide de nuevo a tus guardianes entonces.`,
+  requestNotSaved:
+    'Este navegador no pudo guardar la clave nueva, así que no se creó ninguna solicitud. Sal de la navegación privada o libera espacio y vuelve a intentarlo.',
+  requestEnded:
+    'Se acabó el tiempo antes de reunir las aprobaciones. No se inició nada. Pide de nuevo: cada guardián tiene que aprobar la solicitud nueva.',
+  requestOutdated:
+    'Cambiaron los propietarios o los guardianes de la cuenta, así que estas aprobaciones ya no cuentan. Pide de nuevo.',
+  askAgain: 'Pedir de nuevo',
+  stopAsking: 'Dejar de pedir',
+  stopAskingQuestion:
+    '¿Dejar de pedir? Se borran la clave nueva y las aprobaciones de este dispositivo, y el enlace que enviaste deja de servir.',
+  yesStopAsking: 'Sí, dejar de pedir',
+  linkUnreadable: 'Esto no es un enlace completo de Kamui. Copia el mensaje completo y pégalo de nuevo.',
+  linkNewer: 'Este enlace se creó con una versión más nueva de esta página. Recarga y ábrelo de nuevo.',
+  linkOtherNetwork: (network: string) => `Este enlace es para ${network}. Ábrelo en ese sitio.`,
+  notAnAnswer:
+    'Esto no es una respuesta a tu solicitud. La respuesta es el mensaje que recibe el guardián después de aprobar.',
+  answerToAnother: 'Esta respuesta es de otra solicitud. Envía a ese guardián el enlace actual.',
+  answerRefused: 'La cuenta no acepta esta aprobación. Pide a ese guardián que abra el enlace y apruebe otra vez.',
+  answerElsewhere: 'Esta respuesta va en el navegador que pidió la recuperación. Cópiala y pégala ahí.',
+  copyAnswer: 'Copiar la respuesta',
+  approveTitle: 'Alguien te pide recuperar su cuenta',
+  accountShort: (account: string) => `Cuenta ${account}`,
+  approveWarning:
+    'Llama primero a la persona, a un número que ya tenías. Quien envió este enlace obtiene el control de la cuenta.',
+  checkCodeGuardian: 'La persona lo lee en su propia pantalla. Si cambia un solo dígito, no apruebes.',
+  spokeTick: 'Hablamos y el código es el mismo',
+  tickFirst: 'Llama, compara el código y marca la casilla.',
+  approveWith: (wallet: string) => `Aprobar con ${wallet}`,
+  approveWithEthereum: 'Aprobar con una billetera de Ethereum',
+  approveInWallet: 'Apruébalo en tu billetera. Si no lo ves, ábrela.',
+  approveEffect:
+    'Con suficientes aprobaciones empiezan siete días en los que un propietario puede cancelar. Tu billetera no paga nada ni da acceso a nada tuyo.',
+  noWalletForLink:
+    'Este navegador no tiene ninguna billetera. Copia el enlace y ábrelo en el navegador de tu app de billetera, o en la computadora donde la tienes.',
+  notAGuardian:
+    'Esta billetera no es guardiana de esa cuenta, así que no se aprobó nada. Si tienes varias cuentas en tu billetera, elige la que es guardiana y vuelve a intentarlo.',
+  requestExpired: (time: string) => `Esta solicitud terminó (${time}). Pide a la persona que envíe una nueva.`,
+  requestStale:
+    'La cuenta cambió después de esta solicitud, así que ya no se puede aprobar. Pide a la persona que envíe una nueva.',
+  answerTitle: 'Ahora envía tu respuesta',
+  answerCounts: (time: string) =>
+    `Tu aprobación solo cuenta cuando llega al dispositivo que la pidió. Sirve hasta ${time} y no se puede retirar antes.`,
+  sendAnswer: 'Enviar la respuesta',
+  sendAnswerAgain: 'Enviarla de nuevo',
+  answerMessage: 'Aprobé tu recuperación. Abre este enlace en el navegador donde la pediste:',
+  answerCopied: 'Respuesta copiada.',
+  answerShared: 'Respuesta compartida. Cuando la persona te confirme que la tiene, puedes cerrar esta página.',
+  stepApproved: 'Tus guardianes aprobaron',
+  stepWait: (time: string) => `Siete días de espera, hasta ${time}`,
+  stepComplete: (time: string) => `Complétala aquí, tienes hasta ${time}`,
+  keepNewKey:
+    'La clave nueva solo está en este navegador, así que no borres sus datos. Un propietario que aún tenga acceso puede cancelar.',
+  worksAfterWait: 'Este botón se activa cuando termine la espera.',
+  visitAgainBefore: (time: string) =>
+    `Tienes hasta ${time} para volver a abrir esta página. Este navegador puede borrar la clave si pasas siete días sin visitarla.`,
   footerOnStarknet: 'Tu cuenta en Starknet',
 
   // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one

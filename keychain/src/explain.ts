@@ -350,11 +350,11 @@ function configSentence(text: string): Explained {
 }
 
 /** The relay of a guardian recovery: "Kamui could not send the recovery (<CODE>)." */
-function relaySentence(code: string, raw: string): Explained {
+function relaySentence(code: string, raw: string, waitMs?: number): Explained {
   if (/^\d{3}$/.test(code) || /^(BAD_GATEWAY|API_UNAVAILABLE|UPSTREAM_UNAVAILABLE|WALLET_SUBMISSION_UNCERTAIN)$/.test(code)) {
     return sentence(t.relaySilent, raw);
   }
-  const known = codeSentence(code);
+  const known = codeSentence(code, undefined, waitMs);
   return sentence(known ? `${t.relayNotSent} ${known}` : `${t.relayRefused} ${TRY_LATER()}`, raw);
 }
 
@@ -460,7 +460,7 @@ function explainMessage(error: unknown, name: string, message: string): Explaine
 
   // The recovery relay's sentence, with the backend's code or the HTTP status in brackets.
   const relayed = /^Kamui could not send the recovery \((.+)\)\.?$/.exec(message);
-  if (relayed) return relaySentence(relayed[1]!, message);
+  if (relayed) return relaySentence(relayed[1]!, message, (error as { retryAfterMs?: number }).retryAfterMs);
 
   // starknet.js talking to a node.
   if (name === 'RpcError' || /^RPC: /.test(message) || /\bstarknet_\w+\b/.test(message)) {

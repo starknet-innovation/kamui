@@ -173,7 +173,8 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 }
 ul { padding-inline-start: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
-input:not([type='file']) { min-height: 46px; font: 14px/1.4 var(--k-font-mono); box-sizing: border-box; width: 100%; padding: 10px 12px; color: var(--k-ink); background: var(--k-surface); border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); }
+textarea { resize: vertical; display: block; }
+input:not([type='file']), textarea { min-height: 46px; font: 14px/1.4 var(--k-font-mono); box-sizing: border-box; width: 100%; padding: 10px 12px; color: var(--k-ink); background: var(--k-surface); border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); }
 input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 
 /* A session: a card whose border carries a slow travelling light. */
@@ -362,6 +363,16 @@ html:has(> .with-actions) { scroll-padding-bottom: 170px; }
 .one-thing #view > button, .one-thing #view > div > button.primary { width: 100%; margin-inline: 0; }
 .error.calm { background: var(--k-surface); border-color: var(--k-line-strong); }
 .actions.stacked > button { grid-column: 1 / -1; }
+/* Why a button does not work yet, over it. */
+.actions > .why { text-align: center; font-size: 14px; line-height: 1.4; color: var(--k-mute); }
+/* The code two people compare on a call, and the box that says they did. */
+.match { margin: 14px 0; padding: 14px 10px; text-align: center; border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.match p { margin: 0; }
+.match-label { font-weight: 600; font-size: 14px; }
+.match .digits { margin: 4px 0; font: 600 clamp(17px, 5.9vw, 23px)/1.5 var(--k-font-mono-all); white-space: nowrap; }
+.inside > .match { margin: 0; border: 0; padding: 0; background: none; }
+.tick { display: flex; gap: 12px; align-items: center; min-height: 44px; margin: 6px 0; font-size: inherit; cursor: pointer; }
+.tick input { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--k-accent); }
 .actions > .fold { padding: 0; border: 0; background: none; }
 .actions > .fold > summary { min-height: 44px; }
 

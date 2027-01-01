@@ -306,7 +306,7 @@ Bun.serve({
         return new Response(response.body, { status: response.status, headers: { ...security, ...budgetWait(response), 'content-type': 'application/json' } });
       } catch { return new Response('{"error":"API_UNAVAILABLE"}', { status: 502, headers: { ...security, 'content-type': 'application/json' } }); }
     }
-    if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
+    if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/guardian' || url.pathname === '/callback') {
       return respond(page, 'text/html; charset=utf-8', callbackHeaders(prover, url.pathname, request.headers));
     }
     return notFound();

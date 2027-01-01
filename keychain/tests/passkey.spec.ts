@@ -402,6 +402,8 @@ test.describe('passkeys', () => {
     await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: 'Replace this device\'s key with a passkey' }).click();
     await confirm(page, true);
+    // The row is there once the page was drawn again; a section opened before that is closed by it.
+    await expect(page.getByText('this passkey', { exact: true })).toBeAttached(signingIn);
     await unfold(page, 'Owners');
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
 

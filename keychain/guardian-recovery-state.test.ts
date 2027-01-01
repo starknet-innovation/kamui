@@ -52,3 +52,18 @@ test('older builds can read the approval, transaction and observation after a ro
     expect(restoreRecovery(stored)).toEqual(record);
   }
 });
+
+test('a request to guardians elsewhere keeps its approvals, and is told from one that was sent', () => {
+  const asked = { recoveryHash: '0x9', approvals: [{ guardianId: 1, signature: ['0x1', '0x2'] }] };
+  for (const phase of ['asking', 'initiating'] as const) {
+    const record = { ...device, ...approval, phase, asked };
+    const stored = storedRecovery(record);
+    expect(restoreRecovery(stored)).toEqual(record);
+    // An older page has no idea of `asked`: it sees an initiation that may still arrive, and keeps the key.
+    expect(stored).toMatchObject({ ...device, ...approval, readyAt: 0 });
+    expect(stored).not.toHaveProperty('phase');
+    // Only the chain ends either of them.
+    expect(recoveryStatus(record, inactive, false, 500)).toEqual({ phase: 'uncertain', expiresAt: 100 });
+    expect(recoveryStatus(record, inactive, false, 500, { nonce: 8, timestamp: 50 }).phase).toBe('ended');
+  }
+});

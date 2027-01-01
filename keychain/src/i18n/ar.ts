@@ -1002,8 +1002,7 @@ export const ar: Strings = {
 
   // recover-guardian.ts
   accountAddress: 'عنوان الحساب',
-  recoverIntro:
-    'إذا ذهب كل مالكي حسابك، يستطيع أوصياؤه أن يمنحوك مالكًا جديدًا. اذكر الحساب؛ ثم يبحث هذا المتصفح عن أوصيائه هنا: إضافة محفظة Starknet أو محفظة Ethereum. عندما يوافق عدد كافٍ منهم، يصبح مفتاح جديد يُنشأ على هذا الجهاز مالكًا بعد سبعة أيام، ما لم يلغِ ذلك مالك متبقٍّ.',
+  recoverIntro: 'إذا فقدت كل مالكي حسابك، يستطيع أوصياؤه أن يمنحوك مالكًا جديدًا. اكتب عنوان حسابك.',
   findGuardians: 'البحث عن الأوصياء',
   notAnAddress: 'هذا ليس عنوان Starknet.',
   readingTheAccount: 'جارٍ قراءة الحساب…',
@@ -1013,8 +1012,6 @@ export const ar: Strings = {
   guardiansMustApprove: (guardians: string, threshold: string) => `${guardians}؛ يجب أن يوافق ${threshold}.`,
   guardianHere: (n: string, kind: string, label: string) => `الوصي ${n}: ${kind} (${label}، في هذا المتصفح)`,
   guardianNotHere: (n: string, kind: string) => `الوصي ${n}: ${kind} (ليس في هذا المتصفح)`,
-  moreApprovalsNeeded: (count: number, n: string) =>
-    `لا يستطيع الأوصياء الموجودون في هذا المتصفح الموافقة وحدهم: سيلزم عدد إضافي من الموافقات قدره ${n} من أوصياء على أجهزة أخرى، ولا يجمع Kamui الموافقات عبر الأجهزة بعد. افتح هذه الصفحة حيث يوجد الأوصياء الآخرون.`,
   approveAndStart: 'الموافقة وبدء الاستعادة',
   back: 'رجوع',
   earlierRecoveryExpired:
@@ -1055,8 +1052,6 @@ export const ar: Strings = {
   recoveryTimeRanOut:
     'انتهى الوقت المتاح لإكمال هذه الاستعادة: لم يعد بإمكانها إضافة المفتاح الذي أُنشئ هنا. امسحها، ثم يستطيع الأوصياء الموافقة على استعادة جديدة.',
   clearAndStartOver: 'المسح والبدء من جديد',
-  guardiansApprovedWaiting: (when: string) =>
-    `وافق الأوصياء. يمكن إكمال الاستعادة ${when}؛ احتفظ بتخزين هذا المتصفح حتى ذلك الحين، فالمفتاح الجديد موجود هنا فقط. لا يزال بإمكان أي مالك متبقٍّ للحساب إلغاؤها.`,
   waitPassed: 'انقضت فترة الانتظار. إكمال الاستعادة يضيف مفتاح هذا الجهاز مالكًا وينهي كل جلسة على الحساب.',
   completeRecovery: 'إكمال الاستعادة',
   completingRecovery: 'جارٍ إكمال الاستعادة…',
@@ -1067,6 +1062,87 @@ export const ar: Strings = {
   yesGiveUp: 'نعم، تخلَّ عنها',
   recoveryCompletedKept:
     'الاستعادة مكتملة: المفتاح الذي أُنشئ هنا الآن مالك للحساب، لذا يُحتفظ به. افتح الحساب لتسجّل الدخول به.',
+
+  // guardian-request.ts, guardian-page.ts: guardians on other devices
+  addressFirst: 'اكتب العنوان أو ألصقه أولًا.',
+  askGuardiansTitle: 'اطلب من أوصيائك',
+  askGuardiansIntro: 'أرسل إليهم الرابط واتصل بهم. يوافق كل منهم على جهازه ويرسل إليك إجابة.',
+  approvalsCount: (n: string, threshold: string) => `الموافقات: ${n} من ${threshold}`,
+  approvalsWeight: (weight: string, threshold: string) => `مجموع أوزان الموافقات: ${weight} من ${threshold}`,
+  guardianApproved: (n: string, kind: string) => `الوصي ${n}: ${kind}، وافق`,
+  guardianWaiting: (n: string, kind: string) => `الوصي ${n}: ${kind}، لا إجابة بعد`,
+  checkCodeLabel: 'طابقا هذا الرمز عبر الهاتف',
+  checkCodeAsker: 'اقرأه لكل وصي في مكالمة. يجب أن يرى الرمز نفسه.',
+  timeToApprove: (left: string, time: string) => `يجب أن تصل كل الموافقات خلال ${left} (قبل ${time}).`,
+  startsAlone: 'تبدأ الاستعادة تلقائيًا مع آخر موافقة.',
+  shareRequest: 'مشاركة الطلب',
+  shareRequestAgain: 'مشاركته مرة أخرى',
+  copyLink: 'نسخ الرابط',
+  linkCopied: 'تم نسخ الرابط.',
+  requestMessage: (time: string) =>
+    `فقدت الوصول إلى حسابي في Kamui وأحتاج إلى موافقتك بصفتك وصيًا عليه. من فضلك اتصل بي قبل أن توافق. يعمل الرابط حتى ${time}:`,
+  approveHere: 'الموافقة بمحفظة على هذا الجهاز',
+  noGuardianHere:
+    'لا توجد في هذا المتصفح محفظة لوصي لم يوافق بعد. إذا كانت لديك عدة حسابات في محفظتك، فاختر الحساب الصحيح وحاول مرة أخرى.',
+  pasteAnswer: 'ألصق إجابة',
+  addAnswer: 'إضافة الإجابة',
+  answerAdded: 'أُضيفت الموافقة.',
+  answerKnown: 'سبق أن وافق هذا الوصي.',
+  startRecovery: 'بدء الاستعادة',
+  sendAgain: 'إرسالها مرة أخرى',
+  worksWhen: (when: string) => `يعمل هذا الزر ${when}.`,
+  approvalsKept: (time: string) => `موافقاتك محفوظة على هذا الجهاز. حاول مرة أخرى قبل ${time}.`,
+  waitPastDeadline: (when: string) =>
+    `يستطيع Kamui المحاولة مرة أخرى ${when}، بعد انتهاء هذه الموافقات. اطلب من أوصيائك من جديد عندئذ.`,
+  requestNotSaved:
+    'لم يتمكن هذا المتصفح من حفظ المفتاح الجديد، لذا لم يُنشأ أي طلب. اخرج من التصفح الخاص أو حرّر بعض المساحة ثم حاول مرة أخرى.',
+  requestEnded: 'انتهى الوقت قبل وصول موافقات كافية. لم يبدأ شيء. اطلب من جديد: على كل وصي أن يوافق على الطلب الجديد.',
+  requestOutdated: 'تغيّر مالكو الحساب أو أوصياؤه، لذا لم تعد هذه الموافقات محتسبة. اطلب من جديد.',
+  askAgain: 'الطلب من جديد',
+  stopAsking: 'إيقاف الطلب',
+  stopAskingQuestion: 'هل توقف الطلب؟ يُحذف المفتاح الجديد والموافقات من هذا الجهاز، ولا يعود الرابط الذي أرسلته مفيدًا.',
+  yesStopAsking: 'نعم، أوقف الطلب',
+  linkUnreadable: 'هذا ليس رابط Kamui كاملًا. انسخ الرسالة كاملة وألصقها مرة أخرى.',
+  linkNewer: 'أُنشئ هذا الرابط بإصدار أحدث من هذه الصفحة. أعد التحميل وافتحه مرة أخرى.',
+  linkOtherNetwork: (network: string) => `هذا الرابط مخصص لـ ${network}. افتحه على ذلك الموقع.`,
+  notAnAnswer: 'هذه ليست إجابة على طلبك. الإجابة هي الرسالة التي يحصل عليها الوصي بعد الموافقة.',
+  answerToAnother: 'هذه الإجابة لطلب آخر. أرسل إلى ذلك الوصي الرابط الحالي.',
+  answerRefused: 'لا يقبل الحساب هذه الموافقة. اطلب من ذلك الوصي فتح الرابط والموافقة مرة أخرى.',
+  answerElsewhere: 'مكان هذه الإجابة هو المتصفح الذي طلب الاستعادة. انسخها وألصقها هناك.',
+  copyAnswer: 'نسخ الإجابة',
+  approveTitle: 'يطلب منك شخص استعادة حسابه',
+  accountShort: (account: string) => `الحساب ${account}`,
+  approveWarning: 'اتصل بالشخص أولًا على رقم لديك من قبل. من أرسل هذا الرابط سيحصل على التحكم في الحساب.',
+  checkCodeGuardian: 'يقرؤه الشخص من شاشته. إذا اختلف رقم واحد، فلا توافق.',
+  spokeTick: 'تحدثنا والرمز هو نفسه',
+  tickFirst: 'اتصل وطابق الرمز ثم ضع علامة في المربع.',
+  approveWith: (wallet: string) => `الموافقة باستخدام ${wallet}`,
+  approveWithEthereum: 'الموافقة بمحفظة Ethereum',
+  approveInWallet: 'وافق في محفظتك. إذا لم يظهر لك الطلب، فافتحها.',
+  approveEffect:
+    'بعد عدد كافٍ من الموافقات تبدأ سبعة أيام يستطيع فيها أي مالك الإلغاء. محفظتك لا تدفع شيئًا ولا تمنح الوصول إلى أي شيء يخصك.',
+  noWalletForLink:
+    'لا توجد محفظة في هذا المتصفح. انسخ الرابط وافتحه في متصفح تطبيق محفظتك، أو على الحاسوب الذي فيه محفظتك.',
+  notAGuardian:
+    'هذه المحفظة ليست وصية على ذلك الحساب، لذا لم تتم الموافقة على شيء. إذا كانت لديك عدة حسابات في محفظتك، فاختر الحساب الوصي وحاول مرة أخرى.',
+  requestExpired: (time: string) => `انتهى هذا الطلب: ${time}. اطلب من الشخص إرسال طلب جديد.`,
+  requestStale: 'تغيّر الحساب بعد إنشاء هذا الطلب، لذا لم تعد الموافقة عليه ممكنة. اطلب من الشخص إرسال طلب جديد.',
+  answerTitle: 'الآن أرسل إجابتك',
+  answerCounts: (time: string) =>
+    `لا تُحتسب موافقتك إلا عندما تصل إلى الجهاز الذي طلبها. تعمل حتى ${time} ولا يمكن سحبها قبل ذلك.`,
+  sendAnswer: 'إرسال الإجابة',
+  sendAnswerAgain: 'إرسالها مرة أخرى',
+  answerMessage: 'وافقت على استعادة حسابك. افتح هذا الرابط في المتصفح الذي طلبتها منه:',
+  answerCopied: 'تم نسخ الإجابة.',
+  answerShared: 'تمت مشاركة الإجابة. عندما يؤكد الشخص استلامها، يمكنك إغلاق هذه الصفحة.',
+  stepApproved: 'وافق أوصياؤك',
+  stepWait: (time: string) => `سبعة أيام انتظار، حتى ${time}`,
+  stepComplete: (time: string) => `أكملها هنا قبل ${time}`,
+  keepNewKey:
+    'المفتاح الجديد موجود في هذا المتصفح فقط، فلا تحذف بياناته. يستطيع أي مالك لا يزال لديه وصول أن يلغي الاستعادة.',
+  worksAfterWait: 'يعمل هذا الزر عند انتهاء الانتظار.',
+  visitAgainBefore: (time: string) =>
+    `افتح هذه الصفحة مرة أخرى قبل ${time}. قد يحذف هذا المتصفح المفتاح إذا لم تزرها لمدة سبعة أيام.`,
   footerOnStarknet: 'حسابك على Starknet',
 
   // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one

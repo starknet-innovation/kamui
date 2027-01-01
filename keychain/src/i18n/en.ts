@@ -1025,7 +1025,7 @@ export const en: Strings = {
   // recover-guardian.ts: recovering an account with its guardians
   accountAddress: 'Account address',
   recoverIntro:
-    'If every owner of your account is gone, its guardians can give you a new one. Name the account; this browser then looks for its guardians here: a Starknet wallet extension or an Ethereum wallet. When enough of them approve, a new key made on this device becomes an owner after seven days, unless a remaining owner cancels.',
+    'If you lost every owner of your account, its guardians can give you a new one. Type the address of your account.',
   findGuardians: 'Find the guardians',
   notAnAddress: 'That is not a Starknet address.',
   readingTheAccount: 'Reading the account…',
@@ -1035,8 +1035,6 @@ export const en: Strings = {
   guardiansMustApprove: (guardians: string, threshold: string) => `${guardians}; ${threshold} must approve.`,
   guardianHere: (n: string, kind: string, label: string) => `Guardian ${n}: ${kind} (${label}, in this browser)`,
   guardianNotHere: (n: string, kind: string) => `Guardian ${n}: ${kind} (not in this browser)`,
-  moreApprovalsNeeded: (count: number, n: string) =>
-    `The guardians in this browser cannot approve on their own: ${n} more approval${count === 1 ? '' : 's'} would be needed from guardians on other devices, and Kamui does not combine approvals across devices yet. Open this page where the other guardians are.`,
   approveAndStart: 'Approve and start the recovery',
   back: 'Back',
   earlierRecoveryExpired:
@@ -1078,8 +1076,6 @@ export const en: Strings = {
   recoveryTimeRanOut:
     'The time to complete this recovery has run out: it can no longer add the key made here. Clear it, then the guardians can approve a new one.',
   clearAndStartOver: 'Clear it and start over',
-  guardiansApprovedWaiting: (when: string) =>
-    `The guardians approved. The recovery can be completed ${when}; keep this browser's storage until then, the new key lives only here. A remaining owner of the account can still cancel it.`,
   waitPassed:
     "The waiting time has passed. Completing the recovery adds this device's key as an owner and ends every session on the account.",
   completeRecovery: 'Complete the recovery',
@@ -1092,6 +1088,91 @@ export const en: Strings = {
   yesGiveUp: 'Yes, give it up',
   recoveryCompletedKept:
     'The recovery is complete: the key made here is now an owner of the account, so it is kept. Open the account to sign in with it.',
+
+  // guardian-request.ts, guardian-page.ts: guardians on other devices
+  addressFirst: 'Type or paste the address first.',
+  askGuardiansTitle: 'Ask your guardians',
+  askGuardiansIntro: 'Send them the link and call them. Each one approves on their own device and sends you an answer.',
+  approvalsCount: (n: string, threshold: string) => `${n} of ${threshold} approvals`,
+  approvalsWeight: (weight: string, threshold: string) => `Approvals add up to ${weight} of ${threshold}`,
+  guardianApproved: (n: string, kind: string) => `Guardian ${n}: ${kind}, approved`,
+  guardianWaiting: (n: string, kind: string) => `Guardian ${n}: ${kind}, no answer yet`,
+  checkCodeLabel: 'Check this code by phone',
+  checkCodeAsker: 'Read it to each guardian on a call. They must see the same one.',
+  timeToApprove: (left: string, time: string) => `All approvals must be here within ${left} (by ${time}).`,
+  startsAlone: 'The recovery starts by itself with the last approval.',
+  shareRequest: 'Share the request',
+  shareRequestAgain: 'Share it again',
+  copyLink: 'Copy the link',
+  linkCopied: 'Link copied.',
+  requestMessage: (time: string) =>
+    `I lost access to my Kamui account and need your approval as my guardian. Please call me before you approve. The link works until ${time}:`,
+  approveHere: 'Approve with a wallet on this device',
+  noGuardianHere:
+    'No wallet in this browser belongs to a guardian that has not approved yet. If you have several accounts in your wallet, choose the right one and try again.',
+  pasteAnswer: 'Paste an answer',
+  addAnswer: 'Add the answer',
+  answerAdded: 'Approval added.',
+  answerKnown: 'This guardian already approved.',
+  startRecovery: 'Start the recovery',
+  sendAgain: 'Send it again',
+  worksWhen: (when: string) => `This button works ${when}.`,
+  approvalsKept: (time: string) => `Your approvals are saved on this device. Try again before ${time}.`,
+  waitPastDeadline: (when: string) =>
+    `Kamui can try again ${when}, after these approvals end. Ask your guardians again then.`,
+  requestNotSaved:
+    'This browser could not save the new key, so no request was made. Leave private browsing or free some space, then try again.',
+  requestEnded:
+    'Time ran out before enough approvals arrived. Nothing was started. Ask again: every guardian has to approve the new request.',
+  requestOutdated: 'The owners or guardians of the account changed, so these approvals no longer count. Ask again.',
+  askAgain: 'Ask again',
+  stopAsking: 'Stop asking',
+  stopAskingQuestion:
+    'Stop asking? The new key and the approvals on this device are deleted, and the link you sent stops being useful.',
+  yesStopAsking: 'Yes, stop asking',
+  linkUnreadable: 'This is not a whole Kamui link. Copy the complete message and paste it again.',
+  linkNewer: 'This link was made by a newer version of this page. Reload and open it again.',
+  linkOtherNetwork: (network: string) => `This link is for ${network}. Open it on that site.`,
+  notAnAnswer: 'This is not an answer to your request. The answer is the message a guardian gets after approving.',
+  answerToAnother: 'This answer is for another request. Send that guardian the current link.',
+  answerRefused: 'The account does not accept this approval. Ask that guardian to open the link and approve again.',
+  answerElsewhere: 'This answer belongs in the browser that asked for the recovery. Copy it and paste it there.',
+  copyAnswer: 'Copy the answer',
+  approveTitle: 'Someone asks you to recover their account',
+  accountShort: (account: string) => `Account ${account}`,
+  approveWarning:
+    'Call the person first, on a number you already had. Whoever sent this link gets control of the account.',
+  checkCodeGuardian: 'The person reads it from their own screen. If one digit is different, do not approve.',
+  spokeTick: 'We talked and the code is the same',
+  tickFirst: 'Call, compare the code and tick the box.',
+  approveWith: (wallet: string) => `Approve with ${wallet}`,
+  approveWithEthereum: 'Approve with an Ethereum wallet',
+  approveInWallet: 'Approve it in your wallet. If you do not see it, open the wallet.',
+  approveEffect:
+    'After enough approvals there are seven days in which an owner can cancel. Your wallet does not pay and does not give access to anything of yours.',
+  noWalletForLink:
+    'This browser has no wallet. Copy the link and open it in the browser of your wallet app, or on the computer that has your wallet.',
+  notAGuardian:
+    'This wallet is not a guardian of that account, so nothing was approved. If you have several accounts in your wallet, choose the guardian one and try again.',
+  requestExpired: (time: string) => `This request ended at ${time}. Ask the person to send a new one.`,
+  requestStale:
+    'The account changed after this request was made, so it can no longer be approved. Ask the person to send a new one.',
+  answerTitle: 'Now send your answer',
+  answerCounts: (time: string) =>
+    `Your approval counts only when it reaches the device that asked. It works until ${time} and cannot be taken back before then.`,
+  sendAnswer: 'Send the answer',
+  sendAnswerAgain: 'Send it again',
+  answerMessage: 'I approved your recovery. Open this link in the browser where you asked for it:',
+  answerCopied: 'Answer copied.',
+  answerShared: 'Answer shared. When the person confirms they have it, you can close this page.',
+  stepApproved: 'Your guardians approved',
+  stepWait: (time: string) => `Seven days of waiting, until ${time}`,
+  stepComplete: (time: string) => `Complete it here before ${time}`,
+  keepNewKey:
+    'The new key is only in this browser, so do not delete its data. An owner who still has access can cancel.',
+  worksAfterWait: 'This button works when the wait ends.',
+  visitAgainBefore: (time: string) =>
+    `Open this page again before ${time}. This browser can delete the key if you do not visit it for seven days.`,
   footerOnStarknet: 'Your account on Starknet',
 
   // nfts.ts, nft-reads.ts: the NFTs of the account page, and sending one

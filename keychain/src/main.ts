@@ -6,6 +6,7 @@
 //   /execute   an app asks for one transaction to be approved
 //   /sign      an app asks for one message to be signed
 //   /callback  the issuer returns here after a sign-in
+//   /guardian  a link between an account's owner and a guardian, its data in the URL fragment
 //   /          this device's account: owners, sessions, recovery file
 //
 // Everything a site or a token supplies is written with textContent, never as HTML.
@@ -22,6 +23,9 @@
 //   sessions.ts  the session registry, and what the account says
 //   approval.ts  the connect, execute and sign-message approval pages
 //   home.ts      the account page
+//   recover-guardian.ts  recovering an account with its guardians
+//   guardian-request.ts  asking guardians on other devices for that
+//   guardian-page.ts     what a guardian link opens
 //   recovery-notice.ts      show and cancel a pending recovery, on the account page and above a request
 //   recovery-controller.ts  the rules of that, without the page
 //   main.ts      routing (this file)
@@ -35,6 +39,8 @@ import { sameFelt } from '../../sdk/src/utils';
 import { signingFor } from './owner';
 import { REQUEST, answer, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
+import { showGuardianLink } from './guardian-page';
+import { takeGuardianLink } from './guardian-tab';
 import { showHome } from './home';
 import { checkRecovery, ownersChangedSentence, recoveryNotice } from './recovery-notice';
 import { actions, button, errorNode, ring, show, stacked, status, title } from './ui';
@@ -110,6 +116,10 @@ async function main() {
     history.replaceState(null, '', '/sign');
     const request = parseSignMessageRequest(fragment, document.referrer);
     if (request) sessionStorage.setItem(REQUEST, JSON.stringify({ kind: 'signMessage', request } satisfies Pending));
+  } else if (location.pathname === '/guardian') {
+    takeGuardianLink();
+    status(t.loading);
+    return showGuardianLink(resume);
   } else if (location.pathname === '/callback') {
     // A measure-only sign-in (issue #44) leaves its result on the page.
     if ((await finishLogin()) === 'measured') return;

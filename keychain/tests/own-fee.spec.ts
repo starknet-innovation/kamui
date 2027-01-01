@@ -178,6 +178,8 @@ test.describe('the account pays when the budget is spent', () => {
     await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('button', { name: /^Yes/ }).click();
+    // The row is there once the page was drawn again; a section opened before that is closed by it.
+    await expect(page.getByText('this passkey', { exact: true })).toBeAttached(signingIn);
     await unfold(page, 'Owners');
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
     hold(world, 5n * ONE);
@@ -209,6 +211,8 @@ test.describe('the account pays when the budget is spent', () => {
     await unfold(page, 'Protect this account with a passkey');
     await page.getByRole('button', { name: "Replace this device's key with a passkey" }).click();
     await page.getByRole('button', { name: /^Yes/ }).click();
+    // The row is there once the page was drawn again; a section opened before that is closed by it.
+    await expect(page.getByText('this passkey', { exact: true })).toBeAttached(signingIn);
     await unfold(page, 'Owners');
     await expect(page.getByText('this passkey', { exact: true })).toBeVisible(signingIn);
     hold(world, 5n * ONE);
