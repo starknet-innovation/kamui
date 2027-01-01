@@ -46,6 +46,16 @@ export const SN_MAIN_CLASS_REGISTRIES: Readonly<Record<string, ClassRegistry>> =
     issuers: ['google', 'discord', 'twitch'],
     note: 'Upgradeable Foundation class bound to the Foundation registry',
   },
+  // Version 3 (contracts/account-classes-v3.txt): same registry and executor. It reads Facebook's
+  // tokens, whose keys the registry can hold from the class 0x703b6a8b on. Version 2 is not here and
+  // was never declared on mainnet.
+  '0x3896668f96ec7de5e033e95418cc0f4d5ba5c91ec82fca5e88e55da7d349278': {
+    registry: '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e0243faf0b5bc1d403',
+    production: true,
+    executor: '0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67',
+    issuers: ['google', 'discord', 'facebook', 'twitch'],
+    note: 'Upgradeable Foundation class, version 3, bound to the Foundation registry',
+  },
 };
 
 /**
@@ -59,18 +69,28 @@ export type ClassUpgrade = { from: string; to: string; changes: string };
 const ALLOWANCES_CLOSE =
   "When a connected app lets another contract spend your tokens, what is left of that permission now ends with the app's transaction.";
 
+const VERSION_1_TO_3 =
+  'You can choose a waiting period for sign-ins on a new device, so that you have time to cancel one that is not yours. ' +
+  'You can also keep your apps connected when you add a passkey or a wallet. ' +
+  ALLOWANCES_CLOSE;
+
 export const CLASS_UPGRADES: Readonly<Record<'SN_MAIN' | 'SN_SEPOLIA', readonly ClassUpgrade[]>> = {
-  SN_MAIN: [],
+  SN_MAIN: [
+    {
+      // Version 1 (contracts/next-account-classes.txt) to version 3 (contracts/account-classes-v3.txt).
+      // Shown only once the deployment serves version 3 and the move is on the network's AccountClassList.
+      from: '0x706fed1f6ab5400d24a70c76d6f0123a457109fd9a5fb31a896f0c0416067e7',
+      to: '0x3896668f96ec7de5e033e95418cc0f4d5ba5c91ec82fca5e88e55da7d349278',
+      changes: VERSION_1_TO_3,
+    },
+  ],
   SN_SEPOLIA: [
     {
       // Version 1 (contracts/next-account-classes.txt) to version 3 (contracts/account-classes-v3.txt).
       // One entry for each class: the keychain offers the first that matches.
       from: '0x67a287da0481280c175d1b20c83fd4f140054f4c327b1d00efa98d92deed849',
       to: '0x50a4bf1f8c4491c31e02b237d6ccadb9e727c1f98f9227e33ddd71ba2d5e2b8',
-      changes:
-        'You can choose a waiting period for sign-ins on a new device, so that you have time to cancel one that is not yours. ' +
-        'You can also keep your apps connected when you add a passkey or a wallet. ' +
-        ALLOWANCES_CLOSE,
+      changes: VERSION_1_TO_3,
     },
     {
       // Version 2 (contracts/account-classes-v2.txt) to version 3.

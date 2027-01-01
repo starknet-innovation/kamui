@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { CLASS_UPGRADES, assertMainnetRegistryMatchesClass, mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal, SN_MAIN_CLASS_REGISTRIES } from '@kamui/shared/class-registry';
+import { CLASS_UPGRADES, classUpgrades, assertMainnetRegistryMatchesClass, mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal, SN_MAIN_CLASS_REGISTRIES } from '@kamui/shared/class-registry';
 
 const PROOF_CLASS = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
 const TEST_REGISTRY = '0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237';
@@ -9,14 +9,17 @@ const FOUNDATION_REGISTRY = '0x42af5e310e393f7e83533cea62f907b8cd08eb745fef0e024
 const FOUNDATION_EXECUTOR = '0xd17ddd1b715a5f2da677578508f019b01a868dafebadedff511b33f6167e67';
 // contracts/next-account-classes.txt: version 1, the first class that can be upgraded.
 const UPGRADEABLE_CLASS = '0x706fed1f6ab5400d24a70c76d6f0123a457109fd9a5fb31a896f0c0416067e7';
+// contracts/account-classes-v3.txt: version 3.
+const VERSION_3_CLASS = '0x3896668f96ec7de5e033e95418cc0f4d5ba5c91ec82fca5e88e55da7d349278';
 
-test('the proof class trusts the test registry and is not production; the two Foundation classes are the production ones', () => {
+test('the proof class trusts the test registry and is not production; the three Foundation classes are the production ones', () => {
   expect(mainnetClassRegistry(PROOF_CLASS)).toMatchObject({ registry: TEST_REGISTRY, production: false });
   expect(mainnetClassRegistry('0x' + PROOF_CLASS.slice(2).padStart(64, '0'))).toMatchObject({ registry: TEST_REGISTRY });
   expect(mainnetClassRegistry(FOUNDATION_CLASS)).toEqual({ registry: FOUNDATION_REGISTRY, production: true, executor: FOUNDATION_EXECUTOR, issuers: ['google'], note: expect.any(String) });
-  expect(Object.entries(SN_MAIN_CLASS_REGISTRIES).filter(([, entry]) => entry.production).map(([cls]) => cls)).toEqual([FOUNDATION_CLASS, UPGRADEABLE_CLASS]);
+  expect(Object.entries(SN_MAIN_CLASS_REGISTRIES).filter(([, entry]) => entry.production).map(([cls]) => cls)).toEqual([FOUNDATION_CLASS, UPGRADEABLE_CLASS, VERSION_3_CLASS]);
   // The same registry and executor, and two issuers more.
   expect(mainnetClassRegistry(UPGRADEABLE_CLASS)).toEqual({ registry: FOUNDATION_REGISTRY, production: true, executor: FOUNDATION_EXECUTOR, issuers: ['google', 'discord', 'twitch'], note: expect.any(String) });
+  expect(mainnetClassRegistry(VERSION_3_CLASS)).toEqual({ registry: FOUNDATION_REGISTRY, production: true, executor: FOUNDATION_EXECUTOR, issuers: ['google', 'discord', 'facebook', 'twitch'], note: expect.any(String) });
   for (const unknown of [undefined, '', 'class', '0x1234']) expect(mainnetClassRegistry(unknown)).toBeNull();
 });
 
@@ -65,6 +68,16 @@ test('version 1 takes Google, Discord and Twitch, and refuses Facebook and Apple
   expect(mainnetIssuerRefusal(FOUNDATION_CLASS, twitch)).toBe('AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID');
 });
 
+test('version 3 takes Google, Discord, Facebook and Twitch, and refuses Apple', () => {
+  expect(mainnetIssuerRefusal(VERSION_3_CLASS, { AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g', AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: 'd', AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: 'f', AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: 't' })).toBeNull();
+  expect(mainnetIssuerRefusal(VERSION_3_CLASS, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: 'a' })).toBe('AUTHORIZED_APPLE_RECOVERY_CLIENT_ID');
+});
+
+test('version 2 was never declared on mainnet and is not in the table', async () => {
+  const [mainnet] = (await Bun.file(`${import.meta.dir}/../../../contracts/account-classes-v2.txt`).text()).trim().split('\n');
+  expect(mainnetClassRegistry(mainnet)).toBeNull();
+});
+
 test('an issuer whose keys the class registry does not hold is refused: C1 loaded Google only', () => {
   expect(mainnetIssuerRefusal(FOUNDATION_CLASS, { AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g' })).toBeNull();
   expect(mainnetIssuerRefusal(FOUNDATION_CLASS, { AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID: 'g', AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: '' })).toBeNull();
@@ -85,12 +98,15 @@ test('a legacy class only has to be in the table: the proof class is served next
   expect(mainnetLegacyClassRefusal(undefined)).toEqual({ event: 'class_registry_unknown' });
 });
 
-test('Sepolia offers the moves from versions 1 and 2 to version 3 of the account class; mainnet offers none', async () => {
+test('mainnet offers the move from version 1 to version 3 of the account class; Sepolia also the one from version 2', async () => {
   // Each file lists the mainnet class, then the Sepolia one.
-  const sepolia = async (file: string) => (await Bun.file(`${import.meta.dir}/../../../contracts/${file}`).text()).trim().split('\n')[1]!;
+  const classes = async (file: string) => (await Bun.file(`${import.meta.dir}/../../../contracts/${file}`).text()).trim().split('\n') as [string, string];
+  const [v1, v2, v3] = [await classes('next-account-classes.txt'), await classes('account-classes-v2.txt'), await classes('account-classes-v3.txt')];
+  const changes = expect.any(String);
   expect(CLASS_UPGRADES.SN_SEPOLIA).toEqual([
-    { from: await sepolia('next-account-classes.txt'), to: await sepolia('account-classes-v3.txt'), changes: expect.any(String) },
-    { from: await sepolia('account-classes-v2.txt'), to: await sepolia('account-classes-v3.txt'), changes: expect.any(String) },
+    { from: v1[1], to: v3[1], changes },
+    { from: v2[1], to: v3[1], changes },
   ]);
-  expect(CLASS_UPGRADES.SN_MAIN).toEqual([]);
+  expect(CLASS_UPGRADES.SN_MAIN).toEqual([{ from: v1[0], to: v3[0], changes }]);
+  expect(classUpgrades('SN_MAIN')).toEqual(CLASS_UPGRADES.SN_MAIN);
 });
