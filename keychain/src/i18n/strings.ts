@@ -598,6 +598,7 @@ export type Strings = {
   rowNetwork: string;
   belowIsWhatWasAsked: string;
   earlierHandedBack: (at: string, until: string) => string;
+  earlierHandedBackSession: (at: string, until: string) => string;
   earlierMayLandSession: (at: string, until: string) => string;
   earlierMayLandTransaction: (at: string, until: string) => string;
   earlierLostTransaction: (at: string) => string;
@@ -640,6 +641,7 @@ export type Strings = {
   amountSmallestUnit: (amount: string, raw: string) => string;
   willNotApproveTransaction: string;
   handBackNote: (origin: string) => string;
+  handBackSessionNote: (origin: string) => string;
   transactionSent: string;
   transactionNoReference: (origin: string) => string;
   signatureRequest: string;

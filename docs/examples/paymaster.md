@@ -17,13 +17,13 @@ The full files are in [`docs/snippets/paymaster`](https://github.com/starknet-in
 
 ## Before you start
 
-- Install `@starknetfoundation/kamui-sdk` 0.5.0 or later and `starknet@11.12.0`, as in the [Quickstart](/guide/quickstart#_1-add-the-sdk). With 0.4.0, AVNU's service refuses every call that has arguments.
+- Install `@starknetfoundation/kamui-sdk` 0.6.0 or later and `starknet@11.12.0`, as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
 - Get an API key from a paymaster that sponsors calls. With AVNU, [make one in its portal](https://docs.avnu.fi/docs/paymaster/gasfree); its endpoints are `https://sepolia.paymaster.avnu.fi` and, for mainnet, `https://starknet.paymaster.avnu.fi`.
 - Have a login of your own. The route needs to know which player is asking.
 
 ## The browser
 
-`sponsor` names your route. Everything else is the wallet of any other Kamui app.
+`sponsor` names your route. `send: 'app'` makes you pay for [approving and renewing the session](/guide/sponsorship#paying-for-session-approvals) too: leave it out, with `paysApprovals` in the route, and Kamui pays within its limits. Everything else is the wallet of any other Kamui app.
 
 <<< @/snippets/paymaster/wallet.ts
 
@@ -44,7 +44,7 @@ PAYMASTER_API_KEY=...        # a secret: never in the browser or in Git
 KAMUI_ACCOUNT_CLASSES=0x...  # `classHash` in https://sepolia.kamui.page/config.json
 ```
 
-**It pays for nobody until you write `playerOf`.** Return the player your login knows, with the Kamui account you linked to them. To link an account, have the player [sign a message in the keychain](/guide/sessions#signing-messages) once with `beginSignMessage`, and check it on your server with `verifyMessageSignature`. An address the browser merely sends you proves nothing.
+**It pays for nobody until you write `playerOf`.** Return the player your login knows, with the Kamui account you linked to them, or `null` as the account of a player who has none yet: you then pay for their session approvals only. To link an account, have the player [sign a message in the keychain](/guide/sessions#signing-messages) once with `beginSignMessage`, and check it on your server with `verifyMessageSignature`. An address the browser merely sends you proves nothing.
 
 The handler decodes the signed call and refuses what you do not pay for before your paymaster hears of it:
 
@@ -56,6 +56,7 @@ The limits decide who may spend your money:
 
 - **Their own account only.** Otherwise one player could put another player's calls on record and block them.
 - **Once per signed call.** The account runs a signed call once, but you could pay for a second transaction that reverts.
+- **Session approvals apart.** They cost more than a call, so each player gets three a day. A new player's first one arrives before you could link an account, so it is paid for whatever the account is: their login is what limits it.
 - **A limit per player.** A player who presses faster gets `RATE_LIMITED`. Nothing was sent, and the wallet uses the same place in the session for the next call.
 
 ## What the player sees
@@ -75,13 +76,13 @@ A paymaster that has run out of credit also shows up as `PAYMASTER_SUBMISSION_UN
 ## Before you go live
 
 - **Set a spending limit with your paymaster.** A sponsored SNIP-29 request carries no fee limit, so nothing in this code caps what one call costs you.
-- **Several servers need a shared record.** `limits.ts` keeps its two lists in memory. With more than one process, move both to a shared store and make each check and write one atomic step.
+- **Several servers need a shared record.** `limits.ts` keeps its lists in memory. With more than one process, move them to a shared store and make each check and write one atomic step.
 - **Change the network in three places:** `keychainUrl`, `chainId` and the two endpoints. A chain id from another network makes every signature wrong.
-- **Try a call approved with a passkey**, if you use one-off approvals. It costs far more to verify. AVNU's software paid for it in our run on Sepolia, and Chipi Pay's service [paid for one on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md#passkey-approvals-through-chipi-pay-28-december-2026) after a fix: it used to ask for more gas than the network allows.
+- **Try a call approved with a passkey**, if you pay for session approvals or use one-off approvals. It costs far more to verify. AVNU's software paid for it in our run on Sepolia, and Chipi Pay's service [paid for one on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md#passkey-approvals-through-chipi-pay-28-december-2026) after a fix: it used to ask for more gas than the network allows.
 
 ## What is tested
 
-On 24 December 2026 the server files ran end to end on a local devnet, with `KamuiWallet`, the real account contract and a stand-in paymaster that submits what it is given: calls landed, a call posted twice was paid for once, a visitor who was not signed in was refused, and of eight calls started together the six within the limit landed and two got `RATE_LIMITED`. The test is [`docs/tests/paymaster-devnet.test.ts`](https://github.com/starknet-innovation/kamui/blob/main/docs/tests/paymaster-devnet.test.ts).
+On 24 December 2026 the server files ran end to end on a local devnet, with `KamuiWallet`, the real account contract and a stand-in paymaster that submits what it is given: calls landed, a call posted twice was paid for once, a visitor who was not signed in was refused, and of eight calls started together the six within the limit landed and two got `RATE_LIMITED`. On 1 January 2027 they ran there again with `send: 'app'`: the paymaster put the session on the account, and the calls above followed. The test is [`docs/tests/paymaster-devnet.test.ts`](https://github.com/starknet-innovation/kamui/blob/main/docs/tests/paymaster-devnet.test.ts).
 
 On 28 December 2026 they ran against AVNU's own open source paymaster, version 1.6.0, which we hosted ourselves: first beside a local fork of Sepolia, with an account of the class that Kamui's site uses, then on the public Sepolia network, with an account of a newer class that the site does not use yet. It paid for session calls (one, then five started together), one-off calls approved with a device key, with and without arguments, and a one-off call approved with a passkey. It refused a wrong key. The script is [`docs/tests/paymaster-service.ts`](https://github.com/starknet-innovation/kamui/blob/main/docs/tests/paymaster-service.ts). These are from the public network:
 
@@ -98,4 +99,4 @@ On 28 December 2026 they ran against AVNU's own open source paymaster, version 1
 
 The run on the fork found that SDK 0.4.0 wrote arguments in decimal. AVNU's hosted service on Sepolia refuses that form with the same error, and reads the corrected one, which 0.5.0 sends.
 
-**Not tested:** a call paid for by AVNU's hosted service, which needs an API key and may have other limits on calls sent together, anything on mainnet with these files, and `play.ts` in a browser (its handling of results was checked with fakes). Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
+**Not tested:** a session approval through these files with a real paymaster (AVNU's service and another one have each sent the same transaction for [Kamui's backend](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md)), a call paid for by AVNU's hosted service, which needs an API key and may have other limits on calls sent together, anything on mainnet with these files, and `play.ts` in a browser (its handling of results was checked with fakes). Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).

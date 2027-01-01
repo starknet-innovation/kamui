@@ -4,7 +4,7 @@ import { HttpError } from '../../http';
 import { hash, RpcError, stark, type Account, type Call, type RpcProvider } from 'starknet';
 import type { RecoveryJournal } from './jobs';
 import type { RecoverResult } from './recover';
-import type { FundingController } from '../sponsor/funding';
+import type { FundingController, PassDebit } from '../sponsor/funding';
 import { requireSignedFeeBounds } from './fees';
 import { log } from '../../log';
 import { shortStringText } from '../../short-string';
@@ -335,6 +335,20 @@ export async function validatedRelayerDetails<D extends InvokeDetails>(
   return { ...details, resourceBounds: estimate.resourceBounds, tip: 0n };
 }
 
+/**
+ * A sign-up pass that came with the request (sponsor/passes.ts). `beforeShared` runs when the pass
+ * turns out not to pay, before the shared budget is asked: what a request without a pass is
+ * limited by, it still has to get through.
+ */
+export type PassPayment = { pass: string; beforeShared?: () => Promise<void> };
+
+/** Debits from the allowance of the pass's app, or from the budget everyone shares. */
+async function debitSignIn(funding: FundingController, request: PassDebit, payment: PassPayment | undefined): Promise<void> {
+  if (payment && (await funding.debitPass?.(request, payment.pass))) return;
+  await payment?.beforeShared?.();
+  await funding.debit(request);
+}
+
 export async function journaledTransaction(
   ctx: {
     relayer: Account; provider: RpcProvider; funding?: FundingController;
@@ -346,6 +360,7 @@ export async function journaledTransaction(
   journal: RecoveryJournal,
   kind: 'recover' | 'prepare',
   result: Omit<RecoverResult, 'transaction_hash'>,
+  payment?: PassPayment,
 ): Promise<string> {
   return withRelayerLock(ctx.relayer, async () => {
     await ctx.assertPaidAvailable?.();
@@ -361,7 +376,7 @@ export async function journaledTransaction(
     const transaction_hash = signedTransactionHash(signed, chainId);
     await beforeRelayerSend(ctx.relayer, nonce, async () => {
       await ctx.assertPaidAvailable?.();
-      if (ctx.funding && ctx.funding.durable !== false) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
+      if (ctx.funding && ctx.funding.durable !== false) await debitSignIn(ctx.funding, { kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash }, payment);
       await journal.beforeSend({ kind, ...result, transaction_hash, sender_address: signed.sender_address, nonce: signed.nonce });
       await ctx.assertPaidAvailable?.();
     });

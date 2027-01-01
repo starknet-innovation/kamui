@@ -2,8 +2,8 @@
 // route that forwards to Kamui: POST { account, calldata }, { transaction_hash } or { error }.
 import {
   OutsideExecutionError,
+  approvedSession,
   paymasterInvoke,
-  type OutsideExecutionInnerCall,
   type PaymasterInvoke,
 } from '@starknetfoundation/kamui-sdk';
 import { RpcError, hash, type PaymasterRpc, type ProviderInterface } from 'starknet';
@@ -18,11 +18,21 @@ export type PaymasterRouteOptions = {
   /** The only calls you pay for. */
   paidCalls: { to: string; entrypoint: string }[];
   /**
+   * Also pay when a player approves or renews a session that covers `paidCalls` and nothing else
+   * (`send: 'app'` in the wallet's session request). Default: false.
+   */
+  paysApprovals?: boolean;
+  /**
    * Who may spend your money: your login, a rate limit per user, a record of the nonces in flight
    * (`limits.ts` has all three). Answer 'in-flight' for a nonce on record, so the wallet does not
-   * sign it again, and 'rate-limited' for a user who has to wait.
+   * sign it again, and 'rate-limited' for a user who has to wait. `what` is 'approval' for a
+   * session approval, which costs more and can come from an account your login has not linked yet.
    */
-  isAllowed(request: Request, invoke: PaymasterInvoke): Promise<boolean | 'in-flight' | 'rate-limited'>;
+  isAllowed(
+    request: Request,
+    invoke: PaymasterInvoke,
+    what: 'calls' | 'approval',
+  ): Promise<boolean | 'in-flight' | 'rate-limited'>;
 };
 
 const refuse = (status: number, error: string) => Response.json({ error }, { status });
@@ -70,18 +80,21 @@ async function pay(paymaster: PaymasterRouteOptions['paymaster'], { transaction 
 export function paymasterRoute(options: PaymasterRouteOptions): (request: Request) => Promise<Response> {
   // The signed call holds selectors, not entry point names.
   const paid = options.paidCalls.map(({ to, entrypoint }) => ({ to, selector: hash.getSelectorFromName(entrypoint) }));
-  const isPaid = (call: OutsideExecutionInnerCall) =>
+  const isPaid = (call: { contractAddress: string; selector: string }) =>
     paid.some(({ to, selector }) => sameFelt(to, call.contractAddress) && sameFelt(selector, call.selector));
 
   return async (request) => {
     const invoke = await readInvoke(request, options.chainId);
     if (invoke instanceof Response) return invoke;
-    // Every call in the transaction, and at least one: you pay for the whole of it.
-    if (invoke.calls.length === 0 || !invoke.calls.every(isPaid)) return refuse(403, 'CALL_NOT_SPONSORED');
+    const session = options.paysApprovals ? approvedSession(invoke) : null;
+    // Every call in the transaction, or that the session may make, and at least one: you pay for
+    // the whole of it.
+    const calls = session?.scope ?? invoke.calls;
+    if (calls.length === 0 || !calls.every(isPaid)) return refuse(403, 'CALL_NOT_SPONSORED');
     const refused = await refuseAccount(invoke.account, options);
     if (refused) return refused;
     // Last, so a nonce it records is one that is about to be sent.
-    const allowed = await options.isAllowed(request, invoke);
+    const allowed = await options.isAllowed(request, invoke, session ? 'approval' : 'calls');
     if (allowed === 'in-flight') return refuse(409, 'SPONSOR_NONCE_IN_FLIGHT');
     if (allowed === 'rate-limited') return refuse(429, 'RATE_LIMITED');
     if (!allowed) return refuse(403, 'FORBIDDEN');

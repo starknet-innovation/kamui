@@ -112,6 +112,7 @@ export async function relayRecover(
   proofFacts: string[],
   ctx: Pick<RecoverContext, 'relayer' | 'provider' | 'proofBroadcast' | 'funding' | 'assertPaidAvailable'>,
   journal: RecoveryJournal,
+  pass: string | null = null,
 ): Promise<string> {
   const { address } = result;
   // The gateway rejects a decoded proof above max_proof_size (480,000 bytes on 0.14.5).
@@ -119,7 +120,7 @@ export async function relayRecover(
   let transaction_hash: string;
   try {
     const call = { contractAddress: address, entrypoint: 'recover', calldata: CallData.compile([newPubkey, signature]) };
-    transaction_hash = await journaledTransaction(ctx, call, { proof, proofFacts }, journal, 'recover', result);
+    transaction_hash = await journaledTransaction(ctx, call, { proof, proofFacts }, journal, 'recover', result, pass ? { pass } : undefined);
   } catch (e) {
     if (e instanceof RpcError) throw new HttpError(400, `REVERTED: ${revertReason(e)}`);
     throw e;

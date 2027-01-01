@@ -11,6 +11,7 @@ import { log } from '../../log';
 import { isServedAddress, knownClasses } from './account-class';
 import type { RecoveryJournal } from './jobs';
 import { relayRecover, type RecoverContext } from './recover';
+import { readPass } from '../sponsor/passes';
 import { shortStringFelt } from '../../short-string';
 
 export type RelayRequest = {
@@ -22,6 +23,8 @@ export type RelayRequest = {
   /** 9 felts: PROOF2, VIRTUAL_SNOS, program hash, VIRTUAL_SNOS0, base block, base hash, config hash, 1, message hash. */
   proofFacts: string[];
   override?: boolean;
+  /** A sign-up pass of the app the user came from (sponsor/passes.ts). */
+  pass?: string;
 };
 export type RelayResult = { address: string; identity: string; transaction_hash: string; override: boolean };
 
@@ -193,7 +196,7 @@ export async function relayProof(body: RelayRequest, ctx: RecoverContext, journa
 
     checkRelay(req, { head, classHash, identity, currentPubkey }, ctx);
 
-    const transaction_hash = await relayRecover({ address: req.account, identity }, req.newPubkey, req.signature, req.proof, req.proofFacts, ctx, journal);
+    const transaction_hash = await relayRecover({ address: req.account, identity }, req.newPubkey, req.signature, req.proof, req.proofFacts, ctx, journal, readPass(req.pass));
     log('info', 'recovered', { account: req.account, tx: transaction_hash, proving: 'browser', bytes: req.proofBytes });
 
     return {

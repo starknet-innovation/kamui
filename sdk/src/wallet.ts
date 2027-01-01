@@ -18,23 +18,27 @@ import {
   beginConnect,
   beginExecute,
   beginExtend,
-  finishConnect,
+  finishConnectApproval,
   finishExecute,
   forgetConnection,
   isConnectionAlive,
   loadConnection,
+  loadSessionApproval,
   pendingRequestKind,
+  sendSessionApproval,
   sponsor,
+  type ConnectApproval,
   type ConnectOptions,
   type Connection,
   type ExecuteApproval,
   type KeyValueStore,
+  type SessionApproval,
 } from './keychain.js';
 import { removeConnection } from './keychain/storage.js';
 import { sessionSends } from './keychain/sends.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
 import type { SessionWindowOptions } from './outside.js';
-import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
+import { connectApprovalWithPopup, executeWithPopup, type PopupOptions } from './popup.js';
 import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
 import { sameFelt } from './utils.js';
 import { renewedConnection, watchSession, type SessionEnd, type WatchSessionOptions } from './watch.js';
@@ -103,7 +107,13 @@ export type KamuiWalletOptions = {
   keychainUrl: string;
   /** Reads the account: whether the session is alive, and its next sponsored nonce. */
   provider: ProviderInterface;
-  /** The session to ask for. A function is called at connect time, so `validUntil` can be relative to now. */
+  /**
+   * The session to ask for. A function is called at connect time, so `validUntil` can be relative to now.
+   *
+   * With `send: 'app'` in it, your app pays for putting the session on the account too: the
+   * keychain hands the signed approval back and this wallet sends it through `sponsor`, which must
+   * accept it (`approvedSession` tells your server what it approves).
+   */
   session: KamuiSessionRequest | (() => KamuiSessionRequest);
   /**
    * How calls are paid for. A URL is your sponsor route (`POST { account, calldata }`); a
@@ -274,7 +284,7 @@ export class KamuiWallet {
    * result): reads the keychain's answer from the URL fragment if the user just came back, removes
    * it from the address bar, loads the stored connection and checks on chain that the session is
    * still alive. A transaction the user approved and the keychain handed back is sent here
-   * through `sponsor`. The answer to a `beginSignMessage` of the app's own is left where it is,
+   * through `sponsor`, and so is a session approval (`send: 'app'`). The answer to a `beginSignMessage` of the app's own is left where it is,
    * for `finishSignMessage`. Never redirects and never throws: a refusal, or a failed send, is in
    * `error`.
    */
@@ -291,30 +301,51 @@ export class KamuiWallet {
     return result;
   }
 
+  /** The keychain's answer in the page's address, by the kind of request it is for. */
+  private readAnswer(fragment: string): { kind: 'app' } | { kind: 'transaction'; approval: ExecuteApproval } | { kind: 'session'; session: ConnectApproval } | null {
+    const { store } = this;
+    const kind = pendingRequestKind(store, fragment);
+    // The answer to a message the app asked for with `beginSignMessage` is the app's to read.
+    if (kind === 'signMessage') return { kind: 'app' };
+    if (kind === 'execute') {
+      const approval = finishExecute(fragment, store);
+      return approval && { kind: 'transaction', approval };
+    }
+    // Without an answer, the page may have been left or reloaded before an approval was seen to land.
+    const session = finishConnectApproval(fragment, store) ?? (this.options.sponsor === undefined ? null : loadSessionApproval(store));
+    return session && { kind: 'session', session };
+  }
+
+  /** `work`'s result, or null with the reason in `error`. */
+  private async attempt<T>(what: string, work: () => Promise<T>): Promise<T | null> {
+    try {
+      return await work();
+    } catch (error) {
+      this.resumeError = `kamui: could not send the ${what}: ${(error as Error).message}`;
+      return null;
+    }
+  }
+
   private async readPage(generation: number): Promise<Connection | null> {
     if (!this.available()) return null;
     const { store, page } = this;
     const fragment = page.fragment();
-    let fresh: Connection | null = null;
-    let approval: ExecuteApproval | null = null;
-    // The answer to a message the app asked for with `beginSignMessage` is the app's to read.
-    let forApp = false;
+    let answer: ReturnType<KamuiWallet['readAnswer']> = null;
     try {
-      const kind = pendingRequestKind(store, fragment);
-      if (kind === 'signMessage') forApp = true;
-      else if (kind === 'execute') approval = finishExecute(fragment, store);
-      else fresh = finishConnect(fragment, store);
+      answer = this.readAnswer(fragment);
     } catch (error) {
       this.resumeError = (error as Error).message;
     }
+    const forApp = answer?.kind === 'app';
     // Out of the address bar before sending: a reload must not read the answer again.
     if (!forApp && fragment.includes('kamui=')) page.clearFragment();
-    if (approval) {
-      try {
-        await this.deliver(approval);
-      } catch (error) {
-        this.resumeError = `kamui: could not send the approved transaction: ${(error as Error).message}`;
-      }
+    let fresh: Connection | null = null;
+    if (answer?.kind === 'transaction') {
+      const { approval } = answer;
+      await this.attempt('approved transaction', () => this.deliver(approval));
+    } else if (answer?.kind === 'session') {
+      const { session } = answer;
+      fresh = session.call ? await this.attempt('session approval', () => this.sendSession(session, this.guarded(generation))) : session.connection;
     }
 
     const connection = fresh ?? loadConnection(store);
@@ -323,7 +354,7 @@ export class KamuiWallet {
       // A session ends when it expires, when it is revoked, and when the user adds or removes a device.
       if (await isConnectionAlive(connection, this.options.provider)) return connection;
       // The session is over; the signature the user just gave is not.
-      if (generation === this.generation) (forApp ? removeConnection : forgetConnection)(store);
+      if (generation === this.generation) (forApp || loadSessionApproval(store) ? removeConnection : forgetConnection)(store);
       return null;
     } catch (error) {
       // The node could not be asked. Keep the stored session: it may well be alive.
@@ -336,6 +367,9 @@ export class KamuiWallet {
    * The session, asking the user for one if there is none. With a live session this settles at
    * once. Without one it sends the user to the keychain and never settles: the page is going
    * away, and `resume()` finishes the job when the user is back.
+   *
+   * With `send: 'app'` in the session request, an approval that could not be sent is sent again
+   * here, without asking the user a second time, as long as its signature holds (ten minutes).
    */
   async connect(): Promise<Connection> {
     if (this.state.kind === 'initial' || this.state.kind === 'resuming') {
@@ -346,7 +380,7 @@ export class KamuiWallet {
     if (this.state.kind === 'connecting') return this.state.result;
     if (this.connection) return this.connection;
     const options = this.connectOptions();
-    if (this.options.mode === 'popup') return this.adopt(null, options);
+    if (this.options.mode === 'popup' || this.unsentSession(null, options)) return this.adopt(null, options);
     this.page.navigate(beginConnect(options, this.store));
     return new Promise<never>(() => {});
   }
@@ -355,6 +389,9 @@ export class KamuiWallet {
     const { session } = this.options;
     const request = typeof session === 'function' ? session() : session;
     const lang = request.lang ?? this.options.lang;
+    if (request.send === 'app' && this.options.sponsor === undefined) {
+      throw new KamuiWalletError('UNSUPPORTED', "kamui: a session with send: 'app' needs a sponsor to send its approval, and none is configured");
+    }
     return { ...request, ...(lang !== undefined ? { lang } : {}), keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() };
   }
 
@@ -362,12 +399,10 @@ export class KamuiWallet {
     if (generation !== this.generation) throw new KamuiWalletError('NOT_CONNECTED', 'kamui: connection request superseded');
   }
 
-  private adopt(previous: Connection | null, options: ConnectOptions): Promise<Connection> {
-    const generation = this.generation;
-    // finishConnect writes before the popup promise resolves. Guard that write
-    // too, including when a new session already occupies the same storage slot.
+  /** The app's store, for work of `generation`: once that is superseded, a write throws. */
+  private guarded(generation: number): KeyValueStore {
     const store = this.store;
-    const guarded: KeyValueStore = {
+    return {
       getItem: (key) => store.getItem(key),
       setItem: (key, value) => {
         this.requireCurrent(generation);
@@ -376,11 +411,32 @@ export class KamuiWallet {
       },
       removeItem: (key) => { this.requireCurrent(generation); store.removeItem(key); },
     };
+  }
+
+  /** An approval the user already gave for what `options` asks, and that has not landed: for the session `previous` has, when renewing. */
+  private unsentSession(previous: Connection | null, options: ConnectOptions): SessionApproval | null {
+    const unsent = options.send === 'app' ? loadSessionApproval(this.store) : null;
+    return unsent && (!previous || sameFelt(unsent.connection.session.publicKey, previous.session.publicKey)) ? unsent : null;
+  }
+
+  private sendSession(approval: SessionApproval, store: KeyValueStore): Promise<Connection> {
+    const { sponsor: route, provider } = this.options;
+    if (route === undefined) throw new KamuiWalletError('UNSUPPORTED', 'kamui: the session approval needs a sponsor to send it, and none is configured');
+    return sendSessionApproval(approval, { sponsor: route, provider, store });
+  }
+
+  private adopt(previous: Connection | null, options: ConnectOptions): Promise<Connection> {
+    const generation = this.generation;
+    // finishConnect writes before the popup promise resolves. Guard that write
+    // too, including when a new session already occupies the same storage slot.
+    const guarded = this.guarded(generation);
+    const unsent = this.unsentSession(previous, options);
     // Open synchronously for browser activation. A synchronous failure (e.g.
     // invalid session options) follows the same transition as a refusal.
-    const open = async () => previous
-      ? extendWithPopup(previous, options, guarded, this.options.popup)
-      : connectWithPopup(options, guarded, this.options.popup);
+    const open = async () => {
+      const approval = unsent ?? (await connectApprovalWithPopup(previous, options, guarded, this.options.popup));
+      return approval.call ? this.sendSession(approval, guarded) : approval.connection;
+    };
     const result = open().then(
       (connection) => {
         this.requireCurrent(generation);
@@ -414,7 +470,7 @@ export class KamuiWallet {
     if (this.state.kind === 'renewing') return this.state.result;
     const connection = this.connected();
     const options = this.connectOptions();
-    if (this.options.mode === 'popup') return this.adopt(connection, options);
+    if (this.options.mode === 'popup' || this.unsentSession(connection, options)) return this.adopt(connection, options);
     this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
   }

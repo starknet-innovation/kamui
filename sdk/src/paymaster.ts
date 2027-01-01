@@ -2,7 +2,7 @@
 // (`paymaster_executeTransaction`). The backend's `/sponsor` uses the same decoder
 // (services/backend/src/services/sponsor/paymaster.ts), so there is one reading of the layout
 // `outsideExecutionCall` (./outside) writes.
-import { OutsideExecutionVersion, outsideExecution, type Call, type ExecutableInvokeTransaction } from 'starknet';
+import { OutsideExecutionVersion, hash, outsideExecution, type Call, type ExecutableInvokeTransaction } from 'starknet';
 import { ANY_CALLER } from './constants.js';
 import { OWNER_ENVELOPE_MAX_LEN, OWNER_ENVELOPE_MIN_LEN, isOwnerEnvelope } from './signers/envelope.js';
 import { sameFelt } from './utils.js';
@@ -121,6 +121,57 @@ export function parseOutsideExecution(
     throw badCalldata('the signature is not `[r, s]`, a session signature or an owner envelope');
   }
   return { caller, nonce, executeAfter, executeBefore, calls, signature };
+}
+
+/** What a session approval puts on the account. The signed payload holds selectors, not names. */
+export type ApprovedSession = {
+  publicKey: string;
+  /** Unix seconds. */
+  validUntil: number;
+  maxCalls: number;
+  maxFeePerTx: bigint;
+  /** Everything the session may call. */
+  scope: { contractAddress: string; selector: string }[];
+};
+
+const ADD_SESSION = hash.getSelectorFromName('add_or_update_scoped_session_key');
+const SET_POLICY = hash.getSelectorFromName('set_spending_policy');
+
+/**
+ * The session a signed call approves, for a server that pays for its app's session approvals
+ * (`send: 'app'` on a connect request). Null unless the transaction does that and nothing else: one
+ * session, for listed calls only, with its spending limits. Check `scope` against what your app asks
+ * for before you pay.
+ */
+export function approvedSession({
+  account,
+  calls,
+}: {
+  account: string;
+  calls: OutsideExecutionInnerCall[];
+}): ApprovedSession | null {
+  const [add, ...policies] = calls;
+  const own = (call: OutsideExecutionInnerCall, selector: string) =>
+    sameFelt(call.contractAddress, account) && sameFelt(call.selector, selector);
+  if (!add || !own(add, ADD_SESSION)) return null;
+  const [publicKey, validUntil, maxCalls, maxFeePerTx, length, ...entries] = add.calldata;
+  if (length === undefined || entries.length === 0 || BigInt(entries.length) !== 2n * BigInt(length)) return null;
+  if (
+    !policies.every(
+      (call) => own(call, SET_POLICY) && call.calldata.length === 7 && sameFelt(call.calldata[0]!, publicKey!),
+    )
+  )
+    return null;
+  return {
+    publicKey: publicKey!,
+    validUntil: Number(BigInt(validUntil!)),
+    maxCalls: Number(BigInt(maxCalls!)),
+    maxFeePerTx: BigInt(maxFeePerTx!),
+    scope: Array.from({ length: entries.length / 2 }, (_, i) => ({
+      contractAddress: entries[2 * i]!,
+      selector: entries[2 * i + 1]!,
+    })),
+  };
 }
 
 /** The typed data a paymaster is sent, as starknet.js types it. */

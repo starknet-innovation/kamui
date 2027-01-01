@@ -175,7 +175,7 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
   expect(apiProxyAllowed('/relay', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'GET')).toBe(false);
-  for (const path of ['/sponsor', '/apps/usage', '/apps/token/rotate', '/apps/signup', '/apps/token/reset']) {
+  for (const path of ['/sponsor', '/apps/usage', '/apps/token/rotate', '/apps/pass', '/apps/signup', '/apps/token/reset']) {
     expect(apiProxyAllowed(path, 'POST')).toBe(true);
     expect(apiProxyAllowed(path, 'GET')).toBe(false);
   }
@@ -217,14 +217,14 @@ test('proxy forwards a caller sponsor credential only to the routes of the app i
       await Bun.sleep(20);
     }
     if(!ready) throw Error('TEST_KEYCHAIN_UNAVAILABLE');
-    for (const path of ['/api/sponsor','/api/apps/usage','/api/apps/token/rotate','/api/wallet/sponsor','/api/registry/sessions/list']) {
+    for (const path of ['/api/sponsor','/api/apps/usage','/api/apps/token/rotate','/api/apps/pass','/api/wallet/sponsor','/api/registry/sessions/list']) {
       const response=await fetch(`http://127.0.0.1:${port}${path}`, { method:'POST', headers:{'x-kamui-sponsor-token':'fixture-server-token'},body:'{}' });
       expect(response.status).toBe(200);
       expect(response.headers.get('x-kamui-sponsor-token')).toBeNull();
       expect(response.headers.get('set-cookie')).toBeNull();
       expect(await response.json()).toEqual({ok:true});
     }
-    expect(seen).toEqual(['fixture-server-token','fixture-server-token','fixture-server-token',null,null]);
+    expect(seen).toEqual(['fixture-server-token','fixture-server-token','fixture-server-token','fixture-server-token',null,null]);
     // How long a spent budget lasts is the one upstream header that passes.
     const spent=await fetch(`http://127.0.0.1:${port}/api/relay`, { method:'POST', body:'{}' });
     expect(spent.status).toBe(429);

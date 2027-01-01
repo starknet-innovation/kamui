@@ -85,9 +85,12 @@ export function browserRecoverBackend(args: {
   onStatus?: (message: string) => void;
   /** Local proving is complete; submission may now broadcast and cannot be cancelled. */
   onSubmitting?: () => void;
+  /** A sign-up pass of the app the user came from: sent with what Kamui is asked to pay for. */
+  pass?: string;
   /** Called before any first-deployment authentication or paid work. */
   assertSupported?: () => void;
 }): RecoverBackend {
+  const pass = args.pass === undefined ? {} : { pass: args.pass };
   return { async recover(request) {
     args.assertSupported?.();
     if (!v2ConfigFor(args.chainId)) throw new Error('prover: no proving profile for this network');
@@ -99,7 +102,7 @@ export function browserRecoverBackend(args: {
     const reader = new KamuiReader(args.provider, request.account);
     if (!(await reader.isDeployed())) {
       args.onStatus?.('Deploying your account…');
-      const deployed = await httpRecoverBackend(args.apiUrl, args.send, args.polling, '/deploy/authenticated').recover(request);
+      const deployed = await httpRecoverBackend<typeof request & { pass?: string }>(args.apiUrl, args.send, args.polling, '/deploy/authenticated').recover({ ...request, ...pass });
       if (BigInt(deployed.transaction_hash) !== 0n) await args.provider.waitForTransaction(deployed.transaction_hash);
     }
     const anchor = await reader.ownersAnchor();
@@ -111,8 +114,8 @@ export function browserRecoverBackend(args: {
     const proof = checkedProof(await args.prove(request, anchor), expected, args.chainId);
     args.onSubmitting?.();
     args.onStatus?.('Submitting your proof…');
-    return httpRecoverBackend<ClientProof & { account: string; newPubkey: string; signature: string[]; override: false }>(args.apiUrl, args.send, args.polling, '/relay').recover({
-      account: request.account, newPubkey: request.newPubkey, signature: request.signature, override: false, ...proof,
+    return httpRecoverBackend<ClientProof & { account: string; newPubkey: string; signature: string[]; override: false; pass?: string }>(args.apiUrl, args.send, args.polling, '/relay').recover({
+      account: request.account, newPubkey: request.newPubkey, signature: request.signature, override: false, ...proof, ...pass,
     });
   } };
 }

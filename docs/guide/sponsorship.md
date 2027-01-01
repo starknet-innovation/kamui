@@ -7,7 +7,7 @@ Your users never pay a network fee for a session call. There are two ways to pay
 | **[Your own paymaster](#paying-with-your-own-paymaster)** | You, through an account with a paymaster such as AVNU | **On mainnet.** No approval or budget from Kamui |
 | **Kamui's `/sponsor`**, the rest of this page | Kamui, within a budget it sets for your app | On Sepolia, to build and test. No app has a budget on mainnet |
 
-Your STRK never goes through Kamui: it has no route by which an app pays Kamui for its calls. In both cases Kamui still pays when a user approves, renews or revokes a session.
+Your STRK never goes through Kamui: it has no route by which an app pays Kamui for its calls. Kamui also pays when a user approves, renews or revokes a session. With your own paymaster you can [pay for approvals and renewals](#paying-for-session-approvals) yourself, so that Kamui's limits on them do not apply to your users.
 
 With `/sponsor`, your browser code signs a call with the session key; your **server** forwards it with your app's credential; Kamui checks the credential, the account and your budget, and submits it.
 
@@ -86,17 +86,47 @@ Two more routes answer your server about its own app, with the same two headers 
   "oldestLeavesAt": 1798200000000,
   "last30Days": { "calls": 4021, "maxFees": "990000000000000000000" },
   "grant": { "used": "2400000000000000000000", "total": "5000000000000000000000", "endsAt": 1806451200000 },
+  "signups": null,
   "tokens": [{ "createdAt": 1798000000000, "expiresAt": null }]
 }
 ```
 
-Fees are in fri (10^18 fri is 1 STRK). They are the **signed maximum** of each transaction, which is what your budget counts, not the lower fee the network takes. The period slides: `oldestLeavesAt` is when the oldest call still counted leaves it, in milliseconds. `grant` is what your app may use over its whole life and when that ends, or `null` when neither is set. `tokens` lists the tokens that work now, and is empty when the operator keeps your app in a file.
+Fees are in fri (10^18 fri is 1 STRK). They are the **signed maximum** of each transaction, which is what your budget counts, not the lower fee the network takes. The period slides: `oldestLeavesAt` is when the oldest call still counted leaves it, in milliseconds. `grant` is what your app may use over its whole life and when that ends, or `null` when neither is set. `signups` is your [sign-up allowance](#your-own-sign-up-allowance), `null` without one. `tokens` lists the tokens that work now, and is empty when the operator keeps your app in a file.
 
 `POST /api/apps/token/rotate` with `{ "graceSeconds": 3600 }` returns a new token, once: `{ "token", "previousExpiresAt" }`. Every earlier token stops working after `graceSeconds` (0 to 86400, one hour when left out), so you can deploy the new one first. If the answer is lost, rotate again with the old token before it expires.
 
 If a token leaked, rotate with `graceSeconds: 0`. Whoever holds the token can rotate it too: if yours stops working, or you lost it, use [`resetToken`](#registering-your-app-yourself) with the account that registered the app, or ask the Kamui team to replace it.
 
 Call both from your server only. They need the sponsor token, which must never reach a browser.
+
+## Your own sign-up allowance
+
+Kamui pays when a user creates an account or signs in on a new device, and limits how many of those it pays for in an hour, for all apps together. A launch can use that up. With a sign-up allowance your app has limits of its own, and your users no longer compete with everyone else's. **Kamui still pays**; your app pays nothing. Ask the Kamui team for one, as for a [budget](#getting-approved).
+
+Your server asks for a **pass** for each new user, with the same two headers as `/sponsor`:
+
+<<< @/snippets/server/signup-pass.ts
+
+Your page gets the pass before it shows its sign-in button, and puts it in the session it asks for:
+
+```ts
+const { pass } = await fetch('/api/kamui/signup-pass', { method: 'POST' }).then((r) => r.json());
+const kamui = new KamuiWallet({
+  keychainUrl, provider, sponsor,
+  session: () => ({ appName: 'My game', validUntil, maxCalls, calls, ...(pass ? { pass } : {}) }),
+});
+```
+
+Get it ahead, not in the click: a browser blocks a popup that opens after a wait.
+
+- A pass pays for **one account creation and one sign-in** of one account, within one hour. A new user needs both; a user with an account needs at most the sign-in.
+- **A pass never makes a sign-in fail.** If it is used, too old or unknown, or your allowance is spent, Kamui pays within its usual limits, as without a pass.
+- **It does not cover the session approval.** That is a third paid transaction: [pay for it yourself](#paying-for-session-approvals), or Kamui does, within its usual limits.
+- **Your server decides who gets one.** Anyone who can call your route can use up your allowance.
+- **The limit on attempts per address stays.** Kamui's API takes a few sign-ins a minute from one network address, so many players behind one connection still have to spread out.
+- `signups` in the answer of [`/apps/usage`](#your-usage-and-your-token) says how much of it is used. Each creation and each sign-in counts as one.
+
+It needs SDK 0.6.0 and a keychain that knows `pass`; an older keychain ignores it. No hosted deployment has the setting on yet: `/apps/pass` then answers `404` or `403 APP_SIGNUPS_DISABLED`.
 
 ## Paying with your own paymaster
 
@@ -106,7 +136,30 @@ This is the way to pay for your users' calls on mainnet, and it works on Sepolia
 
 **SDK version.** Up to 0.4.0, `paymasterInvoke` wrote a call's arguments in a form that AVNU's service refuses, so only calls without arguments went through. Use 0.5.0 or later.
 
-**What stays with Kamui.** Your paymaster pays for session calls and for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals). Approving, renewing or revoking the session itself still goes through Kamui: the keychain sends those transactions, and Kamui's backend pays for them.
+**What stays with Kamui.** Your paymaster pays for session calls, for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals) and, if you ask for it, for approving and renewing the session itself. Creating the account, signing in on a new device and revoking a session still go through Kamui, which pays for them within its own limits. For the first two it can give your app [limits of its own](#your-own-sign-up-allowance).
+
+### Paying for session approvals
+
+Add `send: 'app'` to the session you ask for. The keychain then hands the signed approval back instead of sending it, and the wallet posts it to your `sponsor` route:
+
+```ts
+const kamui = new KamuiWallet({
+  keychainUrl, provider,
+  sponsor: '/api/paymaster',
+  session: () => ({ appName: 'My game', validUntil, maxCalls, calls, send: 'app' }),
+});
+```
+
+The user sees that your site sends the approval and pays for it. `connect` and `renew` settle, and `resume` returns the session, once the account has it. If your route refuses, the wallet keeps the signed approval for its ten minutes, and the next `connect` or `renew` sends it again without asking the user. Without the wallet, use [`finishConnectApproval` and `sendSessionApproval`](/reference/sdk#finishconnectapproval-fragment-store-connectapproval-null).
+
+It needs SDK 0.6.0. A keychain that does not know `send` yet sends the approval itself and Kamui pays, with no change in your code.
+
+Your route has to accept it, and decide for which users:
+
+- **Pay only for your own sessions.** An approval is a call to the user's account, not to your contract. [`approvedSession`](/reference/sdk#approvedsession-account-calls-approvedsession-null) reads what the session may call; the example pays when all of it is in `paidCalls`.
+- **A new user's account is not linked to your login yet.** The approval is the first thing your server sees of it. The example pays for a signed-in player's first approvals without a linked account, three a day.
+- **It costs more than a call**, and much more when the user approves with a passkey (see below).
+- **Kamui's [ceilings](/guide/sessions#sizing-a-session) on a session's length and calls do not apply**, since Kamui does not pay. What the keychain refuses stays the same.
 
 ::: warning Your route decides what you pay for
 Anyone can post to the route, and the paymaster sees only your key. The example refuses calls outside `paidCalls`, and accounts whose class is not in `accountClasses`. Its `limits.ts` pays only for a signed-in player's own account, a set number of times a minute, and once per signed call; it pays for nobody until you connect it to your login. If you write your own checks:

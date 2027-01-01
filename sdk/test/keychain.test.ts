@@ -187,6 +187,18 @@ describe('what the keychain refuses to read', () => {
     expect(MAX_LANGUAGE_TAG_LENGTH).toBe(35);
   });
 
+  test('a sign-up pass is passed on, and a malformed one is dropped, never refused', () => {
+    const pass = `kamui_pass_${'a'.repeat(43)}`;
+    const read = (value: unknown) => parseConnectRequest(withRequest((r) => (r.pass = value)), `${APP}/`)!;
+    expect(read(pass).pass).toBe(pass);
+    for (const value of [undefined, null, 1, '', 'short', 'a'.repeat(129), `${pass} `, { pass }]) {
+      expect(read(value)).not.toHaveProperty('pass');
+    }
+    const store = memoryStore();
+    expect(requestFrom(store, { pass }).request.pass).toBe(pass);
+    expect(requestFrom(store).request).not.toHaveProperty('pass');
+  });
+
   test('every request carries the app language it was given, and none when it was given none', () => {
     const store = memoryStore();
     expect(requestFrom(store, { lang: 'es-MX' }).request.lang).toBe('es-MX');

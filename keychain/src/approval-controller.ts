@@ -61,6 +61,18 @@ export type SendOnce = (
   session?: RegistrySession,
 ) => Promise<{ transaction: string | null; markAnswered: () => Promise<void> }>;
 
+/**
+ * Signs the calls at most once for this request and hands the signed call back unsent
+ * (submissions.ts `signForSite`). `transaction` instead when an earlier attempt already landed.
+ */
+export type SignForSite = (
+  calls: Call[],
+  session?: RegistrySession,
+) => Promise<
+  | { call: Call; transaction?: never; markAnswered: () => Promise<void> }
+  | { call?: never; transaction: string | null; markAnswered: () => Promise<void> }
+>;
+
 type SessionDependencies = {
   lookUpTokens: typeof lookUpTokens;
   tokenKind(address: string): Promise<TokenKind>;
@@ -68,6 +80,7 @@ type SessionDependencies = {
   recordedOrigin(key: string): Promise<string | null>;
   recordSession(session: RegistrySession): Promise<void>;
   submit: SendOnce;
+  handBack: SignForSite;
 };
 
 export async function sessionApproval(
@@ -107,40 +120,41 @@ export async function sessionApproval(
     if (problems.length) throw new Error(problems[0]);
     const calls = createSessionCalls(record.account, params, limits);
     const recorded: RegistrySession = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
-    const { markAnswered } = await deps.submit(calls, '/wallet/sponsor', recorded);
-    const stored = await deps.readSession(session.publicKey);
-    if (!stored.exists) throw new Error(t.sessionNotShown);
-    await deps.recordSession(recorded);
-    await markAnswered();
     // With a preset, the site learns what the session covers: it did not choose it.
-    return {
+    const answer = {
       ok: true as const,
       account: record.account,
       chainId: record.chainId,
       classHash: record.classHash,
       ...(reviewed ? { calls: session.calls } : {}),
     };
+    // With `send: 'app'` the site sends the approval through its own sponsor route and pays for it.
+    const { call, markAnswered } =
+      request.send === 'app'
+        ? await deps.handBack(calls, recorded)
+        : { call: undefined, ...(await deps.submit(calls, '/wallet/sponsor', recorded)) };
+    if (call) {
+      // Not on the account yet, and this page will not see it land. It is recorded now, so that
+      // the account page can list and revoke it as soon as it is.
+      await deps.recordSession(recorded);
+      await markAnswered();
+      return { ...answer, calldata: call.calldata as string[] };
+    }
+    const stored = await deps.readSession(session.publicKey);
+    if (!stored.exists) throw new Error(t.sessionNotShown);
+    await deps.recordSession(recorded);
+    await markAnswered();
+    return answer;
   }
   return { origin, resolution, reviewed, session, problems, uncovered, limits, tokenOf, renewal, approvedFor, approve };
 }
 
-/**
- * Signs the calls at most once for this request and hands the signed call back unsent
- * (submissions.ts `signForSite`). `transaction` instead when an earlier attempt already landed.
- */
 /** What a site is told when a transaction it was handed back has already gone through. */
 export const ALREADY_WENT_THROUGH = 'the approved transaction already went through';
 
 /** What a site is told when it asked the keychain to send a transaction nobody pays for. */
 export const NOT_PAID =
   "Kamui does not pay for this transaction, ask with send: 'app' and send it through your own sponsor route";
-
-export type SignForSite = (
-  calls: Call[],
-) => Promise<
-  | { call: Call; transaction?: never; markAnswered: () => Promise<void> }
-  | { call?: never; transaction: string | null; markAnswered: () => Promise<void> }
->;
 
 export async function transactionApproval(
   request: ExecuteRequest,

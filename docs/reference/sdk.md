@@ -6,7 +6,7 @@ The functions an app uses, from `@starknetfoundation/kamui-sdk` ([`sdk/src/keych
 
 ### `beginConnect(options, store): string`
 
-Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for); `lang` is the app's language as a BCP 47 tag (`es`, `es-MX`), which the keychain shows its screens in when it has it ([protocol](/reference/protocol#connect)). With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
+Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for); `lang` is the app's language as a BCP 47 tag (`es`, `es-MX`), which the keychain shows its screens in when it has it ([protocol](/reference/protocol#connect)). `pass` is a one-time [sign-up pass](/guide/sponsorship#your-own-sign-up-allowance) from your server. With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
 
 ### `finishConnect(fragment, store): Connection | null`
 
@@ -28,6 +28,14 @@ type Connection = {
   };
 };
 ```
+
+### `finishConnectApproval(fragment, store): ConnectApproval | null`
+
+For a request made with `send: 'app'`, in place of `finishConnect`: your app [pays for the approval](/guide/sponsorship#paying-for-session-approvals). Returns `{ connection, call }`. `call` is the owner-signed `execute_from_outside_v2` call that puts the session on the account; until it has landed the session does not exist, so the connection is not stored. It is kept in `store` under `kamui.approval`, and `loadSessionApproval(store)` returns it after a reload, for as long as the account would take it (ten minutes). `call` is `null` when there is nothing to send: the keychain sent the approval itself, or it had landed before. The connection is stored then.
+
+### `sendSessionApproval(approval, { sponsor, provider, store, timeoutMs?, pollMs? }): Promise<Connection>`
+
+Sends that call through `sponsor` (your route's URL, or a function that returns the transaction hash), waits until the account has taken it, stores the connection and returns it. It throws what your route refused with, or an error when the approval was undone on chain or had not landed after `timeoutMs` (60 seconds). Calling it again is safe: the account takes the approval once.
 
 ### `beginExtend(connection, options, store): string`
 
@@ -139,6 +147,10 @@ Turns the signed `execute_from_outside_v2` call that `KamuiWallet` hands to its 
 
 It checks the shape of the call, not its signature. It throws an `OutsideExecutionError`, whose `code` is `NOT_OUTSIDE_EXECUTION` (another entry point), `BAD_ACCOUNT`, `BAD_CALLDATA`, `BAD_OUTSIDE_WINDOW` or `PAYMASTER_CALLER_MUST_BE_ANY` (the call names its caller).
 
+### `approvedSession({ account, calls }): ApprovedSession | null`
+
+For a server that pays for session approvals: what `paymasterInvoke`'s result approves, or `null` when it is anything other than one session with its spending limits. `{ publicKey, validUntil, maxCalls, maxFeePerTx, scope }`, where `scope` is every `{ contractAddress, selector }` the session may call. Compare it with what your app asks for before you pay.
+
 ### `parseOutsideExecution(calldata, { anyCaller? }?)`, `decodeOutsideExecution(calldata, chainId, { anyCaller? }?)`
 
 The decoder under `paymasterInvoke`, which Kamui's backend uses too. `parseOutsideExecution` returns the fields (`caller`, `nonce`, `executeAfter`, `executeBefore`, `calls`, `signature`); `decodeOutsideExecution` adds `typedData`. `anyCaller: false` accepts a call that names its caller.
@@ -189,7 +201,7 @@ The helpers above, behind the interface wallet libraries expect. Walkthrough: [S
 
 ### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, window?, store?, page?, mode?, popup?, lang? })`
 
-A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session. `lang` is the app's language as a BCP 47 tag: the wallet sends it with every keychain request (connect, renew, `approveInKeychain`), unless `session` names its own `lang`.
+A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session. With `send: 'app'` in `session`, the wallet also sends the session's approval through `sponsor`: see [Paying for session approvals](/guide/sponsorship#paying-for-session-approvals). `lang` is the app's language as a BCP 47 tag: the wallet sends it with every keychain request (connect, renew, `approveInKeychain`), unless `session` names its own `lang`.
 
 | Member | |
 |---|---|

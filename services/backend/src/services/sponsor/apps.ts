@@ -19,6 +19,7 @@ import {
   parseFundingLimit,
   PRESET_NAME,
 } from './accounting';
+import { signupMark } from './passes';
 
 /** Additive, so the schema version stays and an older API can be put back: it ignores these tables. */
 export const SPONSOR_APPS_SCHEMA_SQL = `
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS sponsor_app_tokens (
   expires_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS sponsor_app_tokens_app ON sponsor_app_tokens(app_key);
+ALTER TABLE sponsor_apps ADD COLUMN IF NOT EXISTS signup_limits TEXT;
 `;
 
 /** What an app may spend over its whole life, in fri of signed maximum fees, and until when (milliseconds). */
@@ -53,6 +55,8 @@ export type StoredApp = {
   /** The Starknet account that registered the app (signup.ts); null for one the operator added. */
   owner: string | null;
   limit: FundingLimit;
+  /** For account creations and sign-ins made with the app's passes (passes.ts); null for none. */
+  signupLimit: FundingLimit | null;
   suspended: boolean;
   grant: Grant;
 };
@@ -68,6 +72,7 @@ const appFrom = (row: any): StoredApp => ({
   ...(row.preset === null ? {} : { preset: row.preset }),
   owner: row.owner,
   limit: parseFundingLimit(JSON.parse(row.limits)),
+  signupLimit: row.signup_limits === null ? null : parseFundingLimit(JSON.parse(row.signup_limits)),
   suspended: row.suspended,
   grant: {
     totalMaxFee: row.total_max_fee === null ? null : BigInt(row.total_max_fee),
@@ -95,10 +100,13 @@ export async function authorizeStoredApp(
   return row ? appFrom(row) : null;
 }
 
-/** Every debit of the app ever made. Debits are not pruned, so this is the app's whole history. */
+/**
+ * Every debit of the app ever made, sign-ups included. Debits are not pruned, so this is the app's
+ * whole history.
+ */
 export async function spentByApp(sql: SQL, appKey: string): Promise<bigint> {
   const [row] =
-    await sql`SELECT COALESCE(SUM(fee), 0)::text AS fee FROM funding_debits WHERE kind = 'sponsor' AND app = ${digest(appKey)}`;
+    await sql`SELECT COALESCE(SUM(fee), 0)::text AS fee FROM funding_debits WHERE app IN (${digest(appKey)}, ${signupMark(appKey)})`;
   return BigInt(row.fee);
 }
 
@@ -219,6 +227,8 @@ export type AppChange = {
   preset?: string | null;
   suspended?: boolean;
   limit?: Record<string, unknown>;
+  /** The fields to change; null to take the sign-up limits away. */
+  signupLimit?: Record<string, unknown> | null;
   /** Decimal or hexadecimal fri; null for no total. */
   totalMaxFee?: string | null;
   /** Milliseconds; null for no end. */
@@ -234,6 +244,12 @@ const checkedTotal = (total: string | null | undefined): string | null =>
 const checkedEnd = (end: number | null | undefined): number | null =>
   end === undefined || end === null ? null : Number.isSafeInteger(end) && end >= 0 ? end : failPolicy();
 
+/** The sign-up limits after a change. The first time, every field must be given. */
+const changedSignups = (current: FundingLimit | null, change: AppChange['signupLimit']): FundingLimit | null => {
+  if (change === undefined) return current;
+  return change && parseFundingLimit({ ...(current ? JSON.parse(limitText(current)) : {}), ...change });
+};
+
 /** Adds an app. `credentialHash` is the digest of a token the app's owner made and kept. */
 export async function createStoredApp(
   sql: SQL,
@@ -246,13 +262,14 @@ export async function createStoredApp(
   const name = checkedName(change.name);
   const preset = checkedPreset(change.preset);
   const limits = limitText(parseFundingLimit(change.limit));
+  const signups = changedSignups(null, change.signupLimit);
   const total = checkedTotal(change.totalMaxFee);
   const end = checkedEnd(change.endsAt);
   await sql.begin(async (tx) => {
     await accountingLock(tx);
     const added =
-      await tx`INSERT INTO sponsor_apps (app_key, name, preset, limits, total_max_fee, ends_at, suspended, created_at, updated_at)
-      VALUES (${appKey}, ${name}, ${preset}, ${limits}, ${total}, ${end}, ${change.suspended ?? false}, ${now}, ${now})
+      await tx`INSERT INTO sponsor_apps (app_key, name, preset, limits, signup_limits, total_max_fee, ends_at, suspended, created_at, updated_at)
+      VALUES (${appKey}, ${name}, ${preset}, ${limits}, ${signups && limitText(signups)}, ${total}, ${end}, ${change.suspended ?? false}, ${now}, ${now})
       ON CONFLICT DO NOTHING RETURNING app_key`;
     if (added.length !== 1) throw new Error('SPONSOR_APP_EXISTS');
     await tx`INSERT INTO sponsor_app_tokens (hash, app_key, created_at) VALUES (${credentialHash}, ${appKey}, ${now})`;
@@ -266,14 +283,16 @@ export async function updateStoredApp(sql: SQL, appKey: string, change: AppChang
     const app = await readStoredApp(tx, appKey);
     if (!app) throw new Error('SPONSOR_APP_UNKNOWN');
     const limit = parseFundingLimit({ ...JSON.parse(limitText(app.limit)), ...change.limit });
+    const signups = changedSignups(app.signupLimit, change.signupLimit);
     const name = checkedName(change.name ?? app.name);
     const preset = checkedPreset(change.preset === undefined ? app.preset : change.preset);
     const total =
       change.totalMaxFee === undefined ? (app.grant.totalMaxFee?.toString() ?? null) : checkedTotal(change.totalMaxFee);
     const end = change.endsAt === undefined ? app.grant.endsAt : checkedEnd(change.endsAt);
     // Nobody vouched for an app that registered itself: it never gets a budget without a total.
-    if (app.owner !== null && limit.txPerPeriod > 0 && total === null) throw new Error('SPONSOR_APP_TOTAL_REQUIRED');
-    await tx`UPDATE sponsor_apps SET name = ${name}, preset = ${preset}, limits = ${limitText(limit)}, total_max_fee = ${total}, ends_at = ${end},
+    const paidFor = limit.txPerPeriod > 0 || (signups?.txPerPeriod ?? 0) > 0;
+    if (app.owner !== null && paidFor && total === null) throw new Error('SPONSOR_APP_TOTAL_REQUIRED');
+    await tx`UPDATE sponsor_apps SET name = ${name}, preset = ${preset}, limits = ${limitText(limit)}, signup_limits = ${signups && limitText(signups)}, total_max_fee = ${total}, ends_at = ${end},
       suspended = ${change.suspended ?? app.suspended}, updated_at = ${now} WHERE app_key = ${appKey}`;
   });
 }

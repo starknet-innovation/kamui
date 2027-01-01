@@ -24,6 +24,8 @@ const USAGE = `Usage: bun run src/scripts/sponsor-apps.ts [--api-stopped] <comma
   set <app key> [name=] [preset=<id or none>] [suspended=true|false] [any limit] [grant]
   token <app key> credentialHash=<sha256 hex>     every earlier token stops working now
 Limits: periodSeconds txPerPeriod perAccountPerPeriod maxFeePerTx maxFeePerPeriod perAccountMaxFeePerPeriod (fees in fri)
+Sign-ups: the same six with signup. in front (signup.txPerPeriod=...), for the accounts created and the sign-ins
+  made with the app's passes, or signup=none to take them away
 Grant: totalMaxFee=<fri or none> endsAt=<UTC date and time, 2027-03-31T00:00:00Z, or none>
 --api-stopped: also while the restore gate is blocked. Takes the writer lease, so it fails while an API runs.`;
 
@@ -39,10 +41,21 @@ function endChange(value: string): Change | null {
   return Number.isNaN(at) ? null : { endsAt: at };
 }
 
+/** One field of a limit, or null. */
+function limitChange(field: string, value: string): Record<string, unknown> | null {
+  if (COUNTS.includes(field) && /^\d+$/.test(value)) return { [field]: Number(value) };
+  return FEES.includes(field) ? { [field]: value } : null;
+}
+
 /** What one `field=value` argument changes, or null for a field or value it does not know. */
 function fieldChange(field: string, value: string): Change | null {
-  if (COUNTS.includes(field)) return /^\d+$/.test(value) ? { limit: { [field]: Number(value) } } : null;
-  if (FEES.includes(field)) return { limit: { [field]: value } };
+  if (field === 'signup') return value === 'none' ? { signupLimit: null } : null;
+  if (field.startsWith('signup.')) {
+    const signupLimit = limitChange(field.slice('signup.'.length), value);
+    return signupLimit && { signupLimit };
+  }
+  const limit = limitChange(field, value);
+  if (limit) return { limit };
   if (field === 'suspended') return /^(true|false)$/.test(value) ? { suspended: value === 'true' } : null;
   if (field === 'totalMaxFee') return { totalMaxFee: value === 'none' ? null : value };
   if (field === 'endsAt') return endChange(value);
@@ -61,7 +74,12 @@ export function parseChange(args: string[]): Change {
     const part = field && value && !seen.has(field) ? fieldChange(field, value) : null;
     if (!part) throw new Error('SPONSOR_APP_ARGUMENTS_INVALID');
     seen.add(field);
-    change = { ...change, ...part, ...(part.limit ? { limit: { ...change.limit, ...part.limit } } : {}) };
+    change = {
+      ...change,
+      ...part,
+      ...(part.limit ? { limit: { ...change.limit, ...part.limit } } : {}),
+      ...(part.signupLimit ? { signupLimit: { ...change.signupLimit, ...part.signupLimit } } : {}),
+    };
   }
   return change;
 }
@@ -117,7 +135,7 @@ async function main(argv: string[]): Promise<void> {
     connection = await connect(apiStopped);
     const { sql } = connection;
     // The API creates the tables when it starts; this script changes no schema.
-    const [table] = await sql`SELECT to_regclass('sponsor_app_tokens') IS NOT NULL AS ready`;
+    const [table] = await sql`SELECT to_regclass('sponsor_signup_passes') IS NOT NULL AS ready`;
     if (!table.ready) throw new Error('SPONSOR_APP_TABLES_MISSING');
     const apps = await run(sql, command, appKey, args);
     console.log(JSON.stringify({ status: 'ok', apps }, (_, v) => (typeof v === 'bigint' ? v.toString() : v)));

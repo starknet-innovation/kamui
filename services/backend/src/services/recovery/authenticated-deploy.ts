@@ -10,6 +10,7 @@ import { errorCode } from '../../log';
 import { assertPepperShape, confirmPepper } from './pepper';
 import { isDeployed, precheckRecover, type RecoverContext, type RecoverRequest } from './recover';
 import type { RecoveryJournal } from './jobs';
+import { readPass } from '../sponsor/passes';
 import { journaledTransaction, waitForAcceptedTransaction } from './transaction';
 
 /** The registry must hold the very key that signed this token: the proof is checked against it. */
@@ -20,7 +21,7 @@ async function requireRegisteredKey(ctx: RecoverContext, token: Jwt, signingKey:
   if (stored === null || !signing || stored !== modulusHash(signing)) throw new HttpError(409, 'KEY_NOT_IN_REGISTRY');
 }
 
-export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: RecoverContext) {
+export async function prepareDeployment(req: RecoverRequest & { pass?: string }, ip: string, ctx: RecoverContext) {
   if (req.override) throw new HttpError(400, 'OVERRIDE_NOT_SUPPORTED');
   const token = precheckRecover(req, ctx);
   let signingKey: Jwk;
@@ -51,9 +52,17 @@ export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: Re
     // verifies here and fails the proof: refuse before paying for the deployment.
     await requireRegisteredKey(ctx, token, signingKey);
     await confirmPepper(req, ctx.pepper);
-    if (!(await ctx.limiter.take(`deploy:${ip}`, 3, HOUR))) throw new HttpError(429, 'RATE_LIMITED');
-    if (!(await ctx.limiter.take('deploy', ctx.deploysPerHour, HOUR))) throw new HttpError(429, 'DEPLOY_CAP');
-    const transaction_hash = await journaledTransaction(ctx, deployCall(token.aud, identity, ctx.classHash), {}, journal, 'prepare', { address, identity });
+    // The limits of everyone's new accounts. Players of one game can share an address, and their
+    // app has limits of its own, so a deployment that its pass pays for does not count here.
+    const takeShared = async () => {
+      if (!(await ctx.limiter.take(`deploy:${ip}`, 3, HOUR))) throw new HttpError(429, 'RATE_LIMITED');
+      if (!(await ctx.limiter.take('deploy', ctx.deploysPerHour, HOUR))) throw new HttpError(429, 'DEPLOY_CAP');
+    };
+    const pass = readPass(req.pass);
+    const covered = pass !== null && ((await ctx.funding?.passCovers?.(pass, address, 'deployment')) ?? false);
+    if (!covered) await takeShared();
+    const payment = covered ? { pass, beforeShared: takeShared } : undefined;
+    const transaction_hash = await journaledTransaction(ctx, deployCall(token.aud, identity, ctx.classHash), {}, journal, 'prepare', { address, identity }, payment);
     await waitForAcceptedTransaction(ctx.provider, transaction_hash);
     return { address, identity, transaction_hash };
   };

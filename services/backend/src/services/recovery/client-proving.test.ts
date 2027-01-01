@@ -330,3 +330,43 @@ test('authenticated deployment lost response survives restart and retry skips to
     const disk = readFileSync(t.path).toString('latin1'); expect(disk).not.toContain(body.jwt); expect(disk).not.toContain(body.jobId);
   } finally { jobs.close(); t.cleanup(); }
 });
+
+test('a pass that pays leaves the shared deployment limits alone; one that does not is held to them', async () => {
+  const { ctx, seen } = context(); ctx.jwks = { keys: async () => [JWK] }; seen.deployed = false; ctx.deploysPerHour = 1;
+  const pass = `kamui_pass_${'p'.repeat(43)}`;
+  const asked: unknown[] = []; let pays = true; let covers = true; let shared = 0;
+  ctx.funding = {
+    durable: true, debit: async () => { shared++; },
+    passCovers: async (...args: unknown[]) => { asked.push(args); return covers; },
+    debitPass: async (request: { kind: string; account: string }, given: string) => { asked.push([request.kind, request.account, given]); return pays; },
+  } as unknown as RecoverContext['funding'];
+  const journal = { beforeSend() {} };
+  const req = { ...await deployment(), pass };
+  const deploy = async (over: object = {}) => (await prepareDeployment({ ...req, ...over }, 'client', ctx))(journal);
+  for (let i = 0; i < 5; i++) await deploy();
+  expect(shared).toBe(0);
+  expect(asked.slice(0, 2)).toEqual([[pass, req.account, 'deployment'], ['deployment', req.account, pass]]);
+  // Spent between the two questions: the shared limits hold, and there is one deployment in them.
+  pays = false;
+  await deploy();
+  expect(shared).toBe(1);
+  await expect(deploy()).rejects.toThrow('DEPLOY_CAP');
+  covers = false;
+  await expect(deploy()).rejects.toThrow('DEPLOY_CAP');
+  asked.length = 0;
+  await expect(deploy({ pass: 'not a pass' })).rejects.toThrow('RATE_LIMITED');
+  expect(asked).toEqual([]);
+  expect(shared).toBe(1);
+});
+
+test('/relay hands the pass to the debit and keeps it out of the job', async () => {
+  const t = temp(); const jobs = new RecoveryJobs({ path: t.path }); const { ctx } = context();
+  const pass = `kamui_pass_${'q'.repeat(43)}`; const given: unknown[] = [];
+  ctx.funding = { durable: true, debit: async () => {}, debitPass: async (request: { kind: string }, value: string) => { given.push([request.kind, value]); return true; } } as unknown as RecoverContext['funding'];
+  const post = app(ctx, jobs);
+  try {
+    expect((await post('/relay', { ...relay(), jobId: id(1), pass })).status).toBe(202); await tick();
+    expect(given).toEqual([['recovery', pass]]);
+    expect(readFileSync(t.path).toString('latin1')).not.toContain(pass);
+  } finally { jobs.close(); t.cleanup(); }
+});

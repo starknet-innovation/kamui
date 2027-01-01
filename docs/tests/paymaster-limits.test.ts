@@ -7,12 +7,12 @@ const START = 1_800_000_000;
 const at = (seconds: number) => setSystemTime(new Date((START + seconds) * 1000));
 afterEach(() => setSystemTime());
 
-const players: Record<string, string> = { ana: '0x0a1', ben: '0xb2' };
+const players: Record<string, string | null> = { ana: '0x0a1', ben: '0xb2', new: null };
 const limits = (callsPerMinute = 30) =>
   playerLimits({
     playerOf: async (request) => {
       const id = request.headers.get('x-player') ?? '';
-      return players[id] ? { id, account: players[id] } : null;
+      return id in players ? { id, account: players[id] ?? null } : null;
     },
     callsPerMinute,
   });
@@ -65,4 +65,20 @@ test('refuses a call that has expired or stays valid for long', async () => {
   const allow = limits();
   expect(await allow(from('ana'), call('0xa1', '0x1', 0))).toBe(false);
   expect(await allow(from('ana'), call('0xa1', '0x1', 901))).toBe(false);
+});
+
+test('session approvals have a limit per day of their own, and a new player needs no linked account', async () => {
+  at(0);
+  const allow = limits(1);
+  expect(await allow(from(''), call('0xc3', '0x1'), 'approval')).toBe(false);
+  expect(await allow(from('ben'), call('0xa1', '0x1'), 'approval')).toBe(false);
+  expect(await allow(from('new'), call('0xc3', '0x9'))).toBe(false);
+  for (const nonce of ['0x1', '0x2', '0x3'])
+    expect(await allow(from('new'), call('0xc3', nonce), 'approval')).toBe(true);
+  expect(await allow(from('new'), call('0xc3', '0x4'), 'approval')).toBe('rate-limited');
+  at(24 * 3600);
+  expect(await allow(from('new'), call('0xc3', '0x4'), 'approval')).toBe(true);
+  // Calls are counted apart.
+  expect(await allow(from('ana'), call('0xa1', '0x1'), 'approval')).toBe(true);
+  expect(await allow(from('ana'), call('0xa1', '0x2'))).toBe(true);
 });

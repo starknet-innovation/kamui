@@ -13,9 +13,12 @@ import {
   finishSignMessage,
   typedDataHash,
   exportPepper,
+  approvedSession,
   finishConnect,
+  finishConnectApproval,
   finishExecute,
   ownerKey,
+  parseOutsideExecution,
   parsePepperFile,
   pepperFileMatchesLogin,
   serializePepperFile,
@@ -1109,6 +1112,36 @@ test.describe('transaction requests', () => {
     await expect(page.getByText("may never have received Kamui's answer")).toHaveCount(0);
   });
 
+  test('with send: app, a session approval comes back unsent, and the session counts once the site has sent it', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP, { send: 'app' });
+    await expect(page.getByText(`If you approve, Kamui signs this approval and gives it back to ${APP}, which sends it and pays the network fee.`)).toBeVisible();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await page.waitForURL(`${APP}/**`);
+    const answered = finishConnectApproval(new URL(page.url()).hash, store)!;
+    if (!answered.call) throw new Error('expected a handed-back approval');
+    const signed = parseOutsideExecution(answered.call.calldata as string[]);
+    expect(approvedSession({ account: ACCOUNT, calls: signed.calls })).toMatchObject({
+      publicKey: answered.connection.session.publicKey,
+      scope: [{ contractAddress: GAME }],
+    });
+    // Nothing went to Kamui's relayer, and the account has no session yet.
+    expect(world.sponsorRequests).toHaveLength(0);
+    expect(world.sessions.size).toBe(0);
+
+    // The site's next request is told that the first may still go through.
+    await requestFrom(page, APP);
+    await expect(page.getByText('Your earlier session approval for this site')).toContainText('was signed and given back to the site, which may still send it until');
+
+    // It lands: the account page lists the session under the site it was approved for.
+    world.usedNonces.add(`0x${BigInt(signed.nonce).toString(16)}`);
+    const { publicKey, validUntil, maxCalls } = answered.connection.session;
+    world.sessions.set(`0x${BigInt(publicKey).toString(16)}`, { validUntil: BigInt(validUntil), maxCalls: BigInt(maxCalls), maxFee: 0n, scope: [{ to: BigInt(GAME), selector: selectorOf('move') }], policies: new Map() });
+    await page.goto(`${KEYCHAIN}/`);
+    await expect(page.getByText(APP).first()).toBeVisible();
+  });
+
   test('an allowance is described as letting someone else spend', async ({ page, context }) => {
     await setup(context);
     await signIn(page);
@@ -1479,6 +1512,33 @@ test.describe('sessions', () => {
     await page.goto(`${KEYCHAIN}/`);
     return answer.connection.session.publicKey;
   }
+
+  test('the sign-up pass of a site goes with the new account and its sign-in, not with the approval or a later sign-in', async ({ page, context }) => {
+    await setup(context);
+    const passes: [string, unknown][] = [];
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() === 'POST' && pathname.startsWith('/api/')) passes.push([pathname, request.postDataJSON()?.pass]);
+    });
+    const pass = `kamui_pass_${'a'.repeat(43)}`;
+    const store = await requestFrom(page, APP, { pass });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await page.getByRole('button', { name: 'Approve' }).click(signingIn);
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(passes).toContainEqual(['/api/deploy/authenticated', pass]);
+    expect(passes).toContainEqual(['/api/relay', pass]);
+    expect(passes.filter(([path, value]) => value !== undefined && !['/api/deploy/authenticated', '/api/relay'].includes(path))).toEqual([]);
+
+    // Signing in again with no request from a site: the pass is gone with the request it came in.
+    await page.goto(`${KEYCHAIN}/`);
+    await unfold(page, 'Sign out');
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    passes.length = 0;
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: /^Sessions/ })).toBeVisible(signingIn);
+    expect(passes.filter(([path]) => path === '/api/relay')).toEqual([['/api/relay', undefined]]);
+  });
 
   test('an approved session is recorded, and listed with what the account says it may do', async ({ page, context }) => {
     const world = await setup(context);
