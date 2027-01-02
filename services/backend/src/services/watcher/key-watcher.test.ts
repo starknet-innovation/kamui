@@ -228,7 +228,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(first.code).toBe(0);
     expect(first.result!.unverifiable.map((e) => e.kid)).toEqual(['old']);
     const boundary = block;
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 5, missing_keys: [], published_keys: expect.any(Array), chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
     // Between two scheduled runs an attacker sets a key and removes it again.
     events.push(keySet('attacker-kid', OTHER_N), keyRemoved('attacker-kid'));
     const second = await stateful(deps, path);
@@ -397,7 +397,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
-  test('a version 1 state file (no hash) is accepted once, then rewritten as version 4 with the hash', async () => {
+  test('a version 1 state file (no hash) is accepted once, then rewritten as version 5 with the hash', async () => {
     const path = stateFile();
     const { deps } = watcher([keySet('kid-1', TEST_JWK.n)], { [GOOGLE]: [jwk('kid-1')] });
     const boundary = block;
@@ -405,7 +405,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     const run = await stateful(deps, path);
     expect(run.code).toBe(0);
     expect(run.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(true);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 5, missing_keys: [], published_keys: expect.any(Array), chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: boundary, last_checked_block_hash: blockHashOf(boundary), registry_class_hash: CLASS });
     const next = await stateful(deps, path);
     expect(next.code).toBe(0);
     expect(next.lines.some((l) => l.event === 'watcher_boundary_unverified')).toBe(false);
@@ -435,7 +435,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     // A leftover from the old fixed name is not reused.
     writeFileSync(`${path}.tmp`, 'stale');
     writeWatcherState(path, binding, 7, '0xabc', '0x0def');
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef' });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 5, missing_keys: [], published_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 7, last_checked_block_hash: '0xabc', registry_class_hash: '0xdef' });
     expect(readFileSync(`${path}.tmp`, 'utf8')).toBe('stale');
     expect(readdirSync(dir).sort()).toEqual(['watcher-state.json', 'watcher-state.json.tmp']);
     // The rename fails (the target is a directory): the error surfaces and no temporary file is left.
@@ -463,7 +463,7 @@ describe('--once with WATCHER_STATE_FILE', () => {
     while (!finished) {
       if (existsSync(path)) {
         const state = await readWatcherState(path, binding);
-        expect(state).toMatchObject({ version: 4, missing_keys: [] });
+        expect(state).toMatchObject({ version: 5, missing_keys: [] });
         reads++;
       }
       await Bun.sleep(1);
@@ -772,7 +772,7 @@ describe('registry administration', () => {
     deps.provider.getClassHashAt = async (_address, blockId) => { reads.push(blockId); return '0x0' + CLASS.slice(2); };
     expect((await stateful(deps, path)).code).toBe(0);
     expect(reads).toEqual([block]);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 5, missing_keys: [], published_keys: expect.any(Array), chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
   });
 
   test('class hash: a read that fails or is not a felt fails the pass, never reports unchanged', async () => {
@@ -911,7 +911,7 @@ describe('Apple in the published-key baseline', () => {
   });
 
   test('configuration: defaults, the per-chain class hash, known audiences, and refused values', () => {
-    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE, 'https://discord.com', 'https://www.facebook.com', 'https://id.twitch.tv/oauth2'], expectedClassHashes: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, headLagBlocks: 10 });
+    expect(watcherConfig('SN_SEPOLIA', {})).toEqual({ publishedIssuers: [GOOGLE], publishedIssuersWhenInRegistry: [APPLE, 'https://discord.com', 'https://www.facebook.com', 'https://id.twitch.tv/oauth2'], expectedClassHashes: undefined, knownAudiences: [], missingKeyGraceSeconds: 28800, retiredKeyRemovalSeconds: 604800, headLagBlocks: 10 });
     expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '0' }).headLagBlocks).toBe(0);
     expect(watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: '25' }).headLagBlocks).toBe(25);
     for (const bad of ['-1', '1.5', 'ten', '1001']) expect(() => watcherConfig('SN_SEPOLIA', { WATCHER_HEAD_LAG_BLOCKS: bad })).toThrow('WATCHER_CONFIG_INVALID');
@@ -1111,17 +1111,17 @@ describe('grace period for a published key missing from the registry', () => {
     } finally { setLogSink(previous); }
   });
 
-  test('--once with a state file: first sightings round-trip through version 4, the alert fires after the grace period, and a stored key clears its entry', async () => {
+  test('--once with a state file: first sightings round-trip through version 5, the alert fires after the grace period, and a stored key clears its entry', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
     const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
     const { deps, clock, stored } = setup(['g-1', 'g-new'], ['g-1']);
     const first = await watchOnceWithState(deps, path, binding);
     expect(first.code).toBe(0);
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
-      version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS,
+      version: 5, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS, published_keys: [],
       missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }],
     });
-    expect(await readWatcherState(path, binding)).toMatchObject({ version: 4 });
+    expect(await readWatcherState(path, binding)).toMatchObject({ version: 5 });
     // An hour later, a separate process: still within the grace period, the first sighting is kept.
     clock.now = T0 + HOUR;
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
@@ -1132,10 +1132,10 @@ describe('grace period for a published key missing from the registry', () => {
     expect(late.code).toBe(1);
     expect(late.result!.alerts.map((a) => [a.reason, a.kid, a.missingForSeconds])).toEqual([['REGISTRY_KEY_MISSING', 'g-new', 10800]]);
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(1);
-    // The rotator writes it: exit 0, entry cleared, still version 4.
+    // The rotator writes it: exit 0, entry cleared, still version 5.
     stored.push('g-new');
     expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 5, missing_keys: [], published_keys: expect.any(Array), chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS });
   });
 
   test('--once with a state file: an unrelated open alert does not restart a missing key\'s grace period', async () => {
@@ -1161,7 +1161,7 @@ describe('grace period for a published key missing from the registry', () => {
     expect(second.code).toBe(1);
     expect(second.result!.alerts.map((a) => [a.reason, a.kid])).toEqual([['KID_NOT_PUBLISHED', 'g-old']]);
     // The boundary stays where it was, but the first sighting is kept.
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ ...boundary, version: 4, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ ...boundary, version: 5, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
     clock.now = T0 + HOUR;
     expect((await watchOnceWithState(deps, path, binding)).result!.alerts.map((a) => a.reason)).toEqual(['KID_NOT_PUBLISHED']);
     // Past the grace period the missing key alerts too, counted from its first sighting.
@@ -1185,7 +1185,7 @@ describe('grace period for a published key missing from the registry', () => {
       writeFileSync(path, JSON.stringify(state));
       const { deps } = setup(['g-1', 'g-new'], ['g-1']);
       expect((await watchOnceWithState(deps, path, binding)).code).toBe(0);
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ version: 4, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ version: 5, missing_keys: [{ iss: GOOGLE, kid: 'g-new', first_seen: '2026-12-11T00:00:00.000Z' }] });
     }
     const base = { version: 4, chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' };
     const entry = { iss: GOOGLE, kid: 'k', first_seen: '2026-12-11T00:00:00.000Z' };
@@ -1200,6 +1200,203 @@ describe('grace period for a published key missing from the registry', () => {
     }
     writeFileSync(path, JSON.stringify({ ...base, missing_keys: [entry], registry_class_hash: 'nope' }));
     await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
+  });
+});
+
+describe('a key its issuer published and then retired', () => {
+  const DAY = 86_400_000;
+  const T0 = Date.parse('2026-12-11T00:00:00Z');
+  const binding = { chain: 'SN_SEPOLIA', registryAddress: '0x1' };
+
+  function setup(events: any[], kids: string[]) {
+    const published: Record<string, ReturnType<typeof jwk>[] | Error> = { [GOOGLE]: kids.map((kid) => jwk(kid)) };
+    const { deps, posts } = watcher(events, published, 'https://hooks.test/x');
+    const clock = { now: T0 };
+    deps.now = () => clock.now;
+    deps.retiredKeyRemovalSeconds = 7 * 86_400;
+    const path = join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'watcher-state.json');
+    const run = async () => {
+      const lines: any[] = [];
+      const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+      try {
+        const { code, result } = await watchOnceWithState(deps, path, binding);
+        return { code, alerts: result!.alerts.map((a) => [a.reason, a.kid]), lines, of: (event: string) => lines.filter((l) => l.event === event) };
+      } finally { setLogSink(previous); }
+    };
+    const state = () => JSON.parse(readFileSync(path, 'utf8'));
+    return { deps, posts, published, clock, path, run, state };
+  }
+  const list = (...kids: string[]) => kids.map((kid) => jwk(kid));
+
+  test('one notice, then quiet passes that move the boundary, then a removal that is due, until it is removed', async () => {
+    const old = keySet('g-old', TEST_JWK.n);
+    const events: any[] = [old, keySet('g-1', TEST_JWK.n)];
+    const { posts, published, clock, run, state } = setup(events, ['g-old', 'g-1']);
+    expect((await run()).code).toBe(0);
+    expect(state().published_keys).toContainEqual({ iss: GOOGLE, kid: 'g-old', modulus_hash: hashOf(TEST_JWK.n), tx: old.transaction_hash, retired_since: null, all_retired: false });
+
+    published[GOOGLE] = list('g-1');
+    const notice = await run();
+    expect([notice.code, notice.alerts]).toEqual([0, []]);
+    expect(notice.of('registry_key_retired')).toEqual([expect.objectContaining({ level: 'warn', kid: 'g-old', tx: old.transaction_hash, retired_since: '2026-12-11T00:00:00.000Z', remove_by: '2026-12-18T00:00:00.000Z' })]);
+
+    block += 50;
+    clock.now = T0 + 7 * DAY - 1;
+    const waiting = await run();
+    expect(waiting.code).toBe(0);
+    expect(waiting.of('registry_key_retired')).toHaveLength(0);
+    expect(waiting.of('registry_key_removal_due')).toHaveLength(0);
+    expect(waiting.of('registry_key_awaiting_removal')).toHaveLength(1);
+    expect(state().last_checked_block).toBe(block);
+
+    clock.now = T0 + 7 * DAY;
+    const due = await run();
+    expect([due.code, due.alerts]).toEqual([0, []]);
+    expect(due.of('registry_key_removal_due')).toEqual([expect.objectContaining({ level: 'error', kid: 'g-old', reason: 'DEADLINE_PASSED' })]);
+    expect(posts).toHaveLength(0);
+
+    events.push(keyRemoved('g-old'));
+    const removed = await run();
+    expect(removed.code).toBe(0);
+    expect(removed.of('registry_key_removal_due')).toHaveLength(0);
+    expect(state().published_keys.map((k: any) => k.kid)).toEqual(['g-1']);
+  });
+
+  test('a retired key that is written again after its removal is an alert at once', async () => {
+    const events: any[] = [keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)];
+    const { published, run } = setup(events, ['g-old', 'g-1']);
+    await run();
+    published[GOOGLE] = list('g-1');
+    await run();
+    // Removed and written back between two runs, so the record of the first write is still in the file.
+    events.push(keyRemoved('g-old'), keySet('g-old', TEST_JWK.n));
+    const back = await run();
+    expect([back.code, back.alerts]).toEqual([1, [['KID_NOT_PUBLISHED', 'g-old']]]);
+    expect((await run()).code).toBe(1);
+  });
+
+  test('a key nobody saw published, and a lost state file, are alerts at once', async () => {
+    const { published, run, path } = setup([keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n), keySet('attacker-kid', OTHER_N)], ['g-old', 'g-1']);
+    expect((await run()).alerts).toEqual([['KID_NOT_PUBLISHED', 'attacker-kid']]);
+    writeFileSync(path, JSON.stringify({ version: 4, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: block, last_checked_block_hash: blockHashOf(block), registry_class_hash: CLASS }));
+    published[GOOGLE] = list('g-1');
+    expect((await run()).alerts).toEqual([['KID_NOT_PUBLISHED', 'g-old'], ['KID_NOT_PUBLISHED', 'attacker-kid']]);
+  });
+
+  test('another open alert does not lose the evidence or restart the deadline', async () => {
+    const events: any[] = [keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)];
+    const { published, clock, run, state } = setup(events, ['g-old', 'g-1']);
+    await run();
+    const boundary = state().last_checked_block;
+    events.push(keySet('attacker-kid', OTHER_N));
+    published[GOOGLE] = list('g-1');
+    const first = await run();
+    expect(first.alerts).toEqual([['KID_NOT_PUBLISHED', 'attacker-kid']]);
+    expect(first.of('registry_key_retired')).toHaveLength(1);
+    expect(state().last_checked_block).toBe(boundary);
+    clock.now = T0 + 7 * DAY;
+    const second = await run();
+    expect(second.of('registry_key_retired')).toHaveLength(0);
+    expect(second.of('registry_key_removal_due')).toHaveLength(1);
+  });
+
+  test('different content under the same kid stays an alert', async () => {
+    const { published, run } = setup([keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)], ['g-old', 'g-1']);
+    await run();
+    published[GOOGLE] = [jwk('g-old', OTHER_N), jwk('g-1')];
+    expect((await run()).alerts).toEqual([['MODULUS_MISMATCH', 'g-old']]);
+  });
+
+  test('an issuer that drops every key seen published: the removal is due at once, and stays due', async () => {
+    const events: any[] = [keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)];
+    const { published, run } = setup(events, ['g-old', 'g-1']);
+    await run();
+    // The replacement is already in the registry when the watcher looks.
+    published[GOOGLE] = list('g-2');
+    events.push(keySet('g-2', TEST_JWK.n));
+    const all = await run();
+    expect(all.code).toBe(0);
+    expect(all.of('registry_key_removal_due').map((l) => [l.kid, l.reason])).toEqual([['g-old', 'ALL_KEYS_RETIRED'], ['g-1', 'ALL_KEYS_RETIRED']]);
+    expect((await run()).of('registry_key_removal_due')).toHaveLength(2);
+  });
+
+  test('a key that is published again starts over', async () => {
+    const { published, clock, run, state } = setup([keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)], ['g-old', 'g-1']);
+    await run();
+    published[GOOGLE] = list('g-1');
+    await run();
+    published[GOOGLE] = list('g-old', 'g-1');
+    await run();
+    expect(state().published_keys.every((k: any) => k.retired_since === null)).toBe(true);
+    clock.now = T0 + 7 * DAY;
+    published[GOOGLE] = list('g-1');
+    const again = await run();
+    expect(again.of('registry_key_retired')[0]).toMatchObject({ retired_since: '2026-12-18T00:00:00.000Z' });
+    expect(again.of('registry_key_removal_due')).toHaveLength(0);
+  });
+
+  test('a failed fetch, an empty list or a kid listed as unusable is not a retirement, and keeps the evidence', async () => {
+    const { published, run, state } = setup([keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)], ['g-old', 'g-1']);
+    await run();
+    const known = state().published_keys;
+    published[GOOGLE] = new Error('down');
+    expect((await run()).code).toBe(2);
+    published[GOOGLE] = [];
+    expect((await run()).alerts).toEqual([['KID_NOT_PUBLISHED', 'g-old'], ['KID_NOT_PUBLISHED', 'g-1']]);
+    published[GOOGLE] = [{ ...jwk('g-old'), use: 'enc' }, jwk('g-1')];
+    expect((await run()).alerts).toEqual([['KID_NOT_PUBLISHED', 'g-old']]);
+    expect(state().published_keys).toEqual(expect.arrayContaining(known));
+    published[GOOGLE] = list('g-1');
+    expect((await run()).code).toBe(0);
+  });
+
+  test('a retired key removed while the boundary is held back is history, not an alert', async () => {
+    const events: any[] = [keySet('g-1', TEST_JWK.n)];
+    const { published, run } = setup(events, ['g-old', 'g-1']);
+    await run();
+    events.push(keySet('g-old', TEST_JWK.n), keySet('attacker-kid', OTHER_N));
+    expect((await run()).alerts).toEqual([['KID_NOT_PUBLISHED', 'attacker-kid']]);
+    published[GOOGLE] = list('g-1');
+    events.push(keyRemoved('g-old'));
+    expect((await run()).alerts).toEqual([['KID_NOT_PUBLISHED', 'attacker-kid']]);
+  });
+
+  test('without a state file a retired key is an alert at once, as before', async () => {
+    const { deps } = setup([keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)], ['g-1']);
+    expect((await once(deps)).result.alerts.map((a) => a.reason)).toEqual(['KID_NOT_PUBLISHED']);
+  });
+
+  test('continuous watcher: one notice, and a due removal repeated at the alert interval', async () => {
+    const { deps, published, clock } = setup([keySet('g-old', TEST_JWK.n), keySet('g-1', TEST_JWK.n)], ['g-old', 'g-1']);
+    const lines: any[] = [];
+    const previous = setLogSink((line) => lines.push(JSON.parse(line)));
+    const count = (event: string) => lines.filter((l) => l.event === event).length;
+    try {
+      const poll = poller(deps, block);
+      await poll();
+      published[GOOGLE] = list('g-1');
+      await poll();
+      await poll();
+      expect([count('registry_key_retired'), count('registry_key_awaiting_removal'), count('registry_key_removal_due')]).toEqual([1, 0, 0]);
+      clock.now = T0 + 7 * DAY;
+      await poll();
+      await poll();
+      expect([count('registry_key_retired'), count('registry_key_removal_due'), count('registry_key_alert')]).toEqual([1, 1, 0]);
+    } finally { setLogSink(previous); }
+  });
+
+  test('the removal period is configurable; malformed version 5 files are refused', async () => {
+    expect(watcherConfig('SN_SEPOLIA', { WATCHER_RETIRED_KEY_REMOVAL_SECONDS: '3600' }).retiredKeyRemovalSeconds).toBe(3600);
+    expect(() => watcherConfig('SN_SEPOLIA', { WATCHER_RETIRED_KEY_REMOVAL_SECONDS: '7d' })).toThrow('WATCHER_CONFIG_INVALID');
+    const path = join(mkdtempSync(join(tmpdir(), 'kamui-watcher-')), 'v5.json');
+    const base = { version: 5, missing_keys: [], chain: 'SN_SEPOLIA', registry_address: '0x1', last_checked_block: 5, last_checked_block_hash: '0x1', registry_class_hash: '0x2' };
+    const entry = { iss: GOOGLE, kid: 'k', modulus_hash: '0x1', tx: '0x2', retired_since: null, all_retired: false };
+    writeFileSync(path, JSON.stringify({ ...base, published_keys: [entry] }));
+    expect(await readWatcherState(path, binding)).toMatchObject({ version: 5 });
+    for (const published_keys of [undefined, 'x', [null], [{ ...entry, extra: 1 }], [{ ...entry, kid: '' }], [{ ...entry, tx: 'nope' }], [{ ...entry, modulus_hash: 5 }], [{ ...entry, retired_since: 'yesterday' }], [{ ...entry, retired_since: 5 }], [{ ...entry, all_retired: true }], [entry, entry]]) {
+      writeFileSync(path, JSON.stringify({ ...base, published_keys }));
+      await expect(readWatcherState(path, binding)).rejects.toThrow('WATCHER_STATE_INVALID');
+    }
   });
 });
 

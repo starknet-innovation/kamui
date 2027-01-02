@@ -1,7 +1,8 @@
 import { filterEligibleKeys, modulusHash, parseRegistryEvent, storedKeyHash, type RawEvent, type RegistryEvent } from '../../jwk/modulus';
 import { ISSUERS, fetchJwks, type Jwk } from '../../jwk/verification';
+import { normalizeFelt } from './config';
 import { checkClassHash, parseGovernanceEvent, type GovernanceAlert } from './governance';
-import { missingKeyId, type Alert, type AlertReason, type CheckResult, type MissingKeys, type PassResult, type PendingMissingKey, type WatcherDeps } from './types';
+import { missingKeyId, type Alert, type AlertReason, type CheckResult, type MissingKeys, type PassResult, type PendingMissingKey, type PublishedKey, type PublishedKeys, type WatcherDeps } from './types';
 
 const hex = (value: bigint) => '0x' + value.toString(16);
 
@@ -31,8 +32,11 @@ function compareWrite(event: RegistryEvent, published: bigint[] | undefined): { 
  * issuers' keys. `jwks` holds each issuer's published keys, or null when the fetch failed.
  * Writes in blocks after `liveAfterBlock` are held to the strict rule; pass Infinity for a
  * one-off pass over history.
+ *
+ * With `evidence`, a write the watcher saw published on an earlier pass and its issuer has since
+ * dropped is a retired key (`trackPublished`), not an alert. Any other unpublished key still is.
  */
-export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | null>, liveAfterBlock = Infinity): CheckResult {
+export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | null>, liveAfterBlock = Infinity, evidence?: EvidencePass): CheckResult {
   const result: CheckResult = { alerts: [], unverifiable: [], verified: 0, issuersUnavailable: [] };
   const lastIndex = new Map<string, number>();
   events.forEach((event, i) => lastIndex.set(`${event.iss}\n${event.kid}`, i));
@@ -51,14 +55,83 @@ export function checkEvents(events: RegistryEvent[], jwks: Map<string, Jwk[] | n
       return;
     }
     const problem = compareWrite(event, publishedModulus(keys, event.kid, event.iss));
+    const judged = inEffect || live;
     if (!problem) {
       result.verified += 1;
+      if (judged) evidence?.published(event);
       return;
     }
-    if (inEffect || live) alert(problem.reason, problem.extra);
-    else result.unverifiable.push(event);
+    if (judged && !evidence?.retired(event, problem.reason, keys, inEffect)) alert(problem.reason, problem.extra);
+    else if (!inEffect) result.unverifiable.push(event);
   });
   return result;
+}
+
+type EvidencePass = ReturnType<typeof trackPublished>;
+
+/**
+ * One pass over what the watcher itself has seen published. `previous` is not changed; `finish`
+ * returns the new record and the retired keys still stored.
+ *
+ * A key counts as retired only when all of this holds:
+ * - an earlier pass matched this very write (its transaction and modulus hash) with the issuer's list;
+ * - the issuer's list now has other usable keys, and does not name this kid at all. An empty or
+ *   unusable list, or a kid listed with other properties, is not a retirement.
+ * So a kid nobody saw published, and a retired key that someone writes again, both stay alerts.
+ */
+export function trackPublished(previous: PublishedKeys, now: number, removalSeconds: number) {
+  const current: PublishedKeys = new Map();
+  const stored = new Set<string>();
+  const evidenceFor = (event: RegistryEvent): PublishedKey | undefined => {
+    const known = previous.get(missingKeyId(event.iss, event.kid));
+    return known && event.modulusHash !== undefined && known.modulusHash === hex(event.modulusHash)
+      && event.transactionHash && known.transactionHash === normalizeFelt(event.transactionHash) ? known : undefined;
+  };
+  return {
+    published(event: RegistryEvent): void {
+      if (event.modulusHash === undefined || !event.transactionHash) return;
+      current.set(missingKeyId(event.iss, event.kid), { modulusHash: hex(event.modulusHash), transactionHash: normalizeFelt(event.transactionHash) });
+    },
+    /** Whether the write is a retired key. Records it when it is. */
+    retired(event: RegistryEvent, problem: AlertReason, keys: Jwk[], inEffect: boolean): boolean {
+      const known = problem === 'KID_NOT_PUBLISHED' ? evidenceFor(event) : undefined;
+      if (!known) return false;
+      const id = missingKeyId(event.iss, event.kid);
+      if (keys.some((key) => key.kid === event.kid) || !eligiblePublishedKeys(keys, event.iss)) {
+        // Not a retirement, so an alert. The evidence itself still stands for a later pass.
+        current.set(id, known);
+        return false;
+      }
+      // A first sighting in the future (a clock that went back) counts from now.
+      current.set(id, { ...known, retiredSince: Math.min(known.retiredSince ?? now, now) });
+      if (inEffect) stored.add(id);
+      return true;
+    },
+    finish(issuersUnavailable: string[]): Required<Pick<CheckResult, 'publishedKeys' | 'retired'>> {
+      for (const [id, known] of previous) {
+        if (!current.has(id) && issuersUnavailable.some((iss) => id.startsWith(iss + '\n'))) current.set(id, known);
+      }
+      markAllRetired(previous, current);
+      const retired = [...stored].map((id) => {
+        const [iss, kid] = id.split('\n') as [string, string];
+        const { transactionHash, retiredSince, allRetired } = current.get(id)!;
+        const removeBy = allRetired ? retiredSince! : retiredSince! + removalSeconds * 1000;
+        const due = allRetired ? 'ALL_KEYS_RETIRED' as const : now >= removeBy ? 'DEADLINE_PASSED' as const : undefined;
+        return { iss, kid, transactionHash, retiredSince: new Date(retiredSince!).toISOString(), removeBy: new Date(removeBy).toISOString(), isNew: previous.get(id)?.retiredSince === undefined, due };
+      });
+      return { publishedKeys: current, retired };
+    },
+  };
+}
+
+/** An issuer that drops, in one go, every key seen published until then may be replacing keys it lost control of. */
+function markAllRetired(previous: PublishedKeys, current: PublishedKeys): void {
+  const issuers = new Set([...current.keys()].map((id) => id.split('\n')[0]!));
+  for (const iss of issuers) {
+    const before = [...previous].filter(([id, key]) => id.startsWith(iss + '\n') && key.retiredSince === undefined && current.has(id)).map(([id]) => id);
+    if (!before.length || !before.every((id) => current.get(id)!.retiredSince !== undefined)) continue;
+    for (const id of before) current.set(id, { ...current.get(id)!, allRetired: true });
+  }
 }
 
 async function issuerKeys(deps: WatcherDeps, wanted: Set<string>): Promise<Map<string, Jwk[] | null>> {
@@ -204,13 +277,15 @@ export class IncompletePassError extends Error {
 }
 
 /** One fresh independent JWKS fetch per wanted issuer per pass; never use rotator state. */
-async function checkKeys(deps: WatcherDeps, raw: RawEvent[], liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>): Promise<CheckResult> {
+async function checkKeys(deps: WatcherDeps, raw: RawEvent[], liveAfterBlock: number, toBlock?: number, previousMissing?: ReadonlyMap<string, number>, previousPublished?: PublishedKeys): Promise<CheckResult> {
   const events = raw.map(parseRegistryEvent).filter(event => event !== null);
   await fillMissingHashes(events, deps, toBlock);
   const publishedIssuers = baselineIssuers(deps, events);
   const wanted = new Set([...events.map(event => event.iss), ...publishedIssuers]);
   const jwks = await issuerKeys(deps, wanted);
-  const result = checkEvents(events, jwks, liveAfterBlock);
+  const evidence = previousPublished && trackPublished(previousPublished, (deps.now ?? Date.now)(), Math.max(0, deps.retiredKeyRemovalSeconds ?? 0));
+  const result = checkEvents(events, jwks, liveAfterBlock, evidence);
+  if (evidence) Object.assign(result, evidence.finish(result.issuersUnavailable));
   const current = await checkPublishedKeys({ ...deps, publishedIssuers }, jwks, previousMissing);
   result.alerts.push(...current.alerts);
   result.pendingMissing = current.pendingMissing;
@@ -252,7 +327,7 @@ async function fetchClassListEvents(deps: WatcherDeps, toBlock?: number): Promis
  * allows a class-hash check. An incomplete pass raises the alerts from completed checks
  * without ever returning a partial result as if it were complete.
  */
-export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>): Promise<PassResult> {
+export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>, previousPublished?: PublishedKeys): Promise<PassResult> {
   const failures: unknown[] = [];
   const attempt = async <T>(check: () => T | Promise<T>): Promise<T | undefined> => {
     try { return await check(); } catch (e) { failures.push(e); return undefined; }
@@ -263,7 +338,7 @@ export async function checkPass(deps: WatcherDeps, liveAfterBlock = Infinity, to
     [...(raw ?? []), ...(moves ?? [])].map(event => parseGovernanceEvent(event, deps.knownAudiences)).filter(event => event !== null));
   const classHash = await attempt(() => checkClassHash(deps.provider, deps.registryAddress, { configured: deps.expectedClassHashes, remembered: rememberedClassHash }, toBlock));
   const governance = [...(administration ?? []).filter((event) => event.blockNumber! > liveAfterBlock), ...(classHash?.alert ? [classHash.alert] : [])];
-  const keys = raw && await attempt(() => checkKeys(deps, raw, liveAfterBlock, toBlock, previousMissing));
+  const keys = raw && await attempt(() => checkKeys(deps, raw, liveAfterBlock, toBlock, previousMissing, previousPublished));
   if (!raw || !moves || !administration || !classHash || !keys) throw new IncompletePassError(governance, failures[0], keys?.alerts ?? [], classHash?.observed);
   return {
     ...keys,

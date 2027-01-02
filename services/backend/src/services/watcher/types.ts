@@ -26,11 +26,31 @@ export type PendingMissingKey = { iss: string; kid: string; missingSince: string
 /** When each published key missing from the registry was first seen missing (epoch ms), by `missingKeyId`. */
 export type MissingKeys = Map<string, number>;
 export const missingKeyId = (iss: string, kid: string) => `${iss}\n${kid}`;
+/**
+ * The watcher's own evidence that an issuer published a stored key: seen on a pass in which the key
+ * this transaction wrote matched the issuer's list. It is tied to the transaction, so a key that is
+ * removed and written again needs new evidence.
+ */
+export type PublishedKey = {
+  modulusHash: string;
+  transactionHash: string;
+  /** When the issuer was first seen not publishing it any more (epoch ms). Unset while it does. */
+  retiredSince?: number;
+  /** It went together with every other key of its issuer seen published until then: remove it now. */
+  allRetired?: boolean;
+};
+/** By `missingKeyId`. */
+export type PublishedKeys = Map<string, PublishedKey>;
+/** A key its issuer published and retired, still stored in the registry: it has to be removed. Logged, not an alert that fails the pass. */
+export type RetiredKey = { iss: string; kid: string; transactionHash: string; retiredSince: string; removeBy: string; isNew: boolean; due?: 'DEADLINE_PASSED' | 'ALL_KEYS_RETIRED' };
 export type CheckResult = {
   alerts: Alert[]; unverifiable: RegistryEvent[]; verified: number; issuersUnavailable: string[];
   /** Set when the published-key check ran with a grace period. */
   pendingMissing?: PendingMissingKey[];
   missingKeys?: MissingKeys;
+  /** Set when the pass was given the evidence of earlier ones: the new record, and the retired keys still stored. */
+  publishedKeys?: PublishedKeys;
+  retired?: RetiredKey[];
 };
 /** A whole pass: the key checks, plus the registry's administration (governance.ts). */
 export type PassResult = CheckResult & {
@@ -65,6 +85,9 @@ export type WatcherDeps = {
    * it is an alert. Unset or 0: at once. Needs somewhere to remember first sightings (the continuous
    * watcher, or `--once` with a state file); without one a missing key is an alert at once. */
   missingKeyGraceSeconds?: number;
+  /** WATCHER_RETIRED_KEY_REMOVAL_SECONDS: how long a key its issuer retired may stay in the registry before its
+   * removal is due. Needs the same memory; without one a retired key is `KID_NOT_PUBLISHED` at once. Unset: 0. */
+  retiredKeyRemovalSeconds?: number;
   /** The clock, in epoch ms (tests replace it). */
   now?: () => number;
   /** `<CHAIN>_REGISTRY_CLASS_HASH`: the classes the registry may have. Unset: the first one observed is remembered. */

@@ -1,7 +1,7 @@
 import { log } from '../../log';
 import { alertIdentity, failureCode, failureName, raise, report } from './alerts';
 import { governanceAlertIdentity } from './governance';
-import { missingKeyId, type MissingKeys, type WatcherDeps } from './types';
+import { missingKeyId, type MissingKeys, type PublishedKeys, type WatcherDeps } from './types';
 import { checkPass, IncompletePassError } from './verification';
 
 /**
@@ -33,6 +33,9 @@ export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_0
   // When each published key missing from the registry was first seen missing. Replaced after each
   // complete pass; a failed pass leaves it as it was. Lost on restart, which restarts the grace period.
   let missingKeys: MissingKeys = new Map();
+  // The stored keys seen published, kept the same way. After a restart a key its issuer has already
+  // retired is an alert: this process has not seen it published.
+  let publishedKeys: PublishedKeys = new Map();
   const isFresh = (id: string, inEffect: boolean) => {
     const now = Date.now();
     const last = raised.get(id);
@@ -42,9 +45,12 @@ export function poller(deps: WatcherDeps, startBlock: number, repeatMs = 3_600_0
   };
   return async () => {
     try {
-      const result = await checkPass(deps, startBlock, undefined, firstClassHash, missingKeys);
+      const result = await checkPass(deps, startBlock, undefined, firstClassHash, missingKeys, publishedKeys);
       firstClassHash ??= result.classHash;
       missingKeys = result.missingKeys ?? missingKeys;
+      publishedKeys = result.publishedKeys ?? publishedKeys;
+      // A removal that is due is repeated like an alert; one that is not is logged when first seen.
+      result.retired = (result.retired ?? []).filter((key) => key.isNew || (key.due && isFresh(`due:${key.transactionHash}:${key.iss}:${key.kid}`, true)));
       for (const id of reportedMissing.keys()) if (!missingKeys.has(id)) reportedMissing.delete(id);
       // A key within its grace period is logged once per first sighting, not on every poll.
       result.pendingMissing = (result.pendingMissing ?? []).filter((key) => {

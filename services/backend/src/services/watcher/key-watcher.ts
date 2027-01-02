@@ -26,6 +26,13 @@
 //   A stored key whose modulus differs from the published one is an alert at once, always.
 // - A write still in effect (the last event for its kid) is always checked. A mismatch, or a
 //   kid the issuer does not publish, is an alert.
+// - One case of that is not an alert: this watcher itself saw the issuer publish that very write
+//   (same transaction, same modulus hash) on an earlier pass, and the issuer has since retired the
+//   key. It is logged once (`registry_key_retired`) and its removal is due after
+//   WATCHER_RETIRED_KEY_REMOVAL_SECONDS (default 604800, 7 days), or at once when the issuer
+//   dropped every key it had: `registry_key_removal_due`, error level, on each pass until the key
+//   is removed. Neither changes the exit code. A retired key that is written again, or one this
+//   watcher never saw published, is `KID_NOT_PUBLISHED` as above.
 // - A write seen while watching (in a block after the watcher started) is checked the same way
 //   even if it was removed again straight after: a bad key that was trusted for one block is
 //   still an incident.
@@ -61,6 +68,7 @@
 // Env: RPC_URL, <CHAIN>_REGISTRY_ADDRESS, <CHAIN>_REGISTRY_BLOCK, WATCHER_WEBHOOK_URL (optional),
 //   WATCHER_POLL_SECONDS (60), WATCHER_STATE_FILE (optional, --once only),
 //   WATCHER_MISSING_KEY_GRACE_SECONDS (28800; 0 alerts on a missing key at once),
+//   WATCHER_RETIRED_KEY_REMOVAL_SECONDS (604800),
 //   <CHAIN>_REGISTRY_CLASS_HASH (optional), <CHAIN>_CLASS_LIST_ADDRESS (optional: the list of
 //   account upgrades, whose every change is then an alert like the registry's administration), WATCHER_APPLE_KEYS (auto, on or off; default auto),
 //   AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID and AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional,
@@ -77,7 +85,8 @@
 // written for another chain or registry, stops the job with exit code 1.
 //
 // The state file holds the class hash as of the boundary and the first sighting of
-// each missing key. Versions 1 through 3 are still read. Every write uses version 4,
+// each missing key. Versions 1 through 4 are still read. Every write uses version 5, which adds the keys
+// seen published (`published_keys`),
 // with an empty missing_keys list when all keys are present. A nonzero
 // result can update missing keys on a v3/v4 checkpoint without advancing the boundary.
 //
