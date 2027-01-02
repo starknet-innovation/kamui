@@ -18,6 +18,8 @@ export const ONCE_CHAIN_CONFIRM_MS = 30_000;
  * kid well before signing with it, but that lead is not guaranteed: lower this if it shrinks.
  */
 export const DEFAULT_MISSING_KEY_GRACE_SECONDS = 28800;
+/** 7 days: how long a key its issuer retired may stay in the registry before its removal is due. */
+export const DEFAULT_RETIRED_KEY_REMOVAL_SECONDS = 7 * 86_400;
 
 /**
  * WATCHER_HEAD_LAG_BLOCKS default: 10. `starknet_blockNumber` and the reads that follow it can reach
@@ -38,7 +40,7 @@ const APPLE_ISS = 'https://appleid.apple.com';
  * Around a planned upgrade it may list the class before and the one after, comma separated without
  * spaces; each must then be a reviewed one (JWK_REGISTRY_CLASSES_NOW).
  */
-export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'classListAddress' | 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHashes' | 'knownAudiences' | 'missingKeyGraceSeconds' | 'headLagBlocks'> {
+export function watcherConfig(chain: string, vars: Record<string, string | undefined> = process.env): Pick<WatcherDeps, 'classListAddress' | 'publishedIssuers' | 'publishedIssuersWhenInRegistry' | 'expectedClassHashes' | 'knownAudiences' | 'missingKeyGraceSeconds' | 'retiredKeyRemovalSeconds' | 'headLagBlocks'> {
   const apple = vars.WATCHER_APPLE_KEYS || 'auto';
   if (!['auto', 'on', 'off'].includes(apple)) throw new Error('WATCHER_CONFIG_INVALID');
   const classHashes = (vars[`${chain}_REGISTRY_CLASS_HASH`] || undefined)?.split(',');
@@ -48,8 +50,6 @@ export function watcherConfig(chain: string, vars: Record<string, string | undef
   if (classHashes === undefined && chain === 'SN_MAIN') throw new Error('WATCHER_CLASS_HASH_REQUIRED');
   const classList = vars[`${chain}_CLASS_LIST_ADDRESS`] || undefined;
   if (classList !== undefined && !FELT.test(classList)) throw new Error('WATCHER_CONFIG_INVALID');
-  const grace = vars.WATCHER_MISSING_KEY_GRACE_SECONDS || String(DEFAULT_MISSING_KEY_GRACE_SECONDS);
-  if (!/^\d+$/.test(grace) || !Number.isSafeInteger(Number(grace))) throw new Error('WATCHER_CONFIG_INVALID');
   const lag = vars.WATCHER_HEAD_LAG_BLOCKS || String(DEFAULT_HEAD_LAG_BLOCKS);
   if (!/^\d+$/.test(lag) || Number(lag) > 1000) throw new Error('WATCHER_CONFIG_INVALID');
   const audiences = (iss: string, value: string | undefined) => (value ?? '').split(',').map((aud) => aud.trim()).filter(Boolean).map((aud) => ({ iss, aud }));
@@ -60,7 +60,15 @@ export function watcherConfig(chain: string, vars: Record<string, string | undef
     publishedIssuersWhenInRegistry: apple === 'auto' ? [APPLE_ISS, DISCORD_ISS, FACEBOOK_ISS, TWITCH_ISS] : [DISCORD_ISS, FACEBOOK_ISS, TWITCH_ISS],
     expectedClassHashes: classHashes?.map(normalizeFelt),
     knownAudiences: [...audiences(GOOGLE_ISS, vars.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID), ...audiences(APPLE_ISS, vars.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID), ...audiences(DISCORD_ISS, vars.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID), ...audiences(FACEBOOK_ISS, vars.AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID), ...audiences(TWITCH_ISS, vars.AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID)],
-    missingKeyGraceSeconds: Number(grace),
+    missingKeyGraceSeconds: seconds(vars.WATCHER_MISSING_KEY_GRACE_SECONDS, DEFAULT_MISSING_KEY_GRACE_SECONDS),
+    retiredKeyRemovalSeconds: seconds(vars.WATCHER_RETIRED_KEY_REMOVAL_SECONDS, DEFAULT_RETIRED_KEY_REMOVAL_SECONDS),
     headLagBlocks: Number(lag),
   };
+}
+
+/** A whole number of seconds, or `fallback` when the variable is unset or empty. */
+function seconds(value: string | undefined, fallback: number): number {
+  const text = value || String(fallback);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error('WATCHER_CONFIG_INVALID');
+  return Number(text);
 }

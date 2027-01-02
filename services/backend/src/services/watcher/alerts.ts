@@ -67,8 +67,14 @@ export async function raise(alerts: Alert[], deps: Pick<WatcherDeps, 'webhookUrl
 
 export function report(result: PassResult, deps: Pick<WatcherDeps, 'missingKeyGraceSeconds'>): void {
   for (const key of result.pendingMissing ?? []) log('warn', 'registry_key_missing_within_grace', { iss: key.iss, kid: key.kid, missing_since: key.missingSince, missing_for_seconds: key.missingForSeconds, grace_seconds: deps.missingKeyGraceSeconds ?? 0 });
+  for (const key of result.retired ?? []) {
+    const line = { iss: key.iss, kid: key.kid, tx: key.transactionHash, retired_since: key.retiredSince, remove_by: key.removeBy };
+    if (key.isNew) log('warn', 'registry_key_retired', line);
+    if (key.due) log('error', 'registry_key_removal_due', { ...line, reason: key.due });
+    else if (!key.isNew) log('info', 'registry_key_awaiting_removal', line);
+  }
   for (const event of result.unverifiable) log('warn', 'registry_key_unverifiable', { iss: event.iss, kid: event.kid, block: event.blockNumber, tx: event.transactionHash });
   for (const event of result.governanceHistory) log('info', 'registry_governance_history', { ...event.detail, reason: event.reason, block: event.blockNumber, tx: event.transactionHash });
   for (const iss of result.issuersUnavailable) log('error', 'watcher_issuer_unavailable', { iss });
-  log(result.alerts.length || result.governance.length || result.issuersUnavailable.length ? 'error' : 'info', 'registry_keys_checked', { verified: result.verified, alerts: result.alerts.length, governance_alerts: result.governance.length, unverifiable: result.unverifiable.length, issuers_unavailable: result.issuersUnavailable.length, class_hash: result.classHash });
+  log(result.alerts.length || result.governance.length || result.issuersUnavailable.length ? 'error' : 'info', 'registry_keys_checked', { verified: result.verified, alerts: result.alerts.length, governance_alerts: result.governance.length, unverifiable: result.unverifiable.length, retired: result.retired?.length ?? 0, issuers_unavailable: result.issuersUnavailable.length, class_hash: result.classHash });
 }

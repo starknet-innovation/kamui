@@ -12,16 +12,16 @@ describe('nextWatcherCheckpoint', () => {
 
   test('a successful pass advances the boundary and clears resolved keys', () => {
     expect(nextWatcherCheckpoint(v4, 20, '0xcc', 0, { classHash: '0xdd' })).toEqual({
-      block: 20, blockHash: '0xcc', classHash: '0xdd', missingKeys: new Map(),
+      block: 20, blockHash: '0xcc', classHash: '0xdd', missingKeys: new Map(), publishedKeys: new Map(),
     });
   });
 
   for (const code of [1, 2] as const) {
     test(`exit ${code} saves changed grace periods without moving the boundary or adopting a new class`, () => {
       const previous = { block: 10, blockHash: '0xaa', classHash: '0xbb' };
-      expect(nextWatcherCheckpoint(v3, 20, '0xcc', code, result)).toEqual({ ...previous, missingKeys });
+      expect(nextWatcherCheckpoint(v3, 20, '0xcc', code, result)).toEqual({ ...previous, missingKeys, publishedKeys: new Map() });
       expect(nextWatcherCheckpoint(v4, 20, '0xcc', code, { ...result, missingKeys: new Map() }))
-        .toEqual({ ...previous, missingKeys: new Map() });
+        .toEqual({ ...previous, missingKeys: new Map(), publishedKeys: new Map() });
     });
 
     test(`exit ${code} skips writes for unchanged keys or an incomplete baseline`, () => {

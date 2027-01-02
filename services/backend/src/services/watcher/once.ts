@@ -1,8 +1,8 @@
 import { log } from '../../log';
 import { raise, report } from './alerts';
 import { FELT, normalizeFelt } from './config';
-import { missingKeysFromState, nextWatcherCheckpoint, readWatcherState, writeWatcherState, type WatcherBinding } from './state';
-import type { PassResult, WatcherDeps } from './types';
+import { missingKeysFromState, publishedKeysFromState, nextWatcherCheckpoint, readWatcherState, writeWatcherState, type WatcherBinding } from './state';
+import type { PassResult, PublishedKeys, WatcherDeps } from './types';
 import { checkPass, IncompletePassError } from './verification';
 
 /**
@@ -10,9 +10,9 @@ import { checkPass, IncompletePassError } from './verification';
  * is verified, 1 at least one alert, 2 something could not be checked. Writes in blocks after
  * `liveAfterBlock` are held to the live rule; events are read up to `toBlock` (default latest).
  */
-export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>): Promise<{ code: 0 | 1 | 2; result: PassResult }> {
+export async function watchOnce(deps: WatcherDeps, liveAfterBlock = Infinity, toBlock?: number, rememberedClassHash?: string, previousMissing?: ReadonlyMap<string, number>, previousPublished?: PublishedKeys): Promise<{ code: 0 | 1 | 2; result: PassResult }> {
   let result: PassResult;
-  try { result = await checkPass(deps, liveAfterBlock, toBlock, rememberedClassHash, previousMissing); }
+  try { result = await checkPass(deps, liveAfterBlock, toBlock, rememberedClassHash, previousMissing, previousPublished); }
   catch (e) {
     // The pass still fails (the caller exits 2 and no boundary is written), but what it did find is raised first.
     if (e instanceof IncompletePassError) await raise(e.alerts, deps, e.governance);
@@ -79,12 +79,12 @@ export async function watchOnceWithState(deps: WatcherDeps, statePath: string, b
   // The class hash an earlier run recorded is what this run's reading is compared with, unless one is configured.
   // First sightings of missing keys come from the last checkpoint; a first run (or an older file) starts the clock now.
   const previousMissing = missingKeysFromState(previous);
-  const remembered = previous?.version === 3 || previous?.version === 4 ? normalizeFelt(previous.registry_class_hash) : undefined;
-  const { code, result } = await watchOnce(deps, liveAfterBlock, target, remembered, previousMissing);
+  const remembered = previous && previous.version >= 3 && 'registry_class_hash' in previous ? normalizeFelt(previous.registry_class_hash) : undefined;
+  const { code, result } = await watchOnce(deps, liveAfterBlock, target, remembered, previousMissing, publishedKeysFromState(previous));
   const next = nextWatcherCheckpoint(previous, target, targetHash, code, result);
   if (next) {
-    writeWatcherState(statePath, binding, next.block, next.blockHash, next.classHash, next.missingKeys);
-    if (code !== 0) log('info', 'watcher_missing_keys_written', { last_checked_block: next.block, missing_keys: next.missingKeys.size });
+    writeWatcherState(statePath, binding, next.block, next.blockHash, next.classHash, next.missingKeys, next.publishedKeys);
+    if (code !== 0) log('info', 'watcher_missing_keys_written', { last_checked_block: next.block, missing_keys: next.missingKeys.size, published_keys: next.publishedKeys.size });
   }
   if (code !== 0) return { code, result };
   log('info', 'watcher_state_written', { last_checked_block: target, last_checked_block_hash: targetHash, registry_class_hash: result.classHash, missing_keys: result.missingKeys?.size ?? 0 });

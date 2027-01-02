@@ -114,6 +114,17 @@ Every request, including a read, is signed by an owner key over `poseidon('kamui
 
 The watcher holds no key and shares no cache/state with signing tooling, only arithmetic in `src/jwk/modulus.ts`. Its production process also checks every currently published eligible Google key directly against registry storage, including absent keys with no event history; mismatched keys alert at once, missing keys alert once they have been missing for `WATCHER_MISSING_KEY_GRACE_SECONDS` (default 28800, i.e. 8 hours, one JWKS cache cycle plus headroom; `0` for at once; until then a warn-level `registry_key_missing_within_grace` line), and fetch/RPC failures never report healthy. The first sighting of a missing key is kept in memory by `service:watcher` (a restart starts the period again) and in `WATCHER_STATE_FILE` by `watch:once`; `watch:once` without a state file alerts at once. Apple's published keys are checked the same way while the registry holds an Apple key (the last event for some Apple key id is a `KeySet`); a registry that never had Apple keys is not checked for them, because every Apple key would be reported missing for ever. `WATCHER_APPLE_KEYS=on` checks Apple regardless (use it when Apple sign-in is meant to work and an empty Apple key set should alert), and `WATCHER_APPLE_KEYS=off` never does. Run it apart from the rotator, under another identity. For a registry of an older class, whose `KeySet` carries no hash, the watcher hashes the key it reads from the registry's storage.
 
+**Keys an issuer retires.** Issuers rotate their keys, and a key they drop stays in the registry until the revoker removes it. With a memory (`service:watcher`, or `watch:once` with `WATCHER_STATE_FILE`), the watcher records each stored key it has itself seen the issuer publish, with the transaction that wrote it. When the issuer's list later no longer names that key:
+
+| What the watcher finds | What it does | Exit code |
+|---|---|---|
+| The key has a record, within `WATCHER_RETIRED_KEY_REMOVAL_SECONDS` (default 604800, 7 days) | `registry_key_retired` once, at warn level, with `remove_by`; then `registry_key_awaiting_removal` at info level | unchanged |
+| The same, past that time | `registry_key_removal_due`, error level, reason `DEADLINE_PASSED`, on each pass until the key is removed | unchanged |
+| The issuer dropped every key it had at once | `registry_key_removal_due`, reason `ALL_KEYS_RETIRED`, from the first pass | unchanged |
+| No record, or the key was written by another transaction than the recorded one | `registry_key_alert`, `KID_NOT_PUBLISHED`, at once | 1 |
+
+An empty or unusable key list is never read as a retirement. A key that is published again starts over. These lines are for log-based alerts; they are not sent to `WATCHER_WEBHOOK_URL`. `remove_key` is a revocation: it cancels recoveries that are waiting and proofs being made, for all users, so remove several retired keys together when you can.
+
 **What the watcher covers besides keys.** The registry's admin can also grant and revoke roles, replace the contract's code and change which audiences may recover an account. The watcher reports each of these (`src/services/watcher/governance.ts`):
 
 | Change | How it is seen | Alert `reason` |
